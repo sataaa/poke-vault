@@ -1,0 +1,41 @@
+# --- Game content: NEVER commit (public repo) ---
+roms/
+*.gb
+*.gbc
+*.sgb
+*.z64
+*.n64
+*.v64
+*.sav
+*.rtc
+*.state*
+*.srm
+baserom*
+# ROM-derived recompiler output
+generated/
+*_generated/
+
+# --- Build output ---
+build/
+out/
+dist/
+*.exe
+*.dll
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+
+# --- Personal config ---
+.env
+.env.*
+
+# --- Tooling / OS ---
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
