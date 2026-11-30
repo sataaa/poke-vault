@@ -1,16 +1,37 @@
-# GB build scripts
+# GB build pipeline
 
-These scripts build Red, Blue and Yellow natively for Windows with MSVC and vcpkg.
+`build-all.sh` builds Pokémon Red, Blue and Yellow as Poke Vault spokes, from a clean checkout and your own ROM zips, and installs them under `D:\games\poke-vault\app\games\<gameId>\`. It runs in WSL. The MSVC steps run natively on Windows through `cmd.exe`.
 
-| Script | Runs in | Purpose |
+```sh
+tools/gb-build/build-all.sh            # all three games, default paths
+tools/gb-build/build-all.sh --games pokered --roms /mnt/d/games/poke-vault/roms
+```
+
+Run `build-all.sh --help` for every option. `--msvc-toolset 14.44` (and `MSVC_TOOLSET=14.44 tools/pvprobe/build.sh`) override the 14.35 pin for local testing when that toolset is not installed. The build prints a warning, and `BUILD-INFO.txt` records the toolset used. Release builds use the pin. If the pinned toolset is missing, the scripts stop with a message naming the VS installer component to add. Pins (engine fork commit, game shells, pret, rgbds, vcpkg, MSVC toolset) are in [`pins.env`](pins.env).
+
+| Step | What happens | Output (all outside the repo) |
 |---|---|---|
-| `bss_rom_data.py <g>_rom.c <g>.c` | WSL | Post-generation. Turns the embedded ROM array into zeroed BSS, so the generated C carries no ROM bytes (the asset loader fills it at boot) |
-| `win_chdir_tolerant.py <g>_main.c` | WSL | Post-generation. `gb_chdir_to_exe_dir()` has no Windows branch, so the generated main is made to continue. **The exe must be launched with CWD = its own folder** |
-| `win-vcpkg-bootstrap.bat` | Windows (`cmd.exe /c`) | One-time setup: pinned vcpkg plus `sdl2 curl angle` for `x64-windows` (about 22 min) |
-| `win-msvc-build.bat <g>` | Windows (`cmd.exe /c`) | Configure and build `%GB_BUILD_ROOT%\proj-<g>` into `%GB_BUILD_ROOT%\win-<g>` |
+| 1 | Fetch the pinned engine fork (`sataaa/gb-recompiled`, branch `poke-vault`), the GB-Recomp game shells and the pret disassemblies. Check that the fork's vendored `runtime/include/pvproto.h` equals `protocol/pvproto.h` | `build/gb/gb-recompiled`, `shell-<g>`, `pret-*` |
+| 2 | Find each ROM zip by its SHA-256 from `protocol/games.json`, extract the ROM and verify its SHA-1 (`extract_roms.py`) | `build/gb/roms/` |
+| 3 | Download rgbds (hash-checked), build pret at its pin, check that the built ROM equals your ROM, keep the `.sym` | `build/gb/sym/` |
+| 4 | Build the `gbrecomp` host tool from the fork | `build/gb/gbrecomp-host/` |
+| 5 | Generate C from your ROM: `gbrecomp --emit-asset-loader --prefix-symbols --symbols <sym>` | `build/gb/gen/<g>/` |
+| 6 | Assemble the project (`assemble_project.py`): shell + generated C, BSS-ify the ROM array (`bss_rom_data.py`), generated source list, plain spoke entry point | `build/gb/proj-<g>/` |
+| 7 | Once per machine: pinned vcpkg with `sdl2` (`win-vcpkg-bootstrap.bat`). Then the MSVC 14.35 build with `-DGBRT_PV_SPOKE=ON` (`win-msvc-build.bat`) | `build/gb/vcpkg-win/`, `build/gb/win-<g>/` |
+| 8 | Install the exe and its DLLs, plus a `BUILD-INFO.txt` | `app/games/<g>/` |
 
-Environment overrides:
-- `GB_BUILD_ROOT`: work dir. Default `D:\games\poke-vault\build\gb`.
-- `VSDEVCMD`: path to `VsDevCmd.bat`. Default is the VS 2022 Build Tools location.
+Logs for every step go to `build/gb/logs/`.
 
-Everything generated from a ROM stays in `GB_BUILD_ROOT`, outside this repo.
+Requirements: WSL with `git`, `python3`, `cmake` ≥ 3.24, `ninja`, `make`, `gcc`, `curl`, `tar`, `xz`, `sha256sum`, `sha1sum` and `cmp`. On Windows: VS 2022 Build Tools with the MSVC 14.35 toolset, the Windows 10/11 SDK and "C++ CMake tools for Windows" (CMake and Ninja), all from the Build Tools installer, plus Git. `--build-root` and `--vcpkg-root` must be on a Windows drive (`/mnt/<drive>/…`). If the pinned vcpkg commit, the toolset or the port list changes, the next run re-bootstraps vcpkg (the tree keeps a `.poke-vault-stamp`). Override `VSDEVCMD` if `VsDevCmd.bat` is not at the default Build Tools location.
+
+## Spoke builds
+
+`GBRT_PV_SPOKE=ON` makes each game a windowless spoke of the Poke Vault host. It is started as:
+
+```
+pokered.exe --pv-instance pokered-1 --rom <ROM copy> --save <session working copy>
+```
+
+It then talks [`protocol/pvproto.h`](../../protocol/pvproto.h) over `\\.\pipe\PokeVault.<instanceId>` and publishes frames to `Local\PokeVault.<instanceId>.frame`. The TCP link, LAN discovery, relay, curl and the ImGui menus are compiled out, so a spoke opens no sockets. GL is replaced by no-op stubs (a spoke has no window), so it ships with `SDL2.dll` only. It writes only its `--save` file and its log (`%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`). Run on its own, the exe prints a usage line and exits.
+
+Test a spoke with `pvprobe`: see [Testing a spoke with pvprobe](../../README.md#testing-a-spoke-with-pvprobe) in the main README.
