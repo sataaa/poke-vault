@@ -13,7 +13,7 @@
 #   --engine-repo URL   override the engine fork remote (e.g. a local clone while developing)
 #   --engine-commit SHA override the engine pin
 #   --jobs N            parallel jobs for make/gbrecomp builds (default nproc)
-#   --msvc-toolset VER  override the MSVC 14.35 pin (local testing only; warns)
+#   --msvc-toolset VER  override the MSVC 14.44 pin (local testing only; warns)
 #
 # Steps: fetch pins -> extract + verify ROMs -> build pret .sym files ->
 # build gbrecomp -> generate -> assemble projects (generated source list,
@@ -48,7 +48,7 @@ while [[ $# -gt 0 ]]; do
         --engine-repo) GB_ENGINE_REPO="$2"; shift 2 ;;
         --engine-commit) GB_ENGINE_COMMIT="$2"; shift 2 ;;
         --jobs) JOBS="$2"; shift 2 ;;
-        --msvc-toolset) MSVC_VCVARS_VER="$2"; shift 2 ;;  # dev override of the 14.35 pin
+        --msvc-toolset) MSVC_VCVARS_VER="$2"; shift 2 ;;  # dev override of the 14.44 pin
         -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac

@@ -24,7 +24,7 @@ Red, Blue and Yellow are recompiled on your machine from your own ROMs. Nothing 
 1. Put your ROM zips in one folder, by default `D:\games\poke-vault\roms\`. The accepted dumps are listed in [`protocol/games.json`](protocol/games.json). Zips are matched by hash, so their names do not matter.
 2. Install the toolchain:
    - WSL (Ubuntu 22.04): `git`, `python3`, `make`, `gcc`, `curl`, `tar`, `xz`, `sha256sum`, `sha1sum`, `cmp`, `ninja`, and CMake 3.24 or newer.
-   - Windows: VS 2022 Build Tools with the C++ workload, the **MSVC v143 14.35** toolset, a **Windows 10/11 SDK** and **C++ CMake tools for Windows**, plus Git.
+   - Windows: VS 2022 Build Tools with the C++ workload, the **MSVC v143 14.44** toolset, a **Windows 10/11 SDK** and **C++ CMake tools for Windows**, plus Git.
 3. From the repo root in WSL, run:
 
    ```sh

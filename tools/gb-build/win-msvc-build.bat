@@ -12,7 +12,7 @@ if "%R%"=="" set R=D:\games\poke-vault\build\gb
 set V=%~3
 if "%V%"=="" set V=%R%\vcpkg-win
 set VCVARS=%~4
-if "%VCVARS%"=="" set VCVARS=14.35
+if "%VCVARS%"=="" set VCVARS=14.44
 set JOBS=%~5
 if "%JOBS%"=="" set JOBS=6
 if "%VSDEVCMD%"=="" set VSDEVCMD=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat

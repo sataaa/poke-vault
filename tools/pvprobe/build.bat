@@ -1,9 +1,9 @@
 @echo off
-rem build.bat <out_dir> [vcvars_ver] -- compile pvprobe.exe with the pinned MSVC 14.35 toolset.
+rem build.bat <out_dir> [vcvars_ver] -- compile pvprobe.exe with the pinned MSVC 14.44 toolset.
 setlocal
 set OUT=%~1
 set VCVARS=%~2
-if "%VCVARS%"=="" set VCVARS=14.35
+if "%VCVARS%"=="" set VCVARS=14.44
 if "%VSDEVCMD%"=="" set VSDEVCMD=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat
 call "%VSDEVCMD%" -arch=x64 -host_arch=x64 -vcvars_ver=%VCVARS% >nul
 rem VsDevCmd does not fail when the -vcvars_ver toolset is only partly installed.

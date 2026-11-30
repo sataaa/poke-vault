@@ -1,7 +1,7 @@
 @echo off
 rem One-time vcpkg setup for the GB spoke builds.
 rem   win-vcpkg-bootstrap.bat [vcpkg_root] [vcpkg_commit] [vcvars_ver]
-rem Defaults: %GB_BUILD_ROOT%\vcpkg-win, the pin from pins.env, 14.35.
+rem Defaults: %GB_BUILD_ROOT%\vcpkg-win, the pin from pins.env, 14.44.
 rem Ports: sdl2 for x64-windows (spoke builds use neither curl nor ANGLE).
 setlocal
 if "%GB_BUILD_ROOT%"=="" set GB_BUILD_ROOT=D:\games\poke-vault\build\gb
@@ -11,7 +11,7 @@ if "%VCPKG_DIR%"=="" set VCPKG_DIR=%GB_BUILD_ROOT%\vcpkg-win
 set VCPKG_PIN=%~2
 if "%VCPKG_PIN%"=="" set VCPKG_PIN=5f96cd15fd745122cf27e0524606d6c1efc5fd07
 set VCVARS=%~3
-if "%VCVARS%"=="" set VCVARS=14.35
+if "%VCVARS%"=="" set VCVARS=14.44
 if not exist "%GB_BUILD_ROOT%" mkdir "%GB_BUILD_ROOT%"
 if not exist "%VCPKG_DIR%\.git" git clone https://github.com/microsoft/vcpkg.git "%VCPKG_DIR%"
 if errorlevel 1 (echo VCPKG_EXIT=1 & exit /b 1)

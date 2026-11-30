@@ -7,7 +7,7 @@ tools/gb-build/build-all.sh            # all three games, default paths
 tools/gb-build/build-all.sh --games pokered --roms /mnt/d/games/poke-vault/roms
 ```
 
-Run `build-all.sh --help` for every option. `--msvc-toolset 14.44` (and `MSVC_TOOLSET=14.44 tools/pvprobe/build.sh`) override the 14.35 pin for local testing when that toolset is not installed. The build prints a warning, and `BUILD-INFO.txt` records the toolset used. Release builds use the pin. If the pinned toolset is missing, the scripts stop with a message naming the VS installer component to add. Pins (engine fork commit, game shells, pret, rgbds, vcpkg, MSVC toolset) are in [`pins.env`](pins.env).
+Run `build-all.sh --help` for every option. `--msvc-toolset <ver>` (and `MSVC_TOOLSET=<ver> tools/pvprobe/build.sh`) override the 14.44 pin for local testing. The build prints a warning, and `BUILD-INFO.txt` records the toolset used. Release builds use the pin. If the pinned toolset is missing, the scripts stop with a message naming the VS installer component to add. Pins (engine fork commit, game shells, pret, rgbds, vcpkg, MSVC toolset) are in [`pins.env`](pins.env).
 
 | Step | What happens | Output (all outside the repo) |
 |---|---|---|
@@ -17,12 +17,12 @@ Run `build-all.sh --help` for every option. `--msvc-toolset 14.44` (and `MSVC_TO
 | 4 | Build the `gbrecomp` host tool from the fork | `build/gb/gbrecomp-host/` |
 | 5 | Generate C from your ROM: `gbrecomp --emit-asset-loader --prefix-symbols --symbols <sym>` | `build/gb/gen/<g>/` |
 | 6 | Assemble the project (`assemble_project.py`): shell + generated C, BSS-ify the ROM array (`bss_rom_data.py`), generated source list, plain spoke entry point | `build/gb/proj-<g>/` |
-| 7 | Once per machine: pinned vcpkg with `sdl2` (`win-vcpkg-bootstrap.bat`). Then the MSVC 14.35 build with `-DGBRT_PV_SPOKE=ON` (`win-msvc-build.bat`) | `build/gb/vcpkg-win/`, `build/gb/win-<g>/` |
+| 7 | Once per machine: pinned vcpkg with `sdl2` (`win-vcpkg-bootstrap.bat`). Then the MSVC 14.44 build with `-DGBRT_PV_SPOKE=ON` (`win-msvc-build.bat`) | `build/gb/vcpkg-win/`, `build/gb/win-<g>/` |
 | 8 | Install the exe and its DLLs, plus a `BUILD-INFO.txt` | `app/games/<g>/` |
 
 Logs for every step go to `build/gb/logs/`.
 
-Requirements: WSL with `git`, `python3`, `cmake` ≥ 3.24, `ninja`, `make`, `gcc`, `curl`, `tar`, `xz`, `sha256sum`, `sha1sum` and `cmp`. On Windows: VS 2022 Build Tools with the MSVC 14.35 toolset, the Windows 10/11 SDK and "C++ CMake tools for Windows" (CMake and Ninja), all from the Build Tools installer, plus Git. `--build-root` and `--vcpkg-root` must be on a Windows drive (`/mnt/<drive>/…`). If the pinned vcpkg commit, the toolset or the port list changes, the next run re-bootstraps vcpkg (the tree keeps a `.poke-vault-stamp`). Override `VSDEVCMD` if `VsDevCmd.bat` is not at the default Build Tools location.
+Requirements: WSL with `git`, `python3`, `cmake` ≥ 3.24, `ninja`, `make`, `gcc`, `curl`, `tar`, `xz`, `sha256sum`, `sha1sum` and `cmp`. On Windows: VS 2022 Build Tools with the MSVC 14.44 toolset, the Windows 10/11 SDK and "C++ CMake tools for Windows" (CMake and Ninja), all from the Build Tools installer, plus Git. `--build-root` and `--vcpkg-root` must be on a Windows drive (`/mnt/<drive>/…`). If the pinned vcpkg commit, the toolset or the port list changes, the next run re-bootstraps vcpkg (the tree keeps a `.poke-vault-stamp`). Override `VSDEVCMD` if `VsDevCmd.bat` is not at the default Build Tools location.
 
 ## Spoke builds
 
