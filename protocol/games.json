@@ -1,0 +1,78 @@
+{
+  "catalogVersion": 1,
+  "protocolVersion": 1,
+  "games": [
+    {
+      "id": "pokered",
+      "title": "Pokémon Red Version",
+      "platform": "gb",
+      "exe": "pokered.exe",
+      "romFile": "pokered.gb",
+      "accepted": [
+        {
+          "label": "Pokemon - Red Version (USA, Europe) (SGB Enhanced)",
+          "zipName": "Pokemon - Red Version (USA, Europe) (SGB Enhanced).zip",
+          "zipSha256": "3fb4fcf897d7ac72452ac800b3c43539c35dcec47d3793f22f83afe4f05cbf1c",
+          "romSize": 1048576,
+          "romSha1": "ea9bcae617fdf159b045185467ae58b2e4a48b9a",
+          "romSha256": "5ca7ba01642a3b27b0cc0b5349b52792795b62d3ed977e98a09390659af96b7b",
+          "romMd5": "3d45c1ee9abd5738df46d2bdda8b57dc"
+        }
+      ]
+    },
+    {
+      "id": "pokeblue",
+      "title": "Pokémon Blue Version",
+      "platform": "gb",
+      "exe": "pokeblue.exe",
+      "romFile": "pokeblue.gb",
+      "accepted": [
+        {
+          "label": "Pokemon - Blue Version (USA, Europe) (SGB Enhanced)",
+          "zipName": "Pokemon - Blue Version (USA, Europe) (SGB Enhanced).zip",
+          "zipSha256": "874a05731292370604f52f1367a99d3f89c5bf201e6321a935667d60e4d8839f",
+          "romSize": 1048576,
+          "romSha1": "d7037c83e1ae5b39bde3c30787637ba1d4c48ce2",
+          "romSha256": "2a951313c2640e8c2cb21f25d1db019ae6245d9c7121f754fa61afd7bee6452d",
+          "romMd5": "50927e843568814f7ed45ec4f944bd8b"
+        }
+      ]
+    },
+    {
+      "id": "pokeyellow",
+      "title": "Pokémon Yellow Version: Special Pikachu Edition",
+      "platform": "gb",
+      "exe": "pokeyellow.exe",
+      "romFile": "pokeyellow.gbc",
+      "accepted": [
+        {
+          "label": "Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (GBC,SGB Enhanced)",
+          "zipName": "Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (GBC,SGB Enhanced).zip",
+          "zipSha256": "3d3b7f6b565216b831426c472dda511aee7712d21e4be1fc23f4dff748c124c0",
+          "romSize": 1048576,
+          "romSha1": "cc7d03262ebfaf2f06772c1a480c7d9d5f4a38e1",
+          "romSha256": "8cbaa499397e4f1a679c992ea9382a2dd7942ab398b48c19829c2d9529de47bf",
+          "romMd5": "d9290db87b1f0a23b89f99ee4469e34b"
+        }
+      ]
+    },
+    {
+      "id": "pokestadium",
+      "title": "Pokémon Stadium",
+      "platform": "n64",
+      "exe": "PokemonStadiumRecomp.exe",
+      "romFile": "pokestadium.us.1.0.z64",
+      "accepted": [
+        {
+          "label": "Pokemon Stadium (USA)",
+          "zipName": "Pokemon Stadium (USA).zip",
+          "zipSha256": "840a370528f22d87f96c4a08e4b3ac3604fb95639564383d208d1a09401505f8",
+          "romSize": 33554432,
+          "romSha1": "ed7bef5a306f88c0a6e96b15e71fee2ef32058f3",
+          "romSha256": "502f6082a6436012a8b61419435dec1388869a90ed870e87e2d7bee88f831519",
+          "romMd5": "ed1378bc12115f71209a77844965ba50"
+        }
+      ]
+    }
+  ]
+}
