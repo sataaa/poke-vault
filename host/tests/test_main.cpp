@@ -1,11 +1,15 @@
 // Unit tests for the host logic that does not need a window: catalogue
-// parsing, save commit and quarantine, the end-of-session save rules, config
+// parsing, the save library (commit, quarantine, many saves per game,
+// backups), Gen 1 save reading, the end-of-session save rules, config
 // loading, input mapping and pixel conversion.
 //
-//   host_tests <path to protocol/games.json>
+//   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files]
+//
+// The optional folder adds checks against real saves (every *.sav in it must
+// be a valid Gen 1 save); none are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionPolicy,Paths}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,SessionPolicy,Paths}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <cstdio>
@@ -18,6 +22,7 @@
 
 #include "app/Catalogue.hpp"
 #include "app/Config.hpp"
+#include "app/Gen1Save.hpp"
 #include "app/InputMap.hpp"
 #include "app/Json.hpp"
 #include "app/SaveLibrary.hpp"
@@ -59,6 +64,7 @@ static void write_file(const fs::path& p, const std::string& s) {
 }
 
 static std::string games_json_path;
+static std::string reference_saves_dir;
 
 // --- catalogue --------------------------------------------------------------
 
@@ -351,6 +357,633 @@ static void test_move_saves() {
     CHECK(mv.moved == 0);
 }
 
+
+// --- Gen 1 saves and the save library ---------------------------------------
+
+// A synthetic Gen 1 SRAM image with a good checksum.
+static std::vector<uint8_t> make_sram(const std::vector<uint8_t>& name, uint8_t badges, int h, int m, int sec,
+                                      uint8_t filler = 0) {
+    std::vector<uint8_t> d(app::gen1::kSramSize, filler);
+    for (size_t i = 0; i < app::gen1::kPlayerNameLength; i++) d[app::gen1::kPlayerName + i] = 0x50;
+    for (size_t i = 0; i < name.size(); i++) d[app::gen1::kPlayerName + i] = name[i];
+    d[app::gen1::kBadges] = badges;
+    d[app::gen1::kPlayHours] = (uint8_t)h;
+    d[app::gen1::kPlayMinutes] = (uint8_t)m;
+    d[app::gen1::kPlaySeconds] = (uint8_t)sec;
+    d[app::gen1::kChecksum] = app::gen1::checksum(d.data());
+    return d;
+}
+static const std::vector<uint8_t> kRed = {0x91, 0x84, 0x83};                    // "RED"
+static const std::vector<uint8_t> kAsh = {0x80, 0xB2, 0xA7, 0xF7, 0xFF};        // "Ash19"
+
+static std::string str(const std::vector<uint8_t>& v) { return std::string(v.begin(), v.end()); }
+
+static void write_bytes(const fs::path& p, const std::vector<uint8_t>& v) { write_file(p, str(v)); }
+
+static void test_gen1_parser() {
+    using namespace app::gen1;
+    std::vector<uint8_t> d = make_sram(kRed, 0x07, 12, 40, 5);
+    CHECK(check(d) == Check::Ok);
+    Info info;
+    CHECK(parse(d, &info));
+    CHECK(info.name == "RED");
+    CHECK(info.badges == 3);
+    CHECK(info.hours == 12 && info.minutes == 40 && info.seconds == 5);
+
+    CHECK(parse(make_sram(kAsh, 0xFF, 255, 59, 59), &info));
+    CHECK(info.name == "Ash19");
+    CHECK(info.badges == 8);
+    CHECK(info.hours == 255);
+
+    // The name stops at 0x50 and never reads past 11 bytes.
+    std::vector<uint8_t> full(11, 0x80);
+    CHECK(decode_name(full.data(), 11) == "AAAAAAAAAAA");
+
+    // One changed byte in the checked range breaks the checksum; a byte outside it does not.
+    std::vector<uint8_t> bad = d;
+    bad[0x3000] ^= 1;
+    CHECK(check(bad) == Check::BadChecksum);
+    CHECK(!parse(bad, &info));
+    std::vector<uint8_t> outside = d;
+    outside[0x0100] ^= 1;
+    CHECK(check(outside) == Check::Ok);
+    // Wrong sizes.
+    CHECK(check(std::vector<uint8_t>(0x8000 - 1, 0)) == Check::WrongSize);
+    CHECK(check(std::vector<uint8_t>(0x8030, 0)) == Check::WrongSize);
+    CHECK(check({}) == Check::WrongSize);
+    // A blank (all 0xFF) cartridge RAM is not a save.
+    CHECK(check(std::vector<uint8_t>(0x8000, 0xFF)) == Check::BadChecksum);
+}
+
+static void test_gen1_reference_saves() {
+    if (reference_saves_dir.empty()) return;
+    std::error_code ec;
+    int n = 0;
+    CHECK(fs::is_directory(reference_saves_dir, ec));
+    for (const auto& e : fs::directory_iterator(reference_saves_dir, ec)) {
+        if (e.path().extension() != ".sav") continue;
+        bool ok = false;
+        auto data = platform::read_bytes(e.path(), &ok);
+        app::gen1::Info info;
+        CHECK(ok && app::gen1::parse(data, &info));
+        CHECK(!info.name.empty());
+        n++;
+        if (e.path().filename() == "red_viridian_pc_pokedex.sav") {
+            CHECK(info.name == "RED");
+            CHECK(info.hours == 0 && info.minutes == 17);
+            CHECK(info.badges == 0);
+        }
+    }
+    CHECK(!ec);
+    CHECK(n > 0);
+    printf("     %d reference save(s) read from %s\n", n, reference_saves_dir.c_str());
+}
+
+
+// Literal offsets and a precomputed checksum, so a wrong constant cannot hide behind itself.
+static void test_gen1_known_answer() {
+    std::vector<uint8_t> d(0x8000, 0);
+    d[0x2598] = 0x91; // R
+    d[0x2599] = 0x84; // E
+    d[0x259A] = 0x83; // D
+    d[0x259B] = 0x50; // end
+    d[0x2602] = 0x07; // three badges
+    d[0x2CED] = 12;   // hours
+    d[0x2CEF] = 40;   // minutes
+    d[0x2CF0] = 5;    // seconds
+    d[0x3523] = 0xD7; // ~(0x91+0x84+0x83+0x50+0x07+12+40+5) & 0xFF
+    app::gen1::Info info;
+    CHECK(app::gen1::check(d) == app::gen1::Check::Ok);
+    CHECK(app::gen1::parse(d, &info));
+    CHECK(info.name == "RED" && info.badges == 3 && info.hours == 12 && info.minutes == 40 && info.seconds == 5);
+    d[0x3523] = 0xD6;
+    CHECK(app::gen1::check(d) == app::gen1::Check::BadChecksum);
+}
+
+static void test_gen1_charset_and_blank() {
+    using app::gen1::decode_name;
+    const uint8_t punct[] = {0x9A, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F, 0xE0, 0xF3, 0xF4, 0x7F, 0x50};
+    CHECK(decode_name(punct, sizeof punct) == "():;[]'/, ");
+    const uint8_t sym[] = {0xE1, 0xE2, 0xF1, 0x50};
+    CHECK(decode_name(sym, sizeof sym) == "PKMN\xC3\x97");
+    const uint8_t mixed[] = {0x80, 0xA0, 0xF6, 0xFF, 0xE3, 0xE6, 0xE7, 0xE8, 0xEF, 0xF5, 0x50};
+    CHECK(decode_name(mixed, sizeof mixed) == "Aa09-?!.\xE2\x99\x82\xE2\x99\x80");
+
+    // Blank cartridge RAM is "no save yet", not an unreadable one.
+    CHECK(app::gen1::is_blank(std::vector<uint8_t>(0x8000, 0xFF)));
+    CHECK(app::gen1::is_blank(std::vector<uint8_t>(0x8000, 0x00)));
+    CHECK(!app::gen1::is_blank(make_sram(kRed, 0, 0, 0, 0)));
+    fs::path d = fresh_dir("blank");
+    write_bytes(d / "ff.sav", std::vector<uint8_t>(0x8000, 0xFF));
+    write_bytes(d / "zero.sav", std::vector<uint8_t>(0x8000, 0x00));
+    write_bytes(d / "junk.sav", std::vector<uint8_t>(0x8000, 0x12));
+    std::vector<uint8_t> damaged = make_sram(kRed, 0, 0, 0, 0);
+    damaged[0x2700] ^= 1;
+    write_bytes(d / "damaged.sav", damaged);
+    CHECK(!app::summarize_file(d / "ff.sav").has_data);
+    CHECK(!app::summarize_file(d / "zero.sav").has_data);
+    CHECK(!app::summarize_file(d / "junk.sav").has_data);
+    auto dm = app::summarize_file(d / "damaged.sav");
+    CHECK(dm.has_data && !dm.valid);
+}
+
+static void test_revision_changes() {
+    app::DataPaths paths{fresh_dir("lib-revision")};
+    app::SaveLibrary lib(paths);
+    std::string err, b, id;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 0, 0));
+    CHECK(lib.create_save("pokered", &b, &err) == app::SaveEdit::Ok);
+    uint64_t r = lib.revision();
+    auto changed = [&]() {
+        const bool c = lib.revision() != r;
+        r = lib.revision();
+        return c;
+    };
+    CHECK(lib.swap("pokered", "pokered") == app::SaveEdit::Ok);
+    CHECK(changed());
+    CHECK(lib.backup_before_session("pokered", &err));
+    changed();
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 2, 0, 0));
+    CHECK(lib.restore_backup("pokered", lib.list_backups("pokered").front().path, &err) == app::SaveEdit::Ok);
+    CHECK(changed());
+    fs::path working = paths.sessions() / "pokered-1" / "pokered.sav";
+    write_bytes(working, make_sram(kRed, 0, 3, 0, 0));
+    CHECK(lib.commit("pokered", working, &err));
+    CHECK(changed());
+    CHECK(lib.delete_save(b, &err) == app::SaveEdit::Ok);
+    CHECK(changed());
+    fs::path q = lib.quarantine("pokered", "pokered-1", working, &err);
+    CHECK(!q.empty());
+    changed();
+    CHECK(lib.recover_quarantined(q.parent_path(), &id, &err) == app::SaveEdit::Ok);
+    CHECK(changed());
+    app::SavesMove mv;
+    CHECK(lib.move_saves(g_tmp_root / "revision-moved", nullptr, &mv, &err));
+    CHECK(changed());
+}
+
+static void test_cartridge_repair_on_load() {
+    // A cartridge pointing at a deleted save, another at another game's save.
+    app::DataPaths paths{fresh_dir("lib-repair")};
+    write_file(paths.library(),
+               "{\"version\":1,\"installed\":[],\"saves\":["
+               "{\"id\":\"pokered\",\"gameId\":\"pokered\",\"file\":\"pokered.sav\",\"lastPlayed\":\"\","
+               "\"deleted\":true,\"deletedAt\":\"2026-12-01 10:00\"},"
+               "{\"id\":\"pokered-2\",\"gameId\":\"pokered\",\"file\":\"pokered-2.sav\",\"lastPlayed\":\"\"}],"
+               "\"cartridges\":{\"pokered\":\"pokered\",\"pokeblue\":\"pokered-2\"},\"locks\":{}}");
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    const std::string red = lib.cartridge_save("pokered"), blue = lib.cartridge_save("pokeblue");
+    CHECK(red != "pokered" && !red.empty());
+    CHECK(red == "pokered-3");
+    CHECK(lib.record(red) && !lib.record(red)->deleted && lib.record(red)->game_id == "pokered");
+    CHECK(blue == "pokeblue");
+    CHECK(lib.record(blue) && lib.record(blue)->game_id == "pokeblue");
+    CHECK(lib.acquire(red, "pokered-1", paths.sessions() / "a.sav"));
+    CHECK(lib.acquire(blue, "pokeblue-1", paths.sessions() / "b.sav"));
+    CHECK(lib.record("pokered")->deleted); // the deleted record is kept
+}
+
+static void test_ids_skip_leftovers_and_sort() {
+    app::DataPaths paths{fresh_dir("lib-ids")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    // Files from an earlier library: their names are never reused.
+    write_file(paths.saves() / "pokered-2.sav", "OLD");
+    fs::create_directories(paths.saves() / "backups" / "pokered-3");
+    CHECK(lib.create_save("pokered", &id, &err) == app::SaveEdit::Ok);
+    CHECK(id == "pokered-4");
+    CHECK(!lib.has_save_data(id));
+    CHECK(platform::read_text(paths.saves() / "pokered-2.sav") == "OLD");
+    // Natural order: pokered-10 after pokered-9.
+    for (int i = 0; i < 8; i++) CHECK(lib.create_save("pokered", &id, &err) == app::SaveEdit::Ok);
+    CHECK(id == "pokered-12");
+    auto list = lib.saves_for_game("pokered");
+    CHECK(list.size() == 10);
+    std::vector<std::string> ids;
+    for (const auto& r : list) ids.push_back(r.id);
+    CHECK(ids == (std::vector<std::string>{"pokered", "pokered-4", "pokered-5", "pokered-6", "pokered-7", "pokered-8",
+                                           "pokered-9", "pokered-10", "pokered-11", "pokered-12"}));
+    auto pos = [&](const std::string& s) { return std::find(ids.begin(), ids.end(), s) - ids.begin(); };
+    CHECK(pos("pokered-9") < pos("pokered-10"));
+}
+
+static void test_persist_failure_undoes() {
+    app::DataPaths paths{fresh_dir("lib-persist-fail")};
+    app::SaveLibrary lib(paths);
+    std::string err, b, id;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 0, 0));
+    CHECK(lib.create_save("pokered", &b, &err) == app::SaveEdit::Ok); // b in the cartridge
+    // library.json can no longer be written: its temporary name is taken by a folder.
+    fs::path tmp = paths.library();
+    tmp += ".tmp";
+    fs::create_directories(tmp);
+
+    CHECK(lib.swap("pokered", "pokered") == app::SaveEdit::WriteFailed);
+    CHECK(lib.cartridge_save("pokered") == b);
+    CHECK(lib.create_save("pokered", &id, &err) == app::SaveEdit::WriteFailed);
+    CHECK(lib.saves_for_game("pokered").size() == 2);
+    CHECK(lib.cartridge_save("pokered") == b);
+    fs::path in = g_tmp_root / "persist-import.sav";
+    write_bytes(in, make_sram(kAsh, 0, 0, 1, 0));
+    CHECK(lib.import_save("pokered", in, &id, &err) == app::SaveEdit::WriteFailed);
+    CHECK(lib.saves_for_game("pokered").size() == 2);
+    CHECK(!fs::exists(paths.saves() / "pokered-3.sav")); // the imported copy was taken back
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::WriteFailed);
+    CHECK(fs::exists(lib.canonical_path("pokered"))); // the file stays
+    CHECK(!lib.record("pokered")->deleted);
+    // What is on disk still says the same.
+    app::SaveLibrary disk(paths);
+    disk.load(&err);
+    CHECK(disk.cartridge_save("pokered") == b);
+    CHECK(disk.saves_for_game("pokered").size() == 2);
+
+    fs::remove_all(tmp);
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Ok);
+    CHECK(!fs::exists(paths.saves() / "pokered.sav"));
+}
+
+static void test_set_aside_prefers_sav() {
+    app::DataPaths paths{fresh_dir("lib-setaside-sav")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    const fs::path dir = paths.quarantine() / "pokered-1-20261201-120000";
+    const std::vector<uint8_t> copy = make_sram(kRed, 0, 4, 0, 0);
+    write_file(dir / "aaa.txt", "not the save");
+    write_bytes(dir / "pokered.sav", copy);
+    write_file(dir / "zzz.log", "not the save either");
+    write_file(dir / "INFO.txt", "save=pokered\ninstance=pokered-1\nquarantined=2026-12-01 12:00\n");
+    auto qs = lib.list_quarantined("pokered");
+    CHECK(qs.size() == 1);
+    if (!qs.empty()) CHECK(qs[0].file.filename() == "pokered.sav");
+    CHECK(lib.recover_quarantined(dir, &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(id)) == copy);
+}
+
+static void test_save_ids_and_swap() {
+    app::DataPaths paths{fresh_dir("lib-swap")};
+    app::SaveLibrary lib(paths);
+    std::string err, b, c;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    const std::string a = lib.cartridge_save("pokered");
+    write_bytes(lib.canonical_path(a), make_sram(kRed, 1, 1, 2, 3));
+    const uint64_t rev = lib.revision();
+
+    // New saves get <gameId>-<n> ids and go straight into the cartridge.
+    CHECK(lib.create_save("pokered", &b, &err) == app::SaveEdit::Ok);
+    CHECK(b == "pokered-2");
+    CHECK(lib.revision() != rev);
+    CHECK(lib.cartridge_save("pokered") == b);
+    CHECK(lib.canonical_path(b) == paths.saves() / "pokered-2.sav");
+    CHECK(!lib.has_save_data(b)); // empty: the game starts fresh
+    CHECK(!lib.summarize(b).has_data);
+    CHECK(lib.record(b)->game_id == "pokered");
+    CHECK(lib.create_save("pokered", &c, &err) == app::SaveEdit::Ok);
+    CHECK(c == "pokered-3");
+    // The save that was in the cartridge stays listed.
+    auto list = lib.saves_for_game("pokered");
+    CHECK(list.size() == 3);
+    if (list.size() == 3) CHECK(list[0].id == a && list[1].id == b && list[2].id == c);
+    CHECK(lib.saves_for_game("pokeblue").size() == 1);
+
+    // Swap is a pointer change: no file moves.
+    CHECK(lib.swap("pokered", a) == app::SaveEdit::Ok);
+    CHECK(lib.cartridge_save("pokered") == a);
+    CHECK(lib.summarize(a).valid && lib.summarize(a).info.name == "RED");
+    // A save never goes into another game's cartridge.
+    CHECK(lib.swap("pokeblue", b) == app::SaveEdit::WrongGame);
+    CHECK(lib.swap("pokered", "nope") == app::SaveEdit::NoSuchSave);
+
+    // Refused while either save is held by a running game.
+    CHECK(lib.acquire(a, "pokered-1", paths.sessions() / "w.sav"));
+    CHECK(lib.swap("pokered", b) == app::SaveEdit::Locked);
+    std::string d;
+    CHECK(lib.create_save("pokered", &d, &err) == app::SaveEdit::Locked);
+    CHECK(lib.saves_for_game("pokered").size() == 3); // nothing created
+    lib.release(a);
+    CHECK(lib.acquire(b, "pokered-1", paths.sessions() / "w.sav"));
+    CHECK(lib.swap("pokered", b) == app::SaveEdit::Locked);
+    CHECK(lib.cartridge_save("pokered") == a);
+    lib.release(b);
+    CHECK(lib.swap("pokered", b) == app::SaveEdit::Ok);
+
+    // The index survives a reload.
+    app::SaveLibrary again(paths);
+    again.load(&err);
+    CHECK(again.cartridge_save("pokered") == b);
+    CHECK(again.saves_for_game("pokered").size() == 3);
+    CHECK(again.record(c)->created.size() == 16);
+}
+
+static void test_import_export() {
+    app::DataPaths paths{fresh_dir("lib-import")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    fs::path in = g_tmp_root / "import-files";
+
+    // Wrong size, bad checksum, missing file: nothing created.
+    write_file(in / "short.sav", std::string(1000, 'x'));
+    CHECK(lib.import_save("pokered", in / "short.sav", &id, &err) == app::SaveEdit::WrongSize);
+    std::vector<uint8_t> bad = make_sram(kRed, 0, 0, 1, 0);
+    bad[0x2700] ^= 0x10;
+    write_bytes(in / "bad.sav", bad);
+    CHECK(lib.import_save("pokered", in / "bad.sav", &id, &err) == app::SaveEdit::BadChecksum);
+    CHECK(lib.import_save("pokered", in / "missing.sav", &id, &err) == app::SaveEdit::Unreadable);
+    CHECK(lib.saves_for_game("pokered").size() == 1);
+    CHECK(lib.cartridge_save("pokered") == "pokered");
+
+    // A good save becomes a new save in the cartridge, byte for byte.
+    std::vector<uint8_t> good = make_sram(kAsh, 0x03, 0, 17, 9);
+    write_bytes(in / "emulator red.sav", good);
+    CHECK(lib.import_save("pokered", in / "emulator red.sav", &id, &err) == app::SaveEdit::Ok);
+    CHECK(lib.cartridge_save("pokered") == id);
+    CHECK(lib.record(id)->imported_from == "emulator red.sav");
+    CHECK(platform::read_bytes(lib.canonical_path(id)) == good);
+    auto sum = lib.summarize(id);
+    CHECK(sum.valid && sum.info.name == "Ash19" && sum.info.badges == 2 && sum.info.minutes == 17);
+    CHECK(lib.saves_for_game("pokered").size() == 2);
+
+    // Import while the cartridge's save is in use: refused, nothing created.
+    CHECK(lib.acquire(id, "pokered-1", paths.sessions() / "w.sav"));
+    std::string id2;
+    CHECK(lib.import_save("pokered", in / "emulator red.sav", &id2, &err) == app::SaveEdit::Locked);
+    CHECK(lib.saves_for_game("pokered").size() == 2);
+
+    // Export is read-only: allowed while in use, and the file equals the canonical bytes.
+    fs::path out = g_tmp_root / "export-files" / "red.sav";
+    CHECK(lib.export_save(id, out, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(out) == good);
+    lib.release(id);
+    // A save with no data has nothing to export.
+    CHECK(lib.export_save("pokered", out, &err) == app::SaveEdit::NoData);
+    CHECK(platform::read_bytes(out) == good);
+    // Write failure is reported (the target is a folder).
+    fs::create_directories(g_tmp_root / "export-files" / "adir.sav");
+    CHECK(lib.export_save(id, g_tmp_root / "export-files" / "adir.sav", &err) == app::SaveEdit::WriteFailed);
+}
+
+static void test_backups() {
+    app::DataPaths paths{fresh_dir("lib-backups")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    const std::string sid = lib.cartridge_save("pokered");
+
+    // No save yet: nothing to back up, and that is fine.
+    CHECK(lib.backup_before_session(sid, &err));
+    CHECK(lib.list_backups(sid).empty());
+
+    // 11 sessions, each ending with a different save: exactly 10 backups, oldest dropped.
+    std::vector<std::vector<uint8_t>> versions;
+    for (int i = 0; i < 11; i++) {
+        versions.push_back(make_sram(kRed, 0, 0, i, 0));
+        write_bytes(lib.canonical_path(sid), versions.back());
+        CHECK(lib.backup_before_session(sid, &err));
+    }
+    auto list = lib.list_backups(sid);
+    CHECK((int)list.size() == app::SaveLibrary::kBackupsKept);
+    if (list.size() == 10) {
+        CHECK(platform::read_bytes(list.front().path) == versions[10]); // newest first
+        CHECK(platform::read_bytes(list.back().path) == versions[1]);   // versions[0] dropped
+        CHECK(list.front().path.parent_path() == paths.saves() / "backups" / sid);
+        CHECK(list.front().when.size() == 19);
+    }
+    // Identical to the newest backup: skipped.
+    CHECK(lib.backup_before_session(sid, &err));
+    CHECK(lib.list_backups(sid).size() == 10);
+    CHECK(platform::read_bytes(lib.list_backups(sid).front().path) == versions[10]);
+
+    // Restore the oldest backup: canonical equals it, and the replaced save is the newest backup.
+    write_bytes(lib.canonical_path(sid), make_sram(kAsh, 0, 9, 9, 9));
+    const std::vector<uint8_t> replaced = platform::read_bytes(lib.canonical_path(sid));
+    const fs::path oldest = lib.list_backups(sid).back().path;
+    CHECK(lib.restore_backup(sid, oldest, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(sid)) == versions[1]); // read before it was rotated out
+    list = lib.list_backups(sid);
+    CHECK(list.size() == 10);
+    if (!list.empty()) CHECK(platform::read_bytes(list.front().path) == replaced);
+    // ...so the restore can be undone.
+    CHECK(lib.restore_backup(sid, list.front().path, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(sid)) == replaced);
+
+    // Refused while the save is in use.
+    CHECK(lib.acquire(sid, "pokered-1", paths.sessions() / "w.sav"));
+    CHECK(lib.restore_backup(sid, list.back().path, &err) == app::SaveEdit::Locked);
+    CHECK(platform::read_bytes(lib.canonical_path(sid)) == replaced);
+    lib.release(sid);
+    CHECK(lib.restore_backup(sid, paths.saves() / "nope.sav", &err) == app::SaveEdit::Unreadable);
+
+    // Files in the backups folder that are not backups are never touched.
+    write_file(lib.backups_dir(sid) / "notes.txt", "mine");
+    for (int i = 0; i < 3; i++) {
+        write_bytes(lib.canonical_path(sid), make_sram(kRed, 0, 1, i, 1));
+        CHECK(lib.backup_before_session(sid, &err));
+    }
+    CHECK(lib.list_backups(sid).size() == 10);
+    CHECK(platform::read_text(lib.backups_dir(sid) / "notes.txt") == "mine");
+}
+
+static void test_backup_failure_does_not_block() {
+    app::DataPaths paths{fresh_dir("lib-backup-fail")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    const std::string sid = lib.cartridge_save("pokered");
+    const std::vector<uint8_t> bytes = make_sram(kRed, 0, 1, 2, 3);
+    write_bytes(lib.canonical_path(sid), bytes);
+    // A plain file where the backups folder should be: the backup cannot be written.
+    write_file(lib.backups_dir(sid), "in the way");
+
+    // The session order: acquire, back up (fails, reported), then the working copy as usual.
+    const fs::path working = paths.sessions() / "pokered-1" / "pokered.sav";
+    CHECK(lib.acquire(sid, "pokered-1", working));
+    err.clear();
+    CHECK(!lib.backup_before_session(sid, &err));
+    CHECK(!err.empty());
+    std::string perr;
+    CHECK(lib.prepare_working_copy(sid, working, &perr));
+    CHECK(platform::read_bytes(working) == bytes);
+    CHECK(platform::read_bytes(lib.canonical_path(sid)) == bytes);
+    lib.release(sid);
+}
+
+static void test_recover_quarantined() {
+    app::DataPaths paths{fresh_dir("lib-recover")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 0, 0));
+    const std::vector<uint8_t> crash = make_sram(kRed, 1, 2, 0, 0);
+    fs::path working = paths.sessions() / "pokered-1" / "pokered.sav";
+    write_bytes(working, crash);
+    fs::path q = lib.quarantine("pokered", "pokered-1", working, &err);
+    CHECK(!q.empty());
+
+    auto qs = lib.list_quarantined("pokered");
+    CHECK(qs.size() == 1);
+    CHECK(lib.list_quarantined("pokeblue").empty());
+    if (qs.size() == 1) {
+        CHECK(qs[0].save_id == "pokered");
+        CHECK(qs[0].when.size() == 16);
+        // Keep as a new save: a normal save of that game, never overwriting.
+        CHECK(lib.recover_quarantined(qs[0].dir, &id, &err) == app::SaveEdit::Ok);
+        CHECK(id == "pokered-2");
+        CHECK(platform::read_bytes(lib.canonical_path(id)) == crash);
+        CHECK(lib.summarize("pokered").info.hours == 1); // the old save is untouched
+        CHECK(lib.cartridge_save("pokered") == "pokered");
+        CHECK(!fs::exists(qs[0].dir)); // recovered copies leave quarantine/
+        CHECK(lib.list_quarantined("pokered").empty());
+    }
+
+    // An unreadable (empty) copy: message, nothing created.
+    fs::path broken = paths.quarantine() / "pokeblue-1-20260101-000000";
+    write_file(broken / "pokeblue.sav", "");
+    write_file(broken / "INFO.txt", "save=pokeblue\ninstance=pokeblue-1\nquarantined=2026-01-01 00:00\n");
+    CHECK(lib.list_quarantined("pokeblue").size() == 1);
+    CHECK(lib.recover_quarantined(broken, &id, &err) == app::SaveEdit::Unreadable);
+    CHECK(lib.saves_for_game("pokeblue").size() == 1);
+    CHECK(fs::exists(broken));
+}
+
+static void test_delete_save() {
+    app::DataPaths paths{fresh_dir("lib-delete")};
+    app::SaveLibrary lib(paths);
+    std::string err, b, back;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    const std::vector<uint8_t> a_bytes = make_sram(kRed, 0, 3, 0, 0);
+    write_bytes(lib.canonical_path("pokered"), a_bytes);
+    CHECK(lib.create_save("pokered", &b, &err) == app::SaveEdit::Ok); // b is in the cartridge now
+
+    // In a cartridge or locked: refused.
+    CHECK(lib.delete_save(b, &err) == app::SaveEdit::InCartridge);
+    CHECK(lib.acquire("pokered", "pokered-1", paths.sessions() / "w.sav"));
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Locked);
+    lib.release("pokered");
+
+    // Not in a cartridge, not locked: gone from the list, its bytes kept as its newest backup.
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Ok);
+    CHECK(!fs::exists(paths.saves() / "pokered.sav"));
+    auto list = lib.saves_for_game("pokered");
+    CHECK(list.size() == 1 && list[0].id == b);
+    auto backups = lib.list_backups("pokered");
+    CHECK(backups.size() == 1);
+    if (!backups.empty()) CHECK(platform::read_bytes(backups[0].path) == a_bytes);
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::NoSuchSave);
+    CHECK(!lib.acquire("pokered", "pokered-1", paths.sessions() / "w.sav"));
+
+    // Listed under "Deleted saves" and restorable as a new save.
+    auto deleted = lib.deleted_saves("pokered");
+    CHECK(deleted.size() == 1 && deleted[0].id == "pokered" && deleted[0].deleted_at.size() == 16);
+    if (!backups.empty()) {
+        CHECK(lib.restore_deleted("pokered", backups[0].path, &back, &err) == app::SaveEdit::Ok);
+        CHECK(back == "pokered-3");
+        CHECK(platform::read_bytes(lib.canonical_path(back)) == a_bytes);
+    }
+    // A new save never reuses a deleted save's id; a reload keeps it deleted.
+    app::SaveLibrary again(paths);
+    again.load(&err);
+    CHECK(again.record("pokered")->deleted);
+    CHECK(again.saves_for_game("pokered").size() == 2);
+    CHECK(again.deleted_saves("pokered").size() == 1);
+    again.set_installed({fake_game("pokered")}); // the cartridge keeps its save
+    CHECK(again.cartridge_save("pokered") == b);
+
+    // An empty save deleted with no backups is simply gone.
+    std::string e;
+    CHECK(lib.create_save("pokered", &e, &err) == app::SaveEdit::Ok);
+    CHECK(lib.swap("pokered", b) == app::SaveEdit::Ok);
+    CHECK(lib.delete_save(e, &err) == app::SaveEdit::Ok);
+    CHECK(lib.deleted_saves("pokered").size() == 1);
+}
+
+static void test_old_library_json() {
+    // A library.json written before saves could be many per game.
+    app::DataPaths paths{fresh_dir("lib-old")};
+    write_file(paths.library(),
+               "{\n  \"version\": 1,\n  \"installed\": [{\"id\": \"pokered\"}],\n"
+               "  \"saves\": [{\"id\": \"pokered\", \"gameId\": \"pokered\", \"file\": \"pokered.sav\", "
+               "\"lastPlayed\": \"2026-11-30 21:00\"}],\n"
+               "  \"cartridges\": {\"pokered\": \"pokered\"},\n  \"locks\": {}\n}\n");
+    const std::vector<uint8_t> bytes = make_sram(kRed, 0x01, 4, 5, 6);
+    write_bytes(paths.saves() / "pokered.sav", bytes);
+    app::SaveLibrary lib(paths);
+    std::string err;
+    CHECK(lib.load(&err).empty());
+    CHECK(err.empty());
+    lib.set_installed({fake_game("pokered")});
+    CHECK(lib.cartridge_save("pokered") == "pokered");
+    auto rec = lib.record("pokered");
+    CHECK(rec && rec->file == "pokered.sav" && rec->last_played == "2026-11-30 21:00" && !rec->deleted);
+    CHECK(platform::read_bytes(lib.canonical_path("pokered")) == bytes);
+    CHECK(lib.summarize("pokered").info.badges == 1);
+    CHECK(lib.saves_for_game("pokered").size() == 1);
+    // And it is written back in a form that loads the same.
+    app::SaveLibrary again(paths);
+    again.load(&err);
+    CHECK(again.record("pokered")->last_played == "2026-11-30 21:00");
+}
+
+static void test_move_saves_carries_backups() {
+    app::DataPaths paths{fresh_dir("lib-move-backups")};
+    app::SaveLibrary lib(paths);
+    std::string err, b;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 0, 0));
+    CHECK(lib.backup_before_session("pokered", &err));
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 2, 0, 0));
+    CHECK(lib.backup_before_session("pokered", &err));
+    CHECK(lib.create_save("pokered", &b, &err) == app::SaveEdit::Ok);
+    write_bytes(lib.canonical_path(b), make_sram(kAsh, 0, 1, 0, 0));
+    CHECK(lib.backup_before_session(b, &err));
+    const auto before = lib.list_backups("pokered");
+    CHECK(before.size() == 2);
+
+    fs::path to = g_tmp_root / "moved-with-backups";
+    std::error_code ec;
+    fs::remove_all(to, ec);
+    // The new folder already has a backup with the same name as one of ours.
+    const fs::path clash = to / "backups" / "pokered" / before.front().path.filename();
+    write_file(clash, "THEIRS");
+
+    app::SavesMove mv;
+    CHECK(lib.move_saves(to, nullptr, &mv, &err));
+    CHECK(mv.moved == 2);
+    CHECK(mv.moved_backups == 3);
+    CHECK(mv.backups.size() == 1); // the clashing file, renamed
+    auto after = lib.list_backups("pokered");
+    CHECK(after.size() == 2);
+    if (after.size() == 2) {
+        CHECK(after[0].path.parent_path() == to / "backups" / "pokered");
+        CHECK(platform::read_bytes(after[0].path) == platform::read_bytes(lib.canonical_path("pokered")));
+    }
+    CHECK(lib.list_backups(b).size() == 1);
+    CHECK(!fs::exists(paths.default_saves() / "backups")); // emptied folders removed too
+    if (!mv.backups.empty()) CHECK(platform::read_text(mv.backups[0]) == "THEIRS");
+    // New backups go to the new folder.
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 3, 0, 0));
+    CHECK(lib.backup_before_session("pokered", &err));
+    CHECK(lib.list_backups("pokered").size() == 3);
+    CHECK(lib.backups_dir("pokered") == to / "backups" / "pokered");
+}
+
 static void test_atomic_write() {
     fs::path d = fresh_dir("atomic");
     std::string err;
@@ -588,6 +1221,7 @@ static void test_json() {
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
+    reference_saves_dir = argc > 2 ? argv[2] : "";
     g_tmp_root = fs::temp_directory_path() / "pokevault-host-tests";
     std::error_code ec;
     fs::remove_all(g_tmp_root, ec);
@@ -606,6 +1240,23 @@ int main(int argc, char** argv) {
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
+        {"gen1_parser", test_gen1_parser},
+        {"gen1_reference_saves", test_gen1_reference_saves},
+        {"gen1_known_answer", test_gen1_known_answer},
+        {"gen1_charset_and_blank", test_gen1_charset_and_blank},
+        {"revision_changes", test_revision_changes},
+        {"cartridge_repair_on_load", test_cartridge_repair_on_load},
+        {"ids_skip_leftovers_and_sort", test_ids_skip_leftovers_and_sort},
+        {"persist_failure_undoes", test_persist_failure_undoes},
+        {"set_aside_prefers_sav", test_set_aside_prefers_sav},
+        {"save_ids_and_swap", test_save_ids_and_swap},
+        {"import_export", test_import_export},
+        {"backups", test_backups},
+        {"backup_failure_does_not_block", test_backup_failure_does_not_block},
+        {"recover_quarantined", test_recover_quarantined},
+        {"delete_save", test_delete_save},
+        {"old_library_json", test_old_library_json},
+        {"move_saves_carries_backups", test_move_saves_carries_backups},
         {"atomic_write", test_atomic_write},
         {"config", test_config},
         {"config_hand_edited", test_config_hand_edited},

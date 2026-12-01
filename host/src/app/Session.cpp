@@ -196,6 +196,13 @@ void Session::worker() {
     if (!m_library.acquire(save_id, m_instance_id, working))
         return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, save_id);
     locked = true;
+    // A backup failure never blocks the game: it is logged and reported in Details.
+    if (!m_library.backup_before_session(save_id, &out.backup_error)) {
+        if (out.backup_error.empty()) out.backup_error = "unknown error";
+        PV_LOG("[%s] backup of save '%s' failed: %s", m_instance_id.c_str(), save_id.c_str(), out.backup_error.c_str());
+    } else {
+        out.backup_error.clear();
+    }
     if (!m_library.prepare_working_copy(save_id, working, &err))
         return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, err);
 

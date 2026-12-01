@@ -8,6 +8,8 @@
 #   PV_APP_DIR     install folder         (default /mnt/d/games/poke-vault/app)
 #   MSVC_TOOLSET   dev override of the pinned MSVC toolset
 #   PV_SKIP_TESTS  set to 1 to skip the host unit tests
+#   PV_REFERENCE_SAVES  folder of real Gen 1 .sav files the tests also read
+#                  (default <build dir>/../reference/saves, used when it exists)
 #
 # Downloads the pinned OpenSiv3D SDK and project template, the Kosugi Maru font
 # and the UI sounds (each checked against its SHA-256 in pins.env), generates
@@ -91,9 +93,12 @@ cp "$SND/License.txt" "$STAGE/assets/sounds/LICENSE-KenneyInterfaceSounds.txt"
 cp "$HERE/THIRD-PARTY-NOTICES.txt" "$STAGE/"
 
 # Build (and test) on Windows.
+REF_SAVES="${PV_REFERENCE_SAVES:-$BUILD/../reference/saves}"
+REF_SAVES_WIN=""
+if [[ -d "$REF_SAVES" ]]; then REF_SAVES_WIN="$(wslpath -w "$REF_SAVES")"; fi
 cd "$PROJ"
 cmd.exe /c "$(wslpath -w "$PROJ/build.bat")" "$(wslpath -w "$PROJ")" "$(wslpath -w "$SDK/OpenSiv3D_SDK_$SIV3D_VERSION")" \
-    "${MSVC_TOOLSET:-$MSVC_VCVARS_VER}" "${PV_SKIP_TESTS:-0}" 2>&1 | tr -d '\r' | tee "$BUILD/build.log" \
+    "${MSVC_TOOLSET:-$MSVC_VCVARS_VER}" "${PV_SKIP_TESTS:-0}" "$REF_SAVES_WIN" 2>&1 | tr -d '\r' | tee "$BUILD/build.log" \
     | grep -E "error|warning C|HOST_TESTS_EXIT|HOST_BUILD_EXIT|FAILED" || true
 grep -q "HOST_BUILD_EXIT=0" "$BUILD/build.log" || { echo "host build failed, see $BUILD/build.log" >&2; exit 1; }
 

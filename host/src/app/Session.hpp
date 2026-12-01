@@ -52,6 +52,7 @@ struct SessionOutcome {
     bool committed = false;         // the canonical save was updated
     fs::path quarantined;           // where the working copy was set aside, if it was
     std::string quarantine_error;   // why it could not be set aside
+    std::string backup_error;       // the backup before the session failed (the session went on)
     fs::path game_log;              // the game's log file, if it started
 };
 

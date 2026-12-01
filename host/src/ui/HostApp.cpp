@@ -182,7 +182,7 @@ void HostApp::frame() {
     if (!stage || m_tab != Tab::Library) {
         switch (m_tab) {
         case Tab::Library: draw_library(); break;
-        case Tab::Saves: draw_saves_placeholder(); break;
+        case Tab::Saves: draw_saves(); break;
         case Tab::Settings: draw_settings(); break;
         }
     } else {
@@ -303,6 +303,7 @@ void HostApp::update_session() {
         m_off_t += dt;
         if (m_off_t >= g_ui.dur(kPowerOff + kDrop)) {
             if (m_ended && m_ended->end != app::SessionEnd::TurnedOff) open_error(*m_ended);
+            else if (m_ended && !m_ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
             m_session.reset();
             m_session_game = -1;
             m_have_frame = false;
@@ -354,6 +355,7 @@ String HostApp::outcome_details(const app::SessionOutcome& o) const {
         lines << fill(tr(Str::DetGameError), Format(o.game_error) + U" " + u8(o.game_error_text));
     if (o.has_exit_code) lines << fill(tr(Str::DetExitCode), exit_code_label(o.exit_code));
     if (!o.commit_error.empty()) lines << fill(tr(Str::DetCommit), u8(o.commit_error));
+    if (!o.backup_error.empty()) lines << fill(tr(Str::DetBackup), u8(o.backup_error));
     if (!o.quarantined.empty()) lines << fill(tr(Str::DetSetAside), u8(path_utf8(o.quarantined)));
     else if (!o.quarantine_error.empty()) lines << fill(tr(Str::DetSetAsideFailed), u8(o.quarantine_error));
     if (!o.game_log.empty()) lines << fill(tr(Str::DetGameLog), u8(path_utf8(o.game_log)));
@@ -414,7 +416,8 @@ void HostApp::handle_global_keys() {
         m_menu_open = false;
     }
     if (KeyEscape.down() && !editing) {
-        if (m_modal == Modal::Error || m_modal == Modal::Notice) {
+        if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
+            m_modal == Modal::ConfirmDelete) {
             m_modal = Modal::None;
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
@@ -674,12 +677,14 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             }
             if (KeyEnter.down()) start_game(m_selected);
         } else {
-            if (KeyLeft.down()) m_detail_focus = 0;
+            const bool sel_gb = m_games[m_selected].game.platform == "gb";
+            if (KeyLeft.down() && sel_gb) m_detail_focus = 0; // no Manage save on Stadium
+            if (!sel_gb && m_detail_focus == 0) m_detail_focus = 1;
             if (KeyRight.down()) m_detail_focus = 1;
             if (KeyUp.down()) m_detail_focus = -1;
             if (KeyEnter.down()) {
                 if (m_detail_focus == 1) start_game(m_selected);
-                else switch_tab(Tab::Saves);
+                else open_saves_on(m_selected);
             }
         }
     }
@@ -703,12 +708,12 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         const RectF cr = base.movedBy(0, -px(m_lift[i]));
         const auto label = app::cart_label(g.game.title);
         const std::string sid = m_library->cartridge_save(g.game.id);
-        const bool has_save = m_library->has_save_data(sid);
         String last;
         if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
             last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
-        CartArt art{g.game.id, u8(label.kicker), u8(label.name), has_save ? tr(Str::CartHasSave) : tr(Str::CartNewGame),
-                    last, n64};
+        // A Game Boy label shows the save in the cartridge: "RED · 0:17", or "New save".
+        CartArt art{g.game.id, u8(label.kicker), u8(label.name), n64 ? String() : save_line(summary(sid), false),
+                    n64 ? String() : last, n64};
         if (i == m_selected) {
             RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
         }
@@ -732,7 +737,8 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     if (m_selected < 0 || m_selected >= n) return;
     const auto& g = m_games[m_selected];
     const std::string sid = m_library->cartridge_save(g.game.id);
-    const bool has_save = m_library->has_save_data(sid);
+    const bool gb = g.game.platform == "gb";
+    const app::SaveSummary& sum = summary(sid);
     const RectF card{x0, top + px(586), px(1344), px(236)};
     RoundRect cr = card.rounded(px(24));
     cr.drawShadow(Vec2{0, px(8)}, px(28), 0, t.shadow);
@@ -742,20 +748,21 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // The title has the card's whole width; the buttons sit below it, so a long
     // title such as Yellow's never runs under them.
     text_fit(u8(g.game.title), 36, 24, Vec2{tx, card.y + px(34 + 24)}, card.x + card.w - px(40) - tx, t.ink);
-    text(has_save ? tr(Str::DetailSaved) : tr(Str::DetailNoSave), 26, Vec2{tx, card.y + px(34 + 48)}, t.ink);
-    String last = tr(Str::DetailNeverPlayed);
-    if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
-        last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
-    text(last, 20, Vec2{tx, card.y + px(34 + 48 + 40)}, t.ink_muted);
+    if (gb) { // Gen 1 saves live in Game Boy cartridges only
+        text(sum.has_data ? save_line(sum, true) : tr(Str::DetailNoSave), 26, Vec2{tx, card.y + px(34 + 48)}, t.ink);
+        String last = tr(Str::DetailNeverPlayed);
+        if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
+            last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
+        text(last, 20, Vec2{tx, card.y + px(34 + 48 + 40)}, t.ink_muted);
+    }
 
-    const bool gb = g.game.platform == "gb";
     const String play = tr(Str::Play);
     const double pw = pill_width(play, 32, 64);
     const RectF play_r{card.x + card.w - px(40) - pw, card.y + card.h - px(34 + 88), pw, px(88)};
     const String manage = tr(Str::ManageSave);
     const double mw = pill_width(manage, 24, 40);
     const RectF manage_r{play_r.x - px(16) - mw, play_r.center().y - px(34), mw, px(68)};
-    if (pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) switch_tab(Tab::Saves);
+    if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
     if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, gb, 32)) start_game(m_selected);
     if (!gb) text(tr(Str::PlayN64Later), 17, Vec2{play_r.x, play_r.y + play_r.h + px(6)}, t.ink_muted);
 }
@@ -1073,6 +1080,9 @@ void HostApp::draw_modal() {
     const double k = g_ui.animations ? ease_out(m_modal_t / 0.16) : 1.0;
     const double scale = 0.96 + 0.04 * k;
     const ScopedColorMul2D fade{ColorF{1, g_ui.animations ? k : 1.0}};
+
+    if (m_modal == Modal::Backups) return draw_backups_modal(scale);
+    if (m_modal == Modal::ConfirmDelete) return draw_delete_modal(scale);
 
     if (m_modal == Modal::MidSave) {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};
