@@ -1,9 +1,9 @@
 // Poke Vault host entry point.
 //
-//   PokeVault.exe [--data-dir DIR] [--play <gameId>] [--log-frame-hash N]
+//   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--log-frame-hash N]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
-// --play           press Play on that cartridge as soon as the shelf is shown
+// --play           start those cartridges, left to right, as soon as the shelf is shown
 // --log-frame-hash write the hash of the host's own copy of frame N to host.log
 #include <Siv3D.hpp>
 
@@ -26,7 +26,10 @@ ui::StartupOptions parse_args() {
         const String& a = args[i];
         const bool has_value = i + 1 < args.size();
         if (a == U"--data-dir" && has_value) o.data_dir = platform::path_from_utf8(args[++i].toUTF8());
-        else if (a == U"--play" && has_value) o.autoplay = args[++i].toUTF8();
+        else if (a == U"--play" && has_value) {
+            for (const String& id : args[++i].split(U','))
+                if (!id.trimmed().isEmpty()) o.autoplay.push_back(id.trimmed().toUTF8());
+        }
         else if (a == U"--log-frame-hash" && has_value) o.log_frame_hash_at = ParseOr<uint64>(args[++i], 0);
     }
     return o;

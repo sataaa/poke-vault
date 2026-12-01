@@ -79,7 +79,16 @@ Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan pr
    The script downloads the pinned OpenSiv3D SDK and project template, the Kosugi Maru font and the UI sounds, and checks every download against its SHA-256 in [`tools/host-build/pins.env`](tools/host-build/pins.env). It then runs the host unit tests, builds the project and installs `PokeVault.exe`, `games.json` and `assets\` into `D:\games\poke-vault\app\`. Downloads and build files stay in `D:\games\poke-vault\build\host\`. Nothing it fetches or builds is committed.
 3. Run `D:\games\poke-vault\app\PokeVault.exe`.
 
-On first launch Poke Vault asks for a profile name. Pick a cartridge and press **Play**. The game boots inside the handheld. Click the handheld for **Turn off** and to choose a controller. Esc moves focus to the tabs and F1 gives it back to the game. F1–F4 and Esc never reach a game.
+On first launch Poke Vault asks for a profile name. Pick a cartridge and press **Play**. The game boots inside a handheld and the shelf shrinks into the top row.
+
+Up to four games run at once, side by side in the order they were started. Click a cartridge in the top row for its details and **Start on its own**; a fifth can start once one is turned off. Each cartridge can run only once at a time; clicking a cart that is already playing focuses its handheld.
+
+- **Focus.** One handheld has focus: it gets the keyboard and it is the only one you hear. Click a handheld, or press F1–F4 for handheld 1–4 from the left, to focus it. A newly started game takes focus. The others keep running, muted.
+- **Handheld menu.** Click the focused handheld for **Turn off** and **Use another controller**. Turning one off, or a crash, ends only that game.
+- **Controllers.** The controller chosen in Settings (or every controller, when none is chosen) plays the focused game along with the keyboard. **Use another controller** gives a controller to one handheld: it then plays only that game, focused or not, until it is unplugged or Poke Vault closes.
+- Esc moves keyboard focus to the tabs (Left from the first tab reaches the top-row cartridges); F1–F4 give it back to the games. F1–F4 and Esc never reach a game, and no game gets input while the window is in the background.
+
+Closing the window saves and turns off every running game.
 
 Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 
@@ -114,6 +123,6 @@ Options for testing:
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
-`--data-dir` keeps all data in another folder. `--play` presses Play on that cartridge at start. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `8516F5BD`.
+`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `8516F5BD`.
 
 See [`tools/host-build/README.md`](tools/host-build/README.md) for the build steps and the pins.

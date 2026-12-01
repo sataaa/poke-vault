@@ -1,7 +1,7 @@
 // Unit tests for the host logic that does not need a window: catalogue
 // parsing, the save library (commit, quarantine, many saves per game,
 // backups), Gen 1 save reading, the end-of-session save rules, config
-// loading, input mapping and pixel conversion.
+// loading, input mapping, the running-games stage rules and pixel conversion.
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files]
 //
@@ -9,7 +9,7 @@
 // be a valid Gen 1 save); none are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,SessionPolicy,Paths}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,SessionPolicy,Paths,Stage}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <cstdio>
@@ -27,6 +27,7 @@
 #include "app/Json.hpp"
 #include "app/SaveLibrary.hpp"
 #include "app/SessionPolicy.hpp"
+#include "app/Stage.hpp"
 #include "platform/Fs.hpp"
 #include "platform/Log.hpp"
 #include "platform/PadBits.hpp"
@@ -1219,6 +1220,192 @@ static void test_json() {
     CHECK(!err.empty());
 }
 
+static void test_stage_focus() {
+    using namespace app;
+    // A new game goes to the right and takes focus.
+    CHECK(focus_after_start(1) == 0);
+    CHECK(focus_after_start(2) == 1);
+    CHECK(focus_after_start(4) == 3);
+    // Stopping: indices to the right shift left; the focused one hands focus to a neighbour.
+    CHECK(focus_after_stop(1, 1, 1) == 0); // Red, Blue; Blue (focused) leaves -> Red
+    CHECK(focus_after_stop(0, 0, 1) == 0); // Red (focused) leaves -> Blue, now handheld 1
+    CHECK(focus_after_stop(1, 0, 1) == 0); // Red leaves while Blue is focused -> Blue keeps it
+    CHECK(focus_after_stop(2, 1, 3) == 1); // focus shifts with its handheld
+    CHECK(focus_after_stop(1, 3, 3) == 1); // a handheld to the right leaves: no change
+    CHECK(focus_after_stop(2, 2, 3) == 1); // focused middle one leaves: left neighbour
+    CHECK(focus_after_stop(0, 0, 0) == -1); // the last one leaves
+    // Nearest live handheld (one is powering off).
+    CHECK(nearest_live({true, false}, 1) == 0);
+    CHECK(nearest_live({false, true}, 0) == 1);
+    CHECK(nearest_live({true, false, true}, 1) == 0); // tie: the left one
+    CHECK(nearest_live({false, false, true, true}, 1) == 2);
+    CHECK(nearest_live({true, true}, 1) == 1);
+    CHECK(nearest_live({false}, 0) == -1);
+    CHECK(nearest_live({}, 0) == -1);
+    // F1-F4.
+    CHECK(focus_for_fkey(0, 2, 1) == 0);
+    CHECK(focus_for_fkey(1, 2, 0) == 1);
+    CHECK(focus_for_fkey(2, 2, 1) == 1); // F3 with two handhelds does nothing
+    CHECK(focus_for_fkey(3, 4, 0) == 3);
+    CHECK(focus_for_fkey(0, 0, -1) == -1);
+    // Cap.
+    CHECK(can_start_another(0));
+    CHECK(can_start_another(3));
+    CHECK(!can_start_another(4));
+    CHECK(!can_start_another(5));
+}
+
+static void test_stage_layout() {
+    using namespace app;
+    // Scales at 1080 px.
+    CHECK(handheld_scale(1, 0, 0, 1080) == 3);
+    CHECK(handheld_scale(2, 0, 1, 1080) == 3);
+    CHECK(handheld_scale(2, 1, 1, 1080) == 3);
+    CHECK(handheld_scale(3, 1, 1, 1080) == 3);
+    CHECK(handheld_scale(3, 0, 1, 1080) == 2);
+    CHECK(handheld_scale(4, 3, 3, 1080) == 3);
+    CHECK(handheld_scale(4, 0, 3, 1080) == 2);
+    CHECK(handheld_scale(4, 0, -1, 1080) == 2);
+    // Short windows: everything at 2x; never below 2x.
+    CHECK(handheld_scale(1, 0, 0, 959) == 2);
+    CHECK(handheld_scale(3, 1, 1, 720) == 2);
+    CHECK(handheld_scale(1, 0, 0, 960) == 3);
+    CHECK(handheld_scale(1, 0, 0, 300) == 2);
+    CHECK(handheld_scale(4, 0, 1, 1) == 2);
+    // Tall windows scale up.
+    CHECK(handheld_scale(1, 0, 0, 2160) == 6);
+    CHECK(handheld_scale(3, 0, 1, 2160) == 4);
+    // Shell sizes.
+    CHECK(shell_width(3) == 580 && shell_height(3) == 712);
+    CHECK(shell_width(2) == 387 && shell_height(2) == 475);
+
+    auto fits = [](const std::vector<StageSlot>& s, double w) {
+        for (size_t i = 0; i < s.size(); i++) {
+            if (s[i].x < 0 || s[i].x + s[i].w > w) return false;
+            if (i > 0 && s[i].x < s[i - 1].x + s[i - 1].w) return false; // no overlap
+        }
+        return true;
+    };
+    // Two games at 3x in 1920 x 1080: 200 px apart, centred (left 280, 1060).
+    auto two = stage_layout(2, 1, 1920, 1080);
+    CHECK(two.size() == 2);
+    CHECK(two[0].scale == 3 && two[1].scale == 3);
+    CHECK(two[0].x == 280 && two[1].x == 1060);
+    CHECK(fits(two, 1920));
+    // One game is centred.
+    auto one = stage_layout(1, 0, 1920, 1080);
+    CHECK(one.size() == 1 && one[0].x == 670);
+    // Three at 1920 x 1080: the focused one at 3x, left to right in order.
+    auto three = stage_layout(3, 2, 1920, 1080);
+    CHECK(three[0].scale == 2 && three[1].scale == 2 && three[2].scale == 3);
+    CHECK(three[0].x < three[1].x && three[1].x < three[2].x);
+    CHECK(fits(three, 1920));
+    // Four at 1920 x 1080 fit too.
+    auto four = stage_layout(4, 0, 1920, 1080);
+    CHECK(four[0].scale == 3 && four[3].scale == 2);
+    CHECK(fits(four, 1920));
+    // Three games at 2x fit a 1280 px window (1280 x 720).
+    auto small = stage_layout(3, 1, 1280, 720);
+    CHECK(small[0].scale == 2 && small[1].scale == 2 && small[2].scale == 2);
+    CHECK(fits(small, 1280));
+    // 1280 px wide but tall: the 3x focused one does not fit beside two at 2x, so it drops to 2x.
+    auto narrow = stage_layout(3, 0, 1280, 1000);
+    CHECK(narrow[0].scale == 2 && narrow[1].scale == 2 && narrow[2].scale == 2);
+    CHECK(fits(narrow, 1280));
+    // Four at 2x cannot fit 1280 px: they overlap but stay inside the window.
+    auto crowded = stage_layout(4, 0, 1280, 720);
+    CHECK(crowded.front().x >= 0 && crowded.back().x + crowded.back().w <= 1280);
+    CHECK(stage_layout(0, -1, 1920, 1080).empty());
+}
+
+static void test_stage_routing_and_volume() {
+    using namespace app;
+    const int pad1 = pad_key(ControllerKind::XInput, 0), pad2 = pad_key(ControllerKind::XInput, 1);
+    const int gen1 = pad_key(ControllerKind::Generic, 0);
+    CHECK(pad1 != pad2 && pad1 != gen1 && pad2 != gen1);
+    CHECK(pad_key(ControllerKind::XInput, -1) == -1);
+
+    InputRouting r;
+    r.window_active = r.keyboard_to_focus = r.pads_to_games = true;
+    r.focus = 1;
+    r.keyboard = 0x01;
+    r.pads = {{pad1, 0x02}, {pad2, 0x04}};
+    r.assigned = {-1, -1};
+    r.live = {true, true};
+    // No controller chosen: the keyboard and every controller drive the focused handheld only.
+    auto out = route_input(r);
+    CHECK(out.size() == 2 && out[0] == 0 && out[1] == 0x07);
+    // Settings controller chosen: only it joins the keyboard.
+    r.settings_pad = pad1;
+    out = route_input(r);
+    CHECK(out[0] == 0 && out[1] == 0x03);
+    // Pad 2 assigned to Red (handheld 0), Blue focused: pad 2 moves Red only, the keyboard Blue.
+    r.settings_pad = -1;
+    r.assigned = {pad2, -1};
+    out = route_input(r);
+    CHECK(out[0] == 0x04 && out[1] == 0x03);
+    // An assigned Settings controller drives its own handheld only.
+    r.settings_pad = pad2;
+    out = route_input(r);
+    CHECK(out[0] == 0x04 && out[1] == 0x01);
+    // Pad unplugged: its assignment is dropped and nothing reaches Red.
+    r.settings_pad = -1;
+    r.pads = {{pad1, 0x02}};
+    r.assigned = {pad2, -1};
+    r.assigned = surviving_assignments(r.assigned, {pad1});
+    CHECK(r.assigned[0] == -1 && r.assigned[1] == -1);
+    CHECK(surviving_assignments({pad2, pad1}, {pad1, pad2}) == std::vector<int>({pad2, pad1}));
+    CHECK(surviving_assignments({-1, pad1}, {}) == std::vector<int>({-1, -1}));
+    CHECK(surviving_assignments({}, {pad1}).empty());
+    out = route_input(r);
+    CHECK(out[0] == 0 && out[1] == 0x03);
+    // Host UI has the keyboard (menu, tabs): the focused game gets nothing, an assigned pad still plays.
+    r.pads = {{pad1, 0x02}, {pad2, 0x04}};
+    r.assigned = {pad2, -1};
+    r.keyboard_to_focus = false;
+    out = route_input(r);
+    CHECK(out[0] == 0x04 && out[1] == 0);
+    // A dialog is open: nothing at all.
+    r.pads_to_games = false;
+    out = route_input(r);
+    CHECK(out[0] == 0 && out[1] == 0);
+    // Window in the background: nothing at all.
+    r.keyboard_to_focus = r.pads_to_games = true;
+    r.window_active = false;
+    out = route_input(r);
+    CHECK(out[0] == 0 && out[1] == 0);
+    // A handheld powering off receives nothing.
+    r.window_active = true;
+    r.live = {false, true};
+    out = route_input(r);
+    CHECK(out[0] == 0 && out[1] == 0x03);
+    r.live = {true, false};
+    out = route_input(r);
+    CHECK(out[0] == 0x04 && out[1] == 0);
+    // No focus: only assigned pads play.
+    r.live = {true, true};
+    r.focus = -1;
+    out = route_input(r);
+    CHECK(out[0] == 0x04 && out[1] == 0);
+
+    // Sound: only the focused handheld is audible, and not while it powers off.
+    CHECK(is_audible(1, 1, false));
+    CHECK(!is_audible(0, 1, false));
+    CHECK(!is_audible(0, -1, false));
+    CHECK(!is_audible(-1, -1, false));
+    CHECK(!is_audible(1, 1, true));
+    // An 80 ms crossfade: halfway after 40 ms, done after 80 ms.
+    double up = fade_toward(0.0, 1.0, 0.04, 0.08), down = fade_toward(1.0, 0.0, 0.04, 0.08);
+    CHECK(std::abs(up - 0.5) < 1e-9 && std::abs(down - 0.5) < 1e-9);
+    CHECK(fade_toward(up, 1.0, 0.05, 0.08) == 1.0);
+    CHECK(fade_toward(down, 0.0, 0.05, 0.08) == 0.0);
+    CHECK(fade_toward(0.3, 1.0, 0.01, 0.0) == 1.0); // animations off: instant
+    CHECK(faded_volume(0.5, 80) == 40);
+    CHECK(faded_volume(1.0, 80) == 80);
+    CHECK(faded_volume(0.0, 80) == 0);
+    CHECK(faded_volume(2.0, 80) == 80);
+}
+
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
@@ -1264,6 +1451,9 @@ int main(int argc, char** argv) {
         {"library_broken_moved_aside", test_library_broken_moved_aside},
         {"session_save_policy", test_session_save_policy},
         {"input_mapping", test_input_mapping},
+        {"stage_focus", test_stage_focus},
+        {"stage_layout", test_stage_layout},
+        {"stage_routing_and_volume", test_stage_routing_and_volume},
         {"bgra_to_rgba", test_bgra_to_rgba},
         {"json", test_json},
     };
