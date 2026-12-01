@@ -1,0 +1,53 @@
+// Colour roles for the two themes. Every theme fills the same roles, and
+// components only ever use roles, so switching theme swaps every colour.
+#pragma once
+
+#include <Siv3D.hpp>
+
+namespace pv::ui {
+
+// 0xRRGGBBAA -> ColorF
+constexpr ColorF hex(uint32 rgba) {
+    return ColorF{((rgba >> 24) & 0xFF) / 255.0, ((rgba >> 16) & 0xFF) / 255.0, ((rgba >> 8) & 0xFF) / 255.0,
+                  (rgba & 0xFF) / 255.0};
+}
+constexpr ColorF hex6(uint32 rgb) { return hex((rgb << 8) | 0xFF); }
+
+struct Theme {
+    StringView id;
+    bool dark = false;
+    ColorF bg, texture, surface, surface_alt, ink, ink_muted;
+    ColorF accent, accent_ink, accent_text;
+    ColorF band, band_ink, band_muted, band_texture, h_bar;
+    ColorF focus, focus_edge, glow;
+    ColorF success, success_text, warning, warning_text;
+    ColorF danger, danger_fill, danger_ink;
+    ColorF tab_on_bg, tab_on_ink, tab_underline;
+    ColorF toast_bg, toast_ink, toast_muted;
+    ColorF shell, shell_edge, screen_off, shadow, scrim, modal_shadow;
+    ColorF cart_gb, cart_n64, lens, power_led, dex_body, dex_lens, dpad, start_select, link_port;
+};
+
+const Theme& theme_pokeball();
+const Theme& theme_ultraball();
+const Theme& theme_by_id(StringView id);
+
+// Theme-independent per-game colours.
+namespace ball {
+constexpr ColorF red = hex6(0xFF3B5C);
+constexpr ColorF blue = hex6(0x3D7BFF);
+constexpr ColorF yellow = hex6(0xFFD43B);
+constexpr ColorF outline = hex6(0x1A1A1A);
+constexpr ColorF white = hex6(0xFFFFFF);
+} // namespace ball
+constexpr ColorF label_stadium = hex6(0x5B6B82);
+constexpr ColorF label_ink = hex6(0xFFFFFF);
+constexpr ColorF label_ink_dark = hex6(0x3A2A31);
+constexpr ColorF label_body_ink = hex6(0x3A2A31);
+constexpr ColorF label_body_muted = hex6(0x776670);
+
+// Label header colour and its text colour for a game id.
+ColorF game_color(const std::string& game_id);
+ColorF game_label_ink(const std::string& game_id);
+
+} // namespace pv::ui

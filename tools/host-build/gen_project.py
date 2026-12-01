@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Generate the host's Visual Studio project from the OpenSiv3D template.
+
+    gen_project.py <template_dir> <proj_dir>
+
+<proj_dir> must already hold src/ (the host sources). Writes:
+  PokeVault.vcxproj   template project, our sources, /utf-8, include paths
+  App/Resource.rc     the engine resources the host needs (rc paths are relative to App/)
+  App/icon.ico        an original Poké Ball-style icon
+"""
+import math
+import pathlib
+import re
+import struct
+import sys
+
+PROJECT_GUID = "7E1D5A52-6C1B-4C1E-9B0F-5056B5A11E01"
+
+# Sources that do not use Siv3D: no precompiled header, no forced <Siv3D.hpp>,
+# so <windows.h> never meets the Siv3D names.
+PLAIN_DIRS = ("platform", "app")
+
+
+def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
+    text = template.read_text(encoding="utf-8-sig")
+    text = text.replace("$guid1$", PROJECT_GUID).replace("$safeprojectname$", "PokeVault")
+    # Drop every item group except the configuration list; ours is added below.
+    def keep(m):
+        return m.group(0) if 'Label="ProjectConfigurations"' in m.group(0) else ""
+    text = re.sub(r"\s*<ItemGroup[^>]*>.*?</ItemGroup>", keep, text, flags=re.S)
+    text = re.sub(r"\s*<PostBuildEvent>.*?</PostBuildEvent>", "", text, flags=re.S)
+    text = text.replace(
+        "<AdditionalOptions>/Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>",
+        "<AdditionalOptions>/Zc:__cplusplus /utf-8 %(AdditionalOptions)</AdditionalOptions>\n"
+        "      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)protocol;"
+        "%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>",
+    )
+    if text.count("/utf-8") != 2:
+        sys.exit("gen_project: template layout changed (AdditionalOptions not found)")
+
+    items = []
+    for src in sorted((proj / "src").rglob("*.cpp")):
+        rel = src.relative_to(proj).as_posix().replace("/", "\\")
+        top = src.relative_to(proj / "src").parts[0]
+        if top in PLAIN_DIRS:
+            items.append(
+                f'    <ClCompile Include="{rel}">\n'
+                "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n"
+                "      <ForcedIncludeFiles></ForcedIncludeFiles>\n"
+                "    </ClCompile>"
+            )
+        else:
+            items.append(f'    <ClCompile Include="{rel}" />')
+    items.append(
+        '    <ClCompile Include="stdafx.cpp">\n'
+        "      <PrecompiledHeader>Create</PrecompiledHeader>\n"
+        "    </ClCompile>"
+    )
+    group = (
+        "  <ItemGroup>\n" + "\n".join(items) + "\n  </ItemGroup>\n"
+        '  <ItemGroup>\n    <ClInclude Include="stdafx.h" />\n  </ItemGroup>\n'
+        '  <ItemGroup>\n    <ResourceCompile Include="App\\Resource.rc" />\n  </ItemGroup>\n'
+    )
+    marker = '  <Import Project="$(VCTargetsPath)\\Microsoft.Cpp.targets" />'
+    if marker not in text:
+        sys.exit("gen_project: template layout changed (Cpp.targets import not found)")
+    return text.replace(marker, group + marker)
+
+
+def gen_rc(template_rc: pathlib.Path) -> str:
+    out = []
+    for line in template_rc.read_text(encoding="utf-8-sig").splitlines():
+        m = re.match(r"\s*Resource\((engine/[^)]+)\)", line)
+        if m:
+            path = m.group(1)
+            # Keep shaders, box-shadow textures, the minimal font and one fallback face.
+            if path.startswith("engine/font/") and path not in (
+                "engine/font/min/siv3d-min.woff",
+                "engine/font/mplus/mplus-1p-regular.ttf.zstdcmp",
+            ):
+                continue
+            if path.startswith("engine/soundfont/"):
+                continue
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def ball_pixels(size: int):
+    """RGBA rows (top to bottom) of a stylised ball: red top, white bottom, dark band."""
+    red, white, ink = (227, 16, 30), (255, 255, 255), (43, 31, 38)
+    ss = 4
+    rows = []
+    c = size / 2.0
+    r = size / 2.0 - max(0.5, size / 32.0)
+    outline = max(1.0, size / 16.0)
+    band = max(1.0, size / 14.0)
+    button = r * 0.34
+    for y in range(size):
+        row = []
+        for x in range(size):
+            acc = [0.0, 0.0, 0.0, 0.0]
+            for sy in range(ss):
+                for sx in range(ss):
+                    px_ = x + (sx + 0.5) / ss
+                    py_ = y + (sy + 0.5) / ss
+                    dx, dy = px_ - c, py_ - c
+                    d = math.hypot(dx, dy)
+                    if d > r:
+                        continue
+                    if d > r - outline or abs(dy) < band / 2 and d > button:
+                        col = ink
+                    elif d < button - outline:
+                        col = white
+                    elif d <= button:
+                        col = ink
+                    else:
+                        col = red if dy < 0 else white
+                    acc[0] += col[0]
+                    acc[1] += col[1]
+                    acc[2] += col[2]
+                    acc[3] += 255
+            n = ss * ss
+            a = acc[3] / n
+            if a == 0:
+                row.append((0, 0, 0, 0))
+            else:
+                k = acc[3] / 255.0
+                row.append((int(acc[0] / k), int(acc[1] / k), int(acc[2] / k), int(a)))
+        rows.append(row)
+    return rows
+
+
+def gen_ico() -> bytes:
+    sizes = [16, 24, 32, 48, 64, 256]
+    images = []
+    for s in sizes:
+        rows = ball_pixels(s)
+        pixels = b"".join(bytes((b, g, r, a)) for row in reversed(rows) for (r, g, b, a) in row)
+        mask_row = ((s + 31) // 32) * 4
+        header = struct.pack("<IiiHHIIiiII", 40, s, s * 2, 1, 32, 0, len(pixels), 0, 0, 0, 0)
+        images.append(header + pixels + bytes(mask_row * s))
+    out = struct.pack("<HHH", 0, 1, len(sizes))
+    offset = 6 + 16 * len(sizes)
+    for s, img in zip(sizes, images):
+        dim = 0 if s >= 256 else s
+        out += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(img), offset)
+        offset += len(img)
+    return out + b"".join(images)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    template, proj = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+    (proj / "PokeVault.vcxproj").write_text(gen_vcxproj(template / "OpenSiv3D_0.6.16.vcxproj", proj),
+                                            encoding="utf-8")
+    (proj / "App").mkdir(exist_ok=True)
+    (proj / "App" / "Resource.rc").write_text(gen_rc(template / "App" / "Resource.rc"), encoding="utf-8")
+    (proj / "App" / "icon.ico").write_bytes(gen_ico())
+
+
+if __name__ == "__main__":
+    main()

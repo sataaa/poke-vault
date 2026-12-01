@@ -206,6 +206,8 @@ for g in $GAMES; do
     cp "$BUILD_ROOT/win-$g/"*.dll "$dst/"
     # A missing DLL only shows up as a Windows loader dialog at launch; fail here instead.
     [[ -f "$dst/SDL2.dll" ]] || die "$g: SDL2.dll missing from the build output (vcpkg app-local deploy)"
+    # Poke Vault boots the game from the player's ROM installed beside it.
+    cp "$BUILD_ROOT/roms/$(rom_file "$g")" "$dst/"
     {
         echo "gameId=$g"
         echo "engine=$GB_ENGINE_REPO@$GB_ENGINE_COMMIT"

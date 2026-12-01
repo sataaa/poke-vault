@@ -1,0 +1,102 @@
+// Poke Vault host entry point.
+//
+//   PokeVault.exe [--data-dir DIR] [--play <gameId>] [--log-frame-hash N]
+//
+// --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
+// --play           press Play on that cartridge as soon as the shelf is shown
+// --log-frame-hash write the hash of the host's own copy of frame N to host.log
+#include <Siv3D.hpp>
+
+#include "app/Paths.hpp"
+#include "platform/Fs.hpp"
+#include "platform/Log.hpp"
+#include "platform/Win32Util.hpp"
+#include "ui/HostApp.hpp"
+#include "ui/Strings.hpp"
+#include "ui/Widgets.hpp"
+
+using namespace pv;
+
+namespace {
+
+ui::StartupOptions parse_args() {
+    ui::StartupOptions o;
+    const auto& args = System::GetCommandLineArgs();
+    for (size_t i = 0; i < args.size(); i++) {
+        const String& a = args[i];
+        const bool has_value = i + 1 < args.size();
+        if (a == U"--data-dir" && has_value) o.data_dir = platform::path_from_utf8(args[++i].toUTF8());
+        else if (a == U"--play" && has_value) o.autoplay = args[++i].toUTF8();
+        else if (a == U"--log-frame-hash" && has_value) o.log_frame_hash_at = ParseOr<uint64>(args[++i], 0);
+    }
+    return o;
+}
+
+String to_s3d(const std::filesystem::path& p) { return Unicode::FromWstring(p.wstring()); }
+
+void load_assets() {
+    const std::filesystem::path assets = platform::exe_dir() / "assets";
+    const std::filesystem::path font = assets / "fonts" / "KosugiMaru-Regular.ttf";
+    // Kosugi Maru has no Latin-1 accents (the é of Pokémon), so the engine's
+    // built-in M+ face fills in the glyphs it lacks.
+    ui::g_ui.fallback_ptr = std::make_unique<Font>(FontMethod::MSDF, 48, Typeface::Regular);
+    if (std::filesystem::exists(font)) {
+        ui::g_ui.font_ptr = std::make_unique<Font>(FontMethod::MSDF, 48, to_s3d(font));
+        ui::g_ui.font_ptr->addFallback(*ui::g_ui.fallback_ptr);
+    } else {
+        PV_LOG("font missing: %s (built-in face used)", platform::path_utf8(font).c_str());
+        ui::g_ui.font_ptr = std::make_unique<Font>(FontMethod::MSDF, 48, Typeface::Regular);
+    }
+    const char* names[] = {"tick", "seat", "power-on", "power-off", "prompt", "chime", "error"};
+    ui::g_ui.sfx.clear();
+    for (const char* n : names) {
+        const std::filesystem::path p = assets / "sounds" / (std::string(n) + ".ogg");
+        if (std::filesystem::exists(p)) ui::g_ui.sfx.push_back(Audio{to_s3d(p)});
+        else ui::g_ui.sfx.push_back(Audio{});
+    }
+}
+
+} // namespace
+
+void Main() {
+    platform::set_quiet_error_mode(); // inherited by the games
+    const ui::StartupOptions opts = parse_args();
+    const app::DataPaths paths = opts.data_dir ? app::DataPaths{*opts.data_dir} : app::DataPaths::standard();
+    platform::log_open(paths.host_log());
+    PV_LOG("Poke Vault starting (data %s)", platform::path_utf8(paths.root).c_str());
+
+    platform::SingleInstance single;
+    if (!single.acquired()) {
+        PV_LOG("another Poke Vault is already running");
+        platform::SingleInstance::activate_existing(L"Poke Vault");
+        return;
+    }
+
+    Window::SetTitle(ui::tr(ui::Str::AppName));
+    Window::SetStyle(WindowStyle::Sizable);
+    Scene::SetResizeMode(ResizeMode::Actual);
+    Window::SetMinimumFrameBufferSize(Size{1280, 720});
+    Window::Maximize();
+    // Only the window's close button ends the app; Esc belongs to the host menu.
+    System::SetTerminationTriggers(UserAction::CloseButtonClicked);
+    Graphics::SetVSyncEnabled(true);
+    // F1-F4 belong to the host: no built-in licence page on F1, no screenshot keys.
+    LicenseManager::DisableDefaultTrigger();
+    ScreenCapture::SetShortcutKeys({});
+    Scene::SetBackground(ui::theme_pokeball().bg);
+
+    load_assets();
+    {
+        ui::HostApp app{opts};
+        app.init();
+        while (System::Update()) {
+            app.frame();
+        }
+        app.shutdown();
+    }
+    ui::g_ui.sfx.clear();
+    ui::g_ui.font_ptr.reset();
+    ui::g_ui.fallback_ptr.reset();
+    PV_LOG("Poke Vault closed");
+    platform::log_close();
+}

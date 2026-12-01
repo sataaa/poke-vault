@@ -1,0 +1,341 @@
+#include "Widgets.hpp"
+
+#include "Strings.hpp"
+
+namespace pv::ui {
+
+Ui g_ui;
+
+void Ui::play(Sfx s) const {
+    size_t i = (size_t)s;
+    if (!sounds || i >= sfx.size() || sfx[i].isEmpty()) return;
+    sfx[i].playOneShot(ui_volume);
+}
+
+double clamp01(double t) { return t < 0 ? 0 : (t > 1 ? 1 : t); }
+double ease_out(double t) {
+    t = clamp01(t);
+    return 1 - (1 - t) * (1 - t) * (1 - t);
+}
+ColorF with_alpha(const ColorF& c, double a) { return ColorF{c.r, c.g, c.b, c.a * a}; }
+
+// Kosugi Maru follows the Japanese font convention of drawing U+005C as a yen
+// sign, so a Windows path would read D:¥games. On screen a backslash is drawn as
+// U+2216, which Kosugi Maru lacks and the M+ fallback draws as a true
+// backslash. Only the drawing changes: text that is copied keeps U+005C.
+namespace {
+DrawableText glyphs(const String& s) {
+    if (!s.contains(U'\\')) return g_ui.font()(s);
+    return g_ui.font()(s.replaced(U'\\', U'\u2216'));
+}
+} // namespace
+
+RectF text(const String& s, double size, const Vec2& top_left, const ColorF& color) {
+    return glyphs(s).draw(px(size), top_left, color);
+}
+RectF text_center(const String& s, double size, const Vec2& center, const ColorF& color) {
+    return glyphs(s).drawAt(px(size), center, color);
+}
+RectF text_left_center(const String& s, double size, const Vec2& lc, const ColorF& color) {
+    return glyphs(s).draw(px(size), Arg::leftCenter = lc, color);
+}
+RectF text_right_center(const String& s, double size, const Vec2& rc, const ColorF& color) {
+    return glyphs(s).draw(px(size), Arg::rightCenter = rc, color);
+}
+double text_width(const String& s, double size) { return glyphs(s).region(px(size)).w; }
+
+RectF text_fit(const String& s, double size, double min_size, const Vec2& lc, double max_width, const ColorF& color) {
+    double sz = size;
+    while (sz > min_size && text_width(s, sz) > max_width) sz = std::max(min_size, sz * 0.94);
+    if (text_width(s, sz) <= max_width) return text_left_center(s, sz, lc, color);
+    String t = s;
+    while (!t.isEmpty() && text_width(t + U"…", sz) > max_width) t.pop_back();
+    return text_left_center(t + U"…", sz, lc, color);
+}
+
+// Wraps at spaces (English text must not break inside a word); a word wider
+// than the box, such as a long path, is broken between characters.
+void text_box(const String& s, double size, const RectF& area, const ColorF& color) {
+    const double line_h = g_ui.font().height(px(size));
+    Array<String> lines;
+    for (const String& para : s.split(U'\n')) {
+        String line;
+        for (const String& word : para.split(U' ')) {
+            const String trial = line.isEmpty() ? word : line + U" " + word;
+            if (text_width(trial, size) <= area.w) {
+                line = trial;
+                continue;
+            }
+            if (!line.isEmpty()) lines << line;
+            line.clear();
+            for (char32 ch : word) {
+                if (!line.isEmpty() && text_width(line + ch, size) > area.w) {
+                    lines << line;
+                    line.clear();
+                }
+                line.push_back(ch);
+            }
+        }
+        lines << line;
+    }
+    const size_t max_lines = std::max<size_t>(1, (size_t)(area.h / line_h));
+    for (size_t i = 0; i < lines.size() && i < max_lines; i++) {
+        String l = lines[i];
+        if (i + 1 == max_lines && lines.size() > max_lines) {
+            while (!l.isEmpty() && text_width(l + U"…", size) > area.w) l.pop_back();
+            l += U"…";
+        }
+        glyphs(l).draw(px(size), Vec2{area.x, area.y + i * line_h}, color);
+    }
+}
+
+void draw_texture_pattern(const RectF& area, const ColorF& stroke) {
+    if (stroke.a <= 0) return;
+    const ScopedRenderStates2D rs{RasterizerState::SolidCullNoneScissor};
+    const Rect old = Graphics2D::GetScissorRect();
+    Graphics2D::SetScissorRect(area.asRect());
+    const double tile = px(72), w = px(1.5);
+    for (double y = area.y; y < area.y + area.h; y += tile) {
+        for (double x = area.x; x < area.x + area.w; x += tile) {
+            const Vec2 c{x + tile / 2, y + tile / 2};
+            Circle{c, px(17)}.drawFrame(w, stroke);
+            Circle{c, px(5)}.drawFrame(w, stroke);
+            Line{c.x - px(17), c.y, c.x - px(5), c.y}.draw(w, stroke);
+            Line{c.x + px(5), c.y, c.x + px(17), c.y}.draw(w, stroke);
+        }
+    }
+    Graphics2D::SetScissorRect(old);
+}
+
+void draw_background(const RectF& area) {
+    area.draw(T().bg);
+    draw_texture_pattern(area, T().texture);
+}
+
+void focus_ring(const RoundRect& r) {
+    RoundRect ring{r.rect.stretched(px(3)), r.r + px(3)};
+    r.drawFrame(0, px(3), T().focus);
+    ring.drawFrame(0, px(1), T().focus_edge);
+}
+
+void focus_ring_circle(const Circle& c) {
+    c.drawFrame(0, px(3), T().focus);
+    Circle{c.center, c.r + px(3)}.drawFrame(0, px(1), T().focus_edge);
+}
+
+void soft_shadow(const RoundRect& r, double blur, double offset_y, const ColorF& color) {
+    r.drawShadow(Vec2{0, px(offset_y)}, px(blur), 0, color);
+}
+
+bool hovered(const RectF& r) { return !g_ui.mouse_consumed && r.mouseOver(); }
+bool clicked(const RectF& r) { return !g_ui.mouse_consumed && r.leftClicked(); }
+
+double pill_width(const String& label, double font_size, double padding_x) {
+    return text_width(label, font_size) + px(padding_x) * 2;
+}
+
+bool pill_button(const RectF& r, const String& label, ButtonKind kind, bool focused, bool enabled, double font_size) {
+    const Theme& t = T();
+    RoundRect rr = r.rounded(r.h / 2);
+    bool hover = enabled && hovered(r);
+    if (hover) Cursor::RequestStyle(CursorStyle::Hand);
+    double a = enabled ? 1.0 : 0.45;
+    ColorF fg;
+    switch (kind) {
+    case ButtonKind::Primary:
+        rr.draw(with_alpha(t.accent, a));
+        fg = t.accent_ink;
+        break;
+    case ButtonKind::Secondary:
+        rr.draw(with_alpha(t.surface, a));
+        rr.drawFrame(px(2), 0, with_alpha(t.ink, 0.20 * a));
+        fg = t.ink;
+        break;
+    case ButtonKind::Danger:
+        rr.drawFrame(px(2), 0, with_alpha(t.danger, 0.45 * a));
+        fg = t.danger;
+        break;
+    case ButtonKind::DangerFilled:
+        rr.draw(with_alpha(t.danger_fill, a));
+        fg = t.danger_ink;
+        break;
+    }
+    if (hover) rr.draw(t.dark || kind == ButtonKind::Primary || kind == ButtonKind::DangerFilled
+                           ? ColorF{1, 0.10}
+                           : with_alpha(t.ink, 0.05));
+    text_center(label, font_size, r.center(), with_alpha(fg, a));
+    if (focused) focus_ring(rr);
+    return enabled && clicked(r);
+}
+
+void ball_icon(const Vec2& c, double r, const ColorF& top) {
+    const double o = std::max(1.0, r * 0.13);
+    Circle{c, r}.draw(ball::white);
+    Circle{c, r}.drawPie(-90_deg, 180_deg, top);
+    RectF{c.x - r + o * 0.5, c.y - r * 0.12, 2 * r - o, r * 0.24}.draw(ball::outline);
+    Circle{c, r}.drawFrame(o, 0, ball::outline);
+    Circle{c, r * 0.34}.draw(ball::white).drawFrame(o, 0, ball::outline);
+}
+
+void ultra_ball_icon(const Vec2& c, double r) {
+    const ColorF y = hex6(0xF5C518);
+    const double o = std::max(1.0, r * 0.13);
+    Circle{c, r}.draw(ball::white);
+    Circle{c, r}.drawPie(-90_deg, 180_deg, ball::outline);
+    RectF{c.x - r * 0.62, c.y - r * 0.80, r * 0.26, r * 0.62}.rounded(r * 0.08).draw(y);
+    RectF{c.x + r * 0.36, c.y - r * 0.80, r * 0.26, r * 0.62}.rounded(r * 0.08).draw(y);
+    RectF{c.x - r + o * 0.5, c.y - r * 0.12, 2 * r - o, r * 0.24}.draw(ball::outline);
+    Circle{c, r}.drawFrame(o, 0, ball::outline);
+    Circle{c, r * 0.34}.draw(ball::white).drawFrame(o, 0, ball::outline);
+}
+
+void h_bar(const RectF& a) {
+    const ColorF c = T().h_bar;
+    if (c.a <= 0) return;
+    RectF{a.x, a.y, px(16), a.h}.rounded(px(6)).draw(c);
+    RectF{a.x + a.w - px(16), a.y, px(16), a.h}.rounded(px(6)).draw(c);
+    RectF{a.x, a.center().y - px(3), a.w, px(6)}.draw(c);
+}
+
+RectF card_with_header(const RectF& card, const String& kicker, const String& title, const ColorF& ball_color,
+                       double header_h) {
+    const Theme& t = T();
+    RoundRect body = card.rounded(px(24));
+    body.drawShadow(Vec2{0, px(12)}, px(40), 0, t.shadow);
+    body.draw(t.surface);
+    RectF band{card.x, card.y, card.w, px(header_h)};
+    band.rounded(px(24), px(24), 0, 0).draw(t.band);
+    draw_texture_pattern(RectF{band.x + px(24), band.y, band.w - px(48), band.h}, t.band_texture);
+    const Vec2 bc{band.x + px(32 + 28), band.center().y};
+    ball_icon(bc, px(28), ball_color);
+    const double tx = band.x + px(32 + 56 + 20);
+    const double right_pad = t.h_bar.a > 0 ? px(110) : px(32);
+    text_fit(kicker, 19, 15, Vec2{tx, band.center().y - px(22)}, band.x + band.w - right_pad - tx, t.band_muted);
+    text_fit(title, 36, 24, Vec2{tx, band.center().y + px(14)}, band.x + band.w - right_pad - tx, t.band_ink);
+    if (t.h_bar.a > 0) h_bar(RectF{band.x + band.w - px(32 + 56), band.y + px(26), px(56), band.h - px(52)});
+    return RectF{card.x, card.y + band.h, card.w, card.h - band.h};
+}
+
+void draw_cartridge(const RectF& r, const CartArt& art, bool small) {
+    const Theme& t = T();
+    // Reference geometry (shelf: 280x320 GB, 360x300 N64; top row: 92x106 GB, 119x99 N64).
+    const double ref_w = small ? (art.n64 ? 119 : 92) : (art.n64 ? 360 : 280);
+    const double s = r.w / ref_w;
+    const double rt = (small ? 6 : 18) * s, rb = (small ? 4 : 12) * s;
+    const double rg = (small ? (art.n64 ? 9 : 11) : (art.n64 ? 26 : 34)) * s;
+    const RectF label = small ? (art.n64 ? RectF{r.x + 7 * s, r.y + 14 * s, 105 * s, 78 * s}
+                                         : RectF{r.x + 7 * s, r.y + 16 * s, 78 * s, 83 * s})
+                              : (art.n64 ? RectF{r.x + 22 * s, r.y + 42 * s, 316 * s, 236 * s}
+                                         : RectF{r.x + 22 * s, r.y + 50 * s, 236 * s, 248 * s});
+    const double lr = (small ? 6 : 14) * s;
+    const double head_h = (small ? (art.n64 ? 48 : 51) : 86) * s;
+
+    RoundRect{r, rt}.drawShadow(Vec2{0, (small ? 4 : 10) * s}, (small ? 10 : 22) * s, 0, t.shadow);
+    const Polygon shell = r.rounded(rt, rt, rb, rb);
+    const ColorF plastic = art.n64 ? t.cart_n64 : t.cart_gb;
+    shell.draw(plastic);
+    // Ridged grip along the top.
+    const ColorF ridge = art.n64 ? ColorF{1, 0.10} : hex(0x3A2A311A);
+    for (double y = r.y + 8 * s; y + 3 * s <= r.y + 8 * s + (rg - 12 * s) + 0.01; y += 9 * s)
+        RectF{r.x + rt * 0.6, y, r.w - rt * 1.2, 3 * s}.draw(ridge);
+    RectF{r.x + rb, r.y + r.h - 6 * s, r.w - 2 * rb, 6 * s}.draw(hex(0x3A2A3114));
+    shell.drawFrame(2 * s, hex(0x3A2A3124));
+
+    // Label: white body, game-coloured header.
+    const RoundRect lab{label, lr};
+    lab.draw(ball::white);
+    RectF{label.x, label.y, label.w, head_h}.rounded(lr, lr, 0, 0).draw(game_color(art.game_id));
+    lab.drawFrame(1 * s, 0, hex(0x3A2A311F));
+    const ColorF hink = game_label_ink(art.game_id);
+    if (small) {
+        text_center(art.name.uppercased(), 13 * s / g_ui.u, Vec2{label.center().x, label.y + head_h / 2}, hink);
+        return;
+    }
+    const String head = art.kicker.isEmpty() ? art.name : art.kicker + U" " + art.name;
+    // Sizes are in reference px; convert the cart's own scale into font size.
+    const double fs = 28 * s / g_ui.u;
+    text_fit(head, fs, fs * 0.7, Vec2{label.x + 14 * s, label.y + head_h / 2}, label.w - 28 * s, hink);
+    const double by = label.y + head_h + 12 * s;
+    if (!art.line1.isEmpty())
+        text_fit(art.line1, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 14 * s}, label.w - 28 * s,
+                 label_body_ink);
+    if (!art.line2.isEmpty())
+        text_fit(art.line2, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 42 * s}, label.w - 28 * s,
+                 label_body_muted);
+}
+
+bool toggle_switch(const RectF& r, bool on, bool focused) {
+    const Theme& t = T();
+    RoundRect rr = r.rounded(r.h / 2);
+    rr.draw(on ? t.accent : with_alpha(t.ink, 0.22));
+    const double kr = r.h / 2 - px(4);
+    const double kx = on ? r.x + r.w - r.h / 2 : r.x + r.h / 2;
+    Circle{kx, r.center().y, kr}.draw(on ? t.accent_ink : t.surface);
+    if (focused) focus_ring(rr);
+    if (hovered(r)) Cursor::RequestStyle(CursorStyle::Hand);
+    return clicked(r);
+}
+
+bool slider(const RectF& r, int& value, bool focused, bool& dragging) {
+    const Theme& t = T();
+    const double track_h = px(8);
+    RectF track{r.x, r.center().y - track_h / 2, r.w, track_h};
+    track.rounded(track_h / 2).draw(with_alpha(t.ink, 0.15));
+    RectF{track.x, track.y, track.w * value / 100.0, track_h}.rounded(track_h / 2).draw(t.accent);
+    const Circle knob{track.x + track.w * value / 100.0, r.center().y, px(14)};
+    knob.drawShadow(Vec2{0, px(2)}, px(6), 0, t.shadow);
+    knob.draw(t.surface).drawFrame(px(2), 0, with_alpha(t.ink, 0.25));
+    if (focused) focus_ring_circle(knob);
+    RectF hit = r.stretched(px(6), px(10));
+    if (hovered(hit)) Cursor::RequestStyle(CursorStyle::Hand);
+    if (!g_ui.mouse_consumed && hit.leftClicked()) dragging = true;
+    if (dragging && !MouseL.pressed()) dragging = false;
+    if (dragging) {
+        int v = (int)Math::Round(clamp01((Cursor::PosF().x - track.x) / track.w) * 100.0);
+        if (v != value) {
+            value = v;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool chip(const RectF& r, const String& label, bool active, bool focused) {
+    const Theme& t = T();
+    RoundRect rr = r.rounded(r.h / 2);
+    rr.draw(active ? t.band : t.surface_alt);
+    text_center(label, 20, r.center(), active ? t.band_ink : t.ink);
+    if (focused) focus_ring(rr);
+    if (hovered(r)) Cursor::RequestStyle(CursorStyle::Hand);
+    return clicked(r);
+}
+
+void pokedex_dock(int owned, int total) {
+    const Theme& t = T();
+    const double w = px(58), h = px(230);
+    const RectF r{Scene::Width() - w, Scene::Height() - px(30) - h, w, h};
+    r.drawShadow(Vec2{-px(6), px(8)}, px(22), 0, hex(0x5A1E3240));
+    r.rounded(px(26), 0, 0, px(26)).draw(t.dex_body);
+    const Vec2 lc{r.x + px(12 + 18), r.y + px(14 + 18)};
+    Circle{lc, px(18 + 5)}.draw(ball::white);
+    Circle{lc, px(18)}.draw(t.dex_lens);
+    RectF{r.x, r.y + px(66), r.w, px(4)}.draw(hex6(0x2B1F26));
+    const String label = U"{} {} / {}"_fmt(tr(Str::Dex), owned, total);
+    const double line_h = px(17 * 1.2);
+    const Vec2 pivot{r.x + px(14) + line_h, r.y + px(82)};
+    const Transformer2D rot{Mat3x2::Rotate(90_deg, pivot)};
+    text(label, 17, pivot, ball::white);
+}
+
+void toast(const String& message, double alpha) {
+    if (alpha <= 0) return;
+    const Theme& t = T();
+    const double w = text_width(message, 24) + px(60), h = px(64);
+    const RectF r{Scene::Width() / 2.0 - w / 2, Scene::Height() - px(110), w, h};
+    RoundRect rr = r.rounded(h / 2);
+    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
+    rr.draw(with_alpha(t.toast_bg, alpha));
+    text_center(message, 24, r.center(), with_alpha(t.toast_ink, alpha));
+}
+
+} // namespace pv::ui

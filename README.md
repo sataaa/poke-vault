@@ -31,7 +31,7 @@ Red, Blue and Yellow are recompiled on your machine from your own ROMs. Nothing 
    tools/gb-build/build-all.sh
    ```
 
-   The first run also sets up vcpkg (SDL2 only, a few minutes). The spokes end up in `D:\games\poke-vault\app\games\<gameId>\`. Generated C, objects and logs stay in `D:\games\poke-vault\build\gb\`.
+   The first run also sets up vcpkg (SDL2 only, a few minutes). The spokes end up in `D:\games\poke-vault\app\games\<gameId>\`, each with a copy of your ROM that Poke Vault boots it from. Generated C, objects and logs stay in `D:\games\poke-vault\build\gb\`.
 
 See [`tools/gb-build/README.md`](tools/gb-build/README.md) for the steps, options and pins.
 
@@ -64,3 +64,39 @@ pvprobe link pokered pokeblue --script t6 --detach-at 8000
 - Sessions go to `%LOCALAPPDATA%\PokeVault\sessions\<instanceId>\` and logs to `%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`.
 
 Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
+
+## Building and running Poke Vault
+
+`PokeVault.exe` is the host: the cartridge shelf, the handheld the games play in, saves and settings. It is built with OpenSiv3D 0.6.16 and MSVC 14.44, from WSL.
+
+1. Build the GB games first (above). The shelf shows every game found under `D:\games\poke-vault\app\games\` that has a valid `BUILD-INFO.txt`.
+2. From the repo root in WSL, run:
+
+   ```sh
+   tools/host-build/build.sh
+   ```
+
+   The script downloads the pinned OpenSiv3D SDK and project template, the Kosugi Maru font and the UI sounds, and checks every download against its SHA-256 in [`tools/host-build/pins.env`](tools/host-build/pins.env). It then runs the host unit tests, builds the project and installs `PokeVault.exe`, `games.json` and `assets\` into `D:\games\poke-vault\app\`. Downloads and build files stay in `D:\games\poke-vault\build\host\`. Nothing it fetches or builds is committed.
+3. Run `D:\games\poke-vault\app\PokeVault.exe`.
+
+On first launch Poke Vault asks for a profile name. Pick a cartridge and press **Play**. The game boots inside the handheld. Click the handheld for **Turn off** and to choose a controller. Esc moves focus to the tabs and F1 gives it back to the game. F1–F4 and Esc never reach a game.
+
+Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
+
+- `config.json` holds your settings.
+- `saves\<gameId>.sav` is the save for each cartridge. You can move the saves folder in Settings. Poke Vault then moves your saves there; any save files already in that folder with the same names are renamed to `<gameId>.backup-<time>.sav` first, and Poke Vault tells you which.
+- `sessions\` holds the working copy a running game writes to. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
+- `quarantine\` keeps working copies from games that crashed or were forced off. These copies are never committed.
+- `logs\host.log` is the log.
+
+Each game boots from the ROM installed in its own folder under `app\games\`. A game folder without its ROM is not shown on the shelf; build and install the game again to put it back.
+
+Options for testing:
+
+```bat
+PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
+```
+
+`--data-dir` keeps all data in another folder. `--play` presses Play on that cartridge at start. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `8516F5BD`.
+
+See [`tools/host-build/README.md`](tools/host-build/README.md) for the build steps and the pins.

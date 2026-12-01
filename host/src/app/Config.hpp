@@ -1,0 +1,49 @@
+// Player preferences, stored in config.json. Preferences only: game and save
+// data live in the save library.
+#pragma once
+
+#include <filesystem>
+#include <string>
+
+#include "InputMap.hpp"
+
+namespace pv::app {
+
+namespace fs = std::filesystem;
+
+constexpr size_t kProfileNameMax = 12; // characters (code points)
+
+struct ControllerChoice {
+    ControllerKind kind = ControllerKind::XInput;
+    int index = -1;   // -1: keyboard only / none chosen
+    std::string name; // last seen device name, to show while unplugged
+};
+
+struct Config {
+    std::string profile_name;
+    std::string theme = "pokeball"; // "pokeball" | "ultraball"
+    bool ui_sounds = true;
+    bool animations = true;
+    int game_volume = 80; // 0..100
+    int ui_volume = 60;   // 0..100
+    ControllerChoice controller;
+    Bindings bindings = default_bindings();
+    std::string saves_dir; // empty: the default saves folder under the data root
+    std::string install_root; // empty: <exe dir>\games
+};
+
+// Loads config.json. Returns false when onboarding is needed:
+//  - the file does not exist (first launch): `out` holds the defaults;
+//  - the file cannot be parsed: it is moved aside as config.json.broken-<timestamp>,
+//    `err` says so and `out` holds the defaults;
+//  - the profile name is missing or invalid: `out` holds the values that were
+//    loaded, so onboarding only asks for the name.
+bool load_config(const fs::path& file, Config* out, std::string* err);
+bool save_config(const fs::path& file, const Config& c, std::string* err);
+
+// Trims the name and checks it: not empty, at most kProfileNameMax characters.
+enum class NameCheck { Ok, Empty, TooLong };
+NameCheck check_profile_name(const std::string& utf8, std::string* trimmed);
+size_t utf8_length(const std::string& s);
+
+} // namespace pv::app
