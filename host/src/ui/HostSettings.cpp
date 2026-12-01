@@ -1,4 +1,4 @@
-// Settings page and the Saves placeholder.
+// The Settings page.
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -98,18 +98,6 @@ void text_field(const RectF& r, const String& value, bool editing, const String&
 }
 
 } // namespace
-
-void HostApp::draw_saves_placeholder() {
-    const Theme& t = T();
-    const RectF area = content_area();
-    const RectF card{std::round(area.center().x - px(480)), area.y + px(116), px(960), px(330)};
-    const RectF body = card_with_header(card, tr(Str::SavesKicker), tr(Str::SavesTitle), t.accent);
-    text_box(tr(Str::SavesBody), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(140)}, t.ink);
-    if (m_zone == Zone::Content && m_modal == Modal::None && KeyUp.down()) {
-        m_zone = Zone::Tabs;
-        m_tab_focus = (int)m_tab;
-    }
-}
 
 void HostApp::move_saves_to(const std::filesystem::path& target) {
     const std::filesystem::path from = m_library->saves_folder();

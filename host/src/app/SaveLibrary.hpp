@@ -4,6 +4,8 @@
 // working copy, and the library commits it back atomically.
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -13,15 +15,57 @@
 #include <vector>
 
 #include "Catalogue.hpp"
+#include "Gen1Save.hpp"
 #include "Paths.hpp"
 
 namespace pv::app {
 
 struct SaveRecord {
-    std::string id;          // save id; one per cartridge for now ("<gameId>")
-    std::string game_id;     // fixed at creation: decides the ROM everywhere
-    std::string file;        // file name under saves/
-    std::string last_played; // "YYYY-MM-DD HH:MM", empty if never committed
+    std::string id;            // "<gameId>" for a cartridge's first save, then "<gameId>-<n>"
+    std::string game_id;       // fixed at creation: decides the ROM everywhere
+    std::string file;          // file name under saves/
+    std::string last_played;   // "YYYY-MM-DD HH:MM", empty if never committed
+    std::string created;       // "YYYY-MM-DD HH:MM", empty for saves older than the save library
+    std::string imported_from; // file name it was imported from, if it was
+    bool deleted = false;      // deleted: no file, only its backups remain
+    std::string deleted_at;    // "YYYY-MM-DD HH:MM"
+};
+
+// What a save says about itself.
+struct SaveSummary {
+    bool has_data = false; // a non-empty canonical file exists
+    bool valid = false;    // it is a Gen 1 save with a good checksum
+    gen1::Info info;
+};
+
+// Reads any save file (a backup, a set-aside copy) and what it says.
+SaveSummary summarize_file(const fs::path& file);
+
+struct BackupInfo {
+    fs::path path;
+    std::string when; // "YYYY-MM-DD HH:MM:SS", from the file name
+};
+
+// A working copy set aside after a crash or a forced turn off.
+struct QuarantinedCopy {
+    fs::path dir;  // quarantine/<instance>-<time>/
+    fs::path file; // the copy inside it
+    std::string save_id, game_id;
+    std::string when; // "YYYY-MM-DD HH:MM" from INFO.txt, may be empty
+};
+
+// Result of an edit of the library.
+enum class SaveEdit {
+    Ok,
+    NoSuchSave,
+    WrongGame,   // the save belongs to another game
+    Locked,      // a running game holds the save (or the save in that cartridge)
+    InCartridge, // delete: the save is in a cartridge
+    WrongSize,   // import: not a 32 KiB save
+    BadChecksum, // import: the save data does not add up
+    Unreadable,  // the file could not be read
+    WriteFailed, // see err
+    NoData,      // export: the save has no data yet
 };
 
 // What moving the saves folder did.
@@ -29,6 +73,7 @@ struct SavesMove {
     bool busy = false;                 // refused: a game is using a save
     bool same_folder = false;          // nothing to do: that is already the saves folder
     int moved = 0;                     // save files now in the new folder
+    int moved_backups = 0;             // backup files now under the new folder's backups/
     std::vector<fs::path> backups;     // files that were already there, renamed so nothing is lost
     std::vector<fs::path> left_behind; // originals that were copied but could not be deleted
 };
@@ -40,6 +85,8 @@ struct SaveLock {
 
 class SaveLibrary {
 public:
+    static constexpr int kBackupsKept = 10;
+
     explicit SaveLibrary(DataPaths paths);
 
     // Loads library.json. Locks still present belong to a host that did not
@@ -54,6 +101,50 @@ public:
     std::optional<SaveRecord> record(const std::string& save_id) const;
     fs::path canonical_path(const std::string& save_id) const;
     bool has_save_data(const std::string& save_id) const;
+    // Reads the canonical save and what it says (name, badges, play time).
+    SaveSummary summarize(const std::string& save_id) const;
+    // Changes every time a save file, a record or a cartridge changes, so the
+    // UI knows when to read the saves again.
+    uint64_t revision() const { return m_revision.load(); }
+
+    // The saves of one game (deleted ones left out), oldest first.
+    std::vector<SaveRecord> saves_for_game(const std::string& game_id) const;
+    // Deleted saves of one game that still have backups.
+    std::vector<SaveRecord> deleted_saves(const std::string& game_id) const;
+
+    // A new, empty save that goes straight into the game's cartridge. The save
+    // that was in it stays in the library.
+    SaveEdit create_save(const std::string& game_id, std::string* new_id, std::string* err);
+    // A copy of `file` (a raw 32 KiB Gen 1 save with a good checksum) as a new
+    // save in the game's cartridge. Nothing is created when it is refused.
+    SaveEdit import_save(const std::string& game_id, const fs::path& file, std::string* new_id, std::string* err);
+    // Writes the canonical bytes to `dest`. Allowed while the save is in use.
+    SaveEdit export_save(const std::string& save_id, const fs::path& dest, std::string* err);
+    // Puts `save_id` in the game's cartridge. Moves no files.
+    SaveEdit swap(const std::string& game_id, const std::string& save_id);
+    // Deletes a save that is in no cartridge and not in use. Its bytes become
+    // its newest backup first; its backups stay restorable as a new save.
+    SaveEdit delete_save(const std::string& save_id, std::string* err);
+
+    // Backups: <saves folder>/backups/<saveId>/<time>.sav, the newest kBackupsKept per save.
+    fs::path backups_dir(const std::string& save_id) const;
+    // Copies the canonical save to a new backup, unless it is identical to the
+    // newest backup (or there is nothing to back up). Drops the oldest beyond kBackupsKept.
+    bool backup_before_session(const std::string& save_id, std::string* err);
+    // Newest first.
+    std::vector<BackupInfo> list_backups(const std::string& save_id) const;
+    // Replaces the canonical save with `backup`, after backing up the current
+    // save, so the restore can itself be undone.
+    SaveEdit restore_backup(const std::string& save_id, const fs::path& backup, std::string* err);
+    // A deleted save's backup becomes a new save of the same game (not put in a cartridge).
+    SaveEdit restore_deleted(const std::string& save_id, const fs::path& backup, std::string* new_id,
+                             std::string* err);
+
+    // Set-aside working copies of this game's saves, newest first.
+    std::vector<QuarantinedCopy> list_quarantined(const std::string& game_id) const;
+    // Keeps a set-aside copy as a new save of its game (never overwriting a
+    // save) and removes it from quarantine/.
+    SaveEdit recover_quarantined(const fs::path& dir, std::string* new_id, std::string* err);
 
     bool acquire(const std::string& save_id, const std::string& instance_id, const fs::path& working);
     void release(const std::string& save_id);
@@ -71,7 +162,7 @@ public:
     fs::path quarantine(const std::string& save_id, const std::string& instance_id, const fs::path& working,
                         std::string* err);
 
-    // Makes `new_dir` the saves folder and moves every save file there. A file
+    // Makes `new_dir` the saves folder and moves every save file and backup there. A file
     // of the same name already in `new_dir` is first renamed to
     // <name>.backup-<time>.sav, so nothing is overwritten. `store_choice` runs
     // once the files are in place (it records the new folder in config.json);
@@ -86,6 +177,15 @@ public:
 
 private:
     bool persist_locked(std::string* err = nullptr);
+    fs::path canonical_locked(const SaveRecord& r) const;
+    fs::path backups_dir_locked(const std::string& save_id) const;
+    std::string next_id_locked(const std::string& game_id) const;
+    bool in_cartridge_locked(const std::string& save_id) const;
+    bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err);
+    SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
+                             const std::string& imported_from, bool into_cartridge, std::string* new_id,
+                             std::string* err);
+    void touch() { m_revision++; }
     fs::path quarantine_locked(const std::string& save_id, const std::string& instance_id, const fs::path& working,
                                std::string* err);
 
@@ -95,6 +195,7 @@ private:
     std::map<std::string, SaveRecord> m_saves;
     std::map<std::string, std::string> m_cartridges; // game id -> save id
     std::map<std::string, SaveLock> m_locks;         // save id -> lock
+    std::atomic<uint64_t> m_revision{1};
 };
 
 } // namespace pv::app

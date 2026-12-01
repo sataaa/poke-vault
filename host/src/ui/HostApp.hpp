@@ -5,6 +5,7 @@
 #include <Siv3D.hpp>
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,7 +42,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete };
     enum class Zone { Content, Tabs };
 
     // --- setup and services
@@ -66,7 +67,9 @@ private:
     void draw_stage();
     void draw_handheld(const RectF& shell, double scale, bool powered, double open, bool focused);
     void draw_handheld_menu(const RectF& shell);
-    void draw_saves_placeholder();
+    void draw_saves();
+    void draw_backups_modal(double scale);
+    void draw_delete_modal(double scale);
     void draw_settings();
     void draw_onboarding();
     void draw_modal();
@@ -80,6 +83,13 @@ private:
     void move_saves_to(const std::filesystem::path& target);
     String outcome_details(const app::SessionOutcome& o) const;
     void show_toast(const String& s);
+    // What a save says about itself, read again only when the library changes.
+    const app::SaveSummary& summary(const std::string& save_id);
+    const app::SaveSummary& file_summary(const std::filesystem::path& file);
+    String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
+    String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"
+    void open_saves_on(int game_index);
+    void saves_edit_failed(app::SaveEdit r, const std::string& err);
     void switch_tab(Tab t);
     bool game_has_keyboard() const;
     bool running() const { return (bool)m_session; }
@@ -160,6 +170,30 @@ private:
     bool m_drag_game_vol = false, m_drag_ui_vol = false;
     std::vector<DetectedController> m_controllers;
     double m_controllers_t = -1;
+
+    // saves tab
+    int m_sv_cart = 0;        // index into m_games of the open cartridge
+    int m_sv_pane = 0;        // keyboard: 0 cartridge list, 1 the open cartridge's saves
+    int m_sv_row = 0, m_sv_col = 0;
+    bool m_sv_follow = false; // scroll the focused row into view
+    double m_sv_open_t = 1;   // time since the open cartridge changed
+    double m_sv_scroll = 0;
+    std::string m_sv_focus_save; // focus this save's row once it is listed
+    uint64 m_sum_rev = 0;
+    std::map<std::string, app::SaveSummary> m_summaries;
+    std::map<std::filesystem::path, app::SaveSummary> m_file_summaries;
+    struct SavesCache {
+        uint64 rev = 0;
+        int cart = -1;
+        std::vector<app::SaveRecord> saves, deleted;
+        std::vector<app::QuarantinedCopy> set_aside;
+        std::map<std::string, size_t> deleted_backups;
+        std::map<std::string, std::filesystem::path> deleted_newest;
+    } m_sv_cache;
+    // Backups / delete dialogs
+    std::string m_sv_target;
+    bool m_sv_target_deleted = false;
+    std::vector<app::BackupInfo> m_sv_backups;
 
     bool m_closing = false;
 };

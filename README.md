@@ -84,10 +84,27 @@ On first launch Poke Vault asks for a profile name. Pick a cartridge and press *
 Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 
 - `config.json` holds your settings.
-- `saves\<gameId>.sav` is the save for each cartridge. You can move the saves folder in Settings. Poke Vault then moves your saves there; any save files already in that folder with the same names are renamed to `<gameId>.backup-<time>.sav` first, and Poke Vault tells you which.
+- `library.json` lists the installed games, every save, which save each cartridge holds, and the saves a running game is using.
+- `saves\` holds the saves, one raw 32 KiB file per save, byte for byte as the games and emulators store them. A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good.
+- `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. The last 10 per save are kept.
 - `sessions\` holds the working copy a running game writes to. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
-- `quarantine\` keeps working copies from games that crashed or were forced off. These copies are never committed.
+- `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
 - `logs\host.log` is the log.
+
+You can move the saves folder in Settings, for example to a synced drive. Poke Vault moves your saves and their backups there; any files already in that folder with the same names are renamed to `<name>.backup-<time>.sav` first, and Poke Vault tells you which.
+
+### Saves
+
+A cartridge holds one save at a time, and a game can have as many saves as you like. **Manage save** on the shelf, or the **Saves** tab, opens a cartridge to show its saves, each with the player name, play time and badges read from the save itself:
+
+- **Put in cartridge** swaps which save the cartridge holds. No file moves; Play then boots that save.
+- **New save** and **Import .sav** go straight into the cartridge, and the save that was there stays listed. An import must be a 32 KiB Red, Blue or Yellow save with a valid checksum, such as one from an emulator.
+- **Export .sav** writes a copy that loads in emulators.
+- **Backups** lists the last 10 backups. **Restore** first backs up the current save, so a restore can be undone too.
+- **Delete** is offered for a save that is in no cartridge. Its bytes become its newest backup, and it can be restored as a new save from **Deleted saves**.
+- **Set-aside copies** from a game that stopped unexpectedly can be kept as a new save; they never overwrite one.
+
+While a game runs, the save it uses cannot be swapped, restored, replaced or deleted. Export still works.
 
 Each game boots from the ROM installed in its own folder under `app\games\`. A game folder without its ROM is not shown on the shelf; build and install the game again to put it back.
 

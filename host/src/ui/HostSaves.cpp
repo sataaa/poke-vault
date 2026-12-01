@@ -1,0 +1,692 @@
+// The Saves tab: a cartridge opens to show its saves. Swap the save in the
+// cartridge, make a new one, import and export .sav files, browse and restore
+// backups, keep set-aside copies and bring deleted saves back.
+#include <algorithm>
+
+#include "../app/Catalogue.hpp"
+#include "../platform/Fs.hpp"
+#include "../platform/Log.hpp"
+#include "HostApp.hpp"
+#include "Strings.hpp"
+
+namespace pv::ui {
+
+namespace {
+
+String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+String u8(const std::filesystem::path& p) { return Unicode::FromUTF8(platform::path_utf8(p)); }
+std::filesystem::path to_path(const String& s) { return platform::path_from_utf8(s.toUTF8()); }
+
+// Fills the first "{}" only, for patterns with more than one.
+String fill_first(const String& pattern, const String& arg) {
+    const size_t at = pattern.indexOf(U"{}");
+    if (at == String::npos) return pattern;
+    return pattern.substr(0, at) + arg + pattern.substr(at + 2);
+}
+
+// A file name made of what the player sees, without characters Windows refuses.
+String safe_file_name(const String& s) {
+    String out;
+    for (char32 c : s) out += (c < 0x20 || String(U"<>:\"/\\|?*").includes(c)) ? U'_' : c;
+    return out.trimmed();
+}
+
+// Row kinds in the open cartridge (keyboard focus moves over these rows).
+enum class RowKind { Actions, Save, SetAside, Deleted };
+struct SvRow {
+    RowKind kind;
+    int index; // into the cached list of its kind
+    double y, h;
+    int cols;
+};
+
+constexpr double kSaveRowH = 168, kSmallRowH = 112, kRowGap = 12, kHeadingH = 52;
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// save summaries
+// ---------------------------------------------------------------------------
+
+const app::SaveSummary& HostApp::summary(const std::string& save_id) {
+    if (m_library->revision() != m_sum_rev) {
+        m_summaries.clear();
+        m_file_summaries.clear();
+        m_sum_rev = m_library->revision();
+    }
+    auto it = m_summaries.find(save_id);
+    if (it == m_summaries.end()) it = m_summaries.emplace(save_id, m_library->summarize(save_id)).first;
+    return it->second;
+}
+
+const app::SaveSummary& HostApp::file_summary(const std::filesystem::path& file) {
+    if (m_library->revision() != m_sum_rev) {
+        m_summaries.clear();
+        m_file_summaries.clear();
+        m_sum_rev = m_library->revision();
+    }
+    auto it = m_file_summaries.find(file);
+    if (it == m_file_summaries.end()) it = m_file_summaries.emplace(file, app::summarize_file(file)).first;
+    return it->second;
+}
+
+String HostApp::save_name(const app::SaveSummary& s) const {
+    if (!s.has_data) return tr(Str::SvEmptySave);
+    if (!s.valid) return tr(Str::SvUnreadable);
+    return s.info.name.empty() ? tr(Str::SvEmptySave) : u8(s.info.name);
+}
+
+String HostApp::save_line(const app::SaveSummary& s, bool badges) const {
+    if (!s.valid) return save_name(s);
+    const String time = fill_first(fill_first(tr(Str::SvPlayTime), Format(s.info.hours)), U"{:02d}"_fmt(s.info.minutes));
+    String line = save_name(s) + U" · " + time;
+    if (badges)
+        line += U" · " + (s.info.badges == 1 ? tr(Str::SvBadgesOne) : fill_first(tr(Str::SvBadgesMany), Format(s.info.badges)));
+    return line;
+}
+
+void HostApp::open_saves_on(int game_index) {
+    // Only Game Boy cartridges hold Gen 1 saves.
+    if (game_index >= 0 && game_index < (int)m_games.size() && m_games[game_index].game.platform == "gb") {
+        if (m_sv_cart != game_index) m_sv_open_t = 0;
+        m_sv_cart = game_index;
+        m_sv_focus_save = m_library->cartridge_save(m_games[game_index].game.id);
+        m_sv_pane = 1;
+        m_sv_col = 0;
+    }
+    switch_tab(Tab::Saves);
+}
+
+void HostApp::saves_edit_failed(app::SaveEdit r, const std::string& err) {
+    if (r == app::SaveEdit::Locked) {
+        show_toast(tr(Str::SvLockedToast));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    PV_LOG("save edit refused (%d): %s", (int)r, err.c_str());
+    open_notice(tr(Str::TabSaves), tr(Str::SvEditFailedTitle),
+                fill_first(tr(Str::SvEditFailedBody), u8(err.empty() ? std::string("-") : err)));
+}
+
+// ---------------------------------------------------------------------------
+// the tab
+// ---------------------------------------------------------------------------
+
+void HostApp::draw_saves() {
+    const Theme& t = T();
+    const RectF area = content_area();
+    const double W = Scene::Width();
+    m_sv_open_t += Scene::DeltaTime();
+    const bool keys = m_zone == Zone::Content && m_modal == Modal::None && Scene::FrameCount() != m_keys_used_frame;
+
+    // The cartridges that hold Gen 1 saves (Game Boy only; Stadium has none).
+    std::vector<int> carts;
+    for (int i = 0; i < (int)m_games.size(); i++)
+        if (m_games[i].game.platform == "gb") carts.push_back(i);
+    if (carts.empty()) {
+        const RectF card{std::round(area.center().x - px(480)), area.y + px(116), px(960), px(300)};
+        const RectF body = card_with_header(card, tr(Str::TabSaves), tr(Str::EmptyTitle), t.accent);
+        text_box(tr(Str::SvNoGames), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
+        if (keys && KeyUp.down()) {
+            m_zone = Zone::Tabs;
+            m_tab_focus = (int)m_tab;
+        }
+        return;
+    }
+    if (std::find(carts.begin(), carts.end(), m_sv_cart) == carts.end()) m_sv_cart = carts.front();
+    const int cart_pos = (int)(std::find(carts.begin(), carts.end(), m_sv_cart) - carts.begin());
+    const app::InstalledGame& game = m_games[m_sv_cart];
+    const std::string gid = game.game.id;
+    const String short_name = u8(app::cart_label(game.game.title).name);
+
+    // Lists of the open cartridge, read again only when the library changes.
+    SavesCache& c = m_sv_cache;
+    if (c.rev != m_library->revision() || c.cart != m_sv_cart) {
+        c.rev = m_library->revision();
+        c.cart = m_sv_cart;
+        c.saves = m_library->saves_for_game(gid);
+        c.deleted = m_library->deleted_saves(gid);
+        c.set_aside = m_library->list_quarantined(gid);
+        c.deleted_backups.clear();
+        c.deleted_newest.clear();
+        for (const auto& d : c.deleted) {
+            auto b = m_library->list_backups(d.id);
+            c.deleted_backups[d.id] = b.size();
+            if (!b.empty()) c.deleted_newest[d.id] = b.front().path;
+        }
+    }
+    const std::string in_cart = m_library->cartridge_save(gid);
+    const bool cart_locked = !in_cart.empty() && m_library->is_locked(in_cart);
+
+    // --- layout of the open cartridge (y relative to the top of the scrolled list)
+    std::vector<SvRow> rows;
+    std::vector<std::pair<double, String>> headings;
+    double y = 0;
+    rows.push_back({RowKind::Actions, 0, y, 52, 2});
+    y += 52 + 20;
+    for (size_t i = 0; i < c.saves.size(); i++) {
+        rows.push_back({RowKind::Save, (int)i, y, kSaveRowH, 4});
+        y += kSaveRowH + kRowGap;
+    }
+    if (!c.set_aside.empty()) {
+        headings.push_back({y + 12, tr(Str::SvSetAsideHeading)});
+        y += kHeadingH;
+        for (size_t i = 0; i < c.set_aside.size(); i++) {
+            rows.push_back({RowKind::SetAside, (int)i, y, kSmallRowH, 1});
+            y += kSmallRowH + kRowGap;
+        }
+    }
+    if (!c.deleted.empty()) {
+        headings.push_back({y + 12, tr(Str::SvDeletedHeading)});
+        y += kHeadingH;
+        for (size_t i = 0; i < c.deleted.size(); i++) {
+            rows.push_back({RowKind::Deleted, (int)i, y, kSmallRowH, 1});
+            y += kSmallRowH + kRowGap;
+        }
+    }
+    const double content_h = y;
+    if (!m_sv_focus_save.empty()) {
+        for (size_t r = 0; r < rows.size(); r++)
+            if (rows[r].kind == RowKind::Save && c.saves[rows[r].index].id == m_sv_focus_save) {
+                m_sv_row = (int)r;
+                m_sv_follow = true;
+                // Start on a button that works: the save in the cartridge cannot be put in again.
+                if (m_sv_focus_save == in_cart) m_sv_col = summary(m_sv_focus_save).has_data ? 1 : 2;
+                else m_sv_col = 0;
+            }
+        m_sv_focus_save.clear();
+    }
+    m_sv_row = std::clamp(m_sv_row, 0, (int)rows.size() - 1);
+    m_sv_col = std::clamp(m_sv_col, 0, rows[m_sv_row].cols - 1);
+
+    // --- keyboard
+    bool activate = false;
+    if (keys) {
+        if (m_sv_pane == 0) {
+            const int n = (int)carts.size();
+            if (KeyUp.down()) {
+                if (cart_pos == 0) {
+                    m_zone = Zone::Tabs;
+                    m_tab_focus = (int)m_tab;
+                } else {
+                    m_sv_cart = carts[cart_pos - 1];
+                    m_sv_open_t = 0;
+                    m_sv_scroll = 0;
+                    g_ui.play(Sfx::Tick);
+                }
+            }
+            if (KeyDown.down() && cart_pos + 1 < n) {
+                m_sv_cart = carts[cart_pos + 1];
+                m_sv_open_t = 0;
+                m_sv_scroll = 0;
+                g_ui.play(Sfx::Tick);
+            }
+            if (KeyRight.down() || KeyEnter.down()) {
+                m_sv_pane = 1;
+                m_sv_col = 0;
+                m_sv_focus_save = m_library->cartridge_save(m_games[m_sv_cart].game.id);
+                g_ui.play(Sfx::Tick);
+            }
+        } else {
+            if (KeyUp.down()) {
+                if (m_sv_row == 0) {
+                    m_zone = Zone::Tabs;
+                    m_tab_focus = (int)m_tab;
+                } else {
+                    m_sv_row--;
+                    m_sv_follow = true;
+                }
+            }
+            if (KeyDown.down() && m_sv_row + 1 < (int)rows.size()) {
+                m_sv_row++;
+                m_sv_follow = true;
+            }
+            m_sv_col = std::clamp(m_sv_col, 0, rows[m_sv_row].cols - 1);
+            if (KeyLeft.down()) {
+                if (m_sv_col == 0) m_sv_pane = 0;
+                else m_sv_col--;
+            }
+            if (KeyRight.down()) m_sv_col = std::min(rows[m_sv_row].cols - 1, m_sv_col + 1);
+            if (KeyEnter.down()) activate = true;
+        }
+    }
+    auto focused = [&](int row, int col) { return keys && m_sv_pane == 1 && m_sv_row == row && m_sv_col == col; };
+    auto fire = [&](int row, int col, bool hit) {
+        if (hit) {
+            m_sv_pane = 1;
+            m_sv_row = row;
+            m_sv_col = col;
+        }
+        return hit || (activate && m_sv_row == row && m_sv_col == col);
+    };
+
+    // --- frame of the page
+    const double x0 = std::round((W - px(1344)) / 2);
+    const double top = area.y + px(30);
+    const double left_w = px(360);
+    const double right_x = x0 + left_w + px(40), right_w = px(1344) - left_w - px(40);
+
+    // Left: the cartridges. The open one is joined to the panel on the right.
+    text(tr(Str::SvCartsHeading), 26, Vec2{x0, top}, t.ink_muted);
+    double cy = top + px(52);
+    for (int i : carts) {
+        const auto& g = m_games[i];
+        const RectF row{x0, cy, left_w, px(128)};
+        const bool open = i == m_sv_cart;
+        if (open) {
+            // The open cartridge's row reaches into the panel: one shape.
+            RoundRect{row.x, row.y, row.w + px(40), row.h, px(18)}.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+            RoundRect{row.x, row.y, row.w + px(40), row.h, px(18)}.draw(t.surface);
+        } else if (hovered(row)) {
+            row.rounded(px(18)).draw(with_alpha(t.surface, 0.6));
+        }
+        const RectF cr{row.x + px(24), row.center().y - px(53), px(92), px(106)};
+        const auto label = app::cart_label(g.game.title);
+        draw_cartridge(cr, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false}, true);
+        const double tx = row.x + px(148);
+        text_fit(u8(label.name), 26, 18, Vec2{tx, row.y + px(44)}, row.x + row.w - px(16) - tx, t.ink);
+        const std::string sid = m_library->cartridge_save(g.game.id);
+        text_fit(save_line(summary(sid), false), 20, 14, Vec2{tx, row.y + px(84)}, row.x + row.w - px(16) - tx,
+                 t.ink_muted);
+        if (open && keys && m_sv_pane == 0) focus_ring(row.rounded(px(18)));
+        if (hovered(row)) Cursor::RequestStyle(CursorStyle::Hand);
+        if (clicked(row) && i != m_sv_cart) {
+            m_sv_cart = i;
+            m_sv_open_t = 0;
+            m_sv_scroll = 0;
+            m_sv_row = 0;
+            m_sv_pane = 0;
+            g_ui.play(Sfx::Tick);
+        }
+        cy += px(128 + 12);
+    }
+
+    // Right: the open cartridge, sliding open when it changes.
+    const double open_k = g_ui.animations ? ease_out(clamp01(m_sv_open_t / 0.16)) : 1.0;
+    const ScopedColorMul2D fade{ColorF{1, open_k}};
+    const double bottom = Scene::Height() - px(40);
+    const RectF panel{right_x - px(18) * (1.0 - open_k), top, right_w, std::max(px(400), bottom - top)};
+    const RectF body = card_with_header(panel, u8(game.game.title), tr(Str::SvTitle), game_color(gid));
+    const RectF view{body.x + px(32), body.y + px(24), body.w - px(64), body.h - px(24 + 24)};
+
+    // Scrolling: the wheel over the list, and the keyboard focus kept in view.
+    const double max_scroll = std::max(0.0, px(content_h) - view.h);
+    if (view.mouseOver() && !g_ui.mouse_consumed && Mouse::Wheel() != 0) m_sv_scroll += Mouse::Wheel() * px(90);
+    if (m_sv_follow) {
+        const SvRow& r = rows[m_sv_row];
+        const double ry = px(r.y), rh = px(r.h);
+        if (ry - px(60) < m_sv_scroll) m_sv_scroll = ry - px(60);
+        if (ry + rh + px(12) > m_sv_scroll + view.h) m_sv_scroll = ry + rh + px(12) - view.h;
+        m_sv_follow = false;
+    }
+    m_sv_scroll = std::clamp(m_sv_scroll, 0.0, max_scroll);
+
+    const Rect old_scissor = Graphics2D::GetScissorRect();
+    const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+    Graphics2D::SetScissorRect(view.stretched(px(8), px(8), px(8), px(8)).asRect());
+    // Clicks outside the visible list never reach rows scrolled out of it.
+    const bool consumed_before = g_ui.mouse_consumed;
+    if (!view.mouseOver()) g_ui.mouse_consumed = true;
+    auto Y = [&](double ry) { return view.y + px(ry) - m_sv_scroll; };
+
+    for (const auto& [hy, label] : headings) text(label, 24, Vec2{view.x + px(4), Y(hy)}, t.ink_muted);
+
+    std::string do_put, do_export, do_backups, do_delete, do_backups_deleted;
+    std::filesystem::path do_recover;
+    bool do_new = false, do_import = false;
+
+    for (int ri = 0; ri < (int)rows.size(); ri++) {
+        const SvRow& r = rows[ri];
+        const RectF rr{view.x, Y(r.y), view.w, px(r.h)};
+        if (rr.y > view.y + view.h + px(8) || rr.y + rr.h < view.y - px(8)) {
+            // Off screen: keyboard activation still works.
+            if (!(activate && m_sv_row == ri)) continue;
+        }
+        switch (r.kind) {
+        case RowKind::Actions: {
+            const int n = (int)c.saves.size();
+            text_left_center(n == 1 ? tr(Str::SvCountOne) : fill_first(tr(Str::SvCountMany), Format(n)), 24,
+                             Vec2{rr.x + px(4), rr.center().y}, t.ink);
+            const String imp = tr(Str::SvImport), nw = tr(Str::SvNewSave);
+            const double iw = pill_width(imp, 20, 26), nww = pill_width(nw, 20, 26);
+            const RectF ib{rr.x + rr.w - iw, rr.y, iw, rr.h};
+            const RectF nb{ib.x - px(12) - nww, rr.y, nww, rr.h};
+            if (fire(ri, 0, pill_button(nb, nw, ButtonKind::Secondary, focused(ri, 0), !cart_locked, 20)) && !cart_locked)
+                do_new = true;
+            if (fire(ri, 1, pill_button(ib, imp, ButtonKind::Secondary, focused(ri, 1), !cart_locked, 20)) && !cart_locked)
+                do_import = true;
+            break;
+        }
+        case RowKind::Save: {
+            const app::SaveRecord& rec = c.saves[r.index];
+            const app::SaveSummary& s = summary(rec.id);
+            const bool here = rec.id == in_cart;
+            const bool locked = m_library->is_locked(rec.id);
+            RoundRect box = rr.rounded(px(18));
+            box.draw(t.surface_alt);
+            if (here) box.drawFrame(px(2), 0, with_alpha(t.success, 0.8));
+            ball_icon(Vec2{rr.x + px(24 + 20), rr.y + px(18 + 17)}, px(17), game_color(gid));
+            const double tx = rr.x + px(80);
+            const RectF name = text(save_name(s), 26, Vec2{tx, rr.y + px(16)}, t.ink);
+            double tagx = name.x + name.w + px(16);
+            auto tag = [&](const String& label, const ColorF& fg, const ColorF& bg) {
+                const double w = pill_width(label, 17, 14);
+                const RectF tr2{tagx, name.center().y - px(15), w, px(30)};
+                tr2.rounded(tr2.h / 2).draw(bg);
+                text_center(label, 17, tr2.center(), fg);
+                tagx += w + px(8);
+            };
+            if (here) tag(tr(Str::SvInCartridge), t.success_text, with_alpha(t.success, 0.14));
+            if (locked) tag(tr(Str::SvInUse), t.accent_text, with_alpha(t.accent, 0.12));
+            // Right of the name: why the actions are off, or where the save came from.
+            const String note = locked ? tr(Str::SvInUseHint)
+                                : rec.imported_from.empty() ? String()
+                                                            : fill_first(tr(Str::SvFromFile), u8(rec.imported_from));
+            if (!note.isEmpty()) {
+                const double nx = std::max(tagx + px(8), rr.x + rr.w - px(24) - text_width(note, 17));
+                text_fit(note, 17, 13, Vec2{nx, name.center().y}, rr.x + rr.w - px(24) - nx, t.ink_muted);
+            }
+            String meta;
+            if (s.valid)
+                meta = fill_first(fill_first(tr(Str::SvPlayTime), Format(s.info.hours)), U"{:02d}"_fmt(s.info.minutes)) +
+                       U" · " +
+                       (s.info.badges == 1 ? tr(Str::SvBadgesOne) : fill_first(tr(Str::SvBadgesMany), Format(s.info.badges)));
+            else
+                meta = s.has_data ? tr(Str::SvUnreadable) : tr(Str::SvStartsNew);
+            meta += U" · " + (rec.last_played.empty() ? tr(Str::DetailNeverPlayed)
+                                                       : fill_first(tr(Str::DetailLastPlayed), u8(rec.last_played)));
+            text_fit(meta, 20, 15, Vec2{tx, rr.y + px(70)}, rr.w - px(80 + 24), t.ink);
+
+            // Actions. A save held by a running game cannot be swapped, restored or deleted.
+            const String put = tr(Str::SvPutIn), exp = tr(Str::SvExport), bk = tr(Str::SvBackups),
+                         del = tr(Str::SvDelete);
+            const double bh = px(48), by = rr.y + rr.h - px(16) - bh;
+            double bx = rr.x + rr.w - px(20);
+            const double dw = pill_width(del, 20, 24), bw = pill_width(bk, 20, 24), ew = pill_width(exp, 20, 24),
+                         pw = pill_width(put, 20, 24);
+            const RectF del_r{bx - dw, by, dw, bh};
+            const RectF bk_r{del_r.x - px(10) - bw, by, bw, bh};
+            const RectF exp_r{bk_r.x - px(10) - ew, by, ew, bh};
+            const RectF put_r{exp_r.x - px(10) - pw, by, pw, bh};
+            const bool can_put = !here && !locked && !cart_locked;
+            const bool can_export = s.has_data;
+            const bool can_delete = !here && !locked;
+            if (fire(ri, 0, pill_button(put_r, put, ButtonKind::Secondary, focused(ri, 0), can_put, 20)) && can_put)
+                do_put = rec.id;
+            if (fire(ri, 1, pill_button(exp_r, exp, ButtonKind::Secondary, focused(ri, 1), can_export, 20)) && can_export)
+                do_export = rec.id;
+            if (fire(ri, 2, pill_button(bk_r, bk, ButtonKind::Secondary, focused(ri, 2), true, 20))) do_backups = rec.id;
+            if (fire(ri, 3, pill_button(del_r, del, ButtonKind::Danger, focused(ri, 3), can_delete, 20)) && can_delete)
+                do_delete = rec.id;
+            break;
+        }
+        case RowKind::SetAside: {
+            const app::QuarantinedCopy& q = c.set_aside[r.index];
+            const app::SaveSummary& s = file_summary(q.file);
+            rr.rounded(px(18)).draw(t.surface_alt);
+            rr.rounded(px(18)).drawFrame(px(2), 0, with_alpha(t.warning, 0.5));
+            const double tx = rr.x + px(28);
+            text(save_line(s, true), 24, Vec2{tx, rr.y + px(18)}, t.ink);
+            const String keep = tr(Str::SvKeepAsNew);
+            const double kw = pill_width(keep, 20, 24);
+            const RectF kb{rr.x + rr.w - px(20) - kw, rr.center().y - px(24), kw, px(48)};
+            text_fit(fill_first(tr(Str::SvSetAsideLine), u8(q.when.empty() ? std::string("-") : q.when)), 17, 13,
+                     Vec2{tx, rr.y + px(76)}, kb.x - px(16) - tx, t.ink_muted);
+            if (fire(ri, 0, pill_button(kb, keep, ButtonKind::Secondary, focused(ri, 0), true, 20))) do_recover = q.dir;
+            break;
+        }
+        case RowKind::Deleted: {
+            const app::SaveRecord& rec = c.deleted[r.index];
+            rr.rounded(px(18)).draw(with_alpha(t.surface_alt, 0.6));
+            rr.rounded(px(18)).drawFrame(px(2), 0, with_alpha(t.ink_muted, 0.28));
+            const double tx = rr.x + px(28);
+            auto newest = c.deleted_newest.find(rec.id);
+            const String name =
+                newest != c.deleted_newest.end() ? save_line(file_summary(newest->second), true) : u8(rec.id);
+            text(name, 24, Vec2{tx, rr.y + px(18)}, t.ink_muted);
+            const String bk = tr(Str::SvBackups);
+            const double bw = pill_width(bk, 20, 24);
+            const RectF bb{rr.x + rr.w - px(20) - bw, rr.center().y - px(24), bw, px(48)};
+            const size_t nb = c.deleted_backups[rec.id];
+            text_fit(nb == 1 ? fill_first(tr(Str::SvDeletedLineOne), u8(rec.deleted_at))
+                             : fill_first(fill_first(tr(Str::SvDeletedLineMany), u8(rec.deleted_at)), Format(nb)),
+                     17, 13, Vec2{tx, rr.y + px(76)}, bb.x - px(16) - tx, t.ink_muted);
+            if (fire(ri, 0, pill_button(bb, bk, ButtonKind::Secondary, focused(ri, 0), true, 20)))
+                do_backups_deleted = rec.id;
+            break;
+        }
+        }
+    }
+    g_ui.mouse_consumed = consumed_before;
+    Graphics2D::SetScissorRect(old_scissor);
+    // A hint that the list goes on below.
+    if (m_sv_scroll < max_scroll - 1)
+        RectF{view.x, view.y + view.h - px(24), view.w, px(24)}.draw(
+            Arg::top = with_alpha(t.surface, 0.0), Arg::bottom = t.surface);
+
+    // --- actions (after drawing, so the lists above stay consistent this frame)
+    std::string err, new_id;
+    if (do_new) {
+        const auto r = m_library->create_save(gid, &new_id, &err);
+        if (r == app::SaveEdit::Ok) {
+            g_ui.play(Sfx::Seat);
+            show_toast(tr(Str::SvCreated));
+            m_sv_focus_save = new_id;
+        } else {
+            saves_edit_failed(r, err);
+        }
+    }
+    if (do_import) {
+        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvSavFilter), {U"sav"}}, FileFilter{tr(Str::SvAllFiles), {}}},
+                                           U"", fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
+        if (file) {
+            const std::filesystem::path p = to_path(*file);
+            const auto r = m_library->import_save(gid, p, &new_id, &err);
+            if (r == app::SaveEdit::Ok) {
+                g_ui.play(Sfx::Seat);
+                show_toast(fill_first(tr(Str::SvImported), save_name(summary(new_id))));
+                m_sv_focus_save = new_id;
+            } else if (r == app::SaveEdit::WrongSize || r == app::SaveEdit::BadChecksum || r == app::SaveEdit::Unreadable) {
+                PV_LOG("import of %s refused: %s", platform::path_utf8(p).c_str(), err.c_str());
+                std::error_code ec;
+                const auto size = std::filesystem::file_size(p, ec);
+                const String why = r == app::SaveEdit::WrongSize
+                                       ? fill_first(tr(Str::SvImportWrongSize), Format(ec ? 0 : (uint64)size))
+                                   : r == app::SaveEdit::BadChecksum ? tr(Str::SvImportBadChecksum)
+                                                                     : tr(Str::SvImportUnreadable);
+                open_notice(tr(Str::TabSaves), tr(Str::SvImportFailedTitle), why);
+            } else {
+                saves_edit_failed(r, err);
+            }
+        }
+    }
+    if (!do_export.empty()) {
+        const app::SaveSummary& s = summary(do_export);
+        const String suggested = safe_file_name(short_name + U" - " + (s.valid ? save_name(s) : u8(do_export))) + U".sav";
+        const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvSavFilter), {U"sav"}}}, U"",
+                                           fill_first(tr(Str::SvExportDialog), save_name(s)), suggested);
+        if (file) {
+            std::filesystem::path p = to_path(*file);
+            if (!p.has_extension()) p += ".sav";
+            const auto r = m_library->export_save(do_export, p, &err);
+            if (r == app::SaveEdit::Ok) {
+                g_ui.play(Sfx::Tick);
+                show_toast(fill_first(tr(Str::SvExported), u8(p.filename())));
+            } else {
+                PV_LOG("export of '%s' to %s failed: %s", do_export.c_str(), platform::path_utf8(p).c_str(), err.c_str());
+                open_notice(tr(Str::TabSaves), tr(Str::SvExportFailedTitle),
+                            fill_first(tr(Str::SvExportFailedBody), u8(err.empty() ? std::string("-") : err)));
+            }
+        }
+    }
+    if (!do_put.empty()) {
+        const auto r = m_library->swap(gid, do_put);
+        if (r == app::SaveEdit::Ok) {
+            g_ui.play(Sfx::Seat); // the cartridge clicks as the save seats
+            show_toast(fill_first(tr(Str::SvSwapped), save_name(summary(do_put))));
+            m_sv_focus_save = do_put;
+        } else {
+            saves_edit_failed(r, err);
+        }
+    }
+    if (!do_recover.empty()) {
+        const auto r = m_library->recover_quarantined(do_recover, &new_id, &err);
+        if (r == app::SaveEdit::Ok) {
+            g_ui.play(Sfx::Tick);
+            show_toast(tr(Str::SvRecovered));
+            m_sv_focus_save = new_id;
+        } else if (r == app::SaveEdit::Unreadable) {
+            PV_LOG("set-aside copy %s not recovered: %s", platform::path_utf8(do_recover).c_str(), err.c_str());
+            open_notice(tr(Str::TabSaves), tr(Str::SvEditFailedTitle), tr(Str::SvRecoverUnreadable));
+        } else {
+            saves_edit_failed(r, err);
+        }
+    }
+    if (!do_backups.empty() || !do_backups_deleted.empty()) {
+        m_sv_target_deleted = do_backups.empty();
+        m_sv_target = m_sv_target_deleted ? do_backups_deleted : do_backups;
+        m_sv_backups = m_library->list_backups(m_sv_target);
+        m_modal = Modal::Backups;
+        m_modal_t = 0;
+        m_modal_focus = 0;
+        g_ui.play(Sfx::Prompt);
+    }
+    if (!do_delete.empty()) {
+        m_sv_target = do_delete;
+        m_modal = Modal::ConfirmDelete;
+        m_modal_t = 0;
+        m_modal_focus = 0; // Cancel: destructive defaults are safe
+        g_ui.play(Sfx::Prompt);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// dialogs
+// ---------------------------------------------------------------------------
+
+void HostApp::draw_backups_modal(double scale) {
+    const Theme& t = T();
+    const double W = Scene::Width(), H = Scene::Height();
+    const int n = std::min((int)m_sv_backups.size(), app::SaveLibrary::kBackupsKept);
+    const bool locked = !m_sv_target_deleted && m_library->is_locked(m_sv_target);
+    const double row_h = px(56), gap = px(8);
+    const double list_h = n == 0 ? px(60) : n * (row_h + gap);
+    const double card_h = px(128 + 28 + 40 + 16) + list_h + (locked ? px(36) : 0) + px(32 + 68 + 32);
+    const RectF card{W / 2 - px(460), std::max(px(16), H / 2 - card_h / 2), px(920), card_h};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const auto rec = m_library->record(m_sv_target);
+    String title = u8(m_sv_target);
+    if (rec) {
+        const int gi = game_index(rec->game_id);
+        const app::SaveSummary& s = m_sv_target_deleted ? app::SaveSummary{} : summary(m_sv_target);
+        const String game = gi >= 0 ? u8(app::cart_label(m_games[gi].game.title).name) : u8(rec->game_id);
+        title = game + U" · " + (m_sv_target_deleted ? u8(m_sv_target) : save_name(s));
+    }
+    const ColorF ball = rec ? game_color(rec->game_id) : t.accent;
+    const RectF body = card_with_header(card, tr(Str::SvBackupsKicker), title, ball);
+    double y = body.y + px(28);
+    text_fit(tr(Str::SvBackupsIntro), 20, 15, Vec2{body.x + px(40), y + px(14)}, body.w - px(80), t.ink_muted);
+    y += px(40 + 16);
+    if (locked) {
+        text_fit(tr(Str::SvBackupsInUse), 20, 15, Vec2{body.x + px(40), y + px(12)}, body.w - px(80), t.warning_text);
+        y += px(36);
+    }
+
+    // Focus: 0..n-1 the rows, n the Close button.
+    const int close_index = n;
+    if (KeyUp.down()) m_modal_focus = std::max(0, m_modal_focus - 1);
+    if (KeyDown.down()) m_modal_focus = std::min(close_index, m_modal_focus + 1);
+    m_modal_focus = std::clamp(m_modal_focus, 0, close_index);
+    const bool enter = m_modal_t > 0 && KeyEnter.down();
+    int restore = -1;
+    const String label = m_sv_target_deleted ? tr(Str::SvRestoreAsNew) : tr(Str::SvRestore);
+    const double lw = pill_width(label, 20, 24);
+    if (n == 0) text(tr(Str::SvBackupsNone), 22, Vec2{body.x + px(40), y + px(14)}, t.ink);
+    for (int i = 0; i < n; i++) {
+        const app::BackupInfo& b = m_sv_backups[i];
+        const RectF rr{body.x + px(40), y, body.w - px(80), row_h};
+        rr.rounded(px(18)).draw(t.surface_alt);
+        text_left_center(u8(b.when), 20, Vec2{rr.x + px(20), rr.center().y}, t.ink);
+        const RectF rb{rr.x + rr.w - px(6) - lw, rr.y + px(5), lw, row_h - px(10)};
+        text_fit(save_line(file_summary(b.path), true), 20, 14, Vec2{rr.x + px(250), rr.center().y},
+                 rb.x - px(16) - (rr.x + px(250)), t.ink_muted);
+        if (pill_button(rb, label, ButtonKind::Secondary, m_modal_focus == i, !locked, 20) && !locked) restore = i;
+        if (enter && m_modal_focus == i && !locked) restore = i;
+        y += row_h + gap;
+    }
+    const String close = tr(Str::Close);
+    const double cw = std::max(pill_width(close, 24, 40), px(160));
+    bool close_hit = pill_button(RectF{card.x + card.w - px(40) - cw, card.y + card.h - px(32 + 68), cw, px(68)}, close,
+                                 ButtonKind::Primary, m_modal_focus == close_index);
+    if (enter && m_modal_focus == close_index) close_hit = true;
+    if (close_hit) {
+        m_modal = Modal::None;
+        return;
+    }
+    if (restore < 0) return;
+
+    const app::BackupInfo b = m_sv_backups[restore];
+    std::string err, new_id;
+    if (m_sv_target_deleted) {
+        const auto r = m_library->restore_deleted(m_sv_target, b.path, &new_id, &err);
+        m_modal = Modal::None;
+        if (r == app::SaveEdit::Ok) {
+            g_ui.play(Sfx::Tick);
+            show_toast(tr(Str::SvRestoredAsNew));
+            m_sv_focus_save = new_id;
+        } else {
+            saves_edit_failed(r, err);
+        }
+        return;
+    }
+    const auto r = m_library->restore_backup(m_sv_target, b.path, &err);
+    m_modal = Modal::None;
+    if (r == app::SaveEdit::Ok) {
+        g_ui.play(Sfx::Tick);
+        show_toast(fill_first(tr(Str::SvRestored), u8(b.when)));
+    } else {
+        saves_edit_failed(r, err);
+    }
+}
+
+void HostApp::draw_delete_modal(double scale) {
+    const Theme& t = T();
+    const double W = Scene::Width(), H = Scene::Height();
+    const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const app::SaveSummary& s = summary(m_sv_target);
+    const auto rec = m_library->record(m_sv_target);
+    const RectF body = card_with_header(card, tr(Str::SvDeleteKicker), fill_first(tr(Str::SvDeleteTitle), save_line(s, false)),
+                                        rec ? game_color(rec->game_id) : t.accent);
+    text_box(tr(Str::SvDeleteBody), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
+    const String cancel = tr(Str::Cancel), del = tr(Str::SvDelete);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), dw = std::max(pill_width(del, 24, 40), px(160));
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF dr{card.x + card.w - px(40) - dw, by, dw, px(68)};
+    const RectF cr{dr.x - px(16) - cw, by, cw, px(68)};
+    if (KeyLeft.down()) m_modal_focus = 0;
+    if (KeyRight.down()) m_modal_focus = 1;
+    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
+    bool del_hit = pill_button(dr, del, ButtonKind::DangerFilled, m_modal_focus == 1);
+    if (m_modal_t > 0 && KeyEnter.down()) (m_modal_focus == 0 ? cancel_hit : del_hit) = true;
+    if (cancel_hit) {
+        m_modal = Modal::None;
+        return;
+    }
+    if (!del_hit) return;
+    std::string err;
+    const auto r = m_library->delete_save(m_sv_target, &err);
+    m_modal = Modal::None;
+    if (r == app::SaveEdit::Ok) {
+        g_ui.play(Sfx::Tick);
+        show_toast(tr(Str::SvDeleted));
+    } else if (r == app::SaveEdit::InCartridge) {
+        g_ui.play(Sfx::Error);
+    } else {
+        saves_edit_failed(r, err);
+    }
+}
+
+} // namespace pv::ui
