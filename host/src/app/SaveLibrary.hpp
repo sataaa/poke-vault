@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -21,6 +22,15 @@ struct SaveRecord {
     std::string game_id;     // fixed at creation: decides the ROM everywhere
     std::string file;        // file name under saves/
     std::string last_played; // "YYYY-MM-DD HH:MM", empty if never committed
+};
+
+// What moving the saves folder did.
+struct SavesMove {
+    bool busy = false;                 // refused: a game is using a save
+    bool same_folder = false;          // nothing to do: that is already the saves folder
+    int moved = 0;                     // save files now in the new folder
+    std::vector<fs::path> backups;     // files that were already there, renamed so nothing is lost
+    std::vector<fs::path> left_behind; // originals that were copied but could not be deleted
 };
 
 struct SaveLock {
@@ -61,6 +71,17 @@ public:
     fs::path quarantine(const std::string& save_id, const std::string& instance_id, const fs::path& working,
                         std::string* err);
 
+    // Makes `new_dir` the saves folder and moves every save file there. A file
+    // of the same name already in `new_dir` is first renamed to
+    // <name>.backup-<time>.sav, so nothing is overwritten. `store_choice` runs
+    // once the files are in place (it records the new folder in config.json);
+    // if it fails, or any step before it does, everything is put back as it
+    // was. Refused while any save is locked.
+    bool move_saves(const fs::path& new_dir, const std::function<bool()>& store_choice, SavesMove* out,
+                    std::string* err);
+    fs::path saves_folder() const;
+
+    // The data root and its fixed folders. The saves folder can change: ask saves_folder().
     const DataPaths& paths() const { return m_paths; }
 
 private:

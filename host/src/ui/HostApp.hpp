@@ -41,7 +41,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave };
+    enum class Modal { None, Error, MidSave, Notice };
     enum class Zone { Content, Tabs };
 
     // --- setup and services
@@ -76,6 +76,8 @@ private:
     void start_game(int index);
     void request_turn_off();
     void open_error(const app::SessionOutcome& o);
+    void open_notice(const String& kicker, const String& title, const String& body);
+    void move_saves_to(const std::filesystem::path& target);
     String outcome_details(const app::SessionOutcome& o) const;
     void show_toast(const String& s);
     void switch_tab(Tab t);
@@ -127,6 +129,7 @@ private:
     Modal m_modal = Modal::None;
     double m_modal_t = 0;
     String m_err_title, m_err_body, m_err_details;
+    String m_note_kicker, m_note_title, m_note_body;
     bool m_err_expanded = false;
     int m_modal_focus = 0;
     double m_copied_t = -1;
@@ -145,7 +148,7 @@ private:
     // settings
     int m_set_focus = 0;
     int m_set_col = 0; // mapping row: 0 keyboard, 1 controller
-    enum class Edit { None, ProfileName, RomFolder };
+    enum class Edit { None, ProfileName, SavesFolder };
     Edit m_edit = Edit::None;
     String m_edit_text;
     int m_capture_row = -1; // mapping row waiting for a key/button

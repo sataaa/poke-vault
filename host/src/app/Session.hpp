@@ -64,7 +64,6 @@ struct Frame {
 struct SessionSettings {
     InstalledGame game;
     std::string save_id;
-    fs::path rom_dir;
     int volume = 80;
     bool muted = false;
     uint64_t log_frame_hash_at = 0; // verification aid: log the hash of this frame, 0 = off

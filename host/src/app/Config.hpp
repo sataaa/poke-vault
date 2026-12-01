@@ -28,7 +28,7 @@ struct Config {
     int ui_volume = 60;   // 0..100
     ControllerChoice controller;
     Bindings bindings = default_bindings();
-    std::string rom_dir = "D:\\games\\poke-vault\\build\\gb\\roms";
+    std::string saves_dir; // empty: the default saves folder under the data root
     std::string install_root; // empty: <exe dir>\games
 };
 

@@ -188,7 +188,7 @@ void Session::worker() {
     std::error_code ec;
     fs::remove_all(session_dir, ec);
     fs::create_directories(session_dir, ec);
-    fs::path rom_src = m_settings.rom_dir / platform::path_from_utf8(g.game.rom_file);
+    const fs::path& rom_src = g.rom;
     if (!fs::copy_file(rom_src, launch.rom, fs::copy_options::overwrite_existing, ec)) {
         out.rom_problem = true;
         return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, path_utf8(rom_src) + " (" + ec.message() + ")");

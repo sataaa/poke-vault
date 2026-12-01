@@ -99,10 +99,17 @@ ScanResult scan_install_root(const fs::path& root, const std::vector<CatalogGame
             r.skipped.push_back(name + ": " + cat->exe + " is missing");
             continue;
         }
+        // The install step puts the player's ROM next to the exe; without it the game cannot boot.
+        fs::path rom = it->path() / platform::path_from_utf8(cat->rom_file);
+        if (!fs::is_regular_file(rom, ec)) {
+            r.skipped.push_back(name + ": " + cat->rom_file + " is missing (build and install the game again)");
+            continue;
+        }
         InstalledGame g;
         g.game = *cat;
         g.install_dir = it->path();
         g.exe = exe;
+        g.rom = rom;
         g.build_info = std::move(info);
         found[name] = std::move(g);
     }

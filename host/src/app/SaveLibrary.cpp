@@ -1,5 +1,7 @@
 #include "SaveLibrary.hpp"
 
+#include <set>
+
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "Json.hpp"
@@ -171,6 +173,126 @@ bool SaveLibrary::commit(const std::string& save_id, const fs::path& working, st
     auto it = m_saves.find(save_id);
     if (it != m_saves.end()) it->second.last_played = platform::timestamp_human();
     persist_locked();
+    return true;
+}
+
+fs::path SaveLibrary::saves_folder() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_paths.saves();
+}
+
+bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<bool()>& store_choice, SavesMove* out,
+                             std::string* err) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    *out = SavesMove();
+    auto fail = [&](const std::string& why) {
+        if (err) *err = why;
+        return false;
+    };
+    if (!m_locks.empty()) {
+        out->busy = true;
+        return fail("a game is using a save");
+    }
+    const fs::path old_dir = m_paths.saves();
+    const fs::path new_dir = new_dir_in.lexically_normal();
+    if (!new_dir.is_absolute()) return fail("not a full path: " + path_utf8(new_dir));
+    std::error_code ec;
+    fs::create_directories(new_dir, ec);
+    if (!fs::is_directory(new_dir, ec)) return fail("cannot create " + path_utf8(new_dir));
+    if (fs::is_directory(old_dir, ec) && fs::equivalent(old_dir, new_dir, ec)) {
+        out->same_folder = true;
+        return true;
+    }
+
+    std::set<std::string> names; // every save file name the library knows
+    for (const auto& [id, rec] : m_saves)
+        if (!rec.file.empty()) names.insert(rec.file);
+
+    struct Item {
+        fs::path src, dst, staged, backup;
+        bool has_src = false, placed = false;
+    };
+    std::vector<Item> items;
+    for (const std::string& n : names) {
+        Item it;
+        it.src = old_dir / path_from_utf8(n);
+        it.dst = new_dir / path_from_utf8(n);
+        it.staged = new_dir / path_from_utf8(n + ".moving");
+        it.has_src = fs::is_regular_file(it.src, ec);
+        items.push_back(std::move(it));
+    }
+    // Puts the new folder back as it was found: placed copies removed, backups renamed back.
+    auto undo = [&]() {
+        std::error_code e;
+        for (Item& it : items) {
+            if (it.placed) fs::remove(it.dst, e);
+            fs::remove(it.staged, e);
+            if (!it.backup.empty()) fs::rename(it.backup, it.dst, e);
+        }
+    };
+
+    // 1. Copy each save next to its destination and check the copy.
+    for (Item& it : items) {
+        if (!it.has_src) continue;
+        bool ok = false;
+        std::vector<uint8_t> data = platform::read_bytes(it.src, &ok);
+        std::string e;
+        if (!ok) {
+            undo();
+            return fail("cannot read " + path_utf8(it.src));
+        }
+        if (!platform::write_file_atomic(it.staged, data.data(), data.size(), &e) ||
+            platform::read_bytes(it.staged, &ok) != data || !ok) {
+            undo();
+            return fail("cannot write " + path_utf8(it.staged) + (e.empty() ? "" : " (" + e + ")"));
+        }
+    }
+    // 2. Files already there with the same names become backups. Every one is
+    //    renamed, even where we have no save to bring, so that afterwards the new
+    //    folder holds exactly the saves the player had.
+    const std::string stamp = platform::timestamp_compact();
+    for (Item& it : items) {
+        if (!fs::exists(it.dst, ec)) continue;
+        const std::string stem = path_utf8(it.dst.stem()), ext = path_utf8(it.dst.extension());
+        fs::path b = new_dir / path_from_utf8(stem + ".backup-" + stamp + ext);
+        for (int k = 2; fs::exists(b, ec); k++)
+            b = new_dir / path_from_utf8(stem + ".backup-" + stamp + "-" + std::to_string(k) + ext);
+        fs::rename(it.dst, b, ec);
+        if (ec) {
+            undo();
+            return fail("cannot rename " + path_utf8(it.dst) + " (" + ec.message() + ")");
+        }
+        it.backup = b;
+    }
+    // 3. The copies take their final names.
+    for (Item& it : items) {
+        if (!it.has_src) continue;
+        fs::rename(it.staged, it.dst, ec);
+        if (ec) {
+            undo();
+            return fail("cannot rename " + path_utf8(it.staged) + " (" + ec.message() + ")");
+        }
+        it.placed = true;
+    }
+    // 4. Switch over and record the choice; until that is stored the old folder stays in charge.
+    const fs::path previous_choice = m_paths.saves_dir;
+    m_paths.saves_dir = new_dir;
+    if (store_choice && !store_choice()) {
+        m_paths.saves_dir = previous_choice;
+        undo();
+        return fail("cannot store the new saves folder in config.json");
+    }
+    // 5. The originals go last.
+    for (Item& it : items) {
+        if (!it.has_src) continue;
+        out->moved++;
+        fs::remove(it.src, ec);
+        if (ec) out->left_behind.push_back(it.src);
+    }
+    for (const Item& it : items)
+        if (!it.backup.empty()) out->backups.push_back(it.backup);
+    PV_LOG("saves folder moved from %s to %s: %d save(s), %zu backup(s)", path_utf8(old_dir).c_str(),
+           path_utf8(new_dir).c_str(), out->moved, out->backups.size());
     return true;
 }
 

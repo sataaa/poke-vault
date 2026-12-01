@@ -1,4 +1,5 @@
 // Settings page and the Saves placeholder.
+#include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
@@ -8,9 +9,17 @@ namespace pv::ui {
 namespace {
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+String u8(const std::filesystem::path& p) { return Unicode::FromUTF8(platform::path_utf8(p)); }
+
+// Fills the first "{}" only, for patterns with more than one.
+String fill_first(const String& pattern, const String& arg) {
+    const size_t at = pattern.indexOf(U"{}");
+    if (at == String::npos) return pattern;
+    return pattern.substr(0, at) + arg + pattern.substr(at + 2);
+}
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowGameVol = 4, kRowUiVol = 5,
-              kRowRom = 6, kRowController = 7, kRowMapFirst = 8, kRowReset = 8 + app::kGbButtonCount,
+              kRowSaves = 6, kRowController = 7, kRowMapFirst = 8, kRowReset = 8 + app::kGbButtonCount,
               kRowCount = kRowReset + 1;
 
 const String& button_name(int i) {
@@ -102,6 +111,54 @@ void HostApp::draw_saves_placeholder() {
     }
 }
 
+void HostApp::move_saves_to(const std::filesystem::path& target) {
+    const std::filesystem::path from = m_library->saves_folder();
+    app::SavesMove mv;
+    std::string err;
+    // The new folder is recorded in config.json once the files are in place;
+    // the move is undone if that cannot be written.
+    auto store = [&]() {
+        app::Config c = m_cfg;
+        c.saves_dir = platform::path_utf8(target.lexically_normal());
+        std::string e;
+        if (!app::save_config(m_paths.config(), c, &e)) {
+            PV_LOG("cannot save config.json: %s", e.c_str());
+            return false;
+        }
+        m_cfg = c;
+        return true;
+    };
+    if (!m_library->move_saves(target, store, &mv, &err)) {
+        PV_LOG("saves not moved to %s: %s", platform::path_utf8(target).c_str(), err.c_str());
+        if (mv.busy) {
+            m_set_message = tr(Str::SavesFolderBusy);
+            m_set_message_t = 0;
+            m_set_message_ok = false;
+            g_ui.play(Sfx::Error);
+            return;
+        }
+        open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
+                    fill_first(fill_first(tr(Str::SavesMoveFailedBody), u8(from)), u8(err)));
+        return;
+    }
+    if (mv.same_folder) {
+        m_set_message = tr(Str::SavesSameFolder);
+        m_set_message_t = 0;
+        m_set_message_ok = true;
+        return;
+    }
+    for (const auto& p : mv.left_behind) PV_LOG("old save left behind (could not delete): %s", platform::path_utf8(p).c_str());
+    const String where = u8(m_library->saves_folder());
+    String body = mv.moved > 0 ? fill_first(fill_first(tr(Str::SavesMovedBody), Format(mv.moved)), where)
+                               : fill_first(tr(Str::SavesMovedNone), where);
+    if (!mv.backups.empty()) {
+        String names;
+        for (const auto& b : mv.backups) names += (names.isEmpty() ? U"" : U"\n") + u8(b.filename());
+        body += U"\n\n" + fill_first(tr(Str::SavesMovedBackups), names);
+    }
+    open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMovedTitle), body);
+}
+
 String HostApp::gentle_bind_message(app::BindResult r, app::GbButton other) const {
     switch (r) {
     case app::BindResult::Reserved: return tr(Str::BindReserved);
@@ -145,8 +202,8 @@ void HostApp::draw_settings() {
     };
     auto begin_edit = [&](Edit e) {
         m_edit = e;
-        m_edit_text = e == Edit::ProfileName ? u8(m_cfg.profile_name) : u8(m_cfg.rom_dir);
-        m_set_focus = e == Edit::ProfileName ? kRowProfile : kRowRom;
+        m_edit_text = e == Edit::ProfileName ? u8(m_cfg.profile_name) : u8(m_library->saves_folder());
+        m_set_focus = e == Edit::ProfileName ? kRowProfile : kRowSaves;
     };
     auto commit_edit = [&]() {
         if (m_edit == Edit::ProfileName) {
@@ -155,10 +212,15 @@ void HostApp::draw_settings() {
             if (check == app::NameCheck::Empty) return message(tr(Str::NameEmpty), false);
             if (check == app::NameCheck::TooLong) return message(tr(Str::NameTooLong), false);
             m_cfg.profile_name = name;
-        } else if (m_edit == Edit::RomFolder) {
+        } else if (m_edit == Edit::SavesFolder) {
             const String dir = m_edit_text.trimmed();
-            if (dir.isEmpty()) return message(tr(Str::RomFolderEmpty), false);
-            m_cfg.rom_dir = dir.toUTF8();
+            if (dir.isEmpty()) return message(tr(Str::SavesFolderEmpty), false);
+            const std::filesystem::path target = platform::path_from_utf8(dir.toUTF8());
+            if (!target.is_absolute()) return message(tr(Str::SavesFolderNotFull), false);
+            if (running()) return message(tr(Str::SavesFolderBusy), false);
+            m_edit = Edit::None;
+            move_saves_to(target);
+            return;
         }
         m_edit = Edit::None;
         changed();
@@ -337,14 +399,14 @@ void HostApp::draw_settings() {
         }
         y += row_h + gap;
     }
-    // ROM folder
+    // Saves folder: changing it moves the saves there
     {
-        const RectF r = row(y, tr(Str::SetRomFolder));
+        const RectF r = row(y, tr(Str::SetSavesFolder));
         const RectF f{r.x + px(200), r.center().y - px(26), r.w - px(200 + 24), px(52)};
-        text_field(f, u8(m_cfg.rom_dir), m_edit == Edit::RomFolder, m_edit_text, focus(kRowRom));
-        if (clicked(f) || activate == kRowRom) {
-            if (m_edit == Edit::RomFolder) commit_edit();
-            else begin_edit(Edit::RomFolder);
+        text_field(f, u8(m_library->saves_folder()), m_edit == Edit::SavesFolder, m_edit_text, focus(kRowSaves));
+        if (clicked(f) || activate == kRowSaves) {
+            if (m_edit == Edit::SavesFolder) commit_edit();
+            else begin_edit(Edit::SavesFolder);
         }
         y += row_h + gap;
         text(tr(Str::EditHint), 17, Vec2{x0 + px(8), y}, t.ink_muted);

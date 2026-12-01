@@ -50,6 +50,7 @@ void HostApp::init() {
     std::string err;
     m_onboarding = !app::load_config(m_paths.config(), &m_cfg, &err);
     if (!err.empty()) PV_LOG("%s (defaults used)", err.c_str());
+    if (!m_cfg.saves_dir.empty()) m_paths.saves_dir = path_from_utf8(m_cfg.saves_dir);
     m_library = std::make_unique<app::SaveLibrary>(m_paths);
     err.clear();
     auto quarantined = m_library->load(&err);
@@ -232,7 +233,6 @@ void HostApp::start_game(int index) {
     app::SessionSettings s;
     s.game = g;
     s.save_id = m_library->cartridge_save(g.game.id);
-    s.rom_dir = path_from_utf8(m_cfg.rom_dir);
     s.volume = m_cfg.game_volume;
     s.muted = m_cfg.game_volume == 0;
     s.log_frame_hash_at = m_opts.log_frame_hash_at;
@@ -389,6 +389,16 @@ void HostApp::open_error(const app::SessionOutcome& o) {
     g_ui.play(Sfx::Prompt); // every dialog opens with the soft prompt tone
 }
 
+void HostApp::open_notice(const String& kicker, const String& title, const String& body) {
+    m_note_kicker = kicker;
+    m_note_title = title;
+    m_note_body = body;
+    m_modal = Modal::Notice;
+    m_modal_t = 0;
+    m_modal_focus = 0;
+    g_ui.play(Sfx::Prompt);
+}
+
 // ---------------------------------------------------------------------------
 // input
 // ---------------------------------------------------------------------------
@@ -404,7 +414,7 @@ void HostApp::handle_global_keys() {
         m_menu_open = false;
     }
     if (KeyEscape.down() && !editing) {
-        if (m_modal == Modal::Error) {
+        if (m_modal == Modal::Error || m_modal == Modal::Notice) {
             m_modal = Modal::None;
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
@@ -723,13 +733,15 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const auto& g = m_games[m_selected];
     const std::string sid = m_library->cartridge_save(g.game.id);
     const bool has_save = m_library->has_save_data(sid);
-    const RectF card{x0, top + px(586), px(1344), px(190)};
+    const RectF card{x0, top + px(586), px(1344), px(236)};
     RoundRect cr = card.rounded(px(24));
     cr.drawShadow(Vec2{0, px(8)}, px(28), 0, t.shadow);
     cr.draw(t.surface);
     ball_icon(Vec2{card.x + px(40 + 28), card.center().y}, px(28), game_color(g.game.id));
     const double tx = card.x + px(40 + 56 + 26);
-    text(u8(g.game.title), 36, Vec2{tx, card.y + px(34)}, t.ink);
+    // The title has the card's whole width; the buttons sit below it, so a long
+    // title such as Yellow's never runs under them.
+    text_fit(u8(g.game.title), 36, 24, Vec2{tx, card.y + px(34 + 24)}, card.x + card.w - px(40) - tx, t.ink);
     text(has_save ? tr(Str::DetailSaved) : tr(Str::DetailNoSave), 26, Vec2{tx, card.y + px(34 + 48)}, t.ink);
     String last = tr(Str::DetailNeverPlayed);
     if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
@@ -739,10 +751,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const bool gb = g.game.platform == "gb";
     const String play = tr(Str::Play);
     const double pw = pill_width(play, 32, 64);
-    const RectF play_r{card.x + card.w - px(40) - pw, card.center().y - px(44), pw, px(88)};
+    const RectF play_r{card.x + card.w - px(40) - pw, card.y + card.h - px(34 + 88), pw, px(88)};
     const String manage = tr(Str::ManageSave);
     const double mw = pill_width(manage, 24, 40);
-    const RectF manage_r{play_r.x - px(16) - mw, card.center().y - px(34), mw, px(68)};
+    const RectF manage_r{play_r.x - px(16) - mw, play_r.center().y - px(34), mw, px(68)};
     if (pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) switch_tab(Tab::Saves);
     if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, gb, 32)) start_game(m_selected);
     if (!gb) text(tr(Str::PlayN64Later), 17, Vec2{play_r.x, play_r.y + play_r.h + px(6)}, t.ink_muted);
@@ -1083,6 +1095,23 @@ void HostApp::draw_modal() {
             m_modal = Modal::None;
             if (m_session) m_session->request_kill();
         }
+        return;
+    }
+
+    if (m_modal == Modal::Notice) {
+        const RectF card{W / 2 - px(460), H / 2 - px(250), px(920), px(500)};
+        const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+        RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+        const RectF body = card_with_header(card, m_note_kicker, m_note_title, t.accent);
+        text_box(m_note_body, 24, RectF{body.x + px(40), body.y + px(28), body.w - px(80), px(230)}, t.ink);
+        const String ok = tr(Str::Ok);
+        const double ow = std::max(pill_width(ok, 24, 40), px(160));
+        bool ok_hit = pill_button(RectF{card.x + card.w - px(40) - ow, card.y + card.h - px(32 + 68), ow, px(68)}, ok,
+                                  ButtonKind::Primary, true);
+        // m_modal_t is still 0 in the frame that opened the notice: the Enter that
+        // confirmed the change must not dismiss it at once.
+        if (m_modal_t > 0 && KeyEnter.down()) ok_hit = true;
+        if (ok_hit) m_modal = Modal::None;
         return;
     }
 

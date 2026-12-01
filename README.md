@@ -31,7 +31,7 @@ Red, Blue and Yellow are recompiled on your machine from your own ROMs. Nothing 
    tools/gb-build/build-all.sh
    ```
 
-   The first run also sets up vcpkg (SDL2 only, a few minutes). The spokes end up in `D:\games\poke-vault\app\games\<gameId>\`. Generated C, objects and logs stay in `D:\games\poke-vault\build\gb\`.
+   The first run also sets up vcpkg (SDL2 only, a few minutes). The spokes end up in `D:\games\poke-vault\app\games\<gameId>\`, each with a copy of your ROM that Poke Vault boots it from. Generated C, objects and logs stay in `D:\games\poke-vault\build\gb\`.
 
 See [`tools/gb-build/README.md`](tools/gb-build/README.md) for the steps, options and pins.
 
@@ -84,12 +84,12 @@ On first launch Poke Vault asks for a profile name. Pick a cartridge and press *
 Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 
 - `config.json` holds your settings.
-- `saves\<gameId>.sav` is the save for each cartridge.
+- `saves\<gameId>.sav` is the save for each cartridge. You can move the saves folder in Settings. Poke Vault then moves your saves there; any save files already in that folder with the same names are renamed to `<gameId>.backup-<time>.sav` first, and Poke Vault tells you which.
 - `sessions\` holds the working copy a running game writes to. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
 - `quarantine\` keeps working copies from games that crashed or were forced off. These copies are never committed.
 - `logs\host.log` is the log.
 
-The ROMs are read from `D:\games\poke-vault\build\gb\roms\`. You can change that folder in Settings.
+Each game boots from the ROM installed in its own folder under `app\games\`. A game folder without its ROM is not shown on the shelf; build and install the game again to put it back.
 
 Options for testing:
 

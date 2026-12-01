@@ -7,6 +7,7 @@
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
 //   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionPolicy,Paths}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -98,6 +99,8 @@ static void test_scan() {
     auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
     fs::path root = fresh_dir("install");
     // Red: valid. Blue: no BUILD-INFO. Yellow: wrong gameId. Stadium: absent. Junk: unknown folder.
+    for (const char* rom : {"pokered/pokered.gb", "pokeblue/pokeblue.gb", "pokeyellow/pokeyellow.gbc"})
+        write_file(root / rom, "ROM");
     write_file(root / "pokered" / "pokered.exe", "MZ");
     write_file(root / "pokered" / "BUILD-INFO.txt", "gameId=pokered\nmsvc=14.44\n");
     write_file(root / "pokeblue" / "pokeblue.exe", "MZ");
@@ -122,6 +125,15 @@ static void test_scan() {
     // All three valid: catalogue order, whatever the folder order.
     write_file(root / "pokeblue" / "pokeblue.exe", "MZ");
     write_file(root / "pokeyellow" / "BUILD-INFO.txt", "gameId=pokeyellow\n");
+    r = app::scan_install_root(root, catalog);
+    CHECK(r.games.size() == 3);
+    if (r.games.size() == 3) CHECK(r.games[2].rom.filename() == "pokeyellow.gbc");
+
+    // A game whose ROM was not installed next to it is skipped.
+    fs::remove(root / "pokeblue" / "pokeblue.gb");
+    r = app::scan_install_root(root, catalog);
+    CHECK(r.games.size() == 2);
+    write_file(root / "pokeblue" / "pokeblue.gb", "ROM");
     r = app::scan_install_root(root, catalog);
     CHECK(r.games.size() == 3);
     if (r.games.size() == 3) {
@@ -264,6 +276,81 @@ static void test_stale_lock_after_host_crash() {
     CHECK(lib2.load(&err).empty());
 }
 
+static void test_move_saves() {
+    app::DataPaths paths{fresh_dir("data-move")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue"), fake_game("pokeyellow")});
+    write_file(lib.canonical_path("pokered"), "RED");
+    write_file(lib.canonical_path("pokeblue"), "BLUE");
+    // pokeyellow has no save yet.
+
+    // The new folder already holds a Red save and a Yellow save of its own.
+    fs::path to = g_tmp_root / "moved-saves" / "inner";
+    std::error_code ec;
+    fs::remove_all(to.parent_path(), ec);
+    write_file(to / "pokered.sav", "OTHER-RED");
+    write_file(to / "pokeyellow.sav", "OTHER-YELLOW");
+    write_file(to / "notes.txt", "keep me");
+
+    // Storing the choice fails: everything is put back.
+    app::SavesMove mv;
+    CHECK(!lib.move_saves(to, [] { return false; }, &mv, &err));
+    CHECK(lib.saves_folder() == paths.saves());
+    CHECK(platform::read_text(paths.saves() / "pokered.sav") == "RED");
+    CHECK(platform::read_text(to / "pokered.sav") == "OTHER-RED");
+    CHECK(platform::read_text(to / "pokeyellow.sav") == "OTHER-YELLOW");
+    CHECK(!fs::exists(to / "pokeblue.sav"));
+    CHECK(!fs::exists(to / "pokered.sav.moving"));
+
+    // Refused while a game holds a save.
+    CHECK(lib.acquire("pokered", "pokered-1", paths.sessions() / "x.sav"));
+    CHECK(!lib.move_saves(to, nullptr, &mv, &err));
+    CHECK(mv.busy);
+    lib.release("pokered");
+
+    // A relative path is refused.
+    CHECK(!lib.move_saves(fs::path("relative") / "dir", nullptr, &mv, &err));
+
+    // The real move.
+    bool stored = false;
+    CHECK(lib.move_saves(to, [&] { return stored = true; }, &mv, &err));
+    CHECK(stored);
+    CHECK(mv.moved == 2);
+    CHECK(mv.backups.size() == 2);
+    CHECK(mv.left_behind.empty());
+    CHECK(lib.saves_folder() == to.lexically_normal());
+    CHECK(lib.canonical_path("pokered") == to.lexically_normal() / "pokered.sav");
+    CHECK(platform::read_text(to / "pokered.sav") == "RED");
+    CHECK(platform::read_text(to / "pokeblue.sav") == "BLUE");
+    CHECK(!fs::exists(to / "pokeyellow.sav")); // Yellow still starts fresh
+    CHECK(!lib.has_save_data("pokeyellow"));
+    CHECK(!fs::exists(paths.default_saves() / "pokered.sav"));
+    CHECK(!fs::exists(paths.default_saves() / "pokeblue.sav"));
+    CHECK(platform::read_text(to / "notes.txt") == "keep me");
+    std::vector<std::string> backup_text;
+    for (const auto& b : mv.backups) {
+        CHECK(b.parent_path() == to.lexically_normal());
+        CHECK(b.filename().string().find(".backup-") != std::string::npos);
+        CHECK(b.extension() == ".sav");
+        backup_text.push_back(platform::read_text(b));
+    }
+    std::sort(backup_text.begin(), backup_text.end());
+    CHECK(backup_text == (std::vector<std::string>{"OTHER-RED", "OTHER-YELLOW"}));
+
+    // Commits now land in the new folder.
+    fs::path working = paths.sessions() / "pokered-1" / "pokered.sav";
+    write_file(working, "RED-2");
+    CHECK(lib.commit("pokered", working, &err));
+    CHECK(platform::read_text(to / "pokered.sav") == "RED-2");
+
+    // Moving to the folder it is already in does nothing.
+    CHECK(lib.move_saves(to / "." , nullptr, &mv, &err));
+    CHECK(mv.same_folder);
+    CHECK(mv.moved == 0);
+}
+
 static void test_atomic_write() {
     fs::path d = fresh_dir("atomic");
     std::string err;
@@ -284,6 +371,7 @@ static void test_config() {
     c.theme = "ultraball";
     c.ui_sounds = false;
     c.bindings.key[(int)app::GbButton::A] = 'K';
+    c.saves_dir = "E:\\\xE3\x82\xBB\xE3\x83\xBC\xE3\x83\x96"; // E:\セーブ
     CHECK(app::save_config(d / "config.json", c, &err));
     app::Config back;
     CHECK(app::load_config(d / "config.json", &back, &err));
@@ -291,6 +379,7 @@ static void test_config() {
     CHECK(back.theme == "ultraball");
     CHECK(!back.ui_sounds);
     CHECK(back.bindings.key[(int)app::GbButton::A] == 'K');
+    CHECK(back.saves_dir == c.saves_dir);
 
     // A hand-edited config cannot bind reserved keys.
     write_file(d / "config.json",
@@ -512,6 +601,7 @@ int main(int argc, char** argv) {
         {"games_json", test_games_json},
         {"build_info", test_build_info},
         {"scan", test_scan},
+        {"move_saves", test_move_saves},
         {"cart_label", test_cart_label},
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},

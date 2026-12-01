@@ -1,5 +1,5 @@
 // Where the host keeps its data. Everything lives under one root,
-// %LOCALAPPDATA%\PokeVault by default.
+// %LOCALAPPDATA%\PokeVault by default; only the saves folder can be moved elsewhere.
 #pragma once
 
 #include <filesystem>
@@ -11,8 +11,10 @@ namespace fs = std::filesystem;
 
 struct DataPaths {
     fs::path root;
+    fs::path saves_dir; // chosen by the player in Settings; empty: <root>\saves
 
-    fs::path saves() const { return root / "saves"; }
+    fs::path saves() const { return saves_dir.empty() ? default_saves() : saves_dir; }
+    fs::path default_saves() const { return root / "saves"; }
     fs::path sessions() const { return root / "sessions"; }
     fs::path quarantine() const { return root / "quarantine"; }
     fs::path logs() const { return root / "logs"; }

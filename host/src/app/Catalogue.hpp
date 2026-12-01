@@ -1,6 +1,6 @@
 // The installed-game catalogue: which games exist (games.json), and which of
 // them are built and installed under the install root (one folder per game id,
-// each with its exe and a BUILD-INFO.txt).
+// each with its exe, the player's ROM and a BUILD-INFO.txt).
 #pragma once
 
 #include <filesystem>
@@ -27,6 +27,7 @@ struct InstalledGame {
     CatalogGame game;
     fs::path install_dir;
     fs::path exe;
+    fs::path rom; // the player's ROM, copied in by the install step
     std::map<std::string, std::string> build_info;
 };
 
@@ -36,7 +37,7 @@ struct ScanResult {
 };
 
 // A folder counts as an installed game only if its name is a catalogue id, it
-// holds a BUILD-INFO.txt whose gameId matches, and the catalogue exe exists.
+// holds a BUILD-INFO.txt whose gameId matches, and the catalogue exe and ROM exist.
 ScanResult scan_install_root(const fs::path& root, const std::vector<CatalogGame>& catalog);
 
 // "Pokémon Red Version" -> {"Pokémon", "Red"}; text after ':' and a trailing " Version" are dropped.

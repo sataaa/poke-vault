@@ -19,19 +19,30 @@ double ease_out(double t) {
 }
 ColorF with_alpha(const ColorF& c, double a) { return ColorF{c.r, c.g, c.b, c.a * a}; }
 
+// Kosugi Maru follows the Japanese font convention of drawing U+005C as a yen
+// sign, so a Windows path would read D:¥games. On screen a backslash is drawn as
+// U+2216, which Kosugi Maru lacks and the M+ fallback draws as a true
+// backslash. Only the drawing changes: text that is copied keeps U+005C.
+namespace {
+DrawableText glyphs(const String& s) {
+    if (!s.contains(U'\\')) return g_ui.font()(s);
+    return g_ui.font()(s.replaced(U'\\', U'\u2216'));
+}
+} // namespace
+
 RectF text(const String& s, double size, const Vec2& top_left, const ColorF& color) {
-    return g_ui.font()(s).draw(px(size), top_left, color);
+    return glyphs(s).draw(px(size), top_left, color);
 }
 RectF text_center(const String& s, double size, const Vec2& center, const ColorF& color) {
-    return g_ui.font()(s).drawAt(px(size), center, color);
+    return glyphs(s).drawAt(px(size), center, color);
 }
 RectF text_left_center(const String& s, double size, const Vec2& lc, const ColorF& color) {
-    return g_ui.font()(s).draw(px(size), Arg::leftCenter = lc, color);
+    return glyphs(s).draw(px(size), Arg::leftCenter = lc, color);
 }
 RectF text_right_center(const String& s, double size, const Vec2& rc, const ColorF& color) {
-    return g_ui.font()(s).draw(px(size), Arg::rightCenter = rc, color);
+    return glyphs(s).draw(px(size), Arg::rightCenter = rc, color);
 }
-double text_width(const String& s, double size) { return g_ui.font()(s).region(px(size)).w; }
+double text_width(const String& s, double size) { return glyphs(s).region(px(size)).w; }
 
 RectF text_fit(const String& s, double size, double min_size, const Vec2& lc, double max_width, const ColorF& color) {
     double sz = size;
@@ -74,7 +85,7 @@ void text_box(const String& s, double size, const RectF& area, const ColorF& col
             while (!l.isEmpty() && text_width(l + U"…", size) > area.w) l.pop_back();
             l += U"…";
         }
-        g_ui.font()(l).draw(px(size), Vec2{area.x, area.y + i * line_h}, color);
+        glyphs(l).draw(px(size), Vec2{area.x, area.y + i * line_h}, color);
     }
 }
 

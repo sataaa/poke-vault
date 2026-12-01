@@ -18,7 +18,7 @@ Run `build-all.sh --help` for every option. `--msvc-toolset <ver>` (and `MSVC_TO
 | 5 | Generate C from your ROM: `gbrecomp --emit-asset-loader --prefix-symbols --symbols <sym>` | `build/gb/gen/<g>/` |
 | 6 | Assemble the project (`assemble_project.py`): shell + generated C, BSS-ify the ROM array (`bss_rom_data.py`), generated source list, plain spoke entry point | `build/gb/proj-<g>/` |
 | 7 | Once per machine: pinned vcpkg with `sdl2` (`win-vcpkg-bootstrap.bat`). Then the MSVC 14.44 build with `-DGBRT_PV_SPOKE=ON` (`win-msvc-build.bat`) | `build/gb/vcpkg-win/`, `build/gb/win-<g>/` |
-| 8 | Install the exe and its DLLs, plus a `BUILD-INFO.txt` | `app/games/<g>/` |
+| 8 | Install the exe and its DLLs, your ROM (Poke Vault boots the game from it) and a `BUILD-INFO.txt` | `app/games/<g>/` |
 
 Logs for every step go to `build/gb/logs/`.
 

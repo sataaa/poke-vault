@@ -93,7 +93,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     read_bindings(b["xinput"], out->bindings.xinput);
     read_bindings(b["gamepad"], out->bindings.generic);
     sanitize(out->bindings);
-    out->rom_dir = j["romDir"].as_string(out->rom_dir);
+    out->saves_dir = j["savesDir"].as_string("");
     out->install_root = j["installRoot"].as_string("");
     // A config without a valid profile name sends the player through onboarding again.
     std::string name;
@@ -121,7 +121,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     b.set("xinput", bindings_json(c.bindings.xinput));
     b.set("gamepad", bindings_json(c.bindings.generic));
     j.set("bindings", b);
-    j.set("romDir", c.rom_dir);
+    j.set("savesDir", c.saves_dir);
     j.set("installRoot", c.install_root);
     return platform::write_text_atomic(file, j.dump(), err);
 }
