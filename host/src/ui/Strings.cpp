@@ -50,7 +50,10 @@ constexpr const char32_t* kEnglish[] = {
     U"Turn off",
     U"Use another controller",
     U"Keyboard only",
-    U"One game at a time for now. Turn this one off first.",
+    U"▶ Start on its own",
+    U"Up to 4 games at once. Turn one off first.",
+    U"Controller {}",
+    U"None · follows focus",
     // Dialogs
     U"Saving",
     U"Still saving",

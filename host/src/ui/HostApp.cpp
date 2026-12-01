@@ -1,6 +1,7 @@
 #include "HostApp.hpp"
 
 #include "../app/Catalogue.hpp"
+#include "../app/Stage.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "Strings.hpp"
@@ -12,24 +13,12 @@ using platform::path_utf8;
 
 namespace {
 
-constexpr double kSeat = 0.18;     // cart slides into the slot / handheld rises
-constexpr double kPowerOn = 0.22;  // bright line opens to the full screen
-constexpr double kCollapse = 0.24; // shelf shrinks into the top row
-constexpr double kPowerOff = 0.20; // screen shrinks to a line
-constexpr double kDrop = 0.18;     // handheld leaves, cart flies back
 constexpr double kToast = 2.6;
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 
 // Fills the single "{}" of a string-table pattern.
 String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
-// Integer Game Boy scale: 3x, falling back to 2x below about 960 px of height.
-int gb_scale() {
-    const int h = Scene::Height();
-    if (h < 960) return 2;
-    return 3 * std::max(1, h / 1080);
-}
 
 double approach(double v, double target, double rate) {
     const double d = target - v;
@@ -63,10 +52,12 @@ void HostApp::init() {
     if (m_onboarding) {
         m_onboard_t = 0;
         g_ui.play(Sfx::Chime);
-    } else if (!m_opts.autoplay.empty()) {
-        int i = game_index(m_opts.autoplay);
-        if (i >= 0) start_game(i);
-        else PV_LOG("--play %s: no such installed game", m_opts.autoplay.c_str());
+    } else {
+        for (const std::string& id : m_opts.autoplay) {
+            int i = game_index(id);
+            if (i >= 0) start_game(i);
+            else PV_LOG("--play %s: no such installed game", id.c_str());
+        }
     }
 }
 
@@ -121,6 +112,7 @@ void HostApp::switch_tab(Tab t) {
     m_edit = Edit::None;
     m_capture_row = -1;
     m_menu_open = false;
+    m_cart_menu = -1;
     m_zone = Zone::Content;
 }
 
@@ -129,11 +121,11 @@ RectF HostApp::content_area() const {
     return RectF{0, top, (double)Scene::Width(), Scene::Height() - top};
 }
 
+// Whether the focused game gets the keyboard: the stage is shown and no host UI uses the keys.
 bool HostApp::game_has_keyboard() const {
-    if (!m_session || m_off_t >= 0) return false;
-    auto ph = m_session->phase();
-    if (ph != app::SessionPhase::Booting && ph != app::SessionPhase::Running) return false;
-    return m_tab == Tab::Library && m_zone == Zone::Content && m_modal == Modal::None && !m_menu_open;
+    if (m_focus < 0 || m_focus >= (int)m_hh.size() || !m_hh[m_focus]->live()) return false;
+    return m_tab == Tab::Library && m_zone == Zone::Content && m_modal == Modal::None && !m_menu_open &&
+           m_cart_menu < 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,10 +150,22 @@ void HostApp::frame() {
     }
     if (m_copied_t >= 0) m_copied_t += dt;
     if (m_set_message_t >= 0) m_set_message_t += dt;
+    m_cart_menu_t += dt;
     m_controllers_t += dt;
     if (m_controllers_t < 0 || m_controllers_t > 1.0) {
         m_controllers = detect_controllers();
         m_controllers_t = 0;
+        // An unplugged controller loses its handheld.
+        std::vector<int> assigned, connected;
+        for (const auto& h : m_hh) assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
+        for (const auto& c : m_controllers) connected.push_back(app::pad_key(c.kind, c.index));
+        const std::vector<int> kept = app::surviving_assignments(assigned, connected);
+        for (size_t i = 0; i < m_hh.size(); i++) {
+            if (assigned[i] >= 0 && kept[i] < 0) {
+                PV_LOG("controller %s unplugged: no longer assigned", m_hh[i]->pad->name.c_str());
+                m_hh[i]->pad.reset();
+            }
+        }
     }
 
     draw_background(Scene::Rect());
@@ -172,7 +176,7 @@ void HostApp::frame() {
         return;
     }
 
-    update_session();
+    update_handhelds();
     handle_global_keys();
     forward_input();
 
@@ -189,15 +193,11 @@ void HostApp::frame() {
         draw_stage();
     }
     if (stage) {
-        // The top row slides in while the shelf collapses, and back out on power off.
-        double reveal = ease_out(g_ui.dur(kCollapse) > 0 ? m_play_t / kCollapse : 1.0);
-        if (m_off_t >= 0) {
-            const double back = (m_off_t - kPowerOff) / kDrop;
-            reveal = std::min(reveal, 1.0 - ease_out(g_ui.animations ? back : 1.0));
-        }
-        if (m_tab != Tab::Library) reveal = 1.0;
+        // The top row slides in while the shelf collapses, and back out when the last game is off.
+        const double reveal = m_tab != Tab::Library ? 1.0 : stage_reveal();
         if (reveal < 1.0) draw_top_bar();
         draw_top_row(reveal);
+        draw_cart_menu();
     } else {
         draw_top_bar();
     }
@@ -206,113 +206,36 @@ void HostApp::frame() {
 
     g_ui.mouse_consumed = false;
     draw_modal();
+    // Dialogs never stack: the next game's ending waits until this dialog is closed.
+    if (m_modal == Modal::None && !m_endings.empty()) {
+        auto [game, outcome] = std::move(m_endings.front());
+        m_endings.pop_front();
+        open_error(game, outcome);
+    }
 }
 
 void HostApp::shutdown() {
     m_closing = true;
-    if (m_session) {
-        PV_LOG("window closing: turning %s off", m_session->instance_id().c_str());
-        m_session->shutdown(1800);
-        auto o = m_session->outcome();
-        PV_LOG("window closing: game off (%s)", o && o->committed ? "save committed" : "no commit");
-        m_session.reset();
+    // Every game saves and exits at the same time, within one shared budget.
+    constexpr int kBudgetMs = 1800;
+    const uint64 t0 = Time::GetMillisec();
+    for (auto& h : m_hh) {
+        if (!h->session) continue;
+        PV_LOG("window closing: turning %s off", h->session->instance_id().c_str());
+        h->session->request_turn_off(true);
     }
+    for (auto& h : m_hh) {
+        if (!h->session) continue;
+        const int left = std::max<int>(0, kBudgetMs - (int)(Time::GetMillisec() - t0));
+        h->session->shutdown(left);
+        auto o = h->session->outcome();
+        PV_LOG("window closing: %s off (%s)", h->session->instance_id().c_str(),
+               o && o->committed ? "save committed" : "no commit");
+        h->session.reset();
+    }
+    m_hh.clear();
 }
 
-// ---------------------------------------------------------------------------
-// session
-// ---------------------------------------------------------------------------
-
-void HostApp::start_game(int index) {
-    if (index < 0 || index >= (int)m_games.size() || m_session) return;
-    const app::InstalledGame& g = m_games[index];
-    if (g.game.platform != "gb") {
-        show_toast(tr(Str::PlayN64Later));
-        return;
-    }
-    app::SessionSettings s;
-    s.game = g;
-    s.save_id = m_library->cartridge_save(g.game.id);
-    s.volume = m_cfg.game_volume;
-    s.muted = m_cfg.game_volume == 0;
-    s.log_frame_hash_at = m_opts.log_frame_hash_at;
-    m_session = std::make_unique<app::Session>(*m_library, s);
-    m_session->start();
-    m_session_game = index;
-    m_have_frame = false;
-    m_frame_seq = 0;
-    m_play_t = 0;
-    m_off_t = -1;
-    m_seat_played = m_power_played = false;
-    m_tab = Tab::Library;
-    m_zone = Zone::Content;
-    m_menu_open = false;
-    PV_LOG("Play: %s (save %s)", g.game.id.c_str(), s.save_id.c_str());
-}
-
-void HostApp::request_turn_off() {
-    if (!m_session || m_off_t >= 0) return;
-    m_menu_open = false;
-    if (m_session->turn_off_requested()) {
-        // A second Turn off while the game is still saving: warn first.
-        m_modal = Modal::MidSave;
-        m_modal_t = 0;
-        m_modal_focus = 0;
-        g_ui.play(Sfx::Prompt);
-        return;
-    }
-    m_session->request_turn_off();
-    g_ui.play(Sfx::Tick);
-}
-
-void HostApp::update_session() {
-    if (!m_session) return;
-    const double dt = Scene::DeltaTime();
-    m_play_t += dt;
-    if (!m_seat_played && m_play_t >= g_ui.dur(kSeat)) {
-        g_ui.play(Sfx::Seat);
-        m_seat_played = true;
-    }
-    if (!m_power_played && m_play_t >= g_ui.dur(kSeat) + 0.05) {
-        g_ui.play(Sfx::PowerOn);
-        m_power_played = true;
-    }
-    if (m_session->take_frame(m_frame, m_frame_seq)) {
-        if (m_screen_img.width() != (int32)m_frame.width || m_screen_img.height() != (int32)m_frame.height) {
-            m_screen_img = Image{(size_t)m_frame.width, (size_t)m_frame.height};
-            std::memcpy(m_screen_img.data(), m_frame.rgba.data(), m_frame.rgba.size());
-            m_screen_tex = DynamicTexture{m_screen_img};
-        } else {
-            std::memcpy(m_screen_img.data(), m_frame.rgba.data(), m_frame.rgba.size());
-            m_screen_tex.fill(m_screen_img);
-        }
-        m_frame_seq = m_frame.sequence;
-        m_have_frame = true;
-    }
-    // Only one game runs, and it always has focus: it is the audible one.
-    m_session->set_volume(m_cfg.game_volume, m_cfg.game_volume == 0);
-
-    if (m_session->finished() && m_off_t < 0) {
-        m_ended = m_session->outcome();
-        m_off_t = 0;
-        m_menu_open = false;
-        if (m_modal == Modal::MidSave) m_modal = Modal::None;
-        g_ui.play(Sfx::PowerOff);
-    }
-    if (m_off_t >= 0) {
-        m_off_t += dt;
-        if (m_off_t >= g_ui.dur(kPowerOff + kDrop)) {
-            if (m_ended && m_ended->end != app::SessionEnd::TurnedOff) open_error(*m_ended);
-            else if (m_ended && !m_ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
-            m_session.reset();
-            m_session_game = -1;
-            m_have_frame = false;
-            m_off_t = -1;
-            m_tab_t = 0;
-            m_ended.reset();
-        }
-    }
-}
 
 namespace {
 
@@ -362,10 +285,9 @@ String HostApp::outcome_details(const app::SessionOutcome& o) const {
     return lines.join(U"\n", U"", U"");
 }
 
-void HostApp::open_error(const app::SessionOutcome& o) {
-    const String game = m_session_game >= 0 && m_session_game < (int)m_games.size()
-                            ? u8(m_games[m_session_game].game.title)
-                            : tr(Str::TheGame);
+void HostApp::open_error(int game_index, const app::SessionOutcome& o) {
+    const String game = game_index >= 0 && game_index < (int)m_games.size() ? u8(m_games[game_index].game.title)
+                                                                           : tr(Str::TheGame);
     switch (o.end) {
     case app::SessionEnd::BootFailed:
         m_err_title = fill(tr(Str::BootFailedTitle), game);
@@ -407,13 +329,19 @@ void HostApp::open_notice(const String& kicker, const String& title, const Strin
 
 void HostApp::handle_global_keys() {
     const bool editing = m_edit != Edit::None || m_capture_row >= 0;
-    // While a Settings capture or text edit is active, F1 belongs to it (the capture
+    // While a Settings capture or text edit is active, F1-F4 belong to it (the capture
     // answers with the reserved-key message).
-    if (KeyF1.down() && running() && m_modal == Modal::None && !editing) {
-        // F1 focuses handheld 1: back to the game.
+    const Input fkeys[app::kMaxHandhelds] = {KeyF1, KeyF2, KeyF3, KeyF4};
+    for (int key = 0; key < app::kMaxHandhelds; key++) {
+        if (!fkeys[key].down() || !running() || m_modal != Modal::None || editing) continue;
+        // F1-F4 focus handheld 1-4 and give the keyboard back to the games; a key with no handheld does nothing.
+        const int target = app::focus_for_fkey(key, (int)m_hh.size(), -1);
+        if (target < 0 || m_hh[target]->off_t >= 0) continue;
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
         m_zone = Zone::Content;
         m_menu_open = false;
+        m_cart_menu = -1;
+        set_focus(target);
     }
     if (KeyEscape.down() && !editing) {
         if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
@@ -423,6 +351,11 @@ void HostApp::handle_global_keys() {
             m_modal = Modal::None; // Esc = Keep waiting
         } else if (m_menu_open) {
             m_menu_open = false;
+        } else if (m_cart_menu >= 0) {
+            m_cart_menu = -1;
+        } else if (m_zone == Zone::Row) {
+            m_zone = Zone::Content;
+            g_ui.play(Sfx::Tick);
         } else {
             // Esc opens the host menu: keyboard focus moves to the tabs.
             m_zone = m_zone == Zone::Tabs ? Zone::Content : Zone::Tabs;
@@ -436,9 +369,39 @@ void HostApp::handle_global_keys() {
     if (m_zone == Zone::Tabs) {
         if (KeyLeft.down() || KeyRight.down() || KeyEnter.down() || KeySpace.down() || KeyDown.down())
             m_keys_used_frame = Scene::FrameCount(); // the page below must not act on the same press
+        if (KeyLeft.down() && m_tab_focus == 0 && running() && !m_games.empty()) {
+            // The top-row cartridges sit left of the tabs.
+            m_zone = Zone::Row;
+            m_row_focus = (int)m_games.size() - 1;
+            g_ui.play(Sfx::Tick);
+            return;
+        }
         if (KeyLeft.down()) m_tab_focus = std::max(0, m_tab_focus - 1);
         if (KeyRight.down()) m_tab_focus = std::min(2, m_tab_focus + 1);
         if (KeyEnter.down() || KeySpace.down()) switch_tab((Tab)m_tab_focus);
+        if (KeyDown.down()) m_zone = Zone::Content;
+    } else if (m_zone == Zone::Row && m_cart_menu < 0) {
+        if (!running() || m_games.empty()) {
+            m_zone = Zone::Content;
+            return;
+        }
+        if (KeyLeft.down() || KeyRight.down() || KeyEnter.down() || KeySpace.down() || KeyDown.down())
+            m_keys_used_frame = Scene::FrameCount();
+        m_row_focus = std::clamp(m_row_focus, 0, (int)m_games.size() - 1);
+        if (KeyLeft.down() && m_row_focus > 0) {
+            m_row_focus--;
+            g_ui.play(Sfx::Tick);
+        }
+        if (KeyRight.down()) {
+            if (m_row_focus + 1 < (int)m_games.size()) {
+                m_row_focus++;
+            } else {
+                m_zone = Zone::Tabs;
+                m_tab_focus = 0;
+            }
+            g_ui.play(Sfx::Tick);
+        }
+        if (KeyEnter.down() || KeySpace.down()) open_cart_menu(m_row_focus);
         if (KeyDown.down()) m_zone = Zone::Content;
     }
 }
@@ -494,39 +457,42 @@ void generic_held(size_t index, std::vector<int>& held, double& ax, double& ay, 
 
 } // namespace
 
-uint32 HostApp::controller_mask() const {
-    uint32 mask = 0;
-    auto read = [&](app::ControllerKind kind, int index) {
-        std::vector<int> held;
-        double ax = 0, ay = 0;
-        uint32 hat = 0;
-        if (kind == app::ControllerKind::XInput) xinput_held((size_t)index, held, ax, ay);
-        else generic_held((size_t)index, held, ax, ay, hat);
-        mask |= app::pad_mask(m_cfg.bindings, kind, held) | app::direction_mask(ax, ay) | hat;
-    };
-    if (m_cfg.controller.index >= 0) {
-        read(m_cfg.controller.kind, m_cfg.controller.index);
-    } else {
-        // No controller chosen: every connected one drives the game.
-        for (const auto& c : m_controllers) read(c.kind, c.index);
-    }
-    return mask;
+uint32 HostApp::read_controller(app::ControllerKind kind, int index) const {
+    std::vector<int> held;
+    double ax = 0, ay = 0;
+    uint32 hat = 0;
+    if (kind == app::ControllerKind::XInput) xinput_held((size_t)index, held, ax, ay);
+    else generic_held((size_t)index, held, ax, ay, hat);
+    return app::pad_mask(m_cfg.bindings, kind, held) | app::direction_mask(ax, ay) | hat;
 }
 
 void HostApp::forward_input() {
-    if (!m_session) return;
-    uint32 mask = 0;
-    // Neither the keyboard nor a controller drives the game while the window is in the background.
-    if (game_has_keyboard() && Window::GetState().focused) {
-        std::vector<int> held;
-        for (int code = 0x08; code <= 0xFE; code++) {
-            if (app::is_reserved_key(code)) continue; // F1-F4 and Esc stay with the host
-            if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
-        }
-        mask |= app::keyboard_mask(m_cfg.bindings, held);
-        mask |= controller_mask();
+    if (m_hh.empty()) return;
+    app::InputRouting r;
+    // Neither the keyboard nor a controller drives a game while the window is in the background.
+    r.window_active = Window::GetState().focused;
+    r.keyboard_to_focus = game_has_keyboard();
+    r.pads_to_games = m_tab == Tab::Library && m_modal == Modal::None;
+    r.focus = m_focus;
+    r.settings_pad = app::pad_key(m_cfg.controller.kind, m_cfg.controller.index);
+    for (const auto& h : m_hh) {
+        r.assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
+        r.live.push_back(h->live());
     }
-    m_session->set_pad(mask);
+    if (r.window_active) {
+        if (r.keyboard_to_focus) {
+            std::vector<int> held;
+            for (int code = 0x08; code <= 0xFE; code++) {
+                if (app::is_reserved_key(code)) continue; // F1-F4 and Esc stay with the host
+                if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
+            }
+            r.keyboard = app::keyboard_mask(m_cfg.bindings, held);
+        }
+        for (const auto& c : m_controllers) r.pads.push_back({app::pad_key(c.kind, c.index), read_controller(c.kind, c.index)});
+    }
+    const std::vector<uint32_t> pads = app::route_input(r);
+    for (size_t i = 0; i < m_hh.size(); i++)
+        if (m_hh[i]->session) m_hh[i]->session->set_pad(pads[i]);
 }
 
 // ---------------------------------------------------------------------------
@@ -607,19 +573,24 @@ void HostApp::draw_top_row(double reveal) {
     text_left_center(tr(Str::RowCartridges), 20, Vec2{px(40), y0 + px(44 + 13)}, t.ink_muted);
 
     double x = px(210);
+    m_row_carts.assign(m_games.size(), RectF{0, 0, 0, 0});
     for (size_t i = 0; i < m_games.size(); i++) {
         const auto& g = m_games[i];
         const bool n64 = g.game.platform != "gb";
         const RectF cr = n64 ? RectF{x, y0 + px(9), px(119), px(99)} : RectF{x, y0 + px(2), px(92), px(106)};
+        m_row_carts[i] = cr;
         const auto label = app::cart_label(g.game.title);
         CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", n64};
-        const bool playing = (int)i == m_session_game;
+        const bool playing = handheld_of_game((int)i) >= 0;
         {
             const ScopedColorMul2D dim{ColorF{1, playing ? 0.42 : 1.0}};
             draw_cartridge(cr, art, true);
         }
         if (playing) text_center(tr(Str::Playing), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
-        if (!playing && clicked(cr)) show_toast(tr(Str::OneGameForNow));
+        const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && m_modal == Modal::None;
+        if (kb || m_cart_menu == (int)i) focus_ring(RoundRect{cr, px(6)});
+        // A playing cart focuses its handheld; any other opens its menu.
+        if (clicked(cr)) open_cart_menu((int)i);
         if (hovered(cr)) Cursor::RequestStyle(CursorStyle::Hand);
         x += cr.w + px(22);
     }
@@ -791,282 +762,6 @@ void HostApp::draw_empty_state() {
     ledge.rounded(ledge.h / 2).draw(t.surface);
 }
 
-// ---------------------------------------------------------------------------
-// stage
-// ---------------------------------------------------------------------------
-
-void HostApp::draw_stage() {
-    const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
-    const int k = gb_scale();
-    const double hs = k / 3.0; // shell scale relative to the 3x reference
-    const double sw = std::round(580 * hs), sh = std::round(712 * hs);
-    const double top = px(124);
-    const double peek = 52 * hs;
-    double sx = std::round(W / 2 - sw / 2);
-    double sy = std::round(top + (H - top - sh) / 2 + peek / 2);
-
-    // Shelf collapsing away while the game boots.
-    const double collapse = g_ui.animations ? clamp01(m_play_t / kCollapse) : 1.0;
-    if (collapse < 1.0 && m_off_t < 0) draw_shelf(1.0 - ease_out(collapse), -px(160) * ease_out(collapse));
-
-    // Handheld rises in on Play and drops away on power off.
-    double rise = g_ui.animations ? ease_out(m_play_t / kSeat) : 1.0;
-    double off_line = 0; // 0..1 screen shrink
-    double drop = 0;
-    if (m_off_t >= 0) {
-        off_line = g_ui.animations ? clamp01(m_off_t / kPowerOff) : 1.0;
-        drop = g_ui.animations ? ease_out((m_off_t - kPowerOff) / kDrop) : 1.0;
-    }
-    const double dy = (1.0 - rise) * (H - sy + px(40)) + drop * (H - sy + px(40));
-    const RectF shell{sx, sy + dy, sw, sh};
-
-    const bool powered = m_play_t >= g_ui.dur(kSeat) && off_line < 1.0;
-    double open = g_ui.animations ? clamp01((m_play_t - kSeat) / kPowerOn) : 1.0;
-    if (m_off_t >= 0) open = 1.0 - off_line;
-
-    const bool focused = m_zone == Zone::Content && m_modal == Modal::None;
-    draw_handheld(shell, hs, powered, open, focused && m_off_t < 0);
-
-    // The cart flies from the shelf into the slot.
-    const double fly = g_ui.animations ? ease_out(m_play_t / kSeat) : 1.0;
-    if (fly < 1.0 && m_session_game >= 0 && m_flight_from.w > 0) {
-        const auto& g = m_games[m_session_game];
-        const auto label = app::cart_label(g.game.title);
-        const RectF to{shell.x + 140 * hs, shell.y - 52 * hs, 300 * hs, 345 * hs};
-        const RectF r{Math::Lerp(m_flight_from.x, to.x, fly), Math::Lerp(m_flight_from.y, to.y, fly),
-                      Math::Lerp(m_flight_from.w, to.w, fly), Math::Lerp(m_flight_from.h, to.h, fly)};
-        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false}, false);
-    }
-
-    // Menu beside the handheld, then clicks on the handheld itself.
-    if (m_menu_open && m_off_t < 0) draw_handheld_menu(shell);
-    if (!g_ui.mouse_consumed && m_off_t < 0 && MouseL.down()) {
-        // A click during the boot animation only skips it.
-        if (m_play_t < g_ui.dur(kSeat + kPowerOn)) {
-            m_play_t = kSeat + kPowerOn;
-        } else if (shell.mouseOver()) {
-            if (m_zone != Zone::Content) {
-                m_zone = Zone::Content; // first click focuses
-                g_ui.play(Sfx::Tick);
-            } else if (m_session && m_session->turn_off_requested()) {
-                request_turn_off(); // still saving: offer Turn off anyway
-            } else {
-                m_menu_open = !m_menu_open;
-                m_menu_controllers = false;
-                m_menu_item = 1; // focus never starts on Turn off
-                m_menu_t = 0;
-                g_ui.play(Sfx::Tick);
-            }
-        }
-    }
-    if (m_off_t < 0 && shell.mouseOver() && !g_ui.mouse_consumed) Cursor::RequestStyle(CursorStyle::Hand);
-    (void)t;
-}
-
-void HostApp::draw_handheld(const RectF& shell, double hs, bool powered, double open, bool focused) {
-    const Theme& t = T();
-    auto at = [&](double x, double y) { return Vec2{shell.x + x * hs, shell.y + y * hs}; };
-    auto rect = [&](double x, double y, double w, double h) { return RectF{shell.x + x * hs, shell.y + y * hs, w * hs, h * hs}; };
-
-    // Cart peeking out of the slot (behind the shell).
-    if (m_session_game >= 0 && m_play_t >= g_ui.dur(kSeat)) {
-        const auto& g = m_games[m_session_game];
-        const RectF peek = rect(140, -52, 300, 90);
-        const Polygon pp = peek.rounded(14 * hs, 14 * hs, 0, 0);
-        pp.draw(t.cart_gb);
-        pp.drawFrame(2 * hs, hex(0x3A2A3124));
-        const RectF lab = rect(166, -40, 248, 36);
-        lab.rounded(8 * hs).draw(game_color(g.game.id));
-        text_center(u8(app::cart_label(g.game.title).name).uppercased(), 20 * hs / g_ui.u, lab.center(),
-                    game_label_ink(g.game.id));
-    }
-
-    const Polygon body = shell.rounded(32 * hs, 32 * hs, 96 * hs, 32 * hs);
-    if (focused) RoundRect{shell, 32 * hs}.drawShadow(Vec2{0, 0}, px(18), px(8), t.glow);
-    RoundRect{shell, 40 * hs}.drawShadow(Vec2{0, 18 * hs}, 40 * hs, 0, t.shadow);
-    body.draw(t.shell);
-    body.drawFrame(2 * hs, t.shell_edge);
-    if (focused) {
-        shell.stretched(px(1.5)).rounded(32 * hs + px(1.5), 32 * hs + px(1.5), 96 * hs + px(1.5), 32 * hs + px(1.5))
-            .drawFrame(px(3), t.focus);
-        shell.stretched(px(3.5)).rounded(32 * hs + px(3.5), 32 * hs + px(3.5), 96 * hs + px(3.5), 32 * hs + px(3.5))
-            .drawFrame(px(1), t.focus_edge);
-    }
-
-    // Lens and screen
-    rect(30, 30, 520, 472).rounded(18 * hs, 18 * hs, 44 * hs, 18 * hs).draw(t.lens);
-    const RectF scr{std::round(shell.x + 50 * hs), std::round(shell.y + 50 * hs), std::round(480 * hs),
-                    std::round(432 * hs)};
-    scr.draw(t.screen_off);
-    if (powered && open > 0) {
-        const double oh = std::max(scr.h * ease_out(open), 2.0 * hs);
-        const RectF band{scr.x, scr.center().y - oh / 2, scr.w, oh};
-        if (m_have_frame) {
-            const Rect old = Graphics2D::GetScissorRect();
-            const ScopedRenderStates2D rs{SamplerState::ClampNearest, RasterizerState::SolidCullNoneScissor};
-            Graphics2D::SetScissorRect(band.asRect());
-            m_screen_tex.resized(scr.w, scr.h).draw(scr.pos);
-            Graphics2D::SetScissorRect(old);
-            if (open < 1.0) band.draw(ColorF{1, 1, 1, 0.6 * (1.0 - open)});
-        } else {
-            band.draw(open < 1.0 ? ColorF{0.96, 0.98, 0.93} : t.screen_off);
-        }
-        if (m_session && !m_have_frame && open >= 1.0 && m_session->seconds_since_start() > 2.0) {
-            const double a = 0.45 + 0.55 * Periodic::Sine0_1(1.2s);
-            text_center(tr(Str::Booting), 26 * hs / g_ui.u, scr.center(), with_alpha(t.ink_muted, a));
-        }
-        if (m_session && m_session->turn_off_requested() && m_off_t < 0) {
-            const RectF bar{scr.x, scr.center().y - 36 * hs, scr.w, 72 * hs};
-            bar.draw(with_alpha(t.screen_off, 0.92));
-            text_center(tr(Str::SavingOneMoment), 24 * hs / g_ui.u, bar.center(), t.ink_muted);
-        }
-    }
-
-    // Ports, LED, controls
-    rect(-4, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
-    rect(574, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
-    const Circle led{at(53, 533), 7 * hs};
-    if (powered) {
-        led.drawShadow(Vec2{0, 0}, 8 * hs, 0, t.power_led);
-        led.draw(t.power_led);
-    } else {
-        led.draw(hex6(0xC9BFC4));
-    }
-    rect(70, 590, 120, 40).rounded(8 * hs).draw(t.dpad);
-    rect(110, 550, 40, 120).rounded(8 * hs).draw(t.dpad);
-    Circle{at(473, 585), 33 * hs}.draw(t.accent);
-    Circle{at(389, 625), 33 * hs}.draw(t.accent);
-    for (double cx : {248.0, 328.0}) {
-        const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 684))};
-        RectF{Arg::center = at(cx, 684), 64 * hs, 16 * hs}.rounded(8 * hs).draw(t.start_select);
-    }
-    {
-        const Transformer2D rot{Mat3x2::Rotate(-30_deg, at(465, 662))};
-        for (int i = 0; i < 5; i++) RectF{shell.x + (420 + i * 18) * hs, shell.y + 640 * hs, 8 * hs, 44 * hs}.rounded(4 * hs).draw(hex(0x7F6E7866));
-    }
-
-    // Speaker badge: on while this game is audible.
-    const Circle spk{at(562, -4), 32 * hs};
-    const bool audible = m_session && m_cfg.game_volume > 0 && m_off_t < 0;
-    spk.drawShadow(Vec2{0, 4 * hs}, 14 * hs, 0, t.shadow);
-    spk.draw(audible ? t.surface : t.bg);
-    if (audible) spk.drawFrame(0, px(3), t.focus);
-    else spk.drawFrame(2 * hs, 0, with_alpha(t.ink_muted, 0.35));
-    const ColorF ic = audible ? t.ink : t.ink_muted;
-    const Vec2 c = spk.center;
-    const double s = hs * 0.75;
-    Quad{c + Vec2{-14, -5} * s, c + Vec2{-7, -5} * s, c + Vec2{-7, 5} * s, c + Vec2{-14, 5} * s}.draw(ic);
-    Quad{c + Vec2{-7, -5} * s, c + Vec2{2, -12} * s, c + Vec2{2, 12} * s, c + Vec2{-7, 5} * s}.draw(ic);
-    if (audible) {
-        Circle{c + Vec2{2, 0} * s, 7 * s}.drawArc(30_deg, 120_deg, 1.5 * s, 1.5 * s, ic);
-        Circle{c + Vec2{2, 0} * s, 13 * s}.drawArc(30_deg, 120_deg, 1.5 * s, 1.5 * s, ic);
-    } else {
-        Line{c + Vec2{6, -6} * s, c + Vec2{15, 6} * s}.draw(LineStyle::RoundCap, 3 * s, ic);
-        Line{c + Vec2{15, -6} * s, c + Vec2{6, 6} * s}.draw(LineStyle::RoundCap, 3 * s, ic);
-    }
-}
-
-void HostApp::draw_handheld_menu(const RectF& shell) {
-    const Theme& t = T();
-    const double open = g_ui.animations ? ease_out(m_menu_t / 0.12) : 1.0;
-    const String off = tr(Str::TurnOff), other = tr(Str::UseAnotherController);
-    std::vector<String> items = {off, other};
-    if (m_menu_controllers) {
-        items.push_back(tr(Str::KeyboardOnly));
-        for (auto& c : m_controllers) items.push_back(c.name);
-    }
-    double w = px(252);
-    for (auto& s : items) w = std::max(w, text_width(s, 20) + px(12 + 46 + 14 + 12));
-    const double item_h = px(52), off_h = px(60), gap = px(10), pad = px(12);
-    const double h = pad * 2 + off_h + gap + item_h + (m_menu_controllers ? (items.size() - 2) * (item_h + gap) : 0);
-    double x = shell.x + shell.w + px(36);
-    if (x + w > Scene::Width() - px(70)) x = Scene::Width() - px(70) - w; // may overlap the shell when tight
-    const RectF menu{x - px(24) * (1.0 - open), shell.y + px(30), w, h};
-    const ScopedColorMul2D fade{ColorF{1, open}};
-    RoundRect mr = menu.rounded(px(18));
-    mr.drawShadow(Vec2{0, px(14)}, px(40), 0, t.modal_shadow);
-    mr.draw(t.surface);
-
-    const int count = (int)items.size();
-    // The controller list can shrink while the menu is open (it is refreshed every second).
-    m_menu_item = std::clamp(m_menu_item, 0, count - 1);
-    if (KeyUp.down()) m_menu_item = std::max(0, m_menu_item - 1);
-    if (KeyDown.down()) m_menu_item = std::min(count - 1, m_menu_item + 1);
-    int activate = KeyEnter.down() ? m_menu_item : -1;
-
-    double y = menu.y + pad;
-    // Turn off: white pill outlined in danger red.
-    const RectF off_r{menu.x + pad, y, menu.w - pad * 2, off_h};
-    {
-        RoundRect rr = off_r.rounded(off_h / 2);
-        rr.draw(t.surface);
-        rr.drawFrame(px(2), 0, with_alpha(t.danger, 0.45));
-        const Vec2 ic{off_r.x + px(24 + 13), off_r.center().y};
-        Circle{ic, px(10)}.drawArc(35_deg, 290_deg, px(1.3), px(1.3), t.danger);
-        Line{ic + Vec2{0, -px(13)}, ic + Vec2{0, -px(3)}}.draw(LineStyle::RoundCap, px(2.6), t.danger);
-        text_left_center(off, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
-        if (m_menu_item == 0) focus_ring(rr);
-        if (hovered(off_r)) Cursor::RequestStyle(CursorStyle::Hand);
-        if (clicked(off_r)) activate = 0;
-    }
-    y += off_h + gap;
-    for (int i = 1; i < count; i++) {
-        const RectF ir{menu.x + pad, y, menu.w - pad * 2, item_h};
-        RoundRect rr = ir.rounded(item_h / 2);
-        if (m_menu_item == i) {
-            rr.draw(t.surface_alt);
-            focus_ring(rr);
-        } else if (hovered(ir)) {
-            rr.draw(with_alpha(t.surface_alt, 0.7));
-        }
-        double tx = ir.x + px(12);
-        if (i == 1) {
-            const RectF padicon{tx, ir.center().y - px(11), px(34), px(22)};
-            padicon.rounded(px(11)).draw(t.ink_muted);
-            Circle{padicon.x + px(10), padicon.center().y, px(3)}.draw(t.surface);
-            Circle{padicon.x + px(24), padicon.center().y, px(3)}.draw(t.surface);
-            tx += px(34 + 12);
-        } else {
-            tx += px(46);
-            const bool chosen = (i == 2 && m_cfg.controller.index < 0) ||
-                                (i > 2 && m_cfg.controller.index == m_controllers[i - 3].index &&
-                                 m_cfg.controller.kind == m_controllers[i - 3].kind);
-            if (chosen) Circle{ir.x + px(28), ir.center().y, px(6)}.draw(t.accent);
-        }
-        text_fit(items[i], 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink);
-        if (hovered(ir)) Cursor::RequestStyle(CursorStyle::Hand);
-        if (clicked(ir)) activate = i;
-        y += item_h + gap;
-    }
-    if (activate >= count) activate = -1;
-    if (activate == 0) {
-        request_turn_off();
-    } else if (activate == 1) {
-        m_menu_controllers = !m_menu_controllers;
-        m_controllers = detect_controllers();
-        g_ui.play(Sfx::Tick);
-    } else if (activate >= 2) {
-        if (activate == 2) {
-            m_cfg.controller.index = -1;
-            m_cfg.controller.name.clear();
-        } else {
-            const auto& c = m_controllers[activate - 3];
-            m_cfg.controller.kind = c.kind;
-            m_cfg.controller.index = c.index;
-            m_cfg.controller.name = c.name.toUTF8();
-        }
-        save_config();
-        g_ui.play(Sfx::Tick);
-        m_menu_open = false;
-    }
-    // A click outside closes the menu (and is not passed to the handheld).
-    if (MouseL.down() && !menu.mouseOver()) {
-        if (!shell.mouseOver()) m_menu_open = false;
-    } else if (MouseL.down()) {
-        g_ui.mouse_consumed = true;
-    }
-}
 
 // ---------------------------------------------------------------------------
 // modal and toast
@@ -1088,7 +783,11 @@ void HostApp::draw_modal() {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};
         const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
         RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-        const RectF body = card_with_header(card, tr(Str::MidSaveKicker), tr(Str::MidSaveTitle), t.accent);
+        // The kicker names the game the warning is about (several may be running).
+        String kicker = tr(Str::MidSaveKicker);
+        if (Handheld* h = handheld_by_serial(m_midsave_serial); h && h->game >= 0)
+            kicker = u8(m_games[h->game].game.title);
+        const RectF body = card_with_header(card, kicker, tr(Str::MidSaveTitle), t.accent);
         text_box(tr(Str::MidSaveBody), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
         const String keep = tr(Str::KeepWaiting), anyway = tr(Str::TurnOffAnyway);
         const double kw = pill_width(keep, 24, 40), aw = pill_width(anyway, 24, 40);
@@ -1103,7 +802,7 @@ void HostApp::draw_modal() {
         if (keep_hit) m_modal = Modal::None;
         if (anyway_hit) {
             m_modal = Modal::None;
-            if (m_session) m_session->request_kill();
+            if (Handheld* h = handheld_by_serial(m_midsave_serial); h && h->session) h->session->request_kill();
         }
         return;
     }

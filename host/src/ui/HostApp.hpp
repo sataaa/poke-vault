@@ -1,9 +1,11 @@
 // The Poke Vault window: onboarding, the cartridge shelf, the running stage,
-// settings and dialogs. Owns the app-layer services and drives one session.
+// settings and dialogs. Owns the app-layer services and drives up to four
+// sessions, one per handheld on the stage.
 #pragma once
 
 #include <Siv3D.hpp>
 
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -22,7 +24,7 @@ namespace pv::ui {
 struct StartupOptions {
     std::optional<std::filesystem::path> data_dir; // --data-dir: use another data root
     uint64 log_frame_hash_at = 0;                   // --log-frame-hash N: log the host's copy of frame N
-    std::string autoplay;                           // --play <gameId>: press Play on that cart at start
+    std::vector<std::string> autoplay;              // --play <gameId>[,<gameId>...]: start those carts at start
 };
 
 struct DetectedController {
@@ -38,12 +40,36 @@ public:
 
     void init();
     void frame();    // one UI frame: input, then drawing
-    void shutdown(); // the window is closing: turn the game off within a bounded time
+    void shutdown(); // the window is closing: turn every game off within a bounded time
 
 private:
     enum class Tab { Library, Saves, Settings };
     enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete };
-    enum class Zone { Content, Tabs };
+    enum class Zone { Content, Tabs, Row }; // Row: the top-row cartridges (keyboard)
+
+    // One running game on the stage: its session and everything drawn for it.
+    struct Handheld {
+        uint64 serial = 0; // stable while indices shift
+        int game = -1;     // index into m_games
+        std::unique_ptr<app::Session> session;
+        DynamicTexture tex;
+        Image img;
+        app::Frame frame;
+        uint64 frame_seq = 0;
+        bool have_frame = false;
+        double play_t = 0;  // seconds since start (boot animation clock)
+        double off_t = -1;  // power-off animation clock; -1 = not powering off
+        RectF fly_from;     // where the cart left the shelf or the top row
+        bool seat_played = false, power_played = false;
+        std::optional<app::SessionOutcome> ended;
+        std::optional<app::ControllerChoice> pad; // its own controller ("Use another controller")
+        double x = 0, k = 0; // animated shell left edge and Game Boy scale
+        bool placed = false;
+        double audio = 0, glow = 0; // fade levels 0..1
+        uint64 log_seq = 0;         // frame-rate log baseline
+        double log_time = -1;
+        bool live() const;          // booting or running, not powering off
+    };
 
     // --- setup and services
     void load_games();
@@ -55,7 +81,9 @@ private:
     // --- frame parts
     void update_layout();
     void handle_global_keys();
-    void update_session();
+    void update_handhelds();
+    void update_handheld(Handheld& h, int index);
+    void log_frame_rates();
     void forward_input();
     void draw_top_bar();
     void draw_top_row(double reveal);
@@ -65,8 +93,10 @@ private:
     void draw_shelf(double alpha, double offset_y);
     void draw_empty_state();
     void draw_stage();
-    void draw_handheld(const RectF& shell, double scale, bool powered, double open, bool focused);
-    void draw_handheld_menu(const RectF& shell);
+    void draw_handheld(const Handheld& h, const RectF& shell, double scale, bool powered, double open, bool audible);
+    void draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_left);
+    void draw_cart_menu();
+    double stage_reveal() const;
     void draw_saves();
     void draw_backups_modal(double scale);
     void draw_delete_modal(double scale);
@@ -77,8 +107,10 @@ private:
 
     // --- actions
     void start_game(int index);
-    void request_turn_off();
-    void open_error(const app::SessionOutcome& o);
+    void request_turn_off(Handheld& h);
+    void set_focus(int index);
+    void open_cart_menu(int game);
+    void open_error(int game, const app::SessionOutcome& o);
     void open_notice(const String& kicker, const String& title, const String& body);
     void move_saves_to(const std::filesystem::path& target);
     String outcome_details(const app::SessionOutcome& o) const;
@@ -92,10 +124,13 @@ private:
     void saves_edit_failed(app::SaveEdit r, const std::string& err);
     void switch_tab(Tab t);
     bool game_has_keyboard() const;
-    bool running() const { return (bool)m_session; }
+    bool running() const { return !m_hh.empty(); }
+    int handheld_of_game(int game) const;     // -1 when that cart is not playing
+    Handheld* handheld_by_serial(uint64 serial);
+    bool at_cap() const;
     RectF content_area() const;
     std::vector<DetectedController> detect_controllers() const;
-    uint32 controller_mask() const;
+    uint32 read_controller(app::ControllerKind kind, int index) const;
     String gentle_bind_message(app::BindResult r, app::GbButton other) const;
 
     StartupOptions m_opts;
@@ -104,19 +139,15 @@ private:
     std::unique_ptr<app::SaveLibrary> m_library;
     std::vector<app::InstalledGame> m_games;
 
-    // session
-    std::unique_ptr<app::Session> m_session;
-    int m_session_game = -1;
-    DynamicTexture m_screen_tex;
-    Image m_screen_img;
-    app::Frame m_frame;
-    uint64 m_frame_seq = 0;
-    bool m_have_frame = false;
-    double m_play_t = 0;   // seconds since Play (boot animation clock)
-    double m_off_t = -1;   // power-off animation clock; -1 = not powering off
-    RectF m_flight_from;   // where the cart left the shelf
-    bool m_seat_played = false, m_power_played = false;
-    std::optional<app::SessionOutcome> m_ended;
+    // stage: handhelds left to right in start order
+    std::vector<std::unique_ptr<Handheld>> m_hh;
+    int m_focus = -1;          // handheld with keyboard and sound
+    uint64 m_next_serial = 1;
+    double m_stage_t = 0;      // seconds since the first game started (shelf collapse)
+    RectF m_flight_from;       // the selected cart on the shelf
+    std::vector<RectF> m_row_carts; // top-row cart rects, per game, as last drawn
+    std::deque<std::pair<int, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close
+    double m_fps_t = 0;
 
     // navigation
     bool m_onboarding = false;
@@ -131,13 +162,20 @@ private:
 
     // handheld menu
     bool m_menu_open = false;
+    uint64 m_menu_serial = 0;
     bool m_menu_controllers = false;
     int m_menu_item = 1;
     double m_menu_t = 0;
 
+    // top-row cart menu (and keyboard focus in the top row)
+    int m_cart_menu = -1; // game index, -1 = closed
+    double m_cart_menu_t = 0;
+    int m_row_focus = 0;
+
     // modal
     Modal m_modal = Modal::None;
     double m_modal_t = 0;
+    uint64 m_midsave_serial = 0; // the handheld the mid-save warning is about
     String m_err_title, m_err_body, m_err_details;
     String m_note_kicker, m_note_title, m_note_body;
     bool m_err_expanded = false;

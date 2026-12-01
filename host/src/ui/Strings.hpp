@@ -47,7 +47,10 @@ enum class Str : int {
     TurnOff,
     UseAnotherController,
     KeyboardOnly,
-    OneGameForNow,
+    StartOnItsOwn,
+    CapReached,
+    PadBadge,
+    NoOwnController,
     // Dialogs
     MidSaveKicker,
     MidSaveTitle,
