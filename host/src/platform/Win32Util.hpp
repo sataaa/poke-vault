@@ -1,0 +1,33 @@
+// Small Win32 helpers: UTF-8/UTF-16 conversion, error text, the
+// single-instance lock and process-wide error-mode setup.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace pv::platform {
+
+std::wstring widen(const std::string& utf8);
+std::string narrow(const std::wstring& wide);
+std::string win_error(unsigned long code);
+
+// Only one host may run: it alone owns the instance names, the job objects
+// and the save locks. Holds a named mutex for the life of the object.
+class SingleInstance {
+public:
+    SingleInstance();
+    ~SingleInstance();
+    bool acquired() const { return m_acquired; }
+    // Brings the window of the already running host to the front.
+    static void activate_existing(const wchar_t* window_title);
+
+private:
+    void* m_handle = nullptr;
+    bool m_acquired = false;
+};
+
+// Games inherit this: a missing DLL or a crash becomes an exit code instead
+// of a loader or error-report dialog on the desktop.
+void set_quiet_error_mode();
+
+} // namespace pv::platform

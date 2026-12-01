@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# build.sh -- build and install PokeVault.exe with MSVC (from WSL, through cmd.exe).
+#
+#   tools/host-build/build.sh
+#
+# Environment (all optional):
+#   PV_BUILD_DIR   staging/build folder   (default /mnt/d/games/poke-vault/build/host)
+#   PV_APP_DIR     install folder         (default /mnt/d/games/poke-vault/app)
+#   MSVC_TOOLSET   dev override of the pinned MSVC toolset
+#   PV_SKIP_TESTS  set to 1 to skip the host unit tests
+#
+# Downloads the pinned OpenSiv3D SDK and project template, the Kosugi Maru font
+# and the UI sounds (each checked against its SHA-256 in pins.env), generates
+# PokeVault.vcxproj from the template, builds it, runs the host tests and
+# installs PokeVault.exe, games.json and assets\ into the app folder.
+# Nothing it downloads or builds lands inside the repository.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=pins.env
+source "$HERE/pins.env"
+BUILD="${PV_BUILD_DIR:-/mnt/d/games/poke-vault/build/host}"
+APP="${PV_APP_DIR:-/mnt/d/games/poke-vault/app}"
+DL="$BUILD/downloads"
+mkdir -p "$DL"
+
+fetch() { # fetch <url> <sha256> <file name>
+    local url="$1" sha="$2" out="$DL/$3"
+    if [[ -f "$out" ]] && echo "$sha  $out" | sha256sum -c --status; then return 0; fi
+    echo "downloading $3"
+    curl -fL --retry 3 -o "$out.part" "$url"
+    if ! echo "$sha  $out.part" | sha256sum -c --status; then
+        echo "SHA-256 mismatch for $3 (expected $sha, got $(sha256sum "$out.part" | cut -d' ' -f1))" >&2
+        rm -f "$out.part"
+        exit 1
+    fi
+    mv "$out.part" "$out"
+}
+
+fetch "$SIV3D_SDK_URL" "$SIV3D_SDK_SHA256" "OpenSiv3D_SDK_$SIV3D_VERSION.zip"
+fetch "$SIV3D_TEMPLATE_URL" "$SIV3D_TEMPLATE_SHA256" "OpenSiv3D_$SIV3D_VERSION.zip"
+fetch "$KOSUGI_MARU_URL" "$KOSUGI_MARU_SHA256" "KosugiMaru-Regular.ttf"
+fetch "$KOSUGI_MARU_LICENSE_URL" "$KOSUGI_MARU_LICENSE_SHA256" "KosugiMaru-LICENSE.txt"
+fetch "$KENNEY_SOUNDS_URL" "$KENNEY_SOUNDS_SHA256" "kenney_interfaceSounds.zip"
+
+# SDK and template, unpacked once per pinned hash.
+SDK="$BUILD/sdk"
+if [[ "$(cat "$SDK/.sha256" 2>/dev/null)" != "$SIV3D_SDK_SHA256" ]]; then
+    rm -rf "$SDK" && mkdir -p "$SDK"
+    unzip -q "$DL/OpenSiv3D_SDK_$SIV3D_VERSION.zip" -d "$SDK"
+    echo "$SIV3D_SDK_SHA256" > "$SDK/.sha256"
+fi
+TPL="$BUILD/template"
+if [[ "$(cat "$TPL/.sha256" 2>/dev/null)" != "$SIV3D_TEMPLATE_SHA256" ]]; then
+    rm -rf "$TPL" && mkdir -p "$TPL"
+    unzip -q "$DL/OpenSiv3D_$SIV3D_VERSION.zip" -d "$TPL"
+    echo "$SIV3D_TEMPLATE_SHA256" > "$TPL/.sha256"
+fi
+
+# Project folder: our sources + the template's precompiled header and engine resources.
+PROJ="$BUILD/proj"
+mkdir -p "$PROJ/App" "$PROJ/protocol"
+rm -rf "$PROJ/src" "$PROJ/tests"
+cp -r "$REPO/host/src" "$PROJ/src"
+cp -r "$REPO/host/tests" "$PROJ/tests"
+cp "$REPO/protocol/pvproto.h" "$REPO/protocol/games.json" "$PROJ/protocol/"
+cp "$TPL/stdafx.h" "$TPL/stdafx.cpp" "$PROJ/"
+rm -rf "$PROJ/App/engine"
+cp -r "$TPL/App/engine" "$PROJ/App/engine"
+python3 "$HERE/gen_project.py" "$TPL" "$PROJ"
+# cmd.exe needs CRLF line endings for labels and goto.
+sed "s/\r\?$/\r/" "$HERE/build.bat" > "$PROJ/build.bat"
+
+# Assets: font + licence, UI sounds + licence.
+STAGE="$BUILD/stage"
+rm -rf "$STAGE" && mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/sounds"
+cp "$DL/KosugiMaru-Regular.ttf" "$STAGE/assets/fonts/"
+cp "$DL/KosugiMaru-LICENSE.txt" "$STAGE/assets/fonts/LICENSE-KosugiMaru.txt"
+SND="$BUILD/sounds-unpacked"
+rm -rf "$SND" && mkdir -p "$SND"
+unzip -q "$DL/kenney_interfaceSounds.zip" -d "$SND"
+snd() { cp "$SND/Audio/$1.ogg" "$STAGE/assets/sounds/$2.ogg"; }
+snd tick_001 tick
+snd click_002 seat
+snd switch_002 power-on
+snd switch_005 power-off
+snd question_001 prompt
+snd confirmation_001 chime
+snd error_006 error
+cp "$SND/License.txt" "$STAGE/assets/sounds/LICENSE-KenneyInterfaceSounds.txt"
+cp "$HERE/THIRD-PARTY-NOTICES.txt" "$STAGE/"
+
+# Build (and test) on Windows.
+cd "$PROJ"
+cmd.exe /c "$(wslpath -w "$PROJ/build.bat")" "$(wslpath -w "$PROJ")" "$(wslpath -w "$SDK/OpenSiv3D_SDK_$SIV3D_VERSION")" \
+    "${MSVC_TOOLSET:-$MSVC_VCVARS_VER}" "${PV_SKIP_TESTS:-0}" 2>&1 | tr -d '\r' | tee "$BUILD/build.log" \
+    | grep -E "error|warning C|HOST_TESTS_EXIT|HOST_BUILD_EXIT|FAILED" || true
+grep -q "HOST_BUILD_EXIT=0" "$BUILD/build.log" || { echo "host build failed, see $BUILD/build.log" >&2; exit 1; }
+
+# Install.
+EXE="$PROJ/Intermediate/PokeVault/Release/PokeVault.exe"
+mkdir -p "$APP"
+cp "$EXE" "$APP/PokeVault.exe"
+cp "$REPO/protocol/games.json" "$APP/games.json"
+rm -rf "$APP/assets"
+cp -r "$STAGE/assets" "$APP/assets"
+cp "$STAGE/THIRD-PARTY-NOTICES.txt" "$APP/"
+echo "installed: $(wslpath -w "$APP")\\PokeVault.exe"

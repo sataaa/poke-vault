@@ -1,0 +1,45 @@
+# Host build
+
+Builds `PokeVault.exe` (OpenSiv3D 0.6.16, MSVC 14.44, Release x64) from WSL.
+
+```sh
+tools/host-build/build.sh
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PV_BUILD_DIR` | `/mnt/d/games/poke-vault/build/host` | Downloads, unpacked SDK and template, generated project, build log |
+| `PV_APP_DIR` | `/mnt/d/games/poke-vault/app` | Install folder |
+| `MSVC_TOOLSET` | `14.44` (from `pins.env`) | Override the pinned toolset, for development only |
+| `PV_SKIP_TESTS` | `0` | `1` skips the host unit tests |
+
+## Steps
+
+1. **Fetch and verify.** The OpenSiv3D SDK zip, the OpenSiv3D Visual Studio template zip, Kosugi Maru with its licence (google/fonts at a fixed commit), and Kenney's Interface Sounds (CC0). Each one is checked against the SHA-256 in `pins.env`. A mismatch stops the build. Verified files are cached in `downloads/`.
+2. **Stage.** `host/src`, `host/tests`, `protocol/pvproto.h`, `protocol/games.json`, the template's `stdafx.*` and its `App/engine` resources are copied to `proj/`.
+3. **Generate.** `gen_project.py` turns the template's `.vcxproj` into `PokeVault.vcxproj`:
+   - it removes the sample items and the post-build copy;
+   - it adds `/utf-8` and the source include paths;
+   - it compiles `platform/` and `app/` without the Siv3D precompiled header.
+
+   It also writes `App/Resource.rc` without the optional engine fonts and soundfont, and draws an original ball icon.
+4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset. It compiles and runs `host_tests.exe` with `cl`, then runs `msbuild` with `SIV3D_0_6_16` set to the unpacked SDK.
+5. **Install.** `PokeVault.exe`, `games.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder.
+
+The build log is `build.log` in the build folder. A successful build ends with `HOST_BUILD_EXIT=0`.
+
+## Sounds
+
+| File | Kenney Interface Sounds |
+|---|---|
+| `tick.ogg` (focus, tabs) | `tick_001` |
+| `seat.ogg` (cartridge seats) | `click_002` |
+| `power-on.ogg` | `switch_002` |
+| `power-off.ogg` | `switch_005` |
+| `prompt.ogg` (dialogs) | `question_001` |
+| `chime.ogg` (welcome) | `confirmation_001` |
+| `error.ogg` (rejected input in Settings) | `error_006` |
+
+## Updating a pin
+
+Download the new file, run `sha256sum` on it and replace both the URL and the hash in `pins.env`. The SDK and the template must have the same OpenSiv3D version. `gen_project.py` stops with a clear message if the template layout changes.

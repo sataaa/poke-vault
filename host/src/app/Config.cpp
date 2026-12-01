@@ -1,0 +1,129 @@
+#include "Config.hpp"
+
+#include <algorithm>
+#include <cstdint>
+
+#include "../platform/Fs.hpp"
+#include "Json.hpp"
+
+namespace pv::app {
+
+namespace {
+
+Json bindings_json(const std::array<int, kGbButtonCount>& arr) {
+    Json o = Json::object();
+    for (int i = 0; i < kGbButtonCount; i++) o.set(gb_button_id((GbButton)i), arr[i]);
+    return o;
+}
+
+void read_bindings(const Json& o, std::array<int, kGbButtonCount>& arr) {
+    if (!o.is_object()) return;
+    for (int i = 0; i < kGbButtonCount; i++) {
+        const Json& v = o[gb_button_id((GbButton)i)];
+        if (v.is_number()) arr[i] = v.as_int(kNoBinding);
+    }
+}
+
+std::string trim_ws(const std::string& s) {
+    size_t a = 0, b = s.size();
+    // ASCII white space and the ideographic space (U+3000) typed by Japanese IMEs,
+    // in any mix: repeat until neither end changes.
+    for (size_t pa = SIZE_MAX, pb = SIZE_MAX; pa != a || pb != b;) {
+        pa = a;
+        pb = b;
+        while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) a++;
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) b--;
+        while (b - a >= 3 && s.compare(a, 3, "\xE3\x80\x80") == 0) a += 3;
+        while (b - a >= 3 && s.compare(b - 3, 3, "\xE3\x80\x80") == 0) b -= 3;
+    }
+    return s.substr(a, b - a);
+}
+
+} // namespace
+
+size_t utf8_length(const std::string& s) {
+    size_t n = 0;
+    for (unsigned char c : s)
+        if ((c & 0xC0) != 0x80) n++;
+    return n;
+}
+
+NameCheck check_profile_name(const std::string& utf8, std::string* trimmed) {
+    std::string t = trim_ws(utf8);
+    if (trimmed) *trimmed = t;
+    if (t.empty()) return NameCheck::Empty;
+    if (utf8_length(t) > kProfileNameMax) return NameCheck::TooLong;
+    return NameCheck::Ok;
+}
+
+bool load_config(const fs::path& file, Config* out, std::string* err) {
+    *out = Config();
+    std::error_code ec;
+    if (!fs::exists(file, ec)) return false;
+    std::string perr;
+    Json j = Json::parse(platform::read_text(file), &perr);
+    if (!perr.empty() || !j.is_object()) {
+        // Keep the unreadable file for inspection; onboarding then writes a new one.
+        fs::path aside = file;
+        aside += ".broken-" + platform::timestamp_compact();
+        fs::rename(file, aside, ec);
+        if (err)
+            *err = "config.json unreadable (" + (perr.empty() ? std::string("not an object") : perr) + "), moved to " +
+                   platform::path_utf8(aside);
+        return false;
+    }
+    out->profile_name = j["profileName"].as_string("");
+    std::string theme = j["theme"].as_string("pokeball");
+    out->theme = (theme == "ultraball") ? "ultraball" : "pokeball";
+    out->ui_sounds = j["uiSounds"].as_bool(true);
+    out->animations = j["animations"].as_bool(true);
+    out->game_volume = std::clamp(j["gameVolume"].as_int(80), 0, 100);
+    out->ui_volume = std::clamp(j["uiVolume"].as_int(60), 0, 100);
+    const Json& c = j["controller"];
+    if (c.is_object()) {
+        out->controller.kind = c["kind"].as_string("xinput") == "generic" ? ControllerKind::Generic : ControllerKind::XInput;
+        out->controller.index = c["index"].as_int(-1);
+        // XInput has pads 0-3, generic gamepads 0-7; anything else means "none chosen".
+        const int max_index = out->controller.kind == ControllerKind::XInput ? 3 : 7;
+        if (out->controller.index < -1 || out->controller.index > max_index) out->controller.index = -1;
+        out->controller.name = c["name"].as_string("");
+    }
+    const Json& b = j["bindings"];
+    read_bindings(b["keyboard"], out->bindings.key);
+    read_bindings(b["xinput"], out->bindings.xinput);
+    read_bindings(b["gamepad"], out->bindings.generic);
+    sanitize(out->bindings);
+    out->rom_dir = j["romDir"].as_string(out->rom_dir);
+    out->install_root = j["installRoot"].as_string("");
+    // A config without a valid profile name sends the player through onboarding again.
+    std::string name;
+    if (check_profile_name(out->profile_name, &name) != NameCheck::Ok) return false;
+    out->profile_name = name;
+    return true;
+}
+
+bool save_config(const fs::path& file, const Config& c, std::string* err) {
+    Json j = Json::object();
+    j.set("version", 1);
+    j.set("profileName", c.profile_name);
+    j.set("theme", c.theme);
+    j.set("uiSounds", c.ui_sounds);
+    j.set("animations", c.animations);
+    j.set("gameVolume", c.game_volume);
+    j.set("uiVolume", c.ui_volume);
+    Json ctl = Json::object();
+    ctl.set("kind", c.controller.kind == ControllerKind::Generic ? "generic" : "xinput");
+    ctl.set("index", c.controller.index);
+    ctl.set("name", c.controller.name);
+    j.set("controller", ctl);
+    Json b = Json::object();
+    b.set("keyboard", bindings_json(c.bindings.key));
+    b.set("xinput", bindings_json(c.bindings.xinput));
+    b.set("gamepad", bindings_json(c.bindings.generic));
+    j.set("bindings", b);
+    j.set("romDir", c.rom_dir);
+    j.set("installRoot", c.install_root);
+    return platform::write_text_atomic(file, j.dump(), err);
+}
+
+} // namespace pv::app
