@@ -47,8 +47,10 @@ Then, on Windows:
 
 ```bat
 pvprobe boot pokered --frames 3000 --dump
-pvprobe boot pokered --expect-hash 1650:8516F5BD
-pvprobe boot pokered --frames 2400 --pads 2000:S:10 --expect-hash 2300:40084CE0,2400:40084CE0
+pvprobe boot pokered --expect-hash 1650:EDF5413F
+pvprobe boot pokeblue --expect-hash 1650:593C1EF3
+pvprobe boot pokeyellow --expect-hash 1000:D77CDF67,1650:192EEF20,2900:E18B6970
+pvprobe boot pokered --frames 2400 --pads 2000:S:10 --expect-hash 2300:34E380E0,2400:34E380E0
 pvprobe boot pokered --bad-version
 pvprobe boot pokered --frames 600 --drop-pipe
 pvprobe link pokered pokeblue --script t6
@@ -56,11 +58,12 @@ pvprobe link pokered pokeblue --script t6 --detach-at 8000
 ```
 
 - Frames are written as PNG to `D:\games\poke-vault\build\pvprobe\out\`.
-- `--expect-hash` compares a frame with the hash logged by the standalone reference build. If the probe does not land exactly on a reference frame, the run fails.
-- The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `40084CE0`. Without the press, the title keeps animating (2300 `9DF6CC02`, 2400 `10D57172`).
+- `--expect-hash` compares a frame with a known hash. Red and Blue hashes are in their Super Game Boy colours, Yellow's in its Game Boy Color colours, so a wrong colour mode fails them. pvprobe prints the hash of every frame it dumps (`frame N 160x144 hash X`); take new reference hashes from a `--dump-at` run whose PNGs look right. If the probe does not land exactly on a reference frame, the run fails.
+- The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
 - `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
 - `--detach-at F` unplugs the cable mid-trade. Both games must keep running. Gen 1 then shows a still "Waiting...!", as on hardware, so the probe reads the serial state over `PV_MSG_DEBUG_RAM_READ` (Red/Blue HRAM `hSerialConnectionStatus`, `hSerialReceiveData`). The internal-clock side must keep completing transfers with 0xFF (no cable), which shows no transfer was left pending.
-- `link --script t6` replays the reference Red↔Blue Cable Club trade over the pipes, then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves. Pass others with `--saves A.sav B.sav`.
+- `link --script t6` replays a Red↔Blue Cable Club trade over the pipes. The trade was recorded from real play (see the next point). Its inputs are game frames in Super Game Boy mode, and SGB packets slow down boot and screen changes, so record it again after any change to engine timing. It then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves. Pass others with `--saves A.sav B.sav`.
+- To record an input script, start the host with `POKEVAULT_PAD_LOG=1` in its environment (from WSL: `POKEVAULT_PAD_LOG=1 WSLENV=POKEVAULT_PAD_LOG PokeVault.exe ...`). Each game then logs every pad change with the frame it lands on (`[PV] pad <frame> <mask>`) to its instance log. Play, then turn the log into a script with `tools/pvprobe/pads2input.py <instanceId>.log <gameId>.input`. Games that are not focused see their buttons released, so switching between games is recorded too. Start the games with `--play` so they boot together, as pvprobe starts them.
 - Sessions go to `%LOCALAPPDATA%\PokeVault\sessions\<instanceId>\` and logs to `%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`.
 
 Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
@@ -123,6 +126,6 @@ Options for testing:
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
-`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `8516F5BD`.
+`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
 
 See [`tools/host-build/README.md`](tools/host-build/README.md) for the build steps and the pins.
