@@ -37,6 +37,9 @@ namespace ball {
 constexpr ColorF red = hex6(0xFF3B5C);
 constexpr ColorF blue = hex6(0x3D7BFF);
 constexpr ColorF yellow = hex6(0xFFD43B);
+constexpr ColorF gold = hex6(0xE8B23A);
+constexpr ColorF silver = hex6(0xC2C7D0);
+constexpr ColorF crystal = hex6(0x9A5BE8);
 constexpr ColorF outline = hex6(0x1A1A1A);
 constexpr ColorF white = hex6(0xFFFFFF);
 } // namespace ball

@@ -1,19 +1,21 @@
 # GB build pipeline
 
-`build-all.sh` builds Pokémon Red, Blue and Yellow as Poke Vault spokes, from a clean checkout and your own ROM zips, and installs them under `D:\games\poke-vault\app\games\<gameId>\`. It runs in WSL. The MSVC steps run natively on Windows through `cmd.exe`.
+`build-all.sh` builds Pokémon Red, Blue, Yellow, Gold, Silver and Crystal as Poke Vault spokes, from a clean checkout and your own ROM zips, and installs them under `D:\games\poke-vault\app\games\<gameId>\`. It runs in WSL. The MSVC steps run natively on Windows through `cmd.exe`.
 
 ```sh
-tools/gb-build/build-all.sh            # all three games, default paths
+tools/gb-build/build-all.sh            # all six games, default paths
 tools/gb-build/build-all.sh --games pokered --roms /mnt/d/games/poke-vault/roms
 ```
 
-Run `build-all.sh --help` for every option. `--msvc-toolset <ver>` (and `MSVC_TOOLSET=<ver> tools/pvprobe/build.sh`) override the 14.44 pin for local testing. The build prints a warning, and `BUILD-INFO.txt` records the toolset used. Release builds use the pin. If the pinned toolset is missing, the scripts stop with a message naming the VS installer component to add. Pins (engine fork commit, game shells, pret, rgbds, vcpkg, MSVC toolset) are in [`pins.env`](pins.env).
+Each game accepts exactly one dump, listed in [`protocol/games.json`](../../protocol/games.json). For Crystal that is Rev A, `Pokemon - Crystal Version (USA, Europe) (Rev A).zip`. Any other revision stops the build with a message naming the expected zip.
+
+Run `build-all.sh --help` for every option. `--msvc-jobs` (default 3) limits parallel MSVC compiles: with 6, `cl` ran out of heap on the large generated Gold sources (C1002). `--msvc-toolset <ver>` (and `MSVC_TOOLSET=<ver> tools/pvprobe/build.sh`) override the 14.44 pin for local testing. The build prints a warning, and `BUILD-INFO.txt` records the toolset used. Release builds use the pin. If the pinned toolset is missing, the scripts stop with a message naming the VS installer component to add. Pins (engine fork commit, game shells, pret, rgbds, vcpkg, MSVC toolset) are in [`pins.env`](pins.env).
 
 | Step | What happens | Output (all outside the repo) |
 |---|---|---|
 | 1 | Fetch the pinned engine fork (`sataaa/gb-recompiled`, branch `poke-vault`), the GB-Recomp game shells and the pret disassemblies. Check that the fork's vendored `runtime/include/pvproto.h` equals `protocol/pvproto.h` | `build/gb/gb-recompiled`, `shell-<g>`, `pret-*` |
 | 2 | Find each ROM zip by its SHA-256 from `protocol/games.json`, extract the ROM and verify its SHA-1 (`extract_roms.py`) | `build/gb/roms/` |
-| 3 | Download rgbds (hash-checked), build pret at its pin, check that the built ROM equals your ROM, keep the `.sym` | `build/gb/sym/` |
+| 3 | Download rgbds (hash-checked), build pret at its pin (pret/pokered: Red, Blue; pret/pokeyellow; pret/pokegold: Gold, Silver; pret/pokecrystal: `crystal11`, Rev A), check that the built ROM equals your ROM, keep the `.sym` | `build/gb/sym/` |
 | 4 | Build the `gbrecomp` host tool from the fork | `build/gb/gbrecomp-host/` |
 | 5 | Generate C from your ROM: `gbrecomp --emit-asset-loader --prefix-symbols --symbols <sym>` | `build/gb/gen/<g>/` |
 | 6 | Assemble the project (`assemble_project.py`): shell + generated C, BSS-ify the ROM array (`bss_rom_data.py`), generated source list, plain spoke entry point | `build/gb/proj-<g>/` |
@@ -39,6 +41,6 @@ Requirements: WSL with `git`, `python3`, `cmake` ≥ 3.24, `ninja`, `make`, `gcc
 pokered.exe --pv-instance pokered-1 --rom <ROM copy> --save <session working copy>
 ```
 
-It then talks [`protocol/pvproto.h`](../../protocol/pvproto.h) over `\\.\pipe\PokeVault.<instanceId>` and publishes frames to `Local\PokeVault.<instanceId>.frame`. The TCP link, LAN discovery, relay, curl and the ImGui menus are compiled out, so a spoke opens no sockets. GL is replaced by no-op stubs (a spoke has no window), so it ships with `SDL2.dll` only. Its colours follow the cart header: Game Boy Color when the cart supports it (Yellow), else Super Game Boy palettes with no border (Red, Blue), else plain Game Boy. `runtime_prefs.ini` is not read for per-game settings, and its colour settings never apply. It writes only its `--save` file and its log (`%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`). Run on its own, the exe prints a usage line and exits.
+It then talks [`protocol/pvproto.h`](../../protocol/pvproto.h) over `\\.\pipe\PokeVault.<instanceId>` and publishes frames to `Local\PokeVault.<instanceId>.frame`. The TCP link, LAN discovery, relay, curl and the ImGui menus are compiled out, so a spoke opens no sockets. GL is replaced by no-op stubs (a spoke has no window), so it ships with `SDL2.dll` only. Its colours follow the cart header: Game Boy Color when the cart supports it (Yellow, Gold, Silver, Crystal), else Super Game Boy palettes with no border (Red, Blue), else plain Game Boy. `runtime_prefs.ini` is not read for per-game settings, and its colour settings never apply. It writes only its `--save` file, a `.rtc` clock file beside it for Gold, Silver and Crystal, and its log (`%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`). Run on its own, the exe prints a usage line and exits.
 
 Test a spoke with `pvprobe`: see [Testing a spoke with pvprobe](../../README.md#testing-a-spoke-with-pvprobe) in the main README.
