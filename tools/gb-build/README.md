@@ -22,6 +22,13 @@ Run `build-all.sh --help` for every option. `--msvc-toolset <ver>` (and `MSVC_TO
 
 Logs for every step go to `build/gb/logs/`.
 
+Rebuilds only redo what changed:
+- **Step 3** keeps each `.sym` with a stamp (pret pin, rgbds version, ROM). pret is skipped while the stamp matches.
+- **Steps 5–6** are skipped while `gbrecomp`, the ROM, the `.sym`, the game shell pin and the assemble scripts are unchanged. When they do run, the project is synced into `proj-<g>` file by file, so unchanged sources keep their timestamps.
+- **Step 7** is an incremental ninja build.
+
+After an engine runtime change, only the changed engine files are recompiled. Delete `build/gb/sym`, `build/gb/gen` and `build/gb/proj-*` to force a full rebuild.
+
 Requirements: WSL with `git`, `python3`, `cmake` ≥ 3.24, `ninja`, `make`, `gcc`, `curl`, `tar`, `xz`, `sha256sum`, `sha1sum` and `cmp`. On Windows: VS 2022 Build Tools with the MSVC 14.44 toolset, the Windows 10/11 SDK and "C++ CMake tools for Windows" (CMake and Ninja), all from the Build Tools installer, plus Git. `--build-root` and `--vcpkg-root` must be on a Windows drive (`/mnt/<drive>/…`). If the pinned vcpkg commit, the toolset or the port list changes, the next run re-bootstraps vcpkg (the tree keeps a `.poke-vault-stamp`). Override `VSDEVCMD` if `VsDevCmd.bat` is not at the default Build Tools location.
 
 ## Spoke builds
