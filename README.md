@@ -50,6 +50,9 @@ pvprobe boot pokered --frames 3000 --dump
 pvprobe boot pokered --expect-hash 1650:EDF5413F
 pvprobe boot pokeblue --expect-hash 1650:593C1EF3
 pvprobe boot pokeyellow --expect-hash 1000:D77CDF67,1650:192EEF20,2900:E18B6970
+pvprobe boot pokegold --frames 3700 --expect-hash 3600:9E96194B
+pvprobe boot pokesilver --frames 3700 --expect-hash 3600:6E393B76
+pvprobe boot pokecrystal --expect-hash 2400:4C4BBE7F
 pvprobe boot pokered --frames 2400 --pads 2000:S:10 --expect-hash 2300:34E380E0,2400:34E380E0
 pvprobe boot pokered --bad-version
 pvprobe boot pokered --frames 600 --drop-pipe
@@ -58,7 +61,7 @@ pvprobe link pokered pokeblue --script t6 --detach-at 8000
 ```
 
 - Frames are written as PNG to `D:\games\poke-vault\build\pvprobe\out\`.
-- `--expect-hash` compares a frame with a known hash. Red and Blue hashes are in their Super Game Boy colours, Yellow's in its Game Boy Color colours, so a wrong colour mode fails them. pvprobe prints the hash of every frame it dumps (`frame N 160x144 hash X`); take new reference hashes from a `--dump-at` run whose PNGs look right. If the probe does not land exactly on a reference frame, the run fails.
+- `--expect-hash` compares a frame with a known hash. Red and Blue hashes are in their Super Game Boy colours, Yellow's, Gold's, Silver's and Crystal's in Game Boy Color colours (Gold and Silver at their own title screens, after the intro they share), so a wrong colour mode fails them. pvprobe prints the hash of every frame it dumps (`frame N 160x144 hash X`); take new reference hashes from a `--dump-at` run whose PNGs look right. If the probe does not land exactly on a reference frame, the run fails.
 - The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
 - `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
 - `--detach-at F` unplugs the cable mid-trade. Both games must keep running. Gen 1 then shows a still "Waiting...!", as on hardware, so the probe reads the serial state over `PV_MSG_DEBUG_RAM_READ` (Red/Blue HRAM `hSerialConnectionStatus`, `hSerialReceiveData`). The internal-clock side must keep completing transfers with 0xFF (no cable), which shows no transfer was left pending.
@@ -97,7 +100,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 
 - `config.json` holds your settings.
 - `library.json` lists the installed games, every save, which save each cartridge holds, and the saves a running game is using.
-- `saves\` holds the saves, one raw 32 KiB file per save, byte for byte as the games and emulators store them. A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good.
+- `saves\` holds the saves, one raw 32 KiB file per save, byte for byte as the games and emulators store them. A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good. Gold, Silver and Crystal also keep their in-game clock beside the save as `<saveId>.rtc`; it goes into each session, is committed with the save, is set aside with it after a crash, and moves with the saves folder. Backups, export and import cover the `.sav` only for now.
 - `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. The last 10 per save are kept.
 - `sessions\` holds the working copy a running game writes to. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.

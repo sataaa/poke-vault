@@ -126,9 +126,15 @@ ColorF game_color(const std::string& id) {
     if (id == "pokered") return ball::red;
     if (id == "pokeblue") return ball::blue;
     if (id == "pokeyellow") return ball::yellow;
+    if (id == "pokegold") return ball::gold;
+    if (id == "pokesilver") return ball::silver;
+    if (id == "pokecrystal") return ball::crystal;
     return label_stadium;
 }
 
-ColorF game_label_ink(const std::string& id) { return id == "pokeyellow" ? label_ink_dark : label_ink; }
+// Dark ink on the light labels (yellow, gold, silver), white on the others.
+ColorF game_label_ink(const std::string& id) {
+    return id == "pokeyellow" || id == "pokegold" || id == "pokesilver" ? label_ink_dark : label_ink;
+}
 
 } // namespace pv::ui

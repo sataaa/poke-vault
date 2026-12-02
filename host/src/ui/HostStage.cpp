@@ -77,6 +77,7 @@ void HostApp::start_game(int index) {
         return;
     }
     if (at_cap()) {
+        PV_LOG("Play: %s refused, %d games already running", g.game.id.c_str(), (int)m_hh.size());
         show_toast(tr(Str::CapReached));
         g_ui.play(Sfx::Error);
         return;

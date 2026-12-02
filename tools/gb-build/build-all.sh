@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# build-all.sh -- build and install the Poke Vault GB spokes (Red, Blue, Yellow)
+# build-all.sh -- build and install the Poke Vault GB spokes (Red, Blue, Yellow,
+# Gold, Silver, Crystal)
 # from a clean checkout plus the user's own ROM zips. Runs in WSL; the MSVC
 # steps run natively on Windows through cmd.exe.
 #
@@ -9,10 +10,13 @@
 #   --build-root DIR    work dir, ROM-derived output  (default /mnt/d/games/poke-vault/build/gb)
 #   --install-root DIR  spoke install root            (default /mnt/d/games/poke-vault/app/games)
 #   --vcpkg-root DIR    vcpkg checkout to use/create  (default <build-root>/vcpkg-win)
-#   --games "LIST"      subset of: pokered pokeblue pokeyellow (default all three)
+#   --games "LIST"      subset of: pokered pokeblue pokeyellow pokegold pokesilver
+#                       pokecrystal (default all six)
 #   --engine-repo URL   override the engine fork remote (e.g. a local clone while developing)
 #   --engine-commit SHA override the engine pin
 #   --jobs N            parallel jobs for make/gbrecomp builds (default nproc)
+#   --msvc-jobs N       parallel MSVC compiles (default 3: more can run cl out of
+#                       heap on the large generated Gold/Silver/Crystal sources)
 #   --msvc-toolset VER  override the MSVC 14.44 pin (local testing only; warns)
 #
 # Steps: fetch pins -> extract + verify ROMs -> build pret .sym files ->
@@ -31,12 +35,13 @@ ROMS_DIR=/mnt/d/games/poke-vault/roms
 BUILD_ROOT=/mnt/d/games/poke-vault/build/gb
 INSTALL_ROOT=/mnt/d/games/poke-vault/app/games
 VCPKG_DIR=""
-GAMES="pokered pokeblue pokeyellow"
+GAMES="pokered pokeblue pokeyellow pokegold pokesilver pokecrystal"
 JOBS="$(nproc)"
+MSVC_JOBS=3
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --roms|--build-root|--install-root|--vcpkg-root|--games|--engine-repo|--engine-commit|--jobs|--msvc-toolset)
+        --roms|--build-root|--install-root|--vcpkg-root|--games|--engine-repo|--engine-commit|--jobs|--msvc-jobs|--msvc-toolset)
             if [[ $# -lt 2 || "$2" == --* ]]; then echo "$1 needs a value" >&2; exit 2; fi ;;
     esac
     case "$1" in
@@ -48,8 +53,9 @@ while [[ $# -gt 0 ]]; do
         --engine-repo) GB_ENGINE_REPO="$2"; shift 2 ;;
         --engine-commit) GB_ENGINE_COMMIT="$2"; shift 2 ;;
         --jobs) JOBS="$2"; shift 2 ;;
+        --msvc-jobs) MSVC_JOBS="$2"; shift 2 ;;
         --msvc-toolset) MSVC_VCVARS_VER="$2"; shift 2 ;;  # dev override of the 14.44 pin
-        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,/^set -euo pipefail/{/^set -euo/!p}' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -73,7 +79,7 @@ case "$(realpath -m "$BUILD_ROOT")/" in /mnt/[a-z]/*) ;; *) die "--build-root mu
 case "$(realpath -m "${VCPKG_DIR}")/" in /mnt/[a-z]/*) ;; *) die "--vcpkg-root must be under /mnt/<drive>/ (a Windows drive)" ;; esac
 case "$(realpath -m "$INSTALL_ROOT")/" in "$REPO"/*) die "--install-root must be outside the repo" ;; esac
 for g in $GAMES; do
-    case "$g" in pokered|pokeblue|pokeyellow) ;; *) die "unsupported game: $g" ;; esac
+    case "$g" in pokered|pokeblue|pokeyellow|pokegold|pokesilver|pokecrystal) ;; *) die "unsupported game: $g" ;; esac
 done
 mkdir -p "$BUILD_ROOT" "$LOGS" "$INSTALL_ROOT"
 BUILD_ROOT="$(realpath "$BUILD_ROOT")"
@@ -112,20 +118,45 @@ for g in $GAMES; do
 done
 # A pret build only yields the .sym files, which are fixed by the pret pin, the
 # rgbds version and the ROM. Keep them with a stamp and skip pret when it matches.
+# Which pret disassembly builds each game, its make targets and the ROM/.sym basename.
+pret_name() { # <gameId>
+    case "$1" in
+        pokered|pokeblue) echo pokered ;;
+        pokeyellow) echo pokeyellow ;;
+        pokegold|pokesilver) echo pokegold ;;
+        pokecrystal) echo pokecrystal ;;
+        *) die "no pret disassembly known for $1" ;;
+    esac
+}
+pret_targets() { # <pret name>
+    case "$1" in
+        pokered) echo "red blue" ;;
+        pokeyellow) echo "yellow" ;;
+        pokegold) echo "gold silver" ;;
+        pokecrystal) echo "crystal11" ;; # Rev A (1.1), the only accepted Crystal
+    esac
+}
+pret_out() { # <gameId>
+    [[ $1 == pokecrystal ]] && echo pokecrystal11 || echo "$1"
+}
+pret_var() { # <pret name> <REPO|COMMIT>
+    local v="PRET_${1^^}_$2"; echo "${!v}"
+}
 pret_stamp() { # <gameId>
-    local c="$PRET_POKERED_COMMIT"; [[ $1 == pokeyellow ]] && c="$PRET_POKEYELLOW_COMMIT"
-    echo "pret=$c rgbds=$RGBDS_VERSION rom=$(rom_sha1 "$1")"
+    echo "pret=$(pret_var "$(pret_name "$1")" COMMIT) rgbds=$RGBDS_VERSION rom=$(rom_sha1 "$1")"
 }
 sym_cached() { # <gameId>
     [[ -f "$BUILD_ROOT/sym/$1.sym" && "$(cat "$BUILD_ROOT/sym/$1.sym.stamp" 2>/dev/null)" == "$(pret_stamp "$1")" ]]
 }
-need_red=0; need_yellow=0
+PRET_NEEDED=""
 for g in $GAMES; do
     sym_cached "$g" && continue
-    [[ $g == pokeyellow ]] && need_yellow=1 || need_red=1
+    n="$(pret_name "$g")"
+    [[ " $PRET_NEEDED " == *" $n "* ]] || PRET_NEEDED="$PRET_NEEDED $n"
 done
-(( need_red )) && fetch_pin "$PRET_POKERED_REPO" "$PRET_POKERED_COMMIT" "$BUILD_ROOT/pret-pokered"
-(( need_yellow )) && fetch_pin "$PRET_POKEYELLOW_REPO" "$PRET_POKEYELLOW_COMMIT" "$BUILD_ROOT/pret-pokeyellow"
+for n in $PRET_NEEDED; do
+    fetch_pin "$(pret_var "$n" REPO)" "$(pret_var "$n" COMMIT)" "$BUILD_ROOT/pret-$n"
+done
 
 # --- 2. ROMs -----------------------------------------------------------------
 log "2/8 extracting and verifying ROMs from $ROMS_DIR"
@@ -147,18 +178,20 @@ build_pret() { # <pret dir> <make targets> -- then copy <rom>.sym for each built
     make -C "$dir" -j"$JOBS" RGBDS="$RGBDS_DIR/" "$@" > "$LOGS/pret-$(basename "$dir").log" 2>&1 \
         || die "pret build failed, see $LOGS/pret-$(basename "$dir").log"
 }
-(( need_red )) && build_pret "$BUILD_ROOT/pret-pokered" red blue
-(( need_yellow )) && build_pret "$BUILD_ROOT/pret-pokeyellow" yellow
+for n in $PRET_NEEDED; do
+    # shellcheck disable=SC2046
+    build_pret "$BUILD_ROOT/pret-$n" $(pret_targets "$n")
+done
 for g in $GAMES; do
     if sym_cached "$g"; then
         echo "  $g.sym (cached for this pret pin and ROM)"
         continue
     fi
-    pret="$BUILD_ROOT/pret-pokered"; [[ $g == pokeyellow ]] && pret="$BUILD_ROOT/pret-pokeyellow"
-    built_sha1="$(sha1sum "$pret/$g.gbc" | cut -c1-40)"
+    pret="$BUILD_ROOT/pret-$(pret_name "$g")"; out="$(pret_out "$g")"
+    built_sha1="$(sha1sum "$pret/$out.gbc" | cut -c1-40)"
     [[ "$built_sha1" == "$(rom_sha1 "$g")" ]] \
         || die "$g: pret build ($built_sha1) does not match the catalogue ROM; .sym would not fit"
-    cp "$pret/$g.sym" "$BUILD_ROOT/sym/$g.sym"
+    cp "$pret/$out.sym" "$BUILD_ROOT/sym/$g.sym"
     pret_stamp "$g" > "$BUILD_ROOT/sym/$g.sym.stamp"
     echo "  $g.sym (pret build matches the ROM)"
 done
@@ -223,7 +256,7 @@ else
 fi
 for g in $GAMES; do
     log "7/8 MSVC $MSVC_VCVARS_VER build of $g (GBRT_PV_SPOKE=ON)"
-    cmd.exe /c "$W_SCRIPTS\\win-msvc-build.bat" "$g" "$W_ROOT" "$W_VCPKG" "$MSVC_VCVARS_VER" "$JOBS" > "$LOGS/msvc-$g.log" 2>&1 || true
+    cmd.exe /c "$W_SCRIPTS\\win-msvc-build.bat" "$g" "$W_ROOT" "$W_VCPKG" "$MSVC_VCVARS_VER" "$MSVC_JOBS" > "$LOGS/msvc-$g.log" 2>&1 || true
     tail -n 2 "$LOGS/msvc-$g.log"
     grep -q "BUILD_EXIT=0" "$LOGS/msvc-$g.log" || die "MSVC build failed for $g, see $LOGS/msvc-$g.log"
 done

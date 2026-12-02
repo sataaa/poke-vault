@@ -57,6 +57,60 @@
       ]
     },
     {
+      "id": "pokegold",
+      "title": "Pokémon Gold Version",
+      "platform": "gb",
+      "exe": "pokegold.exe",
+      "romFile": "pokegold.gbc",
+      "accepted": [
+        {
+          "label": "Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible)",
+          "zipName": "Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible).zip",
+          "zipSha256": "ed503a949e49e4fb0132e6f8a9709cc3471fa0bc6e862916fa4ff4bc898c6869",
+          "romSize": 2097152,
+          "romSha1": "d8b8a3600a465308c9953dfa04f0081c05bdcb94",
+          "romSha256": "fb0016d27b1e5374e1ec9fcad60e6628d8646103b5313ca683417f52b97e7e4e",
+          "romMd5": "a6924ce1f9ad2228e1c6580779b23878"
+        }
+      ]
+    },
+    {
+      "id": "pokesilver",
+      "title": "Pokémon Silver Version",
+      "platform": "gb",
+      "exe": "pokesilver.exe",
+      "romFile": "pokesilver.gbc",
+      "accepted": [
+        {
+          "label": "Pokemon - Silver Version (USA, Europe) (SGB Enhanced) (GB Compatible)",
+          "zipName": "Pokemon - Silver Version (USA, Europe) (SGB Enhanced) (GB Compatible).zip",
+          "zipSha256": "f804c454f7ea6e89d5c70c0b9dde23aae4bf0236564cf458f525df5d18656e90",
+          "romSize": 2097152,
+          "romSha1": "49b163f7e57702bc939d642a18f591de55d92dae",
+          "romSha256": "72b190859a59623cbef6c49d601f8de52c1d2331b4f08a8d2acc17274fc19a8c",
+          "romMd5": "2ac166169354e84d0e2d7cf4cb40b312"
+        }
+      ]
+    },
+    {
+      "id": "pokecrystal",
+      "title": "Pokémon Crystal Version",
+      "platform": "gb",
+      "exe": "pokecrystal.exe",
+      "romFile": "pokecrystal.gbc",
+      "accepted": [
+        {
+          "label": "Pokemon - Crystal Version (USA, Europe) (Rev A)",
+          "zipName": "Pokemon - Crystal Version (USA, Europe) (Rev A).zip",
+          "zipSha256": "75358e0379144b947bc963cd96f8629576af32e27881d1eee7f291d6f20effe3",
+          "romSize": 2097152,
+          "romSha1": "f2f52230b536214ef7c9924f483392993e226cfb",
+          "romSha256": "fdcc3c8c43813cf8731fc037d2a6d191bac75439c34b24ba1c27526e6acdc8a2",
+          "romMd5": "301899b8087289a6436b0a241fbbb474"
+        }
+      ]
+    },
+    {
       "id": "pokestadium",
       "title": "Pokémon Stadium",
       "platform": "n64",

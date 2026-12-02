@@ -40,6 +40,8 @@ struct SaveSummary {
 
 // Reads any save file (a backup, a set-aside copy) and what it says.
 SaveSummary summarize_file(const fs::path& file);
+// The real-time-clock file kept beside a save (<stem>.rtc), for carts with a clock.
+fs::path rtc_companion(const fs::path& save_file);
 
 struct BackupInfo {
     fs::path path;

@@ -1153,13 +1153,17 @@ static int cmd_boot(const Options& o) {
     double run_ms = now_ms() - t_start;
     final_checks(in, before, run_ms);
     in.exit_and_check(2000);
-    // the only file the game may create is its --save (the ROM copy is ours).
+    // the game may create only its --save and, for carts with a clock, <save stem>.rtc
+    // beside it (the ROM copy is ours).
+    fs::path rtc = in.save;
+    rtc.replace_extension(".rtc");
     std::vector<std::string> extra;
     for (auto& e : fs::directory_iterator(in.save.parent_path(), ec))
-        if (e.path() != in.save && e.path() != in.rom) extra.push_back(e.path().filename().u8string());
+        if (e.path() != in.save && e.path() != in.rom && e.path() != rtc)
+            extra.push_back(e.path().filename().u8string());
     std::string extra_text;
     for (auto& e : extra) extra_text += " " + e;
-    check(extra.empty(), "[%s] session folder holds only the ROM copy and the --save file%s", in.id.c_str(),
+    check(extra.empty(), "[%s] session folder holds only the ROM copy, the --save file and its .rtc%s", in.id.c_str(),
           extra_text.c_str());
     say("[%s] log: %ls", in.id.c_str(), in.log.c_str());
     say("%s", g_failures ? "RESULT: FAIL" : "RESULT: PASS");

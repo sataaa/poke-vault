@@ -14,6 +14,27 @@ using platform::path_utf8;
 
 SaveLibrary::SaveLibrary(DataPaths paths) : m_paths(std::move(paths)) {}
 
+fs::path rtc_companion(const fs::path& save_file) {
+    fs::path p = save_file;
+    p.replace_extension(".rtc");
+    return p;
+}
+
+namespace {
+// Copies an existing file atomically; true when `from` does not exist.
+bool copy_if_present(const fs::path& from, const fs::path& to, std::string* err) {
+    std::error_code ec;
+    if (!fs::is_regular_file(from, ec)) return true;
+    bool ok = false;
+    std::vector<uint8_t> data = platform::read_bytes(from, &ok);
+    if (!ok) {
+        if (err) *err = "cannot read " + path_utf8(from);
+        return false;
+    }
+    return platform::write_file_atomic(to, data.data(), data.size(), err);
+}
+} // namespace
+
 std::vector<fs::path> SaveLibrary::load(std::string* err) {
     std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<fs::path> quarantined;
@@ -152,6 +173,7 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
     std::error_code ec;
     fs::create_directories(working.parent_path(), ec);
     fs::remove(working, ec);
+    fs::remove(rtc_companion(working), ec);
     if (!fs::exists(canonical, ec)) return true; // fresh start: the game creates its save on first write
     bool ok = false;
     std::vector<uint8_t> data = platform::read_bytes(canonical, &ok);
@@ -159,7 +181,9 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
         if (err) *err = "cannot read " + path_utf8(canonical);
         return false;
     }
-    return platform::write_file_atomic(working, data.data(), data.size(), err);
+    if (!platform::write_file_atomic(working, data.data(), data.size(), err)) return false;
+    // Carts with a clock (Gold, Silver, Crystal) keep it beside the save.
+    return copy_if_present(rtc_companion(canonical), rtc_companion(working), err);
 }
 
 bool SaveLibrary::differs_from_canonical(const std::string& save_id, const fs::path& working) const {
@@ -189,6 +213,7 @@ bool SaveLibrary::commit(const std::string& save_id, const fs::path& working, st
         return false;
     }
     if (!platform::write_file_atomic(canonical, data.data(), data.size(), err)) return false;
+    if (!copy_if_present(rtc_companion(working), rtc_companion(canonical), err)) return false;
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_saves.find(save_id);
     if (it != m_saves.end()) it->second.last_played = platform::timestamp_human();
@@ -231,7 +256,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
 
     struct Item {
         fs::path src, dst, staged, backup;
-        bool has_src = false, placed = false, is_backup = false;
+        bool has_src = false, placed = false, is_backup = false, is_clock = false;
     };
     std::vector<Item> items;
     auto add_item = [&](const fs::path& rel, bool is_backup) {
@@ -244,7 +269,15 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
         it.is_backup = is_backup;
         items.push_back(std::move(it));
     };
-    for (const std::string& n : names) add_item(path_from_utf8(n), false);
+    for (const std::string& n : names) {
+        add_item(path_from_utf8(n), false);
+        // A cart's clock (<save stem>.rtc) moves with its save, when it has one.
+        const fs::path rtc = rtc_companion(path_from_utf8(n));
+        if (fs::is_regular_file(old_dir / rtc, ec)) {
+            add_item(rtc, false);
+            items.back().is_clock = true;
+        }
+    }
     // The backups travel with the saves, so a moved folder keeps its history.
     const fs::path old_backups = old_dir / "backups";
     std::vector<fs::path> old_backup_dirs;
@@ -323,7 +356,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
     // 5. The originals go last.
     for (Item& it : items) {
         if (!it.has_src) continue;
-        (it.is_backup ? out->moved_backups : out->moved)++;
+        if (!it.is_clock) (it.is_backup ? out->moved_backups : out->moved)++;
         fs::remove(it.src, ec);
         if (ec) out->left_behind.push_back(it.src);
     }
@@ -364,6 +397,16 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
         if (ec) {
             if (err) *err = "cannot quarantine " + path_utf8(working) + ": " + ec.message();
             return fs::path();
+        }
+    }
+    // The clock goes with its save; a failure here leaves the save quarantined anyway.
+    const fs::path rtc = rtc_companion(working);
+    if (fs::is_regular_file(rtc, ec)) {
+        const fs::path rtc_dst = dir / rtc.filename();
+        fs::rename(rtc, rtc_dst, ec);
+        if (ec) {
+            ec.clear();
+            fs::copy_file(rtc, rtc_dst, fs::copy_options::overwrite_existing, ec);
         }
     }
     std::string note = "save=" + save_id + "\ninstance=" + instance_id + "\nquarantined=" +
@@ -840,13 +883,19 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
     }
     const std::string save_id = info_value(platform::read_text(dir / "INFO.txt"), "save");
     SaveEdit r;
+    std::string id;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto rec = m_saves.find(save_id);
         const std::string game_id = rec != m_saves.end() ? rec->second.game_id : path_utf8(q.file.stem());
-        r = add_save_locked(game_id, &data, "", false, new_id, err);
+        r = add_save_locked(game_id, &data, "", false, &id, err);
     }
     if (r != SaveEdit::Ok) return r;
+    if (new_id) *new_id = id;
+    // The clock set aside with the copy comes back with it.
+    std::string rtc_err;
+    if (!copy_if_present(rtc_companion(q.file), rtc_companion(canonical_path(id)), &rtc_err))
+        PV_LOG("recovered %s without its clock: %s", id.c_str(), rtc_err.c_str());
     fs::remove_all(dir, ec);
     if (ec) PV_LOG("recovered copy kept, but %s could not be removed: %s", path_utf8(dir).c_str(), ec.message().c_str());
     touch();

@@ -73,16 +73,22 @@ static void test_games_json() {
     std::string err;
     auto games = app::parse_games_json(platform::read_text(games_json_path), &err);
     CHECK(err.empty());
-    CHECK(games.size() == 4);
-    if (games.size() == 4) {
+    CHECK(games.size() == 7);
+    if (games.size() == 7) {
         CHECK(games[0].id == "pokered");
         CHECK(games[0].exe == "pokered.exe");
         CHECK(games[0].rom_file == "pokered.gb");
         CHECK(games[0].title == "Pok\xC3\xA9mon Red Version");
         CHECK(games[0].platform == "gb");
         CHECK(games[2].rom_file == "pokeyellow.gbc");
-        CHECK(games[3].id == "pokestadium");
-        CHECK(games[3].platform == "n64");
+        CHECK(games[3].id == "pokegold");
+        CHECK(games[3].rom_file == "pokegold.gbc");
+        CHECK(games[4].id == "pokesilver");
+        CHECK(games[5].id == "pokecrystal");
+        CHECK(games[5].exe == "pokecrystal.exe");
+        CHECK(games[5].platform == "gb");
+        CHECK(games[6].id == "pokestadium");
+        CHECK(games[6].platform == "n64");
     }
     app::parse_games_json("{ not json", &err);
     CHECK(!err.empty());
@@ -161,6 +167,8 @@ static void test_cart_label() {
     l = app::cart_label("Pok\xC3\xA9mon Red Version");
     CHECK(l.name == "Red");
     CHECK(app::cart_label("Pok\xC3\xA9mon Stadium").name == "Stadium");
+    CHECK(app::cart_label("Pok\xC3\xA9mon Gold Version").name == "Gold");
+    CHECK(app::cart_label("Pok\xC3\xA9mon Crystal Version").name == "Crystal");
 }
 
 // --- saves ------------------------------------------------------------------
@@ -256,6 +264,70 @@ static void test_quarantine() {
 
     // Nothing to keep: no quarantine folder.
     CHECK(lib.quarantine(sid, "pokeblue-1", working, &err).empty());
+}
+
+// Gold, Silver and Crystal keep a real-time clock in <save stem>.rtc beside the save.
+static void test_rtc_carry() {
+    app::DataPaths paths{fresh_dir("data-rtc")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokegold")});
+    std::string sid = lib.cartridge_save("pokegold");
+    fs::path canonical = lib.canonical_path(sid);
+    CHECK(app::rtc_companion(canonical) == paths.saves() / "pokegold.rtc");
+    fs::path working = paths.sessions() / "pokegold-1" / "pokegold.sav";
+    fs::path working_rtc = paths.sessions() / "pokegold-1" / "pokegold.rtc";
+
+    // A save without a clock yet: the session starts without one (the game asks to set it).
+    write_file(canonical, "SAVE-1");
+    write_file(working_rtc, "stale clock");
+    CHECK(lib.prepare_working_copy(sid, working, &err));
+    CHECK(platform::read_text(working) == "SAVE-1");
+    CHECK(!fs::exists(working_rtc));
+
+    // The game wrote save and clock: both are committed.
+    write_file(working, "SAVE-2");
+    write_file(working_rtc, "CLOCK-2");
+    CHECK(lib.commit(sid, working, &err));
+    CHECK(platform::read_text(canonical) == "SAVE-2");
+    CHECK(platform::read_text(paths.saves() / "pokegold.rtc") == "CLOCK-2");
+    CHECK(!fs::exists(paths.saves() / "pokegold.rtc.tmp"));
+
+    // The next session gets both.
+    fs::remove(working);
+    fs::remove(working_rtc);
+    CHECK(lib.prepare_working_copy(sid, working, &err));
+    CHECK(platform::read_text(working) == "SAVE-2");
+    CHECK(platform::read_text(working_rtc) == "CLOCK-2");
+
+    // A crash quarantines the clock with its save; the canonical pair is untouched.
+    write_file(working, "HALF");
+    write_file(working_rtc, "CLOCK-HALF");
+    fs::path q = lib.quarantine(sid, "pokegold-1", working, &err);
+    CHECK(!q.empty());
+    CHECK(platform::read_text(q.parent_path() / "pokegold.rtc") == "CLOCK-HALF");
+    CHECK(!fs::exists(working_rtc));
+    CHECK(platform::read_text(paths.saves() / "pokegold.rtc") == "CLOCK-2");
+
+    // Recovering the set-aside copy brings its clock back with it.
+    std::string recovered;
+    CHECK(lib.recover_quarantined(q.parent_path(), &recovered, &err) == app::SaveEdit::Ok);
+    CHECK(!recovered.empty() && recovered != sid);
+    CHECK(platform::read_text(lib.canonical_path(recovered)) == "HALF");
+    CHECK(platform::read_text(app::rtc_companion(lib.canonical_path(recovered))) == "CLOCK-HALF");
+    CHECK(!fs::exists(q.parent_path()));
+
+    // Moving the saves folder takes each clock along; it does not count as a save.
+    fs::path to = g_tmp_root / "moved-saves-rtc";
+    std::error_code ec;
+    fs::remove_all(to, ec);
+    app::SavesMove mv;
+    CHECK(lib.move_saves(to, nullptr, &mv, &err));
+    CHECK(mv.moved == 2); // pokegold and the recovered save
+    CHECK(platform::read_text(to / "pokegold.rtc") == "CLOCK-2");
+    CHECK(platform::read_text(to / (recovered + ".rtc")) == "CLOCK-HALF");
+    CHECK(!fs::exists(paths.saves() / "pokegold.rtc"));
 }
 
 static void test_stale_lock_after_host_crash() {
@@ -1426,6 +1498,7 @@ int main(int argc, char** argv) {
         {"cart_label", test_cart_label},
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
+        {"rtc_carry", test_rtc_carry},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
