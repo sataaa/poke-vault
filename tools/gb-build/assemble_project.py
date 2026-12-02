@@ -13,7 +13,12 @@ and must live under the Windows build root, never in the repo):
    spoke builds);
 5. rewrite the shell's CMakeLists.txt: the hand-maintained <GAME>_SOURCES list
    becomes the generated list, and the executable is built from the spoke main.
+
+The project is assembled in <out_dir>.staging and then synced into <out_dir>:
+only files whose bytes changed are replaced, so unchanged sources keep their
+timestamps and the next MSVC build recompiles only what really changed.
 """
+import filecmp
 import os
 import re
 import shutil
@@ -28,11 +33,37 @@ def numeric_key(name):
     return (re.sub(r"_\d+\.c$", "", name), int(m.group(1)) if m else -1)
 
 
+def sync_tree(src, dst):
+    """Make dst equal to src, touching only files that differ. Returns (replaced, removed)."""
+    replaced = removed = 0
+    os.makedirs(dst, exist_ok=True)
+    for root, dirs, files in os.walk(dst, topdown=False):
+        rel = os.path.relpath(root, dst)
+        for name in files:
+            if not os.path.isfile(os.path.join(src, rel, name)):
+                os.remove(os.path.join(root, name))
+                removed += 1
+        for name in dirs:
+            if not os.path.isdir(os.path.join(src, rel, name)):
+                shutil.rmtree(os.path.join(root, name))
+    for root, dirs, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+        for name in files:
+            s, d = os.path.join(root, name), os.path.join(dst, rel, name)
+            if os.path.isfile(d) and filecmp.cmp(s, d, shallow=False):
+                continue
+            os.replace(s, d)
+            replaced += 1
+    return replaced, removed
+
+
 def main(argv):
     if len(argv) != 5:
         print(__doc__, file=sys.stderr)
         return 2
-    shell, gen, out, gid = argv[1:]
+    shell, gen, final_out, gid = argv[1:]
+    out = final_out + ".staging"
     generated_re = re.compile(
         rf"^{gid}(\.c|\.h|_internal\.h|_main\.c|_rom\.c|_metadata\.json|_funcs_\d+\.c|_dispatch_chunk_\d+\.c)$")
 
@@ -85,7 +116,9 @@ def main(argv):
            "# GB-Recomp shell: generated source list, spoke entry point.\n") + cml
     with open(cml_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(cml)
-    print(f"[assemble] {gid}: {len(sources)} sources -> {out}")
+    replaced, removed = sync_tree(out, final_out)
+    shutil.rmtree(out)
+    print(f"[assemble] {gid}: {len(sources)} sources -> {final_out} ({replaced} files updated, {removed} removed)")
     return 0
 
 

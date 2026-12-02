@@ -110,8 +110,20 @@ for g in $GAMES; do
     repo_var="GB_SHELL_REPO_$g"; commit_var="GB_SHELL_COMMIT_$g"
     fetch_pin "${!repo_var}" "${!commit_var}" "$BUILD_ROOT/shell-$g"
 done
+# A pret build only yields the .sym files, which are fixed by the pret pin, the
+# rgbds version and the ROM. Keep them with a stamp and skip pret when it matches.
+pret_stamp() { # <gameId>
+    local c="$PRET_POKERED_COMMIT"; [[ $1 == pokeyellow ]] && c="$PRET_POKEYELLOW_COMMIT"
+    echo "pret=$c rgbds=$RGBDS_VERSION rom=$(rom_sha1 "$1")"
+}
+sym_cached() { # <gameId>
+    [[ -f "$BUILD_ROOT/sym/$1.sym" && "$(cat "$BUILD_ROOT/sym/$1.sym.stamp" 2>/dev/null)" == "$(pret_stamp "$1")" ]]
+}
 need_red=0; need_yellow=0
-for g in $GAMES; do [[ $g == pokeyellow ]] && need_yellow=1 || need_red=1; done
+for g in $GAMES; do
+    sym_cached "$g" && continue
+    [[ $g == pokeyellow ]] && need_yellow=1 || need_red=1
+done
 (( need_red )) && fetch_pin "$PRET_POKERED_REPO" "$PRET_POKERED_COMMIT" "$BUILD_ROOT/pret-pokered"
 (( need_yellow )) && fetch_pin "$PRET_POKEYELLOW_REPO" "$PRET_POKEYELLOW_COMMIT" "$BUILD_ROOT/pret-pokeyellow"
 
@@ -138,11 +150,16 @@ build_pret() { # <pret dir> <make targets> -- then copy <rom>.sym for each built
 (( need_red )) && build_pret "$BUILD_ROOT/pret-pokered" red blue
 (( need_yellow )) && build_pret "$BUILD_ROOT/pret-pokeyellow" yellow
 for g in $GAMES; do
+    if sym_cached "$g"; then
+        echo "  $g.sym (cached for this pret pin and ROM)"
+        continue
+    fi
     pret="$BUILD_ROOT/pret-pokered"; [[ $g == pokeyellow ]] && pret="$BUILD_ROOT/pret-pokeyellow"
     built_sha1="$(sha1sum "$pret/$g.gbc" | cut -c1-40)"
     [[ "$built_sha1" == "$(rom_sha1 "$g")" ]] \
         || die "$g: pret build ($built_sha1) does not match the catalogue ROM; .sym would not fit"
     cp "$pret/$g.sym" "$BUILD_ROOT/sym/$g.sym"
+    pret_stamp "$g" > "$BUILD_ROOT/sym/$g.sym.stamp"
     echo "  $g.sym (pret build matches the ROM)"
 done
 
@@ -157,7 +174,21 @@ GBRECOMP="$BUILD_ROOT/gbrecomp-host/bin/gbrecomp"
 [[ -x "$GBRECOMP" ]] || die "gbrecomp binary not found"
 
 # --- 5/6. generate + assemble ---------------------------------------------------
+# The assembled project is fixed by gbrecomp, the ROM, the .sym, the game shell
+# and the assemble scripts. Skip generate + assemble when none of them changed.
+gen_stamp() { # <gameId>
+    local shell_var="GB_SHELL_COMMIT_$1"
+    echo "shell=${!shell_var}"
+    sha256sum "$GBRECOMP" "$BUILD_ROOT/roms/$(rom_file "$1")" "$BUILD_ROOT/sym/$1.sym" \
+        "$HERE/assemble_project.py" "$HERE/bss_rom_data.py" | cut -c1-64
+}
 for g in $GAMES; do
+    stamp_file="$BUILD_ROOT/gen/$g.stamp"
+    if [[ -d "$BUILD_ROOT/proj-$g" && -f "$stamp_file" && "$(cat "$stamp_file")" == "$(gen_stamp "$g")" ]]; then
+        log "5-6/8 $g: generated project is up to date"
+        continue
+    fi
+    rm -f "$stamp_file"
     log "5/8 generating $g"
     rm -rf "$BUILD_ROOT/gen/$g"
     mkdir -p "$BUILD_ROOT/gen"
@@ -166,6 +197,7 @@ for g in $GAMES; do
         || die "gbrecomp failed for $g, see $LOGS/gen-$g.log"
     log "6/8 assembling proj-$g"
     python3 -I "$HERE/assemble_project.py" "$BUILD_ROOT/shell-$g" "$BUILD_ROOT/gen/$g" "$BUILD_ROOT/proj-$g" "$g"
+    gen_stamp "$g" > "$stamp_file"
 done
 
 # --- 7. Windows build -------------------------------------------------------------
