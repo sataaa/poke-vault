@@ -239,9 +239,11 @@ constexpr const char32_t* kEnglish[] = {
     U"Save deleted. Its backups are under Deleted saves.",
     U"That save is in a running game. Turn it off first.",
     U"That save couldn't be imported",
-    U"This file is {} bytes. A Red, Blue or Yellow save is exactly 32,768 bytes (32 KiB). Nothing was imported.",
-    U"This file is the right size, but its save data doesn't add up, so it may be damaged or not a Red, Blue or "
-    U"Yellow save. Nothing was imported.",
+    U"This file is {} bytes. A Game Boy save is 32,768 bytes (32 KiB). Gold, Silver and Crystal saves can also carry "
+    U"their clock, which makes them 32,812 or 32,816 bytes. Nothing was imported.",
+    U"This file is the right size, but its save data doesn't add up, so it may be damaged or not a Pokémon save. "
+    U"Nothing was imported.",
+    U"This is not a {} save. Import it into the cartridge of the game it came from. Nothing was imported.",
     U"The file couldn't be read. Nothing was imported.",
     U"The save couldn't be exported",
     U"Poke Vault couldn't write the file. The details: {}",

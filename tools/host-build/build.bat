@@ -19,7 +19,7 @@ if "%SKIP_TESTS%"=="1" goto build
 if not exist tests\obj mkdir tests\obj
 cl /nologo /std:c++20 /EHsc /O2 /W3 /utf-8 /DUNICODE /D_UNICODE /Isrc /Iprotocol ^
   tests\test_main.cpp src\app\Json.cpp src\app\Catalogue.cpp src\app\Config.cpp src\app\InputMap.cpp ^
-  src\app\SaveLibrary.cpp src\app\Gen1Save.cpp src\app\SessionPolicy.cpp src\app\Paths.cpp src\app\Stage.cpp src\platform\Fs.cpp src\platform\Log.cpp ^
+  src\app\SaveLibrary.cpp src\app\Gen1Save.cpp src\app\Gen2Save.cpp src\app\SessionPolicy.cpp src\app\Paths.cpp src\app\Stage.cpp src\platform\Fs.cpp src\platform\Log.cpp ^
   /Fo:tests\obj\ /Fe:tests\host_tests.exe
 if errorlevel 1 (echo HOST_TESTS_EXIT=1 & echo HOST_BUILD_EXIT=1 & exit /b 1)
 tests\host_tests.exe protocol\games.json "%REF_SAVES%"

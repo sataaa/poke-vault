@@ -54,6 +54,8 @@ pvprobe boot pokegold --frames 3700 --expect-hash 3600:9E96194B
 pvprobe boot pokesilver --frames 3700 --expect-hash 3600:6E393B76
 pvprobe boot pokecrystal --expect-hash 2400:4C4BBE7F
 pvprobe boot pokered --frames 2400 --pads 2000:S:10 --expect-hash 2300:34E380E0,2400:34E380E0
+pvprobe boot pokegold --rtc-check --mute
+pvprobe boot pokecrystal --rtc-check --mute
 pvprobe boot pokered --bad-version
 pvprobe boot pokered --frames 600 --drop-pipe
 pvprobe link pokered pokeblue --script t6
@@ -63,6 +65,7 @@ pvprobe link pokered pokeblue --script t6 --detach-at 8000
 - Frames are written as PNG to `D:\games\poke-vault\build\pvprobe\out\`.
 - `--expect-hash` compares a frame with a known hash. Red and Blue hashes are in their Super Game Boy colours, Yellow's, Gold's, Silver's and Crystal's in Game Boy Color colours (Gold and Silver at their own title screens, after the intro they share), so a wrong colour mode fails them. pvprobe prints the hash of every frame it dumps (`frame N 160x144 hash X`); take new reference hashes from a `--dump-at` run whose PNGs look right. If the probe does not land exactly on a reference frame, the run fails.
 - The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
+- `--rtc-check` (Gold, Silver, Crystal) starts the game with a cartridge clock at zero, last saved an hour ago, and checks that the clock it writes back is at least an hour on. It fails if the engine loses the clock while booting. Without `--save` it uses a minimal save made on the spot, because the games clear the clock themselves when there is no save.
 - `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
 - `--detach-at F` unplugs the cable mid-trade. Both games must keep running. Gen 1 then shows a still "Waiting...!", as on hardware, so the probe reads the serial state over `PV_MSG_DEBUG_RAM_READ` (Red/Blue HRAM `hSerialConnectionStatus`, `hSerialReceiveData`). The internal-clock side must keep completing transfers with 0xFF (no cable), which shows no transfer was left pending.
 - `link --script t6` replays a Red↔Blue Cable Club trade over the pipes. The trade was recorded from real play (see the next point). Its inputs are game frames in Super Game Boy mode, and SGB packets slow down boot and screen changes, so record it again after any change to engine timing. It then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves. Pass others with `--saves A.sav B.sav`.
@@ -100,9 +103,9 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 
 - `config.json` holds your settings.
 - `library.json` lists the installed games, every save, which save each cartridge holds, and the saves a running game is using.
-- `saves\` holds the saves, one raw 32 KiB file per save, byte for byte as the games and emulators store them. A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good. Gold, Silver and Crystal also keep their in-game clock beside the save as `<saveId>.rtc`; it goes into each session, is committed with the save, is set aside with it after a crash, and moves with the saves folder. Backups, export and import cover the `.sav` only for now.
-- `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. The last 10 per save are kept.
-- `sessions\` holds the working copy a running game writes to. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
+- `saves\` holds the saves, one file per save, as emulators store them: the raw 32 KiB of cartridge RAM and, for Gold, Silver and Crystal once their clock exists, the 48-byte clock block that BGB, VBA-M and mGBA append (32,816 bytes in all). A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good. Backups and exports are copies of the same file, so they carry the clock too. Restoring an older backup that has no clock keeps the save's current one. A `<saveId>.rtc` clock file from an earlier version is moved into its save when Poke Vault starts.
+- `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. If only the clock has moved on, the newest backup is updated instead. The last 10 per save are kept.
+- `sessions\` holds the working copy a running game writes to: a 32 KiB `.sav` and, for Gold, Silver and Crystal, the game engine's `.rtc` clock file, which becomes the clock block of the save. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
 - `logs\host.log` is the log.
 
@@ -113,7 +116,7 @@ You can move the saves folder in Settings, for example to a synced drive. Poke V
 A cartridge holds one save at a time, and a game can have as many saves as you like. **Manage save** on the shelf, or the **Saves** tab, opens a cartridge to show its saves, each with the player name, play time and badges read from the save itself:
 
 - **Put in cartridge** swaps which save the cartridge holds. No file moves; Play then boots that save.
-- **New save** and **Import .sav** go straight into the cartridge, and the save that was there stays listed. An import must be a 32 KiB Red, Blue or Yellow save with a valid checksum, such as one from an emulator.
+- **New save** and **Import .sav** go straight into the cartridge, and the save that was there stays listed. An import must be a save of that game with a valid checksum, such as one from an emulator. Red, Blue and Yellow take each other's saves, and so do Gold and Silver; Crystal takes only its own. Gold, Silver and Crystal saves may carry a clock (32,812 or 32,816 bytes).
 - **Export .sav** writes a copy that loads in emulators.
 - **Backups** lists the last 10 backups. **Restore** first backs up the current save, so a restore can be undone too.
 - **Delete** is offered for a save that is in no cartridge. Its bytes become its newest backup, and it can be restored as a new save from **Deleted saves**.
