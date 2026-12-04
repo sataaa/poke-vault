@@ -112,7 +112,23 @@ void Session::request_kill() {
 }
 
 void Session::set_pad(uint32_t buttons) {
-    if (m_pad.exchange(buttons) != buttons) SetEvent(m_impl->wake_event);
+    platform::pad::Ports ports = platform::pad::initial_ports();
+    ports[0].buttons = buttons;
+    set_ports(ports);
+}
+
+void Session::set_ports(const platform::pad::Ports& ports) {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_ports == ports) return;
+        m_ports = ports;
+    }
+    SetEvent(m_impl->wake_event);
+}
+
+bool Session::rumble(int port) const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->proc && m_phase.load() == SessionPhase::Running && m_impl->proc->rumble(port);
 }
 
 void Session::set_volume(int percent, bool muted) {
@@ -313,7 +329,7 @@ void Session::worker() {
     int sent_volume = m_volume;
     bool sent_muted = m_muted;
     sp.send_volume(sent_volume, sent_muted);
-    uint32_t sent_pad = 0;
+    platform::pad::Ports sent_ports = platform::pad::initial_ports();
 
     // 4. Running: forward pad/volume changes and watch the game's health.
     for (;;) {
@@ -327,8 +343,13 @@ void Session::worker() {
             if (links) links->ready(link_id, m_impl->port);
         }
         if (links && m_has_frame) links->service(link_id);
-        uint32_t want = m_pad.load();
-        if (want != sent_pad && sp.send_pad(want, 0, 0)) sent_pad = want;
+        platform::pad::Ports ports;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            ports = m_ports;
+        }
+        for (int port = 0; port < platform::pad::kPorts; port++)
+            if (ports[port] != sent_ports[port] && sp.send_pad(port, ports[port])) sent_ports[port] = ports[port];
         int vol = m_volume;
         bool mute = m_muted;
         if ((vol != sent_volume || mute != sent_muted) && sp.send_volume(vol, mute)) {
@@ -350,7 +371,7 @@ void Session::worker() {
             return finish(bad, sp.process_exited() ? SessionProblem::Exited : SessionProblem::PipeClosed, "");
         }
         if (sp.ms_since_heartbeat() > kHeartbeatSilenceMs)
-            return finish(SessionEnd::Crashed, SessionProblem::NoHeartbeat, "");
+            return finish(bad, SessionProblem::NoHeartbeat, "");
         if (!m_has_frame && seconds_since_start() * 1000.0 > kBootTimeoutMs)
             return finish(SessionEnd::BootFailed, SessionProblem::NoPicture, "");
     }

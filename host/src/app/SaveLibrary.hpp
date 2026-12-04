@@ -23,7 +23,7 @@ namespace pv::app {
 struct SaveRecord {
     std::string id;            // "<gameId>" for a cartridge's first save, then "<gameId>-<n>"
     std::string game_id;       // fixed at creation: decides the ROM everywhere
-    std::string file;          // file name under saves/
+    std::string file;          // file name under saves/, or under gamedata/<gameId>/ for a Nintendo 64 game
     std::string last_played;   // "YYYY-MM-DD HH:MM", empty if never committed
     std::string created;       // "YYYY-MM-DD HH:MM", empty for saves older than the save library
     std::string imported_from; // file name it was imported from, if it was
@@ -32,11 +32,16 @@ struct SaveRecord {
 };
 
 // The save formats the library reads. Told from the bytes of a save, not its name.
-enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal };
-// The format of a whole save file, with or without a clock block.
+// Stadium: the 1 Mbit FlashRAM of the Nintendo 64 cartridge. It is only known by its game.
+enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium };
+constexpr size_t kStadiumSaveSize = 0x20000;
+// The format of a whole Game Boy save file, with or without a clock block.
 SaveFormat detect_format(const std::vector<uint8_t>& file);
 // The format a game reads and writes; Unknown for games without a Game Boy save.
 SaveFormat format_for_game(const std::string& game_id);
+// A Nintendo 64 game has exactly one save, in its own folder. It is no part of the
+// saves folder and never listed, imported, exported, swapped or deleted.
+bool has_own_save(const std::string& game_id);
 
 // What a save says about itself.
 struct SaveSummary {
@@ -68,7 +73,8 @@ struct QuarantinedCopy {
 enum class SaveEdit {
     Ok,
     NoSuchSave,
-    WrongGame,   // the save belongs to another game, or an import has another game's format
+    WrongGame,   // the save belongs to another game, or an import has another game's format,
+                 // or the game has one save of its own
     Locked,      // a running game holds the save (or the save in that cartridge)
     InCartridge, // delete: the save is in a cartridge
     WrongSize,   // import: not the size of a Game Boy save
@@ -139,6 +145,7 @@ public:
     SaveEdit delete_save(const std::string& save_id, std::string* err);
 
     // Backups: <saves folder>/backups/<saveId>/<time>.sav, the newest kBackupsKept per save.
+    // Of a Nintendo 64 game: gamedata/<gameId>/backups/<time>.sav.
     fs::path backups_dir(const std::string& save_id) const;
     // Copies the canonical save to a new backup, unless it is identical to the
     // newest backup (or there is nothing to back up). Drops the oldest beyond kBackupsKept.
@@ -193,6 +200,7 @@ private:
     bool persist_locked(std::string* err = nullptr);
     fs::path canonical_locked(const SaveRecord& r) const;
     fs::path backups_dir_locked(const std::string& save_id) const;
+    bool check_size(const SaveRecord& r, const fs::path& file, size_t size, std::string* err) const;
     std::string next_id_locked(const std::string& game_id) const;
     bool in_cartridge_locked(const std::string& save_id) const;
     bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err);

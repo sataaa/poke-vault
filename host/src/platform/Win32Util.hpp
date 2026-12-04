@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 
 namespace pv::platform {
@@ -29,5 +30,9 @@ private:
 // Games inherit this: a missing DLL or a crash becomes an exit code instead
 // of a loader or error-report dialog on the desktop.
 void set_quiet_error_mode();
+
+// Vendor (high 16 bits) and product of every connected controller that XInput handles.
+// Other interfaces list these controllers too.
+std::set<uint32_t> xinput_devices();
 
 } // namespace pv::platform

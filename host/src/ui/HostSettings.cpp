@@ -18,8 +18,8 @@ String fill_first(const String& pattern, const String& arg) {
     return pattern.substr(0, at) + arg + pattern.substr(at + 2);
 }
 
-constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowGameVol = 4, kRowUiVol = 5,
-              kRowSaves = 6, kRowController = 7, kRowMapFirst = 8, kRowReset = 8 + app::kGbButtonCount,
+constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowGameVol = 4, kRowStadiumVol = 5,
+              kRowUiVol = 6, kRowSaves = 7, kRowController = 8, kRowMapFirst = 9, kRowReset = 9 + app::kGbButtonCount,
               kRowCount = kRowReset + 1;
 
 const String& button_name(int i) {
@@ -367,11 +367,19 @@ void HostApp::draw_settings() {
         y += row_h + gap;
     }
     // Volumes
-    for (int which = 0; which < 2; which++) {
-        const int id = which == 0 ? kRowGameVol : kRowUiVol;
-        int& value = which == 0 ? m_cfg.game_volume : m_cfg.ui_volume;
-        bool& drag = which == 0 ? m_drag_game_vol : m_drag_ui_vol;
-        const RectF r = row(y, tr(which == 0 ? Str::SetGameVolume : Str::SetUiVolume));
+    struct VolumeRow {
+        int id;
+        Str label;
+        int& value;
+        bool& drag;
+    };
+    for (const VolumeRow& v : {VolumeRow{kRowGameVol, Str::SetGameVolume, m_cfg.game_volume, m_drag_game_vol},
+                               VolumeRow{kRowStadiumVol, Str::SetStadiumVolume, m_cfg.stadium_volume, m_drag_stadium_vol},
+                               VolumeRow{kRowUiVol, Str::SetUiVolume, m_cfg.ui_volume, m_drag_ui_vol}}) {
+        const int id = v.id;
+        int& value = v.value;
+        bool& drag = v.drag;
+        const RectF r = row(y, tr(v.label));
         const RectF sr{r.x + r.w - px(24 + 56 + 260), r.y, px(260), r.h};
         text_right_center(Format(value), 22, Vec2{r.x + r.w - px(24), r.center().y}, t.ink);
         const bool was_drag = drag;
@@ -383,7 +391,7 @@ void HostApp::draw_settings() {
         if (moved) apply_theme_and_sound_prefs();
         if ((was_drag && !drag) || (focus(id) && adjust != 0)) {
             save_config();
-            if (which == 1) g_ui.play(Sfx::Tick); // let the player hear the new UI level
+            if (id == kRowUiVol) g_ui.play(Sfx::Tick); // let the player hear the new UI level
         }
         y += row_h + gap;
     }

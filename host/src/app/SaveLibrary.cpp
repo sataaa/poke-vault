@@ -68,8 +68,11 @@ SaveFormat format_for_game(const std::string& game_id) {
     if (game_id == "pokered" || game_id == "pokeblue" || game_id == "pokeyellow") return SaveFormat::Gen1;
     if (game_id == "pokegold" || game_id == "pokesilver") return SaveFormat::GoldSilver;
     if (game_id == "pokecrystal") return SaveFormat::Crystal;
+    if (game_id == "pokestadium") return SaveFormat::Stadium;
     return SaveFormat::Unknown;
 }
+
+bool has_own_save(const std::string& game_id) { return format_for_game(game_id) == SaveFormat::Stadium; }
 
 std::vector<fs::path> SaveLibrary::load(std::string* err) {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -217,7 +220,19 @@ fs::path SaveLibrary::canonical_path(const std::string& save_id) const {
     return canonical_locked(it->second);
 }
 
-fs::path SaveLibrary::canonical_locked(const SaveRecord& r) const { return m_paths.saves() / path_from_utf8(r.file); }
+fs::path SaveLibrary::canonical_locked(const SaveRecord& r) const {
+    return (has_own_save(r.game_id) ? m_paths.gamedata(r.game_id) : m_paths.saves()) / path_from_utf8(r.file);
+}
+
+// A save of another size is never given to a Nintendo 64 game and never kept: it
+// would read it as garbage or lose the part that is missing.
+bool SaveLibrary::check_size(const SaveRecord& r, const fs::path& file, size_t size, std::string* err) const {
+    if (!has_own_save(r.game_id) || size == kStadiumSaveSize) return true;
+    if (err)
+        *err = path_utf8(file) + " has " + std::to_string(size) + " bytes, a save of this game has " +
+               std::to_string(kStadiumSaveSize);
+    return false;
+}
 
 bool SaveLibrary::has_save_data(const std::string& save_id) const {
     fs::path p = canonical_path(save_id);
@@ -262,6 +277,7 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
         if (err) *err = "cannot read " + path_utf8(canonical);
         return false;
     }
+    if (!check_size(*rec, canonical, data.size(), err)) return false;
     // Carts with a clock (Gold, Silver, Crystal): the engine reads it from its own file.
     std::vector<uint8_t> sram, block, rtc;
     if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
@@ -298,6 +314,7 @@ bool SaveLibrary::commit(const std::string& save_id, const fs::path& working, st
     }
     bool ok = false;
     std::vector<uint8_t> data = platform::read_bytes(working, &ok);
+    if (ok && !check_size(*rec, working, data.size(), err)) return false;
     if (!ok || data.empty()) {
         if (err) *err = "cannot read the working copy " + path_utf8(working);
         return false;
@@ -342,7 +359,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
 
     std::set<std::string> names; // every save file name the library knows
     for (const auto& [id, rec] : m_saves)
-        if (!rec.file.empty()) names.insert(rec.file);
+        if (!rec.file.empty() && !has_own_save(rec.game_id)) names.insert(rec.file);
 
     struct Item {
         fs::path src, dst, staged, backup;
@@ -635,6 +652,7 @@ SaveSummary summarize_file(const fs::path& p) {
 }
 
 std::vector<SaveRecord> SaveLibrary::saves_for_game(const std::string& game_id) const {
+    if (has_own_save(game_id)) return {};
     std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<SaveRecord> out;
     for (const auto& [id, r] : m_saves)
@@ -658,6 +676,8 @@ fs::path SaveLibrary::backups_dir(const std::string& save_id) const {
 }
 
 fs::path SaveLibrary::backups_dir_locked(const std::string& save_id) const {
+    auto it = m_saves.find(save_id);
+    if (it != m_saves.end() && has_own_save(it->second.game_id)) return m_paths.gamedata(it->second.game_id) / "backups";
     return m_paths.saves() / "backups" / path_from_utf8(save_id);
 }
 
@@ -682,6 +702,10 @@ bool SaveLibrary::in_cartridge_locked(const std::string& save_id) const {
 SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                                       const std::string& imported_from, bool into_cartridge, std::string* new_id,
                                       std::string* err) {
+    if (has_own_save(game_id)) {
+        if (err) *err = game_id + " has one save of its own";
+        return SaveEdit::WrongGame;
+    }
     if (into_cartridge) {
         auto cur = m_cartridges.find(game_id);
         if (cur != m_cartridges.end() && m_locks.count(cur->second)) return SaveEdit::Locked;
@@ -886,6 +910,7 @@ bool SaveLibrary::backup_before_session(const std::string& save_id, std::string*
         if (err) *err = "cannot read " + path_utf8(p);
         return false;
     }
+    if (!check_size(it->second, p, data.size(), err)) return false; // it would push out a good one
     if (data.empty()) return true;
     return backup_bytes_locked(save_id, data, err);
 }

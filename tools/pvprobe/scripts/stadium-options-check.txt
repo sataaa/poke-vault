@@ -1,0 +1,15 @@
+# See stadium-options.txt.
+
+compare title 8 40
+wait 5
+hold START 0.15
+wait 6
+hold A 0.15
+compare main-menu 3 20
+hold RIGHT 0.15
+wait 0.5
+hold DOWN 0.15
+wait 0.7
+hold A 0.15
+wait 3
+compare options-mono 4 5 37 28 10 3

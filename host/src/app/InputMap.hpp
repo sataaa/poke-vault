@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "../platform/PadBits.hpp"
+
 namespace pv::app {
 
 enum class GbButton : int { A = 0, B, Select, Start, Right, Left, Up, Down, Count };
@@ -24,6 +26,7 @@ constexpr int kNoBinding = -1;
 namespace vk {
 constexpr int Backspace = 0x08, Enter = 0x0D, Escape = 0x1B, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
 constexpr int F1 = 0x70, F2 = 0x71, F3 = 0x72, F4 = 0x73;
+constexpr int Shift = 0x10, LeftShift = 0xA0;
 } // namespace vk
 
 // XInput button codes (bit index of XINPUT_GAMEPAD.wButtons).
@@ -67,6 +70,35 @@ uint32_t keyboard_mask(const Bindings& b, const std::vector<int>& held_vk);
 uint32_t pad_mask(const Bindings& b, ControllerKind kind, const std::vector<int>& held_codes);
 // Direction bits from a stick or hat (x right-positive, y down-positive, -1..1).
 uint32_t direction_mask(double x, double y, double deadzone = 0.5);
+
+// --- Nintendo 64
+//
+// A, B, Start and the D-pad are the player's Game Boy buttons, and Select acts as Z.
+// The rest is fixed: W A S D the stick, Q and E the L and R buttons, I J K L the C
+// buttons, left Shift Z. Xbox-style controllers: left stick, right stick = C buttons,
+// bumpers L and R, triggers Z. Others: their first stick. A key or button the player
+// gave to a Game Boy button keeps that meaning.
+
+constexpr int kN64StickReach = 80;       // what a real stick reports when pushed all the way
+constexpr double kN64StickDeadZone = 0.15;
+
+// A controller as it is right now. Sticks: -1..1, right and down positive.
+struct ControllerState {
+    std::vector<int> held; // button codes
+    double left_x = 0, left_y = 0;
+    double right_x = 0, right_y = 0;
+    double left_trigger = 0, right_trigger = 0; // 0..1
+    uint32_t hat = 0;      // Game Boy direction bits
+};
+
+platform::pad::Port n64_keyboard(const Bindings& b, const std::vector<int>& held_vk);
+platform::pad::Port n64_controller(const Bindings& b, ControllerKind kind, const ControllerState& c);
+// Two inputs in one port: every button of both, the stick of the first unless it rests.
+platform::pad::Port n64_merge(const platform::pad::Port& a, const platform::pad::Port& b);
+
+// What the game sees of a controller, without the buttons and the stick in `hidden` that
+// are still held from a menu. A button or the stick leaves `hidden` once it is released.
+platform::pad::Port n64_without_hidden(platform::pad::Port& hidden, platform::pad::Port held);
 
 // Technical names for logs and for keys shown as glyphs ("X", "F5", "←", "LB").
 // Names that are words (Enter, Menu, ...) are translated by the UI's string table.

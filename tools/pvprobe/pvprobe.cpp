@@ -13,6 +13,10 @@
 //                [--pads F:BUTTONS:DUR,...] [--script FILE] [--save SAV] [--rom ROM]
 //                [--install DIR] [--out DIR] [--volume 0-100] [--bad-version] [--drop-pipe]
 //                [--rtc-check]
+//   pvprobe boot pokestadium [--steps FILE|-] [--refs DIR] [--crash]
+//                [--save SAV] [--rom ROM] [--install DIR] [--out DIR] [--volume 0-100|--mute]
+//                [--bad-version] [--drop-pipe]
+//   (timed steps instead of frame numbers, see "Nintendo 64 games" below)
 //   pvprobe link <gameA> <gameB> [--saves SAV_A SAV_B] [--detach-at F]
 //                [--install-root DIR] [--out DIR] [--volume 0-100|--mute]
 //   (plays one trade; --detach-at pulls the cable when both games reached frame F)
@@ -24,6 +28,7 @@
 // purpose: it is the seed of the host's platform/ layer. Only the automated
 // player for `link` is shared, with tools/link-check.
 
+#define _CRT_SECURE_NO_WARNINGS
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00 /* Windows 10: CancelIoEx etc. */
 #endif
@@ -38,8 +43,10 @@
 #include <windows.h>
 #include <iphlpapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
@@ -48,6 +55,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -186,7 +194,7 @@ static uint32_t pad_from_letters(const std::string& s) {
 // ---------------------------------------------------------------------------
 
 struct CatalogEntry {
-    std::string id, exe, rom_file;
+    std::string id, exe, rom_file, platform;
 };
 
 static std::string json_string_field(const std::string& text, size_t from, size_t to, const char* key) {
@@ -212,6 +220,7 @@ static bool catalog_lookup(const fs::path& catalog, const std::string& id, Catal
     out->id = id;
     out->exe = json_string_field(text, p, next, "exe");
     out->rom_file = json_string_field(text, p, next, "romFile");
+    out->platform = json_string_field(text, p, next, "platform");
     return !out->exe.empty() && !out->rom_file.empty();
 }
 
@@ -562,6 +571,7 @@ static std::mutex g_relay_mutex; // held while the cable is plugged in or pulled
 struct Instance {
     std::string id, game;
     fs::path install_dir, exe, rom, save, log;
+    bool n64 = false;
     HANDLE pipe = INVALID_HANDLE_VALUE, mapping = NULL, frame_event = NULL;
     HANDLE read_event = NULL, write_event = NULL, stop_event = NULL;
     void* view = NULL;
@@ -573,6 +583,7 @@ struct Instance {
     std::atomic<int> heartbeats{0};
     std::atomic<uint64_t> heartbeat_seq{0};
     std::atomic<int> errors{0};
+    std::atomic<int> rumbles{0};
     std::atomic<bool> fatal_error{false};
     std::atomic<uint64_t> link_in{0}, link_out{0};
     std::atomic<Instance*> peer{nullptr};
@@ -788,6 +799,14 @@ struct Instance {
                     text.c_str());
                 break;
             }
+            case PV_MSG_RUMBLE:
+                if (p.size() >= sizeof(PvRumble)) {
+                    PvRumble r;
+                    memcpy(&r, p.data(), sizeof r);
+                    rumbles++;
+                    say("[%s] rumble port %u %s", id.c_str(), r.port + 1u, r.on ? "on" : "off");
+                }
+                break;
             case PV_MSG_DEBUG_RAM_DATA:
                 if (p.size() >= sizeof(PvRamData)) {
                     PvRamData d;
@@ -937,9 +956,9 @@ struct OptionSpec {
     std::vector<std::string> flags, values;
 };
 static const OptionSpec kBootOptions = {
-    {"--dump", "--bad-version", "--mute", "--drop-pipe", "--rtc-check"},
+    {"--dump", "--bad-version", "--mute", "--drop-pipe", "--rtc-check", "--crash"},
     {"--frames", "--dump-at", "--expect-hash", "--pads", "--script", "--save", "--rom", "--install", "--install-root",
-     "--out", "--volume", "--catalog"}};
+     "--out", "--volume", "--catalog", "--steps", "--refs"}};
 static const OptionSpec kLinkOptions = {
     {"--mute"},
     {"--detach-at", "--install-root", "--out", "--volume", "--catalog"}};
@@ -983,6 +1002,8 @@ static bool parse_options(int argc, char** argv, int first, const OptionSpec& sp
 
 static const fs::path kDefaultAppRoot = L"D:\\games\\poke-vault\\app\\games";
 static const fs::path kDefaultRomRoot = L"D:\\games\\poke-vault\\build\\gb\\roms";
+static const fs::path kDefaultN64RomRoot = L"D:\\games\\poke-vault\\build\\stadium\\roms";
+static const fs::path kDefaultRefs = L"D:\\games\\poke-vault\\build\\stadium\\refs";
 static const fs::path kDefaultOutRoot = L"D:\\games\\poke-vault\\build\\pvprobe\\out";
 static const fs::path kRefSaves = L"D:\\games\\poke-vault\\build\\reference\\saves";
 
@@ -998,6 +1019,7 @@ static bool prepare_instance(Instance& in, const std::string& game, int n, const
         return false;
     }
     in.game = game;
+    in.n64 = ce.platform == "n64";
     in.id = game + "-" + std::to_string(n);
     in.install_dir = install_root / fs::u8path(game);
     if (o.has("--install")) in.install_dir = fs::u8path(o.get("--install"));
@@ -1010,7 +1032,7 @@ static bool prepare_instance(Instance& in, const std::string& game, int n, const
     std::error_code ec;
     fs::remove_all(session, ec);
     fs::create_directories(session, ec);
-    fs::path rom_src = o.has("--rom") ? fs::u8path(o.get("--rom")) : kDefaultRomRoot / fs::u8path(ce.rom_file);
+    fs::path rom_src = o.has("--rom") ? fs::u8path(o.get("--rom")) : (in.n64 ? kDefaultN64RomRoot : kDefaultRomRoot) / fs::u8path(ce.rom_file);
     in.rom = session / fs::u8path(ce.rom_file);
     if (!fs::copy_file(rom_src, in.rom, fs::copy_options::overwrite_existing, ec)) {
         say("cannot copy ROM %ls: %s", rom_src.c_str(), ec.message().c_str());
@@ -1087,6 +1109,510 @@ static void final_checks(Instance& in, const Snapshot& before, double run_ms) {
 // boot
 // ---------------------------------------------------------------------------
 
+static int result() {
+    say("%s", g_failures ? "RESULT: FAIL" : "RESULT: PASS");
+    return g_failures ? 1 : 0;
+}
+
+static void check_bad_version(Instance& in) {
+    // Expect PV_MSG_ERROR(PV_ERR_VERSION, fatal) and an exit.
+    PvMsgHeader h;
+    std::vector<uint8_t> p;
+    bool got_error = in.read_msg(&h, &p, 5000) && h.type == PV_MSG_ERROR;
+    PvError e = {};
+    if (got_error && p.size() >= sizeof e) memcpy(&e, p.data(), sizeof e);
+    check(got_error && e.code == PV_ERR_VERSION && (h.flags & PV_FLAG_FATAL),
+          "[%s] version mismatch answered with PV_MSG_ERROR(PV_ERR_VERSION, fatal)", in.id.c_str());
+    DWORD w = WaitForSingleObject(in.pi.hProcess, 5000);
+    DWORD code = 0;
+    GetExitCodeProcess(in.pi.hProcess, &code);
+    check(w == WAIT_OBJECT_0 && code == PV_EXIT_ERROR, "[%s] game exited after the mismatch with PV_EXIT_ERROR (code %lu)", in.id.c_str(),
+          (unsigned long)code);
+}
+
+static void check_drop_pipe(Instance& in, DWORD timeout_ms = 5000) {
+    double t0 = now_ms();
+    in.drop_pipe();
+    DWORD w = WaitForSingleObject(in.pi.hProcess, timeout_ms);
+    DWORD code = 0;
+    GetExitCodeProcess(in.pi.hProcess, &code);
+    check(w == WAIT_OBJECT_0 && code == PV_EXIT_HOST_LOST, "[%s] pipe closed by the host: game exited with code %lu (PV_EXIT_HOST_LOST = 3) after %.0f ms",
+          in.id.c_str(), (unsigned long)code, now_ms() - t0);
+}
+
+// ---------------------------------------------------------------------------
+// Nintendo 64 games
+// ---------------------------------------------------------------------------
+//
+// They publish a picture only when it changed, so a run is timed in seconds and
+// not in frames. --steps names a text file (- reads the steps from stdin while
+// the game runs). One step a line, # starts a comment:
+//
+//   wait SECONDS
+//   hold BUTTONS SECONDS           press, then release
+//   down BUTTONS | up BUTTONS      press or release until told otherwise
+//   stick X Y SECONDS              -128..127, right and up positive, then centred
+//   port N [plug|unplug]           plug in controller N (1-4) and use it for the steps that follow, or unplug it
+//   dump NAME                      NAME.png and the small picture NAME.thumb in the output folder
+//   compare NAME TOLERANCE [SECONDS [X Y W H]]
+//                                  wait until the picture is like NAME.thumb in --refs:
+//                                  average difference of a colour value (0-255), of the whole
+//                                  picture or of a part of it, counted in points of the 64x48 thumb
+//   measure NAME [PICTURES]        start checking the rates: 60 screen updates/s, no hitches,
+//                                  picture times; and at least PICTURES/s with none dropped
+//   end                            end of the measurement
+//   flush                          SAVE_FLUSH; the save must exist
+//
+// Buttons: A B Z START L R UP DOWN LEFT RIGHT CU CD CL CR, joined with +.
+
+static const uint32_t kN64Width = 960, kN64Height = 720;
+static const uintmax_t kN64SaveBytes = 0x20000;
+static const uint32_t kThumbWidth = 64, kThumbHeight = 48;
+static const DWORD kN64ExitMs = 2000;
+
+static const char* const kN64DefaultSteps = "wait 15\nmeasure start\nwait 20\nend\ndump end\n";
+
+static bool n64_buttons(const std::string& text, uint32_t* out) {
+    static const std::map<std::string, uint32_t> names = {
+        {"A", PV_PAD_A},       {"B", PV_PAD_B},         {"Z", PV_PAD_Z},         {"START", PV_PAD_START},
+        {"L", PV_PAD_L},       {"R", PV_PAD_R},         {"UP", PV_PAD_UP},       {"DOWN", PV_PAD_DOWN},
+        {"LEFT", PV_PAD_LEFT}, {"RIGHT", PV_PAD_RIGHT}, {"CU", PV_PAD_C_UP},     {"CD", PV_PAD_C_DOWN},
+        {"CL", PV_PAD_C_LEFT}, {"CR", PV_PAD_C_RIGHT}};
+    *out = 0;
+    for (auto& t : split(text, '+')) {
+        auto it = names.find(t);
+        if (it == names.end()) return false;
+        *out |= it->second;
+    }
+    return *out != 0;
+}
+
+// The picture in 64x48, so that a comparison does not depend on fine detail.
+static std::vector<uint8_t> thumbnail(const uint8_t* bgra, uint32_t w, uint32_t h, uint32_t stride) {
+    std::vector<uint8_t> out;
+    for (uint32_t ty = 0; ty < kThumbHeight; ty++) {
+        for (uint32_t tx = 0; tx < kThumbWidth; tx++) {
+            const uint32_t x0 = tx * w / kThumbWidth, x1 = (tx + 1) * w / kThumbWidth;
+            const uint32_t y0 = ty * h / kThumbHeight, y1 = (ty + 1) * h / kThumbHeight;
+            uint32_t sum[3] = {0, 0, 0};
+            for (uint32_t y = y0; y < y1; y++)
+                for (uint32_t x = x0; x < x1; x++)
+                    for (int c = 0; c < 3; c++) sum[c] += bgra[(size_t)y * stride + x * 4 + c];
+            for (int c = 0; c < 3; c++) out.push_back((uint8_t)(sum[c] / ((x1 - x0) * (y1 - y0))));
+        }
+    }
+    return out;
+}
+
+struct ThumbPart {
+    uint32_t x = 0, y = 0, w = kThumbWidth, h = kThumbHeight;
+    bool valid() const { return w > 0 && h > 0 && x < kThumbWidth && y < kThumbHeight && w <= kThumbWidth - x && h <= kThumbHeight - y; }
+};
+
+static double thumbnail_difference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, const ThumbPart& part) {
+    if (a.size() != kThumbWidth * kThumbHeight * 3 || a.size() != b.size()) return 255.0;
+    double sum = 0;
+    for (uint32_t y = part.y; y < part.y + part.h; y++)
+        for (uint32_t i = (y * kThumbWidth + part.x) * 3; i < (y * kThumbWidth + part.x + part.w) * 3; i++)
+            sum += abs((int)a[i] - (int)b[i]);
+    return sum / (part.w * part.h * 3.0);
+}
+
+// Looks for a visible window of the game ten times a second.
+struct WindowWatch {
+    std::atomic<bool> stop{false};
+    std::atomic<int> samples{0}, seen{0};
+    std::thread thread;
+    explicit WindowWatch(DWORD pid) {
+        thread = std::thread([this, pid] {
+            while (!stop) {
+                samples++;
+                if (visible_windows(pid) > 0) seen++;
+                Sleep(100);
+            }
+        });
+    }
+    void finish() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+    }
+    ~WindowWatch() { finish(); }
+};
+
+// The folders Windows itself knows, whatever LOCALAPPDATA says. Only their first
+// level and what a game of this kind is known to leave there.
+static Snapshot snapshot_user_folders() {
+    Snapshot s;
+    std::vector<fs::path> roots = {local_app_data()};
+    for (const wchar_t* key : {L"Local AppData", L"AppData", L"Personal"}) {
+        wchar_t buf[MAX_PATH * 4];
+        DWORD size = sizeof buf;
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", key,
+                         RRF_RT_REG_SZ, NULL, buf, &size) == ERROR_SUCCESS)
+            roots.push_back(buf);
+    }
+    std::error_code ec;
+    for (auto& root : roots) {
+        for (auto& e : fs::directory_iterator(root, ec)) s[e.path().wstring()] = {0, 0};
+        for (const wchar_t* name : {L"rt64", L"PokemonStadiumRecomp"}) {
+            Snapshot inner = snapshot_dir(root / name);
+            s.insert(inner.begin(), inner.end());
+        }
+    }
+    // What the session may touch is checked by itself.
+    Snapshot own = snapshot_dir(local_app_data() / PV_DATA_DIR_NAME);
+    s.insert(own.begin(), own.end());
+    return s;
+}
+
+struct N64Run {
+    Instance& in;
+    const Options& o;
+    fs::path out_dir, refs;
+    PvPad pads[PV_PAD_PORTS] = {};
+    uint32_t port = 0;
+    std::string measuring;
+    double measure_min = 0;
+    uintmax_t measure_from = 0;
+
+    void send_pad() { in.send(PV_MSG_PAD, &pads[port], sizeof(PvPad)); }
+
+    uintmax_t log_size() const {
+        std::error_code ec;
+        return fs::file_size(in.log, ec);
+    }
+
+    // The game must stay alive and answer while the steps wait.
+    bool sleep(double seconds) {
+        const double until = now_ms() + seconds * 1000.0;
+        while (now_ms() < until) {
+            if (in.process_exited()) return false;
+            Sleep((DWORD)std::max(1.0, std::min(20.0, until - now_ms())));
+        }
+        return !in.process_exited();
+    }
+
+    bool picture(std::vector<uint8_t>* thumb) {
+        if (pv_frame_read(in.view, in.frame_buf.data(), in.frame_buf.size()) == 0) return false;
+        const PvFrameHeader* h = in.header();
+        if (thumb) *thumb = thumbnail(in.frame_buf.data(), h->width, h->height, h->stride);
+        return true;
+    }
+
+    void dump(const std::string& name) {
+        std::vector<uint8_t> thumb;
+        if (!picture(&thumb)) {
+            check(false, "[%s] no picture to dump as %s", in.id.c_str(), name.c_str());
+            return;
+        }
+        const PvFrameHeader* h = in.header();
+        const fs::path png = out_dir / fs::u8path(name + ".png");
+        write_png_bgra(png, in.frame_buf.data(), h->width, h->height, h->stride);
+        std::ofstream(out_dir / fs::u8path(name + ".thumb"), std::ios::binary)
+            .write((const char*)thumb.data(), (std::streamsize)thumb.size());
+        say("[%s] picture %llu -> %ls", in.id.c_str(), (unsigned long long)in.current_sequence(), png.c_str());
+    }
+
+    bool compare(const std::string& name, double tolerance, double seconds, const ThumbPart& part) {
+        const std::vector<uint8_t> want = read_bytes(refs / fs::u8path(name + ".thumb"));
+        double best = 255.0;
+        const double t0 = now_ms();
+        do {
+            std::vector<uint8_t> have;
+            if (picture(&have)) best = std::min(best, thumbnail_difference(want, have, part));
+        } while (best > tolerance && now_ms() - t0 < seconds * 1000.0 && sleep(0.05));
+        check(best <= tolerance, "[%s] picture like %s: difference %.1f (limit %.1f), %.1f s%s", in.id.c_str(), name.c_str(),
+              best, tolerance, (now_ms() - t0) / 1000.0, want.empty() ? ", no such reference" : "");
+        if (best > tolerance) dump(name + "-failed");
+        return best <= tolerance;
+    }
+
+    // The game writes both lines every 5 s.
+    void finish_measurement() {
+        const std::vector<uint8_t> log = read_bytes(in.log);
+        std::string text(log.begin() + (ptrdiff_t)std::min<uintmax_t>(measure_from, log.size()), log.end());
+        int periods = 0, pictures = 0, gaps = 0;
+        double fps = 0, dls = 0, published = 0, copy = 0, age = 0, max_gap = 0, skipped = 0, slow = 0, late = 0;
+        for (std::string& line : split(text, '\n')) {
+            double f = 0, g = 0, d = 0, p = 0, c = 0, c99 = 0, a = 0, a99 = 0;
+            int over = 0, s8 = 0, a33 = 0;
+            unsigned long long skip = 0;
+            if (sscanf(line.c_str(), "[frame-stats] %lf fps, max gap %lf ms, %d over 50 ms; dl %lf/s", &f, &g, &over, &d) == 4) {
+                periods++;
+                fps += f;
+                dls += d;
+                gaps += over;
+                max_gap = std::max(max_gap, g);
+            } else if (sscanf(line.c_str(),
+                              "[picture-stats] %lf published/s, %llu skipped; copy and publish avg %lf ms p99 %lf ms, %d "
+                              "over 8 ms; age avg %lf ms p99 %lf ms, %d over 33 ms",
+                              &p, &skip, &c, &c99, &s8, &a, &a99, &a33) == 8) {
+                pictures++;
+                published += p;
+                skipped += (double)skip;
+                copy += c * p;
+                age += a * p;
+                slow += s8;
+                late += a33;
+            }
+        }
+        const char* id = in.id.c_str();
+        const char* name = measuring.c_str();
+        check(periods >= 2 && periods == pictures, "[%s] %s: %d periods of 5 s in the log", id, name, periods);
+        if (periods == 0) return;
+        if (published > 0) {
+            copy /= published;
+            age /= published;
+            slow = 100.0 * slow / (published * 5.0);
+            late = 100.0 * late / (published * 5.0);
+        }
+        fps /= periods;
+        dls /= periods;
+        published /= periods;
+        const double minutes = periods * 5.0 / 60.0;
+        check(fps >= 59.5 && fps <= 60.6, "[%s] %s: %.2f screen updates/s", id, name, fps);
+        check(gaps <= std::max(2.0, 2.0 * minutes), "[%s] %s: %d gaps over 50 ms in %.1f min, longest %.0f ms", id, name, gaps,
+              minutes, max_gap);
+        // Mostly time of the graphics card: under 2 ms, or two to four times that when it runs at its
+        // power-saving clocks. What counts for the player is the age of the picture.
+        say("[%s] %s: copy and publish average %.2f ms, %.2f%% over 8 ms", id, name, copy, slow);
+        check(late <= 1.0, "[%s] %s: picture age average %.1f ms, %.2f%% over 33 ms", id, name, age, late);
+        if (measure_min > 0)
+            check(published >= measure_min && fabs(published - dls) <= dls * 0.01,
+                  "[%s] %s: %.2f pictures/s published of %.2f drawn, %.0f skipped", id, name, published, dls, skipped);
+        else
+            say("[%s] %s: %.2f pictures/s published of %.2f drawn, %.0f skipped", id, name, published, dls, skipped);
+    }
+
+    // False when the run cannot go on.
+    bool step(const std::string& line) {
+        std::istringstream words(line.substr(0, line.find('#')));
+        std::string verb;
+        if (!(words >> verb)) return true;
+        std::string a;
+        double seconds = 0;
+        bool ok = true;
+        PvPad& pad = pads[port];
+        if (verb == "wait") {
+            ok = (bool)(words >> seconds);
+            if (ok) return sleep(seconds);
+        } else if (verb == "hold") {
+            uint32_t buttons = 0;
+            ok = words >> a >> seconds && n64_buttons(a, &buttons);
+            if (ok) {
+                const uint32_t before = pad.buttons;
+                pad.buttons |= buttons;
+                send_pad();
+                const bool alive = sleep(seconds);
+                pad.buttons = before;
+                send_pad();
+                return alive;
+            }
+        } else if (verb == "down" || verb == "up") {
+            uint32_t buttons = 0;
+            ok = words >> a && n64_buttons(a, &buttons);
+            if (ok) {
+                pad.buttons = verb == "down" ? pad.buttons | buttons : pad.buttons & ~buttons;
+                send_pad();
+            }
+        } else if (verb == "stick") {
+            int x = 0, y = 0;
+            ok = words >> x >> y >> seconds && x >= -128 && x <= 127 && y >= -128 && y <= 127;
+            if (ok) {
+                pad.axis_x = (int8_t)x;
+                pad.axis_y = (int8_t)y;
+                send_pad();
+                const bool alive = sleep(seconds);
+                pad.axis_x = pad.axis_y = 0;
+                send_pad();
+                return alive;
+            }
+        } else if (verb == "port") {
+            uint32_t n = 0;
+            ok = words >> n && n >= 1 && n <= PV_PAD_PORTS;
+            if (ok) {
+                if (!(words >> a)) a = "plug";
+                ok = a == "plug" || a == "unplug";
+            }
+            if (ok) {
+                const uint32_t before = port;
+                port = n - 1;
+                pads[port] = {};
+                pads[port].port = (uint8_t)port;
+                pads[port].flags = a == "unplug" ? PV_PAD_UNPLUGGED : 0;
+                send_pad();
+                if (a == "unplug") port = before;
+            }
+        } else if (verb == "dump") {
+            ok = (bool)(words >> a);
+            if (ok) dump(a);
+        } else if (verb == "compare") {
+            double tolerance = 0;
+            ok = (bool)(words >> a >> tolerance);
+            if (!(words >> seconds)) seconds = 0;
+            ThumbPart part;
+            if (words >> part.x) ok = ok && words >> part.y >> part.w >> part.h && part.valid();
+            else part = {};
+            if (ok) return compare(a, tolerance, seconds, part);
+        } else if (verb == "measure") {
+            ok = (bool)(words >> a) && measuring.empty();
+            if (!(words >> measure_min)) measure_min = 0;
+            if (ok) {
+                measuring = a;
+                measure_from = log_size();
+            }
+        } else if (verb == "end") {
+            ok = !measuring.empty();
+            if (ok) finish_measurement();
+            measuring.clear();
+        } else if (verb == "flush") {
+            uint32_t status = 0xFFFFFFFF;
+            std::error_code ec;
+            const bool acked = in.save_flush(2, 5000, &status);
+            check(acked && status == PV_ERR_NONE && fs::file_size(in.save, ec) == kN64SaveBytes,
+                  "[%s] SAVE_FLUSH: status %u, the save has %llu bytes", in.id.c_str(), status,
+                  (unsigned long long)(fs::exists(in.save, ec) ? fs::file_size(in.save, ec) : 0));
+        } else {
+            ok = false;
+        }
+        if (!ok) check(false, "bad step: %s", line.c_str());
+        return ok;
+    }
+};
+
+static int cmd_boot_n64(const Options& o, const std::string& game) {
+    for (const char* name : {"--frames", "--dump", "--dump-at", "--expect-hash", "--pads", "--script", "--rtc-check"}) {
+        if (o.has(name)) {
+            say("%s is for Game Boy games, use --steps", name);
+            return 2;
+        }
+    }
+    const fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("boot-" + game);
+    std::error_code ec;
+    fs::create_directories(out_dir, ec);
+    const std::string steps_file = o.get("--steps");
+    std::string steps = kN64DefaultSteps;
+    if (o.has("--steps") && steps_file != "-") {
+        steps = read_text(fs::u8path(steps_file));
+        if (steps.empty()) {
+            say("cannot read %s", steps_file.c_str());
+            return 2;
+        }
+    }
+
+    Instance in;
+    if (!prepare_instance(in, game, 1, o, o.get("--save"),
+                          o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot))
+        return 2;
+    const Snapshot before = snapshot_dir(in.install_dir), user_before = snapshot_user_folders();
+    const double t_start = now_ms();
+    if (!start_instance(in, o.has("--bad-version"), o)) return 1;
+    WindowWatch windows(in.pi.dwProcessId);
+    const auto finish_windows = [&] {
+        windows.finish();
+        check(windows.seen == 0, "[%s] visible window in %d of %d samples", in.id.c_str(), windows.seen.load(),
+              windows.samples.load());
+    };
+    const auto check_files = [&] {
+        Snapshot after = snapshot_user_folders();
+        for (Snapshot::iterator it = after.begin(); it != after.end();) {
+            const fs::path p = it->first;
+            // The save, its folder and the log may change; folders have no time of their own here.
+            it = p == in.save || p == in.log ? after.erase(it) : std::next(it);
+        }
+        Snapshot expected = user_before;
+        expected.erase(in.save.wstring());
+        expected.erase(in.log.wstring());
+        const auto diff = snapshot_diff(expected, after);
+        check(diff.empty(), "[%s] user folders unchanged except for the save and the log (%zu differences)", in.id.c_str(),
+              diff.size());
+        for (auto& d : diff) say("    changed: %ls", d.c_str());
+        const auto install = snapshot_diff(before, snapshot_dir(in.install_dir));
+        check(install.empty(), "[%s] install folder unchanged (%zu differences)", in.id.c_str(), install.size());
+        for (auto& d : install) say("    changed: %ls", d.c_str());
+    };
+    if (o.has("--bad-version")) {
+        check_bad_version(in);
+        finish_windows();
+        check_files();
+        return result();
+    }
+
+    if (in.wait_frame(1, 30000) == 0) {
+        check(false, "[%s] no picture after 30 s (process %s)", in.id.c_str(), in.process_exited() ? "exited" : "alive");
+        return result();
+    }
+    say("[%s] first picture after %.1f s", in.id.c_str(), (now_ms() - t_start) / 1000.0);
+    const PvFrameHeader* h = in.header();
+    check(h->width == kN64Width && h->height == kN64Height && h->stride == kN64Width * 4, "[%s] picture %ux%u stride %u",
+          in.id.c_str(), h->width, h->height, h->stride);
+
+    N64Run run{in, o, out_dir, o.has("--refs") ? fs::u8path(o.get("--refs")) : kDefaultRefs};
+    bool alive = true;
+    if (steps_file == "-") {
+        std::string line;
+        while (alive && std::getline(std::cin, line) && trim(line) != "quit") {
+            alive = run.step(line);
+            say("> %s", trim(line).c_str());
+        }
+    } else {
+        std::istringstream lines(steps);
+        std::string line;
+        while (alive && std::getline(lines, line)) alive = run.step(line);
+    }
+    if (alive) check(run.measuring.empty(), "[%s] every measurement in the steps has an end", in.id.c_str());
+    if (in.process_exited()) {
+        DWORD code = 0;
+        GetExitCodeProcess(in.pi.hProcess, &code);
+        check(false, "[%s] the game ended by itself with code 0x%08lX, log %ls", in.id.c_str(), (unsigned long)code,
+              in.log.c_str());
+        return result();
+    }
+
+    if (o.has("--crash")) {
+        const double t0 = now_ms();
+        HANDLE thread = CreateRemoteThread(in.pi.hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)0, NULL, 0, NULL);
+        check(thread != NULL, "[%s] started a thread at address 0 in the game", in.id.c_str());
+        const DWORD w = WaitForSingleObject(in.pi.hProcess, kN64ExitMs);
+        DWORD code = 0;
+        GetExitCodeProcess(in.pi.hProcess, &code);
+        check(w == WAIT_OBJECT_0 && code != 0 && code != PV_EXIT_HOST_LOST, "[%s] ended with code 0x%08lX, %.0f ms after the crash",
+              in.id.c_str(), (unsigned long)code, now_ms() - t0);
+        if (thread) CloseHandle(thread);
+        check(read_text(in.log).find("crash 0xC0000005") != std::string::npos, "[%s] the log names the crash", in.id.c_str());
+        finish_windows();
+        check_files();
+        say("[%s] log: %ls", in.id.c_str(), in.log.c_str());
+        return result();
+    }
+    runtime_checks(in, before);
+    const int expected_heartbeats = (int)((now_ms() - t_start) / 1000.0 * 0.9) - 2;
+    check(in.heartbeats >= std::max(1, expected_heartbeats), "[%s] heartbeats: %d in %.1f s", in.id.c_str(),
+          in.heartbeats.load(), (now_ms() - t_start) / 1000.0);
+    check(!in.fatal_error && in.errors == 0, "[%s] no error from the game (%d)", in.id.c_str(), in.errors.load());
+    if (o.has("--drop-pipe")) {
+        check_drop_pipe(in, kN64ExitMs);
+    } else {
+        uint32_t status = 0xFFFFFFFF;
+        const bool acked = in.save_flush(1, 5000, &status);
+        check(acked && status == PV_ERR_NONE, "[%s] SAVE_FLUSH acknowledged (status %u)", in.id.c_str(), status);
+        in.exit_and_check(kN64ExitMs);
+    }
+    finish_windows();
+    // Nothing to save gives no file.
+    const bool saved = fs::exists(in.save, ec);
+    check(!saved || fs::file_size(in.save, ec) == kN64SaveBytes, "[%s] save: %s", in.id.c_str(),
+          saved ? (std::to_string(fs::file_size(in.save, ec)) + " bytes").c_str() : "none, the game did not save");
+    say("[%s] rumble messages: %d", in.id.c_str(), in.rumbles.load());
+    check_files();
+    say("[%s] log: %ls", in.id.c_str(), in.log.c_str());
+    return result();
+}
+
+// ---------------------------------------------------------------------------
+// Game Boy games
+// ---------------------------------------------------------------------------
+
 struct PadEvent {
     uint64_t start, duration;
     uint32_t buttons;
@@ -1098,6 +1624,16 @@ static int cmd_boot(const Options& o) {
         return 2;
     }
     std::string game = o.positional[0];
+    CatalogEntry entry;
+    if (catalog_lookup(o.has("--catalog") ? fs::u8path(o.get("--catalog")) : find_catalog(), game, &entry) &&
+        entry.platform == "n64")
+        return cmd_boot_n64(o, game);
+    for (const char* name : {"--steps", "--refs", "--crash"}) {
+        if (o.has(name)) {
+            say("%s is for Nintendo 64 games", name);
+            return 2;
+        }
+    }
     const bool rtc_check = o.has("--rtc-check");
     if (rtc_check && (!is_gen2(game) || o.has("--bad-version") || o.has("--drop-pipe"))) {
         say("--rtc-check needs pokegold, pokesilver or pokecrystal, and no --bad-version or --drop-pipe");
@@ -1139,21 +1675,8 @@ static int cmd_boot(const Options& o) {
     double t_start = now_ms();
     if (!start_instance(in, bad_version, o)) return 1;
     if (bad_version) {
-        // Expect PV_MSG_ERROR(PV_ERR_VERSION, fatal) and an exit.
-        PvMsgHeader h;
-        std::vector<uint8_t> p;
-        bool got_error = in.read_msg(&h, &p, 5000) && h.type == PV_MSG_ERROR;
-        PvError e = {};
-        if (got_error && p.size() >= sizeof e) memcpy(&e, p.data(), sizeof e);
-        check(got_error && e.code == PV_ERR_VERSION && (h.flags & PV_FLAG_FATAL),
-              "[%s] version mismatch answered with PV_MSG_ERROR(PV_ERR_VERSION, fatal)", in.id.c_str());
-        DWORD w = WaitForSingleObject(in.pi.hProcess, 5000);
-        DWORD code = 0;
-        GetExitCodeProcess(in.pi.hProcess, &code);
-        check(w == WAIT_OBJECT_0 && code == PV_EXIT_ERROR, "[%s] game exited after the mismatch with PV_EXIT_ERROR (code %lu)", in.id.c_str(),
-              (unsigned long)code);
-        say("%s", g_failures ? "RESULT: FAIL" : "RESULT: PASS");
-        return g_failures ? 1 : 0;
+        check_bad_version(in);
+        return result();
     }
     if (o.has("--script")) send_script(in, read_text(fs::u8path(o.get("--script"))));
 
@@ -1216,16 +1739,9 @@ static int cmd_boot(const Options& o) {
     if (o.has("--drop-pipe")) {
         double run_ms = now_ms() - t_start;
         final_checks(in, before, run_ms);
-        double t0 = now_ms();
-        in.drop_pipe();
-        DWORD w = WaitForSingleObject(in.pi.hProcess, 5000);
-        DWORD code = 0;
-        GetExitCodeProcess(in.pi.hProcess, &code);
-        check(w == WAIT_OBJECT_0 && code == PV_EXIT_HOST_LOST, "[%s] pipe closed by the host: game exited with code %lu (PV_EXIT_HOST_LOST = 3) after %.0f ms",
-              in.id.c_str(), (unsigned long)code, now_ms() - t0);
+        check_drop_pipe(in);
         say("[%s] log: %ls", in.id.c_str(), in.log.c_str());
-        say("%s", g_failures ? "RESULT: FAIL" : "RESULT: PASS");
-        return g_failures ? 1 : 0;
+        return result();
     }
 
     uint32_t status = 0xFFFFFFFF;
@@ -1508,6 +2024,8 @@ int main(int argc, char** argv) {
                "               [--pads F:BUTTONS:DUR,..] [--script FILE] [--save SAV] [--rom ROM]\n"
                "               [--install DIR] [--out DIR] [--volume 0-100|--mute] [--bad-version] [--drop-pipe]\n"
                "               [--rtc-check]\n"
+               "  pvprobe boot pokestadium [--steps FILE|-] [--refs DIR] [--crash] [--save SAV] [--rom ROM]\n"
+               "               [--install DIR] [--out DIR] [--volume 0-100|--mute] [--bad-version] [--drop-pipe]\n"
                "  pvprobe link <gameA> <gameB> [--saves SAV_A SAV_B] [--detach-at F]\n"
                "               [--install-root DIR] [--out DIR] [--volume 0-100|--mute]\n",
                PV_PROTOCOL_VERSION);

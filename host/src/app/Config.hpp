@@ -24,7 +24,8 @@ struct Config {
     std::string theme = "pokeball"; // "pokeball" | "ultraball"
     bool ui_sounds = true;
     bool animations = true;
-    int game_volume = 80; // 0..100
+    int game_volume = 80;    // 0..100, Game Boy games
+    int stadium_volume = 80; // 0..100
     int ui_volume = 60;   // 0..100
     ControllerChoice controller;
     Bindings bindings = default_bindings();

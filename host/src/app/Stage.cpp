@@ -95,6 +95,73 @@ std::vector<StageSlot> stage_layout(int count, int focus, double window_w, int w
     return slots;
 }
 
+StartAction start_action(bool is_n64, const RunningGames& r) {
+    if (r.this_one) return StartAction::Focus;
+    if (r.start_pending) return StartAction::Wait;
+    if (is_n64 && r.handhelds > 0) return StartAction::ConfirmStadium;
+    if (!is_n64 && r.stadium) return StartAction::ReplaceStadium;
+    if (r.leaving) return StartAction::StartWhenEmpty;
+    return is_n64 || can_start_another(r.handhelds) ? StartAction::Start : StartAction::Full;
+}
+
+TvLayout tv_layout(double window_w, int window_h, double top) {
+    // At scale 1, in pixels: an 800 x 600 screen in a 28 px frame on 12 px feet, and
+    // a 400 x 150 console with 40 px of its cartridge showing above it.
+    constexpr double kFrame = 28, kFeet = 12, kTvW = 800 + 2 * kFrame, kTvH = 600 + 2 * kFrame;
+    constexpr double kConsoleW = 400, kConsoleH = 150, kPeek = 40, kCartW = 200, kGap = 18;
+    TvLayout t;
+    t.scale = window_h < kShortWindowHeight ? 0.8 : std::max(1.0, window_h / 1080.0);
+    t.scale = std::min(t.scale, 0.96 * window_w / kTvW); // a tall, narrow window
+    const double k = t.scale;
+    const double left = window_h - top - (kTvH + kFeet) * k;
+    // The console and three equal spaces share what the TV leaves.
+    t.console_scale = std::clamp((left - 3 * 8 * k) / (kConsoleH + kPeek), 0.3 * k, k);
+    const double c = t.console_scale;
+    const double gap = std::min(kGap * 2 * k, std::max(0.0, (left - (kConsoleH + kPeek) * c) / 3));
+    const double used = (kTvH + kFeet) * k + (kConsoleH + kPeek) * c + gap;
+    const double y = std::round(top + std::max(0.0, (window_h - top - used) / 2));
+    const double tv_w = std::round(kTvW * k), tv_h = std::round(kTvH * k);
+    t.tv = {std::round((window_w - tv_w) / 2), y, tv_w, tv_h};
+    t.screen = {t.tv.x + std::round(kFrame * k), y + std::round(kFrame * k), std::round(800 * k), std::round(600 * k)};
+    const double console_y = std::round(y + (kTvH + kFeet) * k + gap + kPeek * c);
+    t.console = {std::round((window_w - kConsoleW * c) / 2), console_y, std::round(kConsoleW * c), std::round(kConsoleH * c)};
+    t.cart = {std::round((window_w - kCartW * c) / 2), std::round(console_y - kPeek * c), std::round(kCartW * c),
+              std::round(kPeek * c)};
+    return t;
+}
+
+PortPads assign_ports(const PortPads& previous, const std::vector<int>& connected, int settings_pad) {
+    auto is_connected = [&](int key) { return std::find(connected.begin(), connected.end(), key) != connected.end(); };
+    PortPads out = previous;
+    for (int& key : out)
+        if (key >= 0 && !is_connected(key)) key = -1;
+    auto place = [&](int key) {
+        if (std::find(out.begin(), out.end(), key) != out.end()) return;
+        const auto free = std::find(out.begin(), out.end(), -1);
+        if (free != out.end()) *free = key;
+    };
+    if (settings_pad >= 0 && is_connected(settings_pad) && out[0] != settings_pad) {
+        const int other = out[0];
+        std::replace(out.begin(), out.end(), settings_pad, -1);
+        out[0] = settings_pad;
+        if (other >= 0) place(other);
+    }
+    for (int key : connected) place(key);
+    return out;
+}
+
+platform::pad::Ports route_ports(const PortRouting& r) {
+    platform::pad::Ports out = platform::pad::initial_ports();
+    for (size_t i = 0; i < out.size(); i++)
+        if (r.ports[i] >= 0) out[i].plugged = true;
+    if (!r.window_active) return out;
+    for (size_t i = 0; i < out.size() && r.pads; i++)
+        for (const auto& [key, state] : r.controllers)
+            if (key >= 0 && key == r.ports[i] && key != r.menu_pad) out[i] = n64_merge(out[i], state);
+    if (r.keyboard && r.menu_pad < 0) out[0] = n64_merge(out[0], r.keys);
+    return out;
+}
+
 int pad_key(ControllerKind kind, int index) {
     if (index < 0) return -1;
     return (kind == ControllerKind::XInput ? 0 : 1000) + index;

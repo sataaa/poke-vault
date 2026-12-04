@@ -1,0 +1,69 @@
+# Pokémon Stadium: title, menus and a Battle Now against the computer with rental
+# Pokémon, for
+#
+#   pvprobe boot pokestadium --mute --steps stadium-battle.txt --refs FOLDER
+#
+# The reference pictures (.thumb, 64x48 points) are of the game, so they are not in the
+# repository. Make them once: a "compare X" without its reference waits until its
+# time is over, writes X-failed.png and X-failed.thumb to the output folder and ends
+# the run. When the PNG shows the right screen, copy the .thumb to FOLDER\X.thumb and
+# run the script again, until it gets to the end.
+
+wait 10
+measure title
+# The intro, the title and the demonstration after it.
+compare title 8 40
+wait 50
+end
+
+# The demonstration may be running: START ends it, another one leaves the title.
+hold START 0.15
+compare title 8 40
+wait 1
+hold START 0.15
+compare pak-check 3 20
+hold A 0.15
+compare main-menu 3 20
+hold LEFT 0.15
+wait 1
+hold A 0.15                     # Battle Now!
+wait 2
+hold A 0.15                     # 1P Battle
+wait 10                         # the computer picks its three and confirms
+dump select-three
+hold A 0.15
+wait 1.5
+hold B 0.15
+wait 1.5
+hold CL 0.15
+wait 2
+dump three-selected
+hold A 0.15                     # Is this OK? Yes
+
+# The first turn: the bar "A BATTLE  B POKéMON  S RUN" stands still, the camera moves.
+compare command-bar 12 60 20 3 38 3
+wait 10
+measure battle 29.5
+wait 5
+hold A 0.15                     # BATTLE
+wait 1.5
+down R                          # shows the moves
+compare moves 25 5 20 3 38 11
+dump moves
+hold CU 0.15
+up R
+# Both have chosen: the second Pokémon's name is now where the moves were.
+compare turn 35 10 45 3 14 8
+dump turn-1
+wait 4
+dump turn-2
+wait 4
+dump turn-3
+wait 4
+dump turn-4
+wait 4
+dump turn-5
+wait 37
+end
+dump end
+flush

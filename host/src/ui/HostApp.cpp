@@ -5,6 +5,7 @@
 #include "../app/Stage.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
+#include "../platform/Win32Util.hpp"
 #include "Strings.hpp"
 
 namespace pv::ui {
@@ -192,7 +193,7 @@ void HostApp::run_frame() {
     if (m_controllers_t < 0 || m_controllers_t > 1.0) {
         m_controllers = detect_controllers();
         m_controllers_t = 0;
-        // An unplugged controller loses its handheld.
+        // An unplugged controller loses its handheld or its port.
         std::vector<int> assigned, connected;
         for (const auto& h : m_hh) assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
         for (const auto& c : m_controllers) connected.push_back(app::pad_key(c.kind, c.index));
@@ -203,6 +204,7 @@ void HostApp::run_frame() {
                 m_hh[i]->pad.reset();
             }
         }
+        m_ports = app::assign_ports(m_ports, connected, app::pad_key(m_cfg.controller.kind, m_cfg.controller.index));
     }
 
     draw_background(Scene::Rect());
@@ -266,6 +268,7 @@ void HostApp::run_frame() {
 
 void HostApp::shutdown() {
     m_closing = true;
+    update_rumble(nullptr);
     // Every game saves and exits at the same time, within one shared budget.
     constexpr int kBudgetMs = 1800;
     const uint64 t0 = Time::GetMillisec();
@@ -408,7 +411,7 @@ void HostApp::handle_global_keys() {
     }
     if (KeyEscape.down() && !editing) {
         if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
-            m_modal == Modal::ConfirmDelete) {
+            m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium) { // Esc = Cancel
             m_modal = Modal::None;
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
@@ -487,11 +490,13 @@ std::vector<DetectedController> HostApp::detect_controllers() const {
         if (XInput(i).isConnected())
             out.push_back({app::ControllerKind::XInput, (int)i, fill(tr(Str::ControllerXInput), Format(i + 1))});
     }
+    const std::set<uint32_t> xinput = platform::xinput_devices();
     for (size_t i = 0; i < 8; i++) {
         const auto& gp = Gamepad(i);
         if (!gp.isConnected()) continue;
         const auto& info = gp.getInfo();
-        if (info.vendorID == 0x045E) continue; // Microsoft pads are already listed through XInput
+        // These are already listed through XInput: a second entry would be a second player in Stadium.
+        if (info.vendorID == 0x045E || xinput.contains(info.vendorID << 16 | info.productID)) continue;
         out.push_back({app::ControllerKind::Generic, (int)i, info.name.isEmpty() ? fill(tr(Str::ControllerGeneric), Format(i + 1)) : info.name});
     }
     return out;
@@ -539,6 +544,22 @@ uint32 HostApp::read_controller(app::ControllerKind kind, int index) const {
     if (kind == app::ControllerKind::XInput) xinput_held((size_t)index, held, ax, ay);
     else generic_held((size_t)index, held, ax, ay, hat);
     return app::pad_mask(m_cfg.bindings, kind, held) | app::direction_mask(ax, ay) | hat;
+}
+
+app::ControllerState HostApp::controller_state(app::ControllerKind kind, int index) const {
+    app::ControllerState s;
+    if (kind == app::ControllerKind::XInput) {
+        xinput_held((size_t)index, s.held, s.left_x, s.left_y);
+        if (const auto& x = XInput(index); x.isConnected()) {
+            s.right_x = x.rightThumbX;
+            s.right_y = -x.rightThumbY;
+            s.left_trigger = x.leftTrigger;
+            s.right_trigger = x.rightTrigger;
+        }
+    } else {
+        generic_held((size_t)index, s.held, s.left_x, s.left_y, s.hat);
+    }
+    return s;
 }
 
 bool HostApp::controller_button(app::ControllerKind kind, int index, int code) const {
@@ -613,7 +634,9 @@ void HostApp::handle_pad_menu() {
             continue;
         }
         if (!pressed || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
-        const int target = app::pad_target(r, key);
+        // In Stadium every controller that has a port can open the menu.
+        const bool in_port = std::find(m_ports.begin(), m_ports.end(), key) != m_ports.end();
+        const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
         if (target < 0) continue;
         Handheld& h = *m_hh[target];
         if (h.session && h.session->turn_off_requested()) continue; // it is saving
@@ -628,7 +651,13 @@ void HostApp::handle_pad_menu() {
 
 void HostApp::forward_input() {
     std::erase_if(m_dex_swallow, [](int code) { return !Input{InputDeviceType::Keyboard, (uint8)code}.pressed(); });
+    Handheld* n64 = stadium();
+    update_rumble(n64);
     if (m_hh.empty()) return;
+    if (n64) {
+        forward_stadium_input(*n64);
+        return;
+    }
     app::InputRouting r = routing();
     if (r.window_active) {
         if (r.keyboard_to_focus || m_keys_hidden) {
@@ -841,9 +870,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         m_shelf_target = std::min(m_shelf_target, s <= 1 ? 0.0 : row_x + left - kEdge); // back home by the second cart
         m_shelf_target = std::clamp(m_shelf_target, 0.0, std::max(0.0, row_x + row_w - (view_w - kEdge)));
     }
-    m_shelf_scroll = g_ui.animations ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * Scene::DeltaTime()))
+    m_shelf_scroll = g_ui.animations && !m_shelf_snap ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * Scene::DeltaTime()))
                                      : m_shelf_target;
     if (std::abs(m_shelf_target - m_shelf_scroll) < 0.5) m_shelf_scroll = m_shelf_target;
+    m_shelf_snap = false;
     const double slide = px(m_shelf_scroll);
     double x = x0 - slide;
     RectF play_from{0, 0, 0, 0};
@@ -902,6 +932,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
             last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
         text(last, 20, Vec2{tx, card.y + px(34 + 48 + 40)}, t.ink_muted);
+    } else {
+        const auto rec = m_library->record(sid);
+        text(rec && !rec->last_played.empty() ? fill(tr(Str::DetailLastPlayed), u8(rec->last_played)) : tr(Str::DetailNeverPlayed),
+             20, Vec2{tx, card.y + px(34 + 52)}, t.ink_muted);
     }
 
     const String play = tr(Str::Play);
@@ -911,8 +945,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const double mw = pill_width(manage, 24, 40);
     const RectF manage_r{play_r.x - px(16) - mw, play_r.center().y - px(34), mw, px(68)};
     if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
-    if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, gb, 32)) start_game(m_selected);
-    if (!gb) text(tr(Str::PlayN64Later), 17, Vec2{play_r.x, play_r.y + play_r.h + px(6)}, t.ink_muted);
+    if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, true, 32)) start_game(m_selected);
 }
 
 void HostApp::draw_empty_state() {
@@ -955,6 +988,7 @@ void HostApp::draw_modal() {
 
     if (m_modal == Modal::Backups) return draw_backups_modal(scale);
     if (m_modal == Modal::ConfirmDelete) return draw_delete_modal(scale);
+    if (m_modal == Modal::ConfirmStadium) return draw_stadium_modal(scale);
 
     if (m_modal == Modal::MidSave) {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};

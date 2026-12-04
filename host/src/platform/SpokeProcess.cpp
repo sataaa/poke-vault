@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "Fs.hpp"
+#include "GameEnvironment.hpp"
 #include "Log.hpp"
 #include "PixelConvert.hpp"
 #include "Win32Util.hpp"
@@ -91,7 +92,13 @@ bool SpokeProcess::spawn(std::string* err) {
     std::vector<wchar_t> cmdbuf(cmd.begin(), cmd.end());
     cmdbuf.push_back(0);
     std::wstring cwd = m_launch.install_dir.wstring();
-    if (!CreateProcessW(NULL, cmdbuf.data(), NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL,
+    std::vector<wchar_t> env;
+    if (wchar_t* own = GetEnvironmentStringsW()) {
+        env = game_environment(own);
+        FreeEnvironmentStringsW(own);
+    }
+    if (!CreateProcessW(NULL, cmdbuf.data(), NULL, NULL, FALSE,
+                        CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.empty() ? NULL : env.data(),
                         cwd.c_str(), &si, &m_pi)) {
         *err = "CreateProcess " + path_utf8(m_launch.exe) + ": " + win_error(GetLastError());
         m_pi = {};
@@ -315,6 +322,13 @@ void SpokeProcess::reader_main() {
                 m_ack_cv.notify_all();
             }
             break;
+        case PV_MSG_RUMBLE:
+            if (p.size() >= sizeof(PvRumble)) {
+                PvRumble r;
+                memcpy(&r, p.data(), sizeof r);
+                if (r.port < pad::kPorts) m_rumble[r.port] = r.on != 0;
+            }
+            break;
         case PV_MSG_LINK_PACKET:
             if (p.size() == sizeof(PvLinkPacket) && m_link_callback) {
                 std::array<uint8_t, 8> packet;
@@ -402,8 +416,8 @@ bool SpokeProcess::take_frame(FrameCopy& out, uint64_t after_sequence) {
     return true;
 }
 
-bool SpokeProcess::send_pad(uint32_t buttons, int8_t axis_x, int8_t axis_y) {
-    PvPad pad = {buttons, axis_x, axis_y, 0};
+bool SpokeProcess::send_pad(int port, const pad::Port& state) {
+    const PvPad pad = pad::message(port, state);
     return send(PV_MSG_PAD, &pad, sizeof pad);
 }
 

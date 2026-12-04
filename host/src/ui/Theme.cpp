@@ -47,6 +47,9 @@ Theme make_pokeball() {
     t.modal_shadow = hex(0x2B1F2659);
     t.cart_gb = hex6(0xE4DDE1);
     t.cart_n64 = hex6(0x5B5360);
+    t.console = hex6(0x4A4450);
+    t.tv_body = hex6(0x3A2A31);
+    t.tv_screen = hex6(0x1E2440);
     t.lens = hex6(0x2B1F26);
     t.power_led = hex6(0x2FB06E);
     t.dex_body = hex6(0xE3101E);
@@ -101,6 +104,9 @@ Theme make_ultraball() {
     t.modal_shadow = hex(0x00000073);
     t.cart_gb = hex6(0x74717C);
     t.cart_n64 = hex6(0x6B6873);
+    t.console = hex6(0x6B6873);
+    t.tv_body = hex6(0x6B6873);
+    t.tv_screen = hex6(0x14182B);
     t.lens = hex6(0x0A0A0B);
     t.power_led = hex6(0x3DD68C);
     t.dex_body = hex6(0x6B6873);

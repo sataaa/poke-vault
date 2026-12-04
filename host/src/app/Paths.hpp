@@ -15,6 +15,8 @@ struct DataPaths {
 
     fs::path saves() const { return saves_dir.empty() ? default_saves() : saves_dir; }
     fs::path default_saves() const { return root / "saves"; }
+    // Saves of games that have one of their own, not a Game Boy's: <root>\gamedata\<gameId>\.
+    fs::path gamedata(const std::string& game_id) const { return root / "gamedata" / game_id; }
     fs::path sessions() const { return root / "sessions"; }
     fs::path quarantine() const { return root / "quarantine"; }
     fs::path logs() const { return root / "logs"; }
