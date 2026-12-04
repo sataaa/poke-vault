@@ -1,0 +1,27 @@
+# Moves one of the first item in the bag to the item PC and saves in the Lab. Only the
+# item screen is opened, so the boxes stay as the game left them.
+run to-lab.txt
+hold A 0.15                     # PC
+wait 3
+hold DOWN 0.15
+wait 0.8
+hold A 0.15                     # Items
+wait 3.5
+hold A 0.15                     # move to the right
+wait 1.2
+hold A 0.15                     # the first item
+wait 1.2
+hold A 0.15                     # one of it
+wait 1.2
+hold A 0.15                     # into the list on the right
+wait 2
+dump moved
+hold B 0.15
+wait 1.5
+hold B 0.15
+wait 2
+dump altered
+hold A 0.15                     # Save and quit
+saved 1 15
+wait 6
+dump saved

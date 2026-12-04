@@ -1,10 +1,12 @@
 // Poke Vault host entry point.
 //
-//   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--link <gameA>,<gameB>] [--log-frame-hash N]
+//   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--link <gameA>,<gameB>]
+//                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
 // --link           with --play: join those two with a link cable once both run
+// --pak            with --play pokestadium: the saves in ports 1-4 of its Transfer Pak (- = empty port)
 // --log-frame-hash write the hash of the host's own copy of frame N to host.log
 #include <Siv3D.hpp>
 
@@ -34,6 +36,9 @@ ui::StartupOptions parse_args() {
         else if (a == U"--link" && has_value) {
             for (const String& id : args[++i].split(U','))
                 if (!id.trimmed().isEmpty()) o.autolink.push_back(id.trimmed().toUTF8());
+        }
+        else if (a == U"--pak" && has_value) {
+            for (const String& id : args[++i].split(U',')) o.pak.push_back(id.trimmed().toUTF8());
         }
         else if (a == U"--log-frame-hash" && has_value) o.log_frame_hash_at = ParseOr<uint64>(args[++i], 0);
     }

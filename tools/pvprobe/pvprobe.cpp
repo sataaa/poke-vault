@@ -15,11 +15,22 @@
 //                [--rtc-check]
 //   pvprobe boot pokestadium [--steps FILE|-] [--refs DIR] [--crash]
 //                [--save SAV] [--rom ROM] [--install DIR] [--out DIR] [--volume 0-100|--mute]
-//                [--bad-version] [--drop-pipe]
+//                [--bad-version] [--drop-pipe] [--pak PORT=GAME:SAV] [--kill-during-write saving|writing]
+//                [--expect-error CODE] [--expect-save PORT=TEXT]
+//   (--pak, up to four times: a copy of SAV and the installed ROM of GAME in the Transfer Pak of PORT;
+//   --kill-during-write: ends the game at the first sign of a cartridge being saved or its file being
+//   written, and checks that every save file is one whole version; --expect-error: the game must refuse
+//   to start with this PvErrorCode and leave every file as it was; --expect-save: a line of what
+//   `pvprobe sav` prints for the save in this port at the end has this text)
 //   (timed steps instead of frame numbers, see "Nintendo 64 games" below)
 //   pvprobe link <gameA> <gameB> [--saves SAV_A SAV_B] [--detach-at F]
 //                [--install-root DIR] [--out DIR] [--volume 0-100|--mute]
 //   (plays one trade; --detach-at pulls the cable when both games reached frame F)
+//   pvprobe pc <gameId> --save SAV [--box 1-12] [--withdraw NAME] [--install-root DIR] [--out DIR] [--mute]
+//   (a Game Boy game uses a save that stands in the Viridian Pokémon Center: CONTINUE, changes the box and
+//   takes out a Pokémon at the PC, saves, turns off and continues once more)
+//   pvprobe sav FILE...            what Red, Blue or Yellow saves hold: party, boxes, items, checksums
+//   pvprobe sav-diff FILE FILE     the same for two saves, what differs, and where their bytes differ
 //
 // Buttons use the --input letters: U D L R A B S(tart) T(select).
 // Exit code 0 when every check passed.
@@ -55,6 +66,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -65,6 +77,7 @@
 #include <vector>
 
 #include "Gen1Player.hpp"
+#include "StadiumPlayer.hpp"
 #include "pvproto.h"
 
 namespace fs = std::filesystem;
@@ -346,32 +359,71 @@ struct Gen1Mon {
     uint8_t species;
     uint8_t level;
     std::string ot;
+    std::string nick;
 };
+
+static const int kGen1Boxes = 12, kGen1BoxBytes = 0x462;
 
 struct Gen1Save {
     bool valid_size = false;
     bool checksum_ok = false;
     std::string player;
+    uint16_t id = 0;
     std::vector<Gen1Mon> party;
+    int current_box = 0;       // 0-11
+    bool boxes_made = false;   // bit 7 of the box number: the game has changed boxes before
+    std::vector<std::vector<Gen1Mon>> boxes; // the current one as the main data has it
+    std::vector<std::pair<uint8_t, uint8_t>> bag, pc; // item, count
 };
+
+// A list of Pokemon: count, species and 0xFF, then the Pokemon, their trainers, their names.
+static std::vector<Gen1Mon> gen1_mons(const std::vector<uint8_t>& d, size_t at, unsigned capacity, size_t size) {
+    std::vector<Gen1Mon> out;
+    const unsigned n = d[at];
+    if (n > capacity) return out; // never used: 0xFF
+    const size_t mons = at + 2 + capacity, trainers = mons + capacity * size, names = trainers + capacity * 11;
+    for (unsigned i = 0; i < n; i++) {
+        Gen1Mon m;
+        m.species = d[at + 1 + i];
+        m.level = d[mons + size * i + (size == 44 ? 0x21 : 0x03)];
+        m.ot = gen1_text(d, trainers + 11 * i, 11);
+        m.nick = gen1_text(d, names + 11 * i, 11);
+        out.push_back(m);
+    }
+    return out;
+}
+
+static std::vector<std::pair<uint8_t, uint8_t>> gen1_items(const std::vector<uint8_t>& d, size_t at, unsigned capacity) {
+    std::vector<std::pair<uint8_t, uint8_t>> out;
+    for (unsigned i = 0; i < d[at] && i < capacity; i++) out.push_back({d[at + 1 + 2 * i], d[at + 2 + 2 * i]});
+    return out;
+}
+
+static size_t gen1_box_offset(int box) { return (box < 6 ? 0x4000 : 0x6000) + (size_t)(box % 6) * kGen1BoxBytes; }
+
+static bool gen1_checksum_ok(const std::vector<uint8_t>& d) {
+    uint8_t sum = 0;
+    for (size_t i = 0x2598; d.size() == 0x8000 && i < 0x3523; i++) sum = (uint8_t)(sum + d[i]);
+    return d.size() == 0x8000 && (uint8_t)~sum == d[0x3523];
+}
 
 static Gen1Save gen1_read(const fs::path& p) {
     Gen1Save s;
     std::vector<uint8_t> d = read_bytes(p);
     if (d.size() != 0x8000) return s;
     s.valid_size = true;
-    uint8_t sum = 0;
-    for (size_t i = 0x2598; i < 0x3523; i++) sum = (uint8_t)(sum + d[i]);
-    s.checksum_ok = (uint8_t)~sum == d[0x3523];
+    s.checksum_ok = gen1_checksum_ok(d);
     s.player = gen1_text(d, 0x2598, 11);
-    unsigned n = d[0x2F2C];
-    for (unsigned i = 0; i < n && i < 6; i++) {
-        Gen1Mon m;
-        m.species = d[0x2F2D + i];
-        m.level = d[0x2F34 + 44 * i + 0x21];
-        m.ot = gen1_text(d, 0x303C + 11 * i, 11);
-        s.party.push_back(m);
-    }
+    s.id = (uint16_t)(d[0x2605] << 8 | d[0x2606]);
+    s.party = gen1_mons(d, 0x2F2C, 6, 44);
+    s.current_box = d[0x284C] & 0x7F;
+    s.boxes_made = (d[0x284C] & 0x80) != 0;
+    for (int b = 0; b < kGen1Boxes; b++)
+        s.boxes.push_back(b == s.current_box ? gen1_mons(d, 0x30C0, 20, 33)
+                          : s.boxes_made     ? gen1_mons(d, gen1_box_offset(b), 20, 33)
+                                             : std::vector<Gen1Mon>());
+    s.bag = gen1_items(d, 0x25C9, 20);
+    s.pc = gen1_items(d, 0x27E6, 50);
     return s;
 }
 
@@ -585,6 +637,7 @@ struct Instance {
     std::atomic<int> errors{0};
     std::atomic<int> rumbles{0};
     std::atomic<bool> fatal_error{false};
+    std::atomic<uint32_t> last_error{0};
     std::atomic<uint64_t> link_in{0}, link_out{0};
     std::atomic<Instance*> peer{nullptr};
     std::mutex ack_mutex;
@@ -592,6 +645,8 @@ struct Instance {
     std::map<uint32_t, uint32_t> flush_acks;
     std::map<uint32_t, std::vector<uint8_t>> ram_data; // request_id -> bytes (empty: refused)
     std::vector<uint8_t> frame_buf = std::vector<uint8_t>(PV_FRAME_SLOT_BYTES);
+    std::vector<std::wstring> environment; // NAME=value, added to our own
+    std::map<int, fs::path> paks;          // Transfer Pak port (1-4) -> the copy of the save in it
 
     ~Instance() { close(); }
 
@@ -631,12 +686,21 @@ struct Instance {
         std::wstring cmd = L"\"" + exe.wstring() + L"\" --pv-instance " + widen(id) + L" --rom \"" + rom.wstring() +
                            L"\" --save \"" + save.wstring() + L"\"";
         for (auto& e : extra) cmd += L" " + widen(e);
+        std::vector<wchar_t> env;
+        if (wchar_t* own = GetEnvironmentStringsW()) {
+            for (const wchar_t* e = own; *e; e += wcslen(e) + 1)
+                if (_wcsnicmp(e, L"PSR_", 4) != 0) env.insert(env.end(), e, e + wcslen(e) + 1);
+            FreeEnvironmentStringsW(own);
+        }
+        for (auto& e : environment) env.insert(env.end(), e.c_str(), e.c_str() + e.size() + 1);
+        env.push_back(0);
         STARTUPINFOW si = {};
         si.cb = sizeof(si);
         std::vector<wchar_t> cmdbuf(cmd.begin(), cmd.end());
         cmdbuf.push_back(0);
         std::wstring cwd = install_dir.wstring();
-        if (!CreateProcessW(NULL, cmdbuf.data(), NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL,
+        if (!CreateProcessW(NULL, cmdbuf.data(), NULL, NULL, FALSE,
+                            CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(),
                             cwd.c_str(), &si, &pi)) {
             say("CreateProcess %ls: %s", exe.c_str(), win_error(GetLastError()).c_str());
             return false;
@@ -794,6 +858,7 @@ struct Instance {
                 if (p.size() >= sizeof e) memcpy(&e, p.data(), sizeof e);
                 std::string text(p.begin() + std::min(p.size(), sizeof e), p.end());
                 errors++;
+                last_error = e.code;
                 if (h.flags & PV_FLAG_FATAL) fatal_error = true;
                 say("[%s] game ERROR %u%s: %s", id.c_str(), e.code, (h.flags & PV_FLAG_FATAL) ? " (fatal)" : "",
                     text.c_str());
@@ -942,6 +1007,8 @@ struct Instance {
 // shared setup
 // ---------------------------------------------------------------------------
 
+static std::vector<std::string> save_lines(const fs::path& p);
+
 struct Options {
     std::map<std::string, std::string> kv;
     std::vector<std::string> positional;
@@ -958,10 +1025,14 @@ struct OptionSpec {
 static const OptionSpec kBootOptions = {
     {"--dump", "--bad-version", "--mute", "--drop-pipe", "--rtc-check", "--crash"},
     {"--frames", "--dump-at", "--expect-hash", "--pads", "--script", "--save", "--rom", "--install", "--install-root",
-     "--out", "--volume", "--catalog", "--steps", "--refs"}};
+     "--out", "--volume", "--catalog", "--steps", "--refs", "--pak", "--kill-during-write",
+     "--expect-error", "--expect-save"}};
 static const OptionSpec kLinkOptions = {
     {"--mute"},
     {"--detach-at", "--install-root", "--out", "--volume", "--catalog"}};
+static const OptionSpec kPcOptions = {
+    {"--mute"},
+    {"--save", "--box", "--withdraw", "--install-root", "--out", "--volume", "--catalog"}};
 
 // Unknown options and missing values are usage errors (no silent fallbacks).
 static bool parse_options(int argc, char** argv, int first, const OptionSpec& spec, Options* o, std::string* err) {
@@ -991,7 +1062,8 @@ static bool parse_options(int argc, char** argv, int first, const OptionSpec& sp
                 *err = a + " needs a value";
                 return false;
             }
-            o->kv[a] = argv[++i];
+            if ((a == "--pak" || a == "--expect-save") && o->has(a.c_str())) o->kv[a] += "\n" + std::string(argv[++i]);
+            else o->kv[a] = argv[++i];
         } else {
             *err = "unknown option " + a;
             return false;
@@ -1162,6 +1234,17 @@ static void check_drop_pipe(Instance& in, DWORD timeout_ms = 5000) {
 //                                  picture times; and at least PICTURES/s with none dropped
 //   end                            end of the measurement
 //   flush                          SAVE_FLUSH; the save must exist
+//   peek ADDRESS LENGTH            prints console memory (0x80000000 and up)
+//   cart PORT OFFSET LENGTH        prints the RAM of the cartridge in a Transfer Pak
+//   expect ADDRESS HEX [SECONDS]   waits until console memory holds these bytes
+//   saving PORT SECONDS [BUTTONS]  waits until the game is in the middle of saving to that cartridge
+//   saved PORT SECONDS [BUTTONS]   waits until the cartridge in this Transfer Pak holds a whole save that is
+//                                  not the one of the start, pressing the buttons every three seconds
+//   loaded ID [SECONDS]            waits until this part of Stadium is loaded (hex, see StadiumPlayer.hpp)
+//   enter PLACE...                takes Pokémon from the list of a team entry by their place (1 is the first)
+//   play SECONDS [won|over]        plays battles until a cup, a gym or a single battle is over: won
+//                                  fails when it was lost; over accepts any end
+//   run FILE                       the steps in another file, from the folder of this one
 //
 // Buttons: A B Z START L R UP DOWN LEFT RIGHT CU CD CL CR, joined with +.
 
@@ -1274,6 +1357,49 @@ struct N64Run {
     std::string measuring;
     double measure_min = 0;
     uintmax_t measure_from = 0;
+
+    uint32_t next_request = 1000;
+    fs::path folder;   // of the steps
+    fs::path gen1_rom; // the battle player takes the moves and the type chart from it
+    std::unique_ptr<stadium::Player> player;
+
+    stadium::Player& battles() {
+        if (!player) {
+            stadium::Rules rules;
+            check(rules.load(read_bytes(gen1_rom)), "[%s] moves and types read from %ls", in.id.c_str(), gen1_rom.filename().c_str());
+            stadium::Player::Console c;
+            c.read = [this](uint32_t address, uint32_t length, std::vector<uint8_t>* out) { return read(PV_MEM_BUS, address, length, out); };
+            c.press = [this](uint32_t buttons, double seconds) {
+                pads[port].buttons = buttons;
+                send_pad();
+                const bool alive = sleep(seconds);
+                pads[port].buttons = 0;
+                send_pad();
+                return alive;
+            };
+            c.wait = [this](double seconds) { return sleep(seconds); };
+            c.seconds = [] { return now_ms() / 1000.0; };
+            c.log = [this](const std::string& text) { say("[%s] %s", in.id.c_str(), text.c_str()); };
+            c.picture = [this](const std::string& name) { dump(name); };
+            player = std::make_unique<stadium::Player>(std::move(c), std::move(rules));
+        }
+        return *player;
+    }
+
+    bool read(uint32_t region, uint32_t address, uint32_t length, std::vector<uint8_t>* out) {
+        return in.ram_read(next_request++, region, address, length, out);
+    }
+
+    std::map<int, std::vector<uint8_t>> paks_before;
+    // The cartridge's RAM, only its bank with the main data.
+    std::vector<uint8_t> cart_main(uint32_t cart) {
+        std::vector<uint8_t> ram(0x8000), part;
+        for (uint32_t at = 0x2000; at < 0x4000; at += PV_DEBUG_RAM_MAX) {
+            if (!read(PV_MEM_CART_RAM, (cart - 1) << 16 | at, PV_DEBUG_RAM_MAX, &part)) return {};
+            std::copy(part.begin(), part.end(), ram.begin() + at);
+        }
+        return ram;
+    }
 
     void send_pad() { in.send(PV_MSG_PAD, &pads[port], sizeof(PvPad)); }
 
@@ -1465,10 +1591,126 @@ struct N64Run {
             ok = !measuring.empty();
             if (ok) finish_measurement();
             measuring.clear();
+        } else if (verb == "peek" || verb == "cart") {
+            std::string at, len;
+            uint32_t cart = 0;
+            ok = (verb == "peek" || (words >> cart && cart >= 1 && cart <= PV_PAD_PORTS)) && words >> at >> len;
+            if (ok) {
+                const uint32_t address = (uint32_t)strtoul(at.c_str(), NULL, 0), length = (uint32_t)strtoul(len.c_str(), NULL, 0);
+                std::vector<uint8_t> bytes;
+                if (!read(cart ? PV_MEM_CART_RAM : PV_MEM_BUS, cart ? (cart - 1) << 16 | address : address, length, &bytes))
+                    say("%s: refused", trim(line).c_str());
+                for (size_t i = 0; i < bytes.size(); i += 32) {
+                    std::string hex;
+                    char buf[8];
+                    for (size_t j = i; j < bytes.size() && j < i + 32; j++) {
+                        snprintf(buf, sizeof buf, "%s%02X", j % 4 ? "" : " ", bytes[j]);
+                        hex += buf;
+                    }
+                    say("%08X%s", address + (uint32_t)i, hex.c_str());
+                }
+            }
+        } else if (verb == "expect") {
+            std::string at, hex;
+            ok = words >> at >> hex && hex.size() % 2 == 0;
+            if (!(words >> seconds)) seconds = 0;
+            if (ok) {
+                std::vector<uint8_t> want, have;
+                for (size_t i = 0; i + 1 < hex.size(); i += 2) want.push_back((uint8_t)strtoul(hex.substr(i, 2).c_str(), NULL, 16));
+                const double t0 = now_ms();
+                bool same = false;
+                while (!(same = read(PV_MEM_BUS, (uint32_t)strtoul(at.c_str(), NULL, 0), (uint32_t)want.size(), &have) && have == want) &&
+                       now_ms() - t0 < seconds * 1000.0 && sleep(0.05)) {
+                }
+                check(same, "[%s] memory at %s is %s, after %.1f s", in.id.c_str(), at.c_str(), hex.c_str(), (now_ms() - t0) / 1000.0);
+                return same;
+            }
+        } else if (verb == "saved" || verb == "saving") {
+            const bool whole = verb == "saved";
+            uint32_t cart = 0, buttons = 0;
+            ok = words >> cart >> seconds && in.paks.count((int)cart);
+            if (words >> a) ok = ok && n64_buttons(a, &buttons);
+            if (ok) {
+                const std::vector<uint8_t> start = paks_before[(int)cart];
+                const double t0 = now_ms();
+                double pressed = t0;
+                bool done = false;
+                while (!done && now_ms() - t0 < seconds * 1000.0) {
+                    if (buttons && now_ms() - pressed > 3000) {
+                        pad.buttons |= buttons;
+                        send_pad();
+                        if (!sleep(0.15)) return false;
+                        pad.buttons &= ~buttons;
+                        send_pad();
+                        pressed = now_ms();
+                    }
+                    if (!sleep(whole ? 0.2 : 0.002)) return false;
+                    const std::vector<uint8_t> now = cart_main(cart);
+                    done = !whole ? now.size() > 0x3523 && !gen1_checksum_ok(now)
+                                  : gen1_checksum_ok(now) && !std::equal(now.begin() + 0x2598, now.begin() + 0x3523, start.begin() + 0x2598);
+                }
+                check(done, "[%s] port %u: the game %s, after %.1f s", in.id.c_str(), cart, whole ? "saved" : "is saving", (now_ms() - t0) / 1000.0);
+                if (!done) dump("not-saved");
+                return done;
+            }
+        } else if (verb == "loaded") {
+            ok = (bool)(words >> a);
+            if (!(words >> seconds)) seconds = 0;
+            if (ok) {
+                const uint32_t id = (uint32_t)strtoul(a.c_str(), NULL, 16);
+                const double t0 = now_ms();
+                while (battles().fragment(id) == 0 && now_ms() - t0 < seconds * 1000.0 && sleep(0.1)) {
+                }
+                const bool there = battles().fragment(id) != 0;
+                check(there, "[%s] part %s of the game is loaded, after %.1f s (loaded:%s)", in.id.c_str(), a.c_str(),
+                      (now_ms() - t0) / 1000.0, battles().loaded().c_str());
+                if (!there) dump("not-loaded");
+                return there;
+            }
+        } else if (verb == "enter") {
+            int place = 0;
+            std::string done;
+            ok = (bool)(words >> place);
+            while (ok) {
+                if (place < 1 || !battles().enter(place)) {
+                    check(false, "[%s] team entry: took%s, then not %d", in.id.c_str(), done.c_str(), place);
+                    dump("not-entered");
+                    return false;
+                }
+                done += " " + std::to_string(place);
+                if (!(words >> place)) break;
+            }
+        } else if (verb == "play") {
+            ok = (bool)(words >> seconds);
+            if (!(words >> a)) a = "won";
+            if (ok) {
+                stadium::Progress end;
+                const double t0 = now_ms();
+                const bool over = battles().play(seconds, &end);
+                const bool won = end.mode == 0 || end.mode >= 9 ? end.won : (end.flags & (stadium::kCupWon | stadium::kGymWon | stadium::kCastleWon)) != 0;
+                check(over && (won || a == "over"), "[%s] %s: %s, %d battles won and %d lost, %.1f min", in.id.c_str(), trim(line).c_str(),
+                      !over ? "not over" : won ? "WON" : "LOST", battles().won(), battles().lost(), (now_ms() - t0) / 60000.0);
+                return over && (won || a == "over");
+            }
+        } else if (verb == "run") {
+            ok = (bool)(words >> a);
+            if (ok) {
+                const fs::path file = folder / fs::u8path(a), before = folder;
+                const std::string text = read_text(file);
+                check(!text.empty(), "[%s] steps of %ls", in.id.c_str(), file.filename().c_str());
+                if (text.empty()) return false;
+                folder = file.parent_path();
+                std::istringstream lines(text);
+                std::string next;
+                bool alive = true;
+                while (alive && std::getline(lines, next)) alive = step(next);
+                folder = before;
+                return alive;
+            }
         } else if (verb == "flush") {
             uint32_t status = 0xFFFFFFFF;
             std::error_code ec;
-            const bool acked = in.save_flush(2, 5000, &status);
+            const bool acked = in.save_flush(next_request++, 5000, &status);
             check(acked && status == PV_ERR_NONE && fs::file_size(in.save, ec) == kN64SaveBytes,
                   "[%s] SAVE_FLUSH: status %u, the save has %llu bytes", in.id.c_str(), status,
                   (unsigned long long)(fs::exists(in.save, ec) ? fs::file_size(in.save, ec) : 0));
@@ -1480,12 +1722,97 @@ struct N64Run {
     }
 };
 
+// Puts copies of the saves where the host puts them, with the installed ROMs.
+static bool prepare_paks(Instance& in, const Options& o, const fs::path& install_root) {
+    for (const std::string& pak : split(o.get("--pak"), '\n')) {
+        const size_t eq = pak.find('='), colon = pak.find(':');
+        const int port = atoi(pak.c_str());
+        CatalogEntry game;
+        const std::string id = eq != 1 || colon == std::string::npos ? "" : pak.substr(eq + 1, colon - eq - 1);
+        if (port < 1 || port > (int)PV_PAD_PORTS || in.paks.count(port) ||
+            !catalog_lookup(o.has("--catalog") ? fs::u8path(o.get("--catalog")) : find_catalog(), id, &game) || game.platform == "n64") {
+            say("--pak %s: expected PORT=GAME:SAV, each port once", pak.c_str());
+            return false;
+        }
+        const fs::path rom = install_root / fs::u8path(id) / fs::u8path(game.rom_file);
+        const fs::path source = fs::u8path(pak.substr(colon + 1));
+        const fs::path save = in.save.parent_path() / ("port" + std::to_string(port)) / fs::u8path(id + ".sav");
+        std::error_code ec;
+        fs::create_directories(save.parent_path(), ec);
+        // A missing file stays missing: the game must refuse it.
+        if (fs::exists(source, ec) && !fs::copy_file(source, save, fs::copy_options::overwrite_existing, ec)) {
+            say("cannot copy %ls: %s", source.c_str(), ec.message().c_str());
+            return false;
+        }
+        const std::wstring name = L"PSR_TRANSFER_PAK_P" + std::to_wstring(port);
+        in.environment.push_back(name + L"_ROM=" + rom.wstring());
+        in.environment.push_back(name + L"_SAVE=" + save.wstring());
+        in.paks[port] = save;
+    }
+    return true;
+}
+
+// Ends the game as soon as a cartridge is being saved ("saving": its memory changes, the main
+// checksum is wrong) or the file is being written ("writing": the new one is there beside it).
+struct KillDuringWrite {
+    Instance& in;
+    const bool writing;
+    std::atomic<bool> stop{false}, done{false};
+    std::string seen;
+    std::thread thread;
+    KillDuringWrite(Instance& i, bool w) : in(i), writing(w) {
+        thread = std::thread([this] { watch(); });
+    }
+    ~KillDuringWrite() { finish(); }
+    void finish() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+    }
+    void watch() {
+        uint32_t request = 0x40000000;
+        while (!stop && !in.process_exited()) {
+            for (auto& [port, save] : in.paks) {
+                if (writing) {
+                    if (GetFileAttributesW((save.wstring() + L".temp").c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+                } else {
+                    std::vector<uint8_t> ram(0x8000), part;
+                    bool ok = true;
+                    for (uint32_t at = 0x2000; ok && at < 0x4000; at += PV_DEBUG_RAM_MAX) {
+                        ok = in.ram_read(request++, PV_MEM_CART_RAM, (uint32_t)(port - 1) << 16 | at, PV_DEBUG_RAM_MAX, &part);
+                        if (ok) std::copy(part.begin(), part.end(), ram.begin() + at);
+                    }
+                    if (!ok || gen1_checksum_ok(ram)) continue;
+                }
+                TerminateProcess(in.pi.hProcess, 97);
+                seen = "port " + std::to_string(port) + (writing ? " was being written" : " was being saved");
+                done = true;
+                return;
+            }
+            if (!writing) Sleep(1);
+        }
+    }
+};
+
 static int cmd_boot_n64(const Options& o, const std::string& game) {
     for (const char* name : {"--frames", "--dump", "--dump-at", "--expect-hash", "--pads", "--script", "--rtc-check"}) {
         if (o.has(name)) {
             say("%s is for Game Boy games, use --steps", name);
             return 2;
         }
+    }
+    const std::string kill_at = o.get("--kill-during-write");
+    if (o.has("--kill-during-write") && (o.has("--expect-save") || (kill_at != "saving" && kill_at != "writing"))) {
+        say("--kill-during-write needs saving or writing, and no --expect-save");
+        return 2;
+    }
+    if (o.has("--expect-error") && atoi(o.get("--expect-error").c_str()) < 1) {
+        say("--expect-error needs a PvErrorCode");
+        return 2;
+    }
+    for (const std::string& want : split(o.get("--expect-save"), '\n')) {
+        if (want.empty() || (want.size() > 2 && want[0] >= '1' && want[0] <= '4' && want[1] == '=')) continue;
+        say("--expect-save needs PORT=TEXT");
+        return 2;
     }
     const fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("boot-" + game);
     std::error_code ec;
@@ -1501,9 +1828,8 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
     }
 
     Instance in;
-    if (!prepare_instance(in, game, 1, o, o.get("--save"),
-                          o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot))
-        return 2;
+    const fs::path install_root = o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot;
+    if (!prepare_instance(in, game, 1, o, o.get("--save"), install_root) || !prepare_paks(in, o, install_root)) return 2;
     const Snapshot before = snapshot_dir(in.install_dir), user_before = snapshot_user_folders();
     const double t_start = now_ms();
     if (!start_instance(in, o.has("--bad-version"), o)) return 1;
@@ -1521,6 +1847,10 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
             it = p == in.save || p == in.log ? after.erase(it) : std::next(it);
         }
         Snapshot expected = user_before;
+        for (auto& [port, save] : in.paks) {
+            after.erase(save.wstring());
+            expected.erase(save.wstring());
+        }
         expected.erase(in.save.wstring());
         expected.erase(in.log.wstring());
         const auto diff = snapshot_diff(expected, after);
@@ -1538,6 +1868,23 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
         return result();
     }
 
+    std::map<int, std::vector<uint8_t>> paks_before;
+    for (auto& [port, save] : in.paks) paks_before[port] = read_bytes(save);
+    if (o.has("--expect-error")) {
+        const uint32_t want = (uint32_t)atoi(o.get("--expect-error").c_str());
+        const DWORD w = WaitForSingleObject(in.pi.hProcess, 10000);
+        DWORD code = 0;
+        GetExitCodeProcess(in.pi.hProcess, &code);
+        check(w == WAIT_OBJECT_0 && code == PV_EXIT_ERROR, "[%s] the game ended with code %lu", in.id.c_str(), (unsigned long)code);
+        check(in.fatal_error && in.last_error == want, "[%s] error %u, expected %u", in.id.c_str(), in.last_error.load(), want);
+        check(in.current_sequence() == 0, "[%s] the game never drew a picture", in.id.c_str());
+        for (auto& [port, save] : in.paks)
+            check(read_bytes(save) == paks_before[port], "[%s] port %d: the file is as it was", in.id.c_str(), port);
+        finish_windows();
+        check_files();
+        return result();
+    }
+
     if (in.wait_frame(1, 30000) == 0) {
         check(false, "[%s] no picture after 30 s (process %s)", in.id.c_str(), in.process_exited() ? "exited" : "alive");
         return result();
@@ -1548,17 +1895,34 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
           in.id.c_str(), h->width, h->height, h->stride);
 
     N64Run run{in, o, out_dir, o.has("--refs") ? fs::u8path(o.get("--refs")) : kDefaultRefs};
+    if (o.has("--steps") && steps_file != "-") run.folder = fs::u8path(steps_file).parent_path();
+    run.paks_before = paks_before;
+    run.gen1_rom = kDefaultRomRoot / "pokered.gb";
+    std::unique_ptr<KillDuringWrite> killer;
+    if (o.has("--kill-during-write")) killer = std::make_unique<KillDuringWrite>(in, kill_at == "writing");
     bool alive = true;
     if (steps_file == "-") {
         std::string line;
         while (alive && std::getline(std::cin, line) && trim(line) != "quit") {
-            alive = run.step(line);
+            alive = run.step(line) || !in.process_exited(); // a failed step does not end a session at the keyboard
             say("> %s", trim(line).c_str());
         }
     } else {
         std::istringstream lines(steps);
         std::string line;
         while (alive && std::getline(lines, line)) alive = run.step(line);
+    }
+    if (killer) {
+        killer->finish();
+        WaitForSingleObject(in.pi.hProcess, 2000);
+        check(killer->done, "[%s] the game was ended while %s", in.id.c_str(), killer->done ? killer->seen.c_str() : "a cartridge was saved");
+        for (auto& [port, save] : in.paks) {
+            const Gen1Save now = gen1_read(save);
+            check(now.valid_size && now.checksum_ok, "[%s] port %d: the file is one whole save, %s, party: %s", in.id.c_str(), port,
+                  read_bytes(save) == paks_before[port] ? "as before" : "a newer one", party_text(now).c_str());
+        }
+        finish_windows();
+        return result();
     }
     if (alive) check(run.measuring.empty(), "[%s] every measurement in the steps has an end", in.id.c_str());
     if (in.process_exited()) {
@@ -1604,6 +1968,23 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
     check(!saved || fs::file_size(in.save, ec) == kN64SaveBytes, "[%s] save: %s", in.id.c_str(),
           saved ? (std::to_string(fs::file_size(in.save, ec)) + " bytes").c_str() : "none, the game did not save");
     say("[%s] rumble messages: %d", in.id.c_str(), in.rumbles.load());
+    if (saved) fs::copy_file(in.save, out_dir / "pokestadium.sav", fs::copy_options::overwrite_existing, ec);
+    for (auto& [port, save] : in.paks) {
+        const Gen1Save now = gen1_read(save);
+        const fs::path copy = out_dir / ("port" + std::to_string(port) + ".sav");
+        fs::copy_file(save, copy, fs::copy_options::overwrite_existing, ec);
+        check(!ec && now.valid_size && now.checksum_ok, "[%s] port %d: a whole save, %s, party: %s -> %ls", in.id.c_str(), port,
+              read_bytes(save) == paks_before[port] ? "unchanged" : "changed", party_text(now).c_str(), copy.c_str());
+    }
+    for (const std::string& want : split(o.get("--expect-save"), '\n')) {
+        if (want.size() < 3) continue;
+        const auto pak = in.paks.find(atoi(want.c_str()));
+        const std::vector<std::string> lines = pak == in.paks.end() ? std::vector<std::string>() : save_lines(pak->second);
+        bool found = false;
+        for (auto& l : lines) found = found || l.find(want.substr(2)) != std::string::npos;
+        check(found, "[%s] port %c: the save has \"%s\"", in.id.c_str(), want[0], want.substr(2).c_str());
+        for (auto& l : lines) say("    %s", l.c_str());
+    }
     check_files();
     say("[%s] log: %ls", in.id.c_str(), in.log.c_str());
     return result();
@@ -1628,7 +2009,7 @@ static int cmd_boot(const Options& o) {
     if (catalog_lookup(o.has("--catalog") ? fs::u8path(o.get("--catalog")) : find_catalog(), game, &entry) &&
         entry.platform == "n64")
         return cmd_boot_n64(o, game);
-    for (const char* name : {"--steps", "--refs", "--crash"}) {
+    for (const char* name : {"--steps", "--refs", "--crash", "--pak", "--kill-during-write", "--expect-error", "--expect-save"}) {
         if (o.has(name)) {
             say("%s is for Nintendo 64 games", name);
             return 2;
@@ -1772,6 +2153,8 @@ static int cmd_boot(const Options& o) {
 // ---------------------------------------------------------------------------
 // link
 // ---------------------------------------------------------------------------
+
+static std::string mons_text(const std::vector<Gen1Mon>& mons);
 
 static std::string ref_save_name(const std::string& game) {
     if (game == "pokered") return "red_viridian_pc_pokedex.sav";
@@ -2014,6 +2397,208 @@ static int cmd_link(const Options& o) {
     return g_failures ? 1 : 0;
 }
 
+// ---------------------------------------------------------------------------
+// pc: a game uses a save that something else has written
+// ---------------------------------------------------------------------------
+
+// One power-on of the game: CONTINUE must be there, and the party in memory the one in the
+// file. Then `play`. Leaves the result in in.save.
+static bool play_save(Instance& in, const Options& o, const fs::path& out_dir, const std::string& what,
+                      const std::function<void(linkplay::Player&)>& play) {
+    const Snapshot before = snapshot_dir(in.install_dir);
+    const std::vector<uint8_t> file = read_bytes(in.save);
+    const double t0 = now_ms();
+    if (!start_instance(in, false, o)) return false;
+    InstanceGame game(in);
+    linkplay::Player player(game, in.game, 1);
+    const auto picture = [&](const std::string& name) {
+        if (in.wait_frame(1, 1000) == 0) return;
+        const PvFrameHeader* h = in.header();
+        const fs::path png = out_dir / fs::u8path(what + "-" + name + ".png");
+        write_png_bgra(png, in.frame_buf.data(), h->width, h->height, h->stride);
+        say("[%s] picture -> %ls", in.id.c_str(), png.c_str());
+    };
+    std::string error;
+    try {
+        player.boot();
+        const std::vector<uint8_t> party = player.bytes(player.ram.party, linkplay::kPartyBytes);
+        check(file.size() == 0x8000 && std::equal(party.begin(), party.end(), file.begin() + 0x2F2C),
+              "[%s] %s: CONTINUE loads the save, the party in memory is the one in the file", in.id.c_str(), what.c_str());
+        player.start_menu("POK#MON", "Choose a POK#MON"); // above it: POK#DEX
+        picture("party");
+        player.leave_menus();
+        play(player);
+        picture("end");
+    } catch (const std::exception& e) {
+        error = std::string(e.what()) + "\n" + player.last_screen();
+        picture("failed");
+    }
+    check(error.empty(), "[%s] %s: played to the end%s%s", in.id.c_str(), what.c_str(), error.empty() ? "" : ": ", error.c_str());
+    if (in.process_exited()) {
+        check(false, "[%s] %s: the game ended by itself", in.id.c_str(), what.c_str());
+        return false;
+    }
+    uint32_t status = 0xFFFFFFFF;
+    const bool acked = in.save_flush(1, 5000, &status);
+    check(acked && status == PV_ERR_NONE, "[%s] SAVE_FLUSH acknowledged (status %u)", in.id.c_str(), status);
+    final_checks(in, before, now_ms() - t0);
+    in.exit_and_check(2000);
+    return error.empty();
+}
+
+static int cmd_pc(const Options& o) {
+    const std::string game = o.positional.size() == 1 ? o.positional[0] : "";
+    const int box = atoi(o.get("--box", "0").c_str());
+    if (ref_save_name(game).empty() || !o.has("--save") || box < 0 || box > kGen1Boxes) {
+        say("usage: pvprobe pc pokered|pokeblue|pokeyellow --save SAV [--box 1-12] [--withdraw NAME]");
+        return 2;
+    }
+    const fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("pc-" + game);
+    const fs::path root = o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot;
+    std::error_code ec;
+    fs::create_directories(out_dir, ec);
+    const fs::path result_save = out_dir / fs::u8path(game + ".sav");
+    const std::string name = o.get("--withdraw");
+    const Gen1Save first = gen1_read(fs::u8path(o.get("--save")));
+    {
+        Instance in;
+        if (!prepare_instance(in, game, 1, o, o.get("--save"), root)) return 2;
+        const bool played = play_save(in, o, out_dir, "first", [&](linkplay::Player& p) {
+            if (box || !name.empty()) p.open_box_pc();
+            if (box) p.change_box(box);
+            if (!name.empty()) p.withdraw(name.c_str());
+            p.leave_menus();
+            p.save_game();
+        });
+        check(played, "[%s] first: started and turned off", in.id.c_str());
+        if (!played) return result();
+        fs::copy_file(in.save, result_save, fs::copy_options::overwrite_existing, ec);
+    }
+    const Gen1Save now = gen1_read(result_save);
+    say("after: party %s", mons_text(now.party).c_str());
+    check(now.valid_size && now.checksum_ok, "the game saved a whole file -> %ls", result_save.c_str());
+    size_t stored = 0, stored_before = 0;
+    for (auto& b : now.boxes) stored += b.size();
+    for (auto& b : first.boxes) stored_before += b.size();
+    check(now.party.size() + stored == first.party.size() + stored_before, "every Pokemon is still there: %zu in the party, %zu in boxes",
+          now.party.size(), stored);
+    bool same = now.party.size() == first.party.size() + (name.empty() ? 0 : 1);
+    for (size_t i = 0; same && i < first.party.size(); i++)
+        same = now.party[i].species == first.party[i].species && now.party[i].nick == first.party[i].nick && now.party[i].ot == first.party[i].ot;
+    check(same && (name.empty() || now.party.back().nick == name), "the party is as before%s%s", name.empty() ? "" : ", with ", name.c_str());
+    if (box) check(now.current_box == box - 1 && now.boxes_made, "the current box is %d", now.current_box + 1);
+    {
+        Instance in;
+        if (!prepare_instance(in, game, 1, o, result_save.u8string(), root)) return 2;
+        const bool played = play_save(in, o, out_dir, "again", [](linkplay::Player&) {});
+        check(played, "[%s] again: started and turned off", in.id.c_str());
+    }
+    return result();
+}
+
+// ---------------------------------------------------------------------------
+// saves of Red, Blue and Yellow
+// ---------------------------------------------------------------------------
+
+static std::string mons_text(const std::vector<Gen1Mon>& mons) {
+    std::string out;
+    for (auto& m : mons) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "%s%s #%02X L%u (OT %s)", out.empty() ? "" : ", ", m.nick.c_str(), m.species, m.level,
+                 m.ot.c_str());
+        out += buf;
+    }
+    return out.empty() ? "(empty)" : out;
+}
+
+static std::string items_text(const std::vector<std::pair<uint8_t, uint8_t>>& items) {
+    std::string out;
+    for (auto& i : items) {
+        char buf[24];
+        snprintf(buf, sizeof buf, "%s#%02X x%u", out.empty() ? "" : ", ", i.first, i.second);
+        out += buf;
+    }
+    return out.empty() ? "(empty)" : out;
+}
+
+// What a save holds, one fact a line, so that two of them can be compared.
+static std::vector<std::string> save_lines(const fs::path& p) {
+    const Gen1Save s = gen1_read(p);
+    if (!s.valid_size) return {"not a 32 KiB save"};
+    std::vector<std::string> out;
+    char buf[160];
+    snprintf(buf, sizeof buf, "player %s, ID %05u, checksum %s", s.player.c_str(), s.id, s.checksum_ok ? "valid" : "WRONG");
+    out.push_back(buf);
+    out.push_back("party: " + mons_text(s.party));
+    snprintf(buf, sizeof buf, "current box %d, boxes changed before: %s", s.current_box + 1, s.boxes_made ? "yes" : "no");
+    out.push_back(buf);
+    for (int b = 0; b < kGen1Boxes; b++)
+        if (!s.boxes[(size_t)b].empty()) out.push_back("box " + std::to_string(b + 1) + ": " + mons_text(s.boxes[(size_t)b]));
+    out.push_back("bag: " + items_text(s.bag));
+    out.push_back("item PC: " + items_text(s.pc));
+    const std::vector<uint8_t> d = read_bytes(p);
+    std::string sums = "box checksums (the games never read them):";
+    for (size_t bank : {(size_t)0x4000, (size_t)0x6000}) {
+        uint8_t sum = 0;
+        for (size_t i = 0; i < 6 * (size_t)kGen1BoxBytes; i++) sum = (uint8_t)(sum + d[bank + i]);
+        snprintf(buf, sizeof buf, " bank %zu %02X, calculated %02X;", bank / 0x2000, d[bank + 6 * (size_t)kGen1BoxBytes], (uint8_t)~sum);
+        sums += buf;
+    }
+    out.push_back(sums);
+    return out;
+}
+
+static int cmd_sav(const Options& o) {
+    if (o.positional.empty()) {
+        say("usage: pvprobe sav FILE...");
+        return 2;
+    }
+    bool ok = true;
+    for (auto& f : o.positional) {
+        say("%s", f.c_str());
+        for (auto& line : save_lines(fs::u8path(f))) say("  %s", line.c_str());
+        const Gen1Save s = gen1_read(fs::u8path(f));
+        ok = ok && s.valid_size && s.checksum_ok;
+    }
+    return ok ? 0 : 1;
+}
+
+static int cmd_sav_diff(const Options& o) {
+    if (o.positional.size() != 2) {
+        say("usage: pvprobe sav-diff FILE FILE");
+        return 2;
+    }
+    const fs::path a = fs::u8path(o.positional[0]), b = fs::u8path(o.positional[1]);
+    const std::vector<std::string> la = save_lines(a), lb = save_lines(b);
+    for (auto& l : la) say("%s %s", std::count(lb.begin(), lb.end(), l) ? "  both  " : "  first ", l.c_str());
+    for (auto& l : lb)
+        if (!std::count(la.begin(), la.end(), l)) say("  second %s", l.c_str());
+    const std::vector<uint8_t> da = read_bytes(a), db = read_bytes(b);
+    if (da.size() != db.size()) {
+        say("sizes: %zu and %zu bytes", da.size(), db.size());
+        return 1;
+    }
+    // Differences less than 16 bytes apart count as one range.
+    size_t count = 0;
+    for (size_t i = 0; i < da.size();) {
+        if (da[i] == db[i]) {
+            i++;
+            continue;
+        }
+        size_t last = i, n = 0;
+        for (size_t j = i; j < da.size() && j < last + 16; j++)
+            if (da[j] != db[j]) {
+                last = j;
+                n++;
+            }
+        say("  bytes 0x%04zX-0x%04zX: %zu differ", i, last, n);
+        count += n;
+        i = last + 1;
+    }
+    say("%zu bytes differ", count);
+    return count ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     // Inherited by the spokes: a missing DLL or a crash becomes an exit code
     // instead of a loader/WER dialog on the desktop.
@@ -2026,24 +2611,32 @@ int main(int argc, char** argv) {
                "               [--rtc-check]\n"
                "  pvprobe boot pokestadium [--steps FILE|-] [--refs DIR] [--crash] [--save SAV] [--rom ROM]\n"
                "               [--install DIR] [--out DIR] [--volume 0-100|--mute] [--bad-version] [--drop-pipe]\n"
+               "               [--pak PORT=GAME:SAV]... [--kill-during-write saving|writing] [--expect-error CODE]\n"
+               "               [--expect-save PORT=TEXT]...\n"
+               "  pvprobe pc <gameId> --save SAV [--box 1-12] [--withdraw NAME] [--install-root DIR] [--out DIR] [--mute]\n"
+               "  pvprobe sav FILE...\n"
+               "  pvprobe sav-diff FILE FILE\n"
                "  pvprobe link <gameA> <gameB> [--saves SAV_A SAV_B] [--detach-at F]\n"
                "               [--install-root DIR] [--out DIR] [--volume 0-100|--mute]\n",
                PV_PROTOCOL_VERSION);
         return 2;
     }
     std::string cmd = argv[1];
-    if (cmd != "boot" && cmd != "link") {
+    if (cmd != "boot" && cmd != "link" && cmd != "pc" && cmd != "sav" && cmd != "sav-diff") {
         printf("unknown command %s\n", cmd.c_str());
         return 2;
     }
     Options o;
     std::string err;
-    if (!parse_options(argc, argv, 2, cmd == "boot" ? kBootOptions : kLinkOptions, &o, &err)) {
+    if (!parse_options(argc, argv, 2, cmd == "boot" ? kBootOptions : cmd == "link" ? kLinkOptions : cmd == "pc" ? kPcOptions : OptionSpec(), &o, &err)) {
         printf("pvprobe %s: %s (run pvprobe without arguments for usage)\n", cmd.c_str(), err.c_str());
         return 2;
     }
     if (cmd == "boot") return cmd_boot(o);
     if (cmd == "link") return cmd_link(o);
+    if (cmd == "pc") return cmd_pc(o);
+    if (cmd == "sav") return cmd_sav(o);
+    if (cmd == "sav-diff") return cmd_sav_diff(o);
     printf("unknown command %s\n", cmd.c_str());
     return 2;
 }

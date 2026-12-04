@@ -18,6 +18,7 @@
 #include "LinkBroker.hpp"
 #include "SaveLibrary.hpp"
 #include "SessionPolicy.hpp"
+#include "SessionSaves.hpp"
 
 namespace pv::app {
 
@@ -49,11 +50,14 @@ struct SessionOutcome {
     uint32_t exit_code = 0;
     uint32_t game_error = 0;        // error code the game reported, 0 if none
     std::string game_error_text;    // the game's own text for it
+    int paks = 0;                   // how many cartridges its Transfer Pak had
     bool rom_problem = false;       // the ROM was missing or the game rejected it
-    std::string commit_error;       // set when storing the save failed
-    bool committed = false;         // the canonical save was updated
-    fs::path quarantined;           // where the working copy was set aside, if it was
-    std::string quarantine_error;   // why it could not be set aside
+    std::string commit_error;       // set when storing the saves failed
+    std::string failed_save;        // the save that was in the way of storing or starting
+    std::vector<std::string> not_restored; // saves that kept new bytes although storing failed
+    bool committed = false;         // the canonical saves were updated
+    std::vector<SetAside> set_aside; // the working copies that were set aside
+    std::string quarantine_error;   // why one could not be set aside
     std::string backup_error;       // the backup before the session failed (the session went on)
     fs::path game_log;              // the game's log file, if it started
 };
@@ -64,9 +68,17 @@ struct Frame {
     std::vector<uint8_t> rgba;
 };
 
+// A Game Boy cartridge in the Transfer Pak of one controller.
+struct PakCart {
+    int port = 1; // 1-4
+    std::string save_id, game_id;
+    fs::path rom; // the installed ROM of that game
+};
+
 struct SessionSettings {
     InstalledGame game;
     std::string save_id;
+    std::vector<PakCart> paks; // their saves are stored together with save_id, all or none
     int volume = 80;
     bool muted = false;
     uint64_t log_frame_hash_at = 0; // verification aid: log the hash of this frame, 0 = off
@@ -104,11 +116,14 @@ public:
     bool take_frame(Frame& out, uint64_t after_sequence);
     std::optional<SessionOutcome> outcome() const;
     const std::string& game_id() const { return m_settings.game.game.id; }
+    const std::vector<PakCart>& paks() const { return m_settings.paks; }
     std::string instance_id() const;
     // Reads game memory while the game runs, even when linked. For the checks in
     // tools/link-check; the app never calls it. Waits for the game.
     bool read_ram(bool cart_ram, uint32_t address, uint32_t length, std::vector<uint8_t>* out);
 
+    // How long shutdown() should wait at most for this game to save and exit.
+    int closing_budget_ms() const;
     // Turns the game off and waits for the worker, at most `budget_ms`.
     // Used when the app closes. Returns true if the worker finished.
     bool shutdown(int budget_ms);

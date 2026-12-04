@@ -1,0 +1,41 @@
+# Moves the second Pokémon of the party in port 1 to GB BOX 2 and saves in the Lab.
+# Needs a party of two or more.
+run to-lab.txt
+hold A 0.15                     # PC
+wait 3
+hold A 0.15                     # Pokémon
+wait 4
+hold UP 0.15
+wait 0.8
+hold RIGHT 0.15                 # choose the right box
+wait 0.8
+hold A 0.15
+wait 1.2
+hold A 0.15                     # GB BOXes
+wait 1.2
+hold DOWN 0.15
+wait 0.8
+hold A 0.15                     # BOX 2
+wait 1.5
+hold LEFT 0.15
+wait 0.8
+hold DOWN 0.15                  # move to the right
+wait 0.8
+hold A 0.15
+wait 1
+hold DOWN 0.15                  # the second Pokémon
+wait 0.8
+hold A 0.15
+wait 1.2
+hold A 0.15
+wait 2
+dump stored
+hold B 0.15
+wait 1.5
+hold B 0.15
+wait 2
+dump altered
+hold A 0.15                     # Save and quit
+saved 1 15
+wait 6
+dump saved

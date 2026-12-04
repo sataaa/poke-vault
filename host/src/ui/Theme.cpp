@@ -48,6 +48,7 @@ Theme make_pokeball() {
     t.cart_gb = hex6(0xE4DDE1);
     t.cart_n64 = hex6(0x5B5360);
     t.console = hex6(0x4A4450);
+    t.controller = hex6(0x5B5360);
     t.tv_body = hex6(0x3A2A31);
     t.tv_screen = hex6(0x1E2440);
     t.lens = hex6(0x2B1F26);
@@ -105,6 +106,7 @@ Theme make_ultraball() {
     t.cart_gb = hex6(0x74717C);
     t.cart_n64 = hex6(0x6B6873);
     t.console = hex6(0x6B6873);
+    t.controller = hex6(0x6B6873);
     t.tv_body = hex6(0x6B6873);
     t.tv_screen = hex6(0x14182B);
     t.lens = hex6(0x0A0A0B);

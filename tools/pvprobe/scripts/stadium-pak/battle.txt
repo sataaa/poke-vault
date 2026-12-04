@@ -1,0 +1,26 @@
+# Free Battle: the Pokémon of the cartridge in port 1 against the computer with the same
+# ones, to the result. Needs a party of one.
+run to-map.txt
+hold RIGHT 0.15
+wait 1.5
+hold DOWN 0.15
+wait 1.5
+hold A 0.15                     # Free Battle
+wait 4
+hold A 0.15                     # 1P
+wait 1.5
+hold DOWN 0.15                  # COM
+wait 1
+hold A 0.15
+wait 2
+hold A 0.15                     # its level: Normal
+wait 2.5
+hold A 0.15                     # Anything goes
+wait 3.5
+hold A 0.15                     # Battle
+wait 3
+run enter-party.txt             # 1P
+run enter-party.txt             # the computer
+wait 4
+play 900 over
+dump result

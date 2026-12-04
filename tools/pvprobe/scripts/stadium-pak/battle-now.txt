@@ -1,0 +1,23 @@
+# Battle Now with the rental Pokémon of the day to its result, and back to the menu.
+# Works with empty Transfer Paks.
+wait 12
+hold START 0.15
+wait 5
+hold START 0.15
+wait 5
+hold A 0.15
+wait 3.5
+hold LEFT 0.15
+wait 1
+hold A 0.15                     # Battle Now!
+wait 2
+hold A 0.15                     # 1P Battle
+wait 12
+play 900 over
+wait 4
+dump result
+hold A 0.15
+wait 3
+hold A 0.15
+wait 4
+dump menu

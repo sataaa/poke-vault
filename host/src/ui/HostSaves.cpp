@@ -48,7 +48,7 @@ constexpr double kSaveRowH = 168, kSmallRowH = 112, kRowGap = 12, kHeadingH = 52
 // save summaries
 // ---------------------------------------------------------------------------
 
-const app::SaveSummary& HostApp::summary(const std::string& save_id) {
+const app::SaveSummary& HostApp::summary(const std::string& save_id) const {
     if (m_library->revision() != m_sum_rev) {
         m_summaries.clear();
         m_file_summaries.clear();

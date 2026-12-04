@@ -91,6 +91,15 @@ void HostApp::forward_stadium_input(Handheld& h) {
     h.session->set_ports(app::route_ports(r));
 }
 
+void HostApp::hide_n64_input() {
+    m_n64_keys_hidden.clear();
+    for (int code = 0x08; code <= 0xFE; code++)
+        if (!app::is_reserved_key(code) && Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) m_n64_keys_hidden.push_back(code);
+    for (const auto& c : m_controllers)
+        m_n64_pads_hidden[app::pad_key(c.kind, c.index)] =
+            app::n64_controller(m_cfg.bindings, c.kind, controller_state(c.kind, c.index));
+}
+
 // Xbox-style controllers vibrate while the game runs the motor of their port.
 void HostApp::update_rumble(const Handheld* h) {
     const bool on_stage = h && h->live() && Window::GetState().focused && m_tab == Tab::Library && page_has_keys() && !m_menu_open;
@@ -144,6 +153,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
 
     const RectF tv{l.tv.x + tv_off.x, l.tv.y, l.tv.w, l.tv.h};
     const RectF console{l.console.x, l.console.y + console_off.y, l.console.w, l.console.h};
+    draw_pak_pills(h, l, console_off.y);
     if (m_menu_open) {
         if (m_menu_serial == h.serial && h.off_t < 0) draw_handheld_menu(h, tv, false);
         else close_handheld_menu();
@@ -295,11 +305,14 @@ void HostApp::draw_stadium_modal(double scale) {
     const double by = card.y + card.h - px(32 + 68);
     const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
     const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
-    if (KeyLeft.down()) m_modal_focus = 0;
-    if (KeyRight.down()) m_modal_focus = 1;
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
+    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
     bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
     bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && KeyEnter.down()) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
+    if (m_modal_t > 0 && (KeyEnter.down() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
+    if (pressed(app::GbButton::B)) cancel_hit = true;
     if (cancel_hit) m_modal = Modal::None;
     if (go_hit) {
         m_modal = Modal::None;
