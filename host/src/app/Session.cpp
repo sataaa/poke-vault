@@ -1,6 +1,7 @@
 #include "Session.hpp"
 
 #include <chrono>
+#include <shared_mutex>
 
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
@@ -19,6 +20,48 @@ int64_t steady_ms() {
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+// The game's link port as the broker sees it. Other sessions' threads write
+// through it, so it outlives the process object: close() cuts the two apart.
+class SessionPort : public LinkPort {
+public:
+    SessionPort(SpokeProcess* proc, HANDLE wake_event) : m_proc(proc) {
+        // Its own handle: the broker may still hold the port when the session is gone.
+        DuplicateHandle(GetCurrentProcess(), wake_event, GetCurrentProcess(), &m_wake, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    }
+    ~SessionPort() override {
+        if (m_wake) CloseHandle(m_wake);
+    }
+    bool attach(int role) override {
+        std::shared_lock<std::shared_mutex> lock(m_mutex);
+        return m_proc && m_proc->send_link_attach(role);
+    }
+    bool detach() override {
+        std::shared_lock<std::shared_mutex> lock(m_mutex);
+        return m_proc && m_proc->send_link_detach();
+    }
+    bool send(const LinkPacket& packet) override {
+        std::shared_lock<std::shared_mutex> lock(m_mutex);
+        return m_proc && m_proc->send_link_packet(packet);
+    }
+    void wake() override {
+        if (m_wake) SetEvent(m_wake);
+    }
+    bool read_ram(bool cart_ram, uint32_t address, uint32_t length, std::vector<uint8_t>* out) {
+        std::shared_lock<std::shared_mutex> lock(m_mutex);
+        return m_proc && m_proc->read_ram(cart_ram, address, length, 3000, out);
+    }
+    // After this no thread uses the process object through the port.
+    void close() {
+        std::unique_lock<std::shared_mutex> lock(m_mutex);
+        m_proc = nullptr;
+    }
+
+private:
+    std::shared_mutex m_mutex;
+    SpokeProcess* m_proc;
+    HANDLE m_wake = NULL;
+};
+
 } // namespace
 
 struct Session::Impl {
@@ -27,6 +70,7 @@ struct Session::Impl {
     HANDLE wake_event = NULL;     // auto reset: pad or volume changed
     std::mutex proc_mutex;        // guards proc for take_frame()
     std::unique_ptr<SpokeProcess> proc;
+    std::shared_ptr<SessionPort> port; // guarded by proc_mutex
 };
 
 Session::Session(SaveLibrary& library, SessionSettings settings)
@@ -101,6 +145,15 @@ std::string Session::instance_id() const {
     return m_instance_id;
 }
 
+bool Session::read_ram(bool cart_ram, uint32_t address, uint32_t length, std::vector<uint8_t>* out) {
+    std::shared_ptr<SessionPort> port;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+        port = m_impl->port;
+    }
+    return port && port->read_ram(cart_ram, address, length, out);
+}
+
 bool Session::shutdown(int budget_ms) {
     if (!m_thread.joinable()) return true;
     request_turn_off(true);
@@ -120,7 +173,12 @@ void Session::worker() {
     bool locked = false;
     std::string err;
 
+    LinkBroker* const links = m_settings.links;
+    const uint64_t link_id = m_settings.link_id;
+
     auto finish = [&](SessionEnd end, SessionProblem problem, const std::string& technical) {
+        // The other game loses its cable first: it must not wait for this one.
+        if (links) links->gone(link_id);
         out.end = end;
         out.problem = problem;
         out.technical = technical;
@@ -131,7 +189,9 @@ void Session::worker() {
         {
             std::unique_ptr<SpokeProcess> dead;
             if (m_impl->proc) m_impl->proc->kill();
+            if (m_impl->port) m_impl->port->close();
             std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+            m_impl->port.reset();
             dead = std::move(m_impl->proc);
             // dead closes here: threads joined, handles closed.
         }
@@ -243,6 +303,12 @@ void Session::worker() {
         if (sp.last_error(&hge)) note_error(hge);
         return finish(SessionEnd::BootFailed, SessionProblem::HandshakeFailed, err);
     }
+    if (links) sp.on_link_packet([links, link_id](const LinkPacket& packet) { links->packet(link_id, packet); });
+    {
+        auto port = std::make_shared<SessionPort>(&sp, m_impl->wake_event);
+        std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+        m_impl->port = std::move(port);
+    }
     sp.start_threads();
     int sent_volume = m_volume;
     bool sent_muted = m_muted;
@@ -258,7 +324,9 @@ void Session::worker() {
             m_has_frame = true;
             m_phase = SessionPhase::Running;
             PV_LOG("[%s] first frame after %.2f s", m_instance_id.c_str(), seconds_since_start());
+            if (links) links->ready(link_id, m_impl->port);
         }
+        if (links && m_has_frame) links->service(link_id);
         uint32_t want = m_pad.load();
         if (want != sent_pad && sp.send_pad(want, 0, 0)) sent_pad = want;
         int vol = m_volume;
@@ -287,8 +355,9 @@ void Session::worker() {
             return finish(SessionEnd::BootFailed, SessionProblem::NoPicture, "");
     }
 
-    // 5. Turn off: SAVE_FLUSH, commit, EXIT; kill only after a timeout.
+    // 5. Turn off: cable out, SAVE_FLUSH, commit, EXIT; kill only after a timeout.
     m_phase = SessionPhase::Saving;
+    if (links) links->gone(link_id); // a game that waits for the other one could not save
     bool closing = m_closing;
     DWORD flush_ms = closing ? 900 : 3000, exit_ms = closing ? 900 : 2000;
     bool commit_failed = false;

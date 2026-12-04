@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Catalogue.hpp"
+#include "LinkBroker.hpp"
 #include "SaveLibrary.hpp"
 #include "SessionPolicy.hpp"
 
@@ -68,6 +69,8 @@ struct SessionSettings {
     int volume = 80;
     bool muted = false;
     uint64_t log_frame_hash_at = 0; // verification aid: log the hash of this frame, 0 = off
+    LinkBroker* links = nullptr;    // link cables; must outlive the session
+    uint64_t link_id = 0;           // this game's number there
 };
 
 class Session {
@@ -98,6 +101,9 @@ public:
     std::optional<SessionOutcome> outcome() const;
     const std::string& game_id() const { return m_settings.game.game.id; }
     std::string instance_id() const;
+    // Reads game memory while the game runs, even when linked. For the checks in
+    // tools/link-check; the app never calls it. Waits for the game.
+    bool read_ram(bool cart_ram, uint32_t address, uint32_t length, std::vector<uint8_t>* out);
 
     // Turns the game off and waits for the worker, at most `budget_ms`.
     // Used when the app closes. Returns true if the worker finished.

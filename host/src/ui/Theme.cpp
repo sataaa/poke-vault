@@ -38,6 +38,7 @@ Theme make_pokeball() {
     t.toast_bg = hex6(0x2B1F26);
     t.toast_ink = hex6(0xFFF4F7);
     t.toast_muted = hex6(0xCDBFC6);
+    t.toast_link = hex6(0xA897FF);
     t.shell = hex6(0xFFFFFF);
     t.shell_edge = hex(0x3A2A312E);
     t.screen_off = hex6(0xC9D6B8);
@@ -53,6 +54,7 @@ Theme make_pokeball() {
     t.dpad = hex6(0x3A2A31);
     t.start_select = hex6(0x776670);
     t.link_port = hex6(0x776670);
+    t.link_cable = hex6(0x6E56CF);
     return t;
 }
 
@@ -90,6 +92,7 @@ Theme make_ultraball() {
     t.toast_bg = hex6(0x26252B);
     t.toast_ink = hex6(0xF3F1EA);
     t.toast_muted = hex6(0xA8A49A);
+    t.toast_link = hex6(0x9D8CFF);
     t.shell = hex6(0x2E2D33);
     t.shell_edge = hex(0xFFFFFF1A);
     t.screen_off = hex6(0x3B4A3A);
@@ -105,6 +108,7 @@ Theme make_ultraball() {
     t.dpad = hex6(0xC9C5BC);
     t.start_select = hex6(0xA8A49A);
     t.link_port = hex6(0xA8A49A);
+    t.link_cable = hex6(0x9D8CFF);
     return t;
 }
 

@@ -1,7 +1,7 @@
 // Unit tests for the host logic that does not need a window: catalogue
 // parsing, the save library (commit, quarantine, many saves per game,
 // backups), Gen 1 and Gen 2 save reading, the Gen 2 clock, the end-of-session save rules, config
-// loading, input mapping, the running-games stage rules, pixel conversion, and the
+// loading, input mapping, the running-games stage rules, the link cables, pixel conversion, and the
 // Pokédex (owned species across saves, decoding pictures from a ROM).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
@@ -12,16 +12,23 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,Pokedex,DexPictures}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app/Catalogue.hpp"
@@ -31,6 +38,7 @@
 #include "app/Gen2Save.hpp"
 #include "app/InputMap.hpp"
 #include "app/Json.hpp"
+#include "app/LinkBroker.hpp"
 #include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "app/SessionPolicy.hpp"
@@ -2445,6 +2453,375 @@ static void test_dex_installed_games() {
     printf("     pictures of %d installed game(s) decoded\n", n);
 }
 
+// --- link cable
+
+namespace {
+
+// A game's link port that writes down what it was told.
+struct FakePort : app::LinkPort {
+    struct Event {
+        char kind; // 'A'/'B' attached with that role, 'D' detached, 'P' packet
+        app::LinkPacket packet{};
+    };
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<Event> events;
+    bool reachable = true;
+    bool blocked = false;   // writes do not return until it is cleared
+    int blocked_writers = 0;
+    std::atomic<int> wakes{0};
+
+    bool add(char kind, const app::LinkPacket& p = {}) {
+        std::unique_lock<std::mutex> lock(mutex);
+        blocked_writers++;
+        cv.notify_all();
+        cv.wait(lock, [&] { return !blocked; });
+        blocked_writers--;
+        if (!reachable) return false;
+        events.push_back({kind, p});
+        return true;
+    }
+    bool attach(int role) override { return add(role == 0 ? 'A' : 'B'); }
+    bool detach() override { return add('D'); }
+    bool send(const app::LinkPacket& p) override { return add('P', p); }
+    void wake() override { wakes++; }
+
+    std::string kinds() {
+        std::lock_guard<std::mutex> lock(mutex);
+        std::string s;
+        for (const Event& e : events) s += e.kind;
+        return s;
+    }
+    void block(bool on) {
+        std::lock_guard<std::mutex> lock(mutex);
+        blocked = on;
+        cv.notify_all();
+    }
+    void wait_for_blocked_writer() {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [&] { return blocked_writers > 0; });
+    }
+};
+
+app::LinkPacket numbered(uint8_t from, uint32_t n) {
+    app::LinkPacket p{};
+    p[0] = 104;
+    p[1] = from;
+    memcpy(&p[4], &n, 4);
+    return p;
+}
+
+} // namespace
+
+// The cable waits for the new game, then both are attached, once, before any packet.
+static void test_link_plug() {
+    using namespace app;
+    LinkBroker b;
+    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
+    b.ready(1, red);
+    const uint64_t id = b.connect(1, 2); // Blue (2) is still booting
+    CHECK(id != 0);
+    CHECK(b.cables().size() == 1 && !b.cables()[0].plugged && b.cables()[0].a == 1 && b.cables()[0].b == 2);
+    b.service(1);
+    CHECK(red->kinds().empty());
+    b.packet(1, numbered(1, 0)); // left over from an earlier cable: goes nowhere
+    b.ready(2, blue);
+    CHECK(b.cables()[0].plugged);
+    CHECK(red->kinds() == "A" && blue->kinds() == "B"); // the side it was started from is A
+    b.service(1);
+    b.service(2);
+    CHECK(red->kinds() == "A" && blue->kinds() == "B");
+    // Packets arrive unchanged on the other side only.
+    b.packet(1, numbered(1, 7));
+    b.packet(2, numbered(2, 8));
+    CHECK(red->kinds() == "AP" && blue->kinds() == "BP");
+    CHECK(blue->events[1].packet == numbered(1, 7) && red->events[1].packet == numbered(2, 8));
+    // One cable per game.
+    auto yellow = std::make_shared<FakePort>();
+    b.ready(3, yellow);
+    CHECK(b.connect(1, 3) == 0 && b.connect(3, 2) == 0 && b.connect(3, 3) == 0);
+    CHECK(b.cables().size() == 1);
+
+    // Two games that already run: plugged in by their workers, which are woken.
+    auto red2 = std::make_shared<FakePort>();
+    b.ready(4, red2);
+    CHECK(b.connect(4, 3) != 0);
+    CHECK(red2->wakes == 1 && yellow->wakes == 1 && red2->kinds().empty());
+    b.service(3);
+    CHECK(red2->kinds() == "A" && yellow->kinds() == "B"); // two cables with four games
+    CHECK(b.cables().size() == 2 && b.cables()[1].plugged);
+    b.packet(4, numbered(4, 1));
+    CHECK(yellow->kinds() == "BP" && red->kinds() == "AP");
+}
+
+static void test_link_unplug() {
+    using namespace app;
+    LinkBroker b;
+    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
+    b.ready(1, red);
+    b.ready(2, blue);
+    const uint64_t first = b.connect(1, 2);
+    b.service(1);
+    b.unplug(first);
+    CHECK(b.cables().empty()); // gone for the player at once
+    CHECK(red->wakes >= 2 && blue->wakes >= 2);
+    // Plugged in again before either worker looked: the old cable is out on both
+    // sides before the new one goes in, and the games see both.
+    const uint64_t second = b.connect(2, 1);
+    CHECK(second != 0 && second != first);
+    b.service(2);
+    CHECK(red->kinds() == "ADB" && blue->kinds() == "BDA");
+    b.packet(1, numbered(1, 1));
+    CHECK(blue->kinds() == "BDAP");
+    b.unplug(second);
+    b.unplug(second);
+    b.service(1);
+    b.service(2);
+    CHECK(red->kinds() == "ADBD" && blue->kinds() == "BDAPD");
+    b.packet(1, numbered(1, 2)); // too late: not delivered
+    CHECK(blue->kinds() == "BDAPD");
+
+    // A cable that was pulled before the second game ran never reaches a game.
+    auto yellow = std::make_shared<FakePort>();
+    const uint64_t third = b.connect(1, 3);
+    b.unplug(third);
+    b.ready(3, yellow);
+    b.service(1);
+    CHECK(yellow->kinds().empty() && red->kinds() == "ADBD");
+}
+
+// A game that turns off, crashes or never boots takes its cable with it.
+static void test_link_game_gone() {
+    using namespace app;
+    LinkBroker b;
+    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
+    b.ready(1, red);
+    b.connect(1, 2);
+    b.gone(2); // failed to boot
+    CHECK(b.cables().empty() && red->kinds().empty());
+    CHECK(b.connect(1, 2) == 0); // and cannot get a cable any more
+
+    b.ready(3, blue);
+    b.connect(1, 3);
+    b.service(1);
+    blue->reachable = false; // its process died
+    b.gone(3);
+    CHECK(b.cables().empty() && red->kinds() == "AD");
+
+    // A packet that cannot be delivered ends the link on both sides.
+    auto yellow = std::make_shared<FakePort>();
+    b.ready(4, yellow);
+    b.connect(1, 4);
+    b.service(4);
+    yellow->reachable = false;
+    b.packet(1, numbered(1, 1));
+    CHECK(b.cables().empty() && red->kinds() == "ADAD");
+
+    // So does a game that cannot be told about the cable.
+    auto blue2 = std::make_shared<FakePort>();
+    blue2->reachable = false;
+    b.ready(5, blue2);
+    b.connect(1, 5);
+    b.service(1);
+    CHECK(b.cables().empty() && red->kinds() == "ADADAD");
+    b.gone(1);
+    CHECK(red->kinds() == "ADADAD");
+}
+
+// Both games send at full speed from their own threads while the cable is pulled
+// and replugged: between an attach and the next detach each side gets an unbroken
+// run of the other one's packets.
+static void test_link_threads() {
+    using namespace app;
+    LinkBroker b;
+    std::shared_ptr<FakePort> port[2] = {std::make_shared<FakePort>(), std::make_shared<FakePort>()};
+    b.ready(0, port[0]);
+    b.ready(1, port[1]);
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> threads;
+    for (int side = 0; side < 2; side++) {
+        threads.emplace_back([&, side] {
+            for (uint32_t n = 0; !stop; n++) b.packet((uint64_t)side, numbered((uint8_t)side, n));
+        });
+        threads.emplace_back([&, side] {
+            while (!stop) b.service((uint64_t)side);
+        });
+    }
+    int rounds = 0;
+    for (; rounds < 60; rounds++) {
+        uint64_t id = 0;
+        while ((id = b.connect((uint64_t)(rounds % 2), (uint64_t)(1 - rounds % 2))) == 0) std::this_thread::yield();
+        while (b.cables().empty() || !b.cables()[0].plugged) std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        b.unplug(id);
+        CHECK(b.cables().empty());
+    }
+    stop = true;
+    for (auto& t : threads) t.join();
+    b.gone(0);
+    b.gone(1);
+    for (int side = 0; side < 2; side++) {
+        bool plugged = false, fresh = false, order = true, states = true;
+        int attaches = 0, detaches = 0, packets = 0;
+        uint32_t last = 0;
+        for (const auto& e : port[side]->events) {
+            if (e.kind == 'P') {
+                uint32_t n;
+                memcpy(&n, &e.packet[4], 4);
+                states = states && plugged && e.packet[1] == 1 - side;
+                order = order && (fresh || n == last + 1);
+                last = n;
+                fresh = false;
+                packets++;
+            } else {
+                states = states && plugged == (e.kind == 'D');
+                plugged = e.kind != 'D';
+                fresh = true;
+                (e.kind == 'D' ? detaches : attaches)++;
+            }
+        }
+        CHECK(states);
+        CHECK(order);
+        CHECK(packets > 0);
+        CHECK(attaches == rounds && detaches == rounds);
+    }
+}
+
+// A game that does not read its pipe holds up its own link only: what the UI calls returns at once.
+static void test_link_blocked_game() {
+    using namespace app;
+    LinkBroker b;
+    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
+    auto yellow = std::make_shared<FakePort>(), red2 = std::make_shared<FakePort>();
+    b.ready(1, red);
+    b.ready(2, blue);
+    b.ready(3, yellow);
+    b.ready(4, red2);
+    const uint64_t id = b.connect(1, 2);
+    b.service(1);
+    blue->block(true);
+    std::thread reader([&] { b.packet(1, numbered(1, 1)); }); // stuck in the write to Blue
+    blue->wait_for_blocked_writer();
+    const auto begin = std::chrono::steady_clock::now();
+    CHECK(b.cables().size() == 1);
+    b.unplug(id);
+    CHECK(b.cables().empty());
+    const uint64_t other = b.connect(3, 4);
+    CHECK(other != 0);
+    b.service(1); // a worker does not wait for the stuck write either
+    b.service(3);
+    CHECK(yellow->kinds() == "A" && red2->kinds() == "B");
+    CHECK(std::chrono::steady_clock::now() - begin < std::chrono::milliseconds(500));
+    blue->block(false);
+    reader.join();
+    b.service(1);
+    CHECK(red->kinds() == "AD" && blue->kinds() == "BPD"); // nothing was lost, then the cable came out
+}
+
+static void test_link_rules() {
+    using namespace app;
+    CHECK(has_link_cable("pokered") && has_link_cable("pokeblue") && has_link_cable("pokeyellow"));
+    CHECK(!has_link_cable("pokegold") && !has_link_cable("pokesilver") && !has_link_cable("pokecrystal"));
+    const LinkGame red{1, "pokered", true}, blue{2, "pokeblue", true}, yellow{3, "pokeyellow", true},
+        gold{4, "pokegold", true}, off{5, "pokeblue", false};
+    const std::vector<Cable> none, red_blue = {{1, 1, 2, true}}, waiting = {{1, 1, 2, false}};
+    CHECK(start_connected_refusal("pokeblue", &red, none, false) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokeblue", &red, none, true) == LinkRefusal::Cap);
+    CHECK(start_connected_refusal("pokeyellow", &red, red_blue, false) == LinkRefusal::FocusHasCable);
+    CHECK(start_connected_refusal("pokeyellow", &blue, waiting, false) == LinkRefusal::FocusHasCable);
+    CHECK(start_connected_refusal("pokeyellow", &gold, none, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokeyellow", &off, none, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokeyellow", nullptr, none, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokecrystal", &red, none, false) == LinkRefusal::NotLinkable);
+
+    using Ids = std::vector<uint64_t>;
+    CHECK(link_partners({red, blue}, none, 1) == Ids{2});
+    CHECK((link_partners({red, gold, yellow, blue}, none, 1) == Ids{3, 2}));
+    CHECK(link_partners({red, blue, yellow}, red_blue, 1).empty()); // it has a cable
+    CHECK(link_partners({red, blue, yellow}, red_blue, 3).empty()); // everyone else has one
+    CHECK(link_partners({red, gold, off}, none, 1).empty());
+    CHECK(link_partners({red, gold}, none, 4).empty());
+    CHECK(link_partners({red}, none, 9).empty());
+    CHECK(cable_of(red_blue, 2) == &red_blue[0] && cable_of(red_blue, 3) == nullptr);
+}
+
+static void test_stage_cable_input() {
+    using namespace app;
+    // F1-F4: the key of the handheld that has the keyboard opens its menu, like a click on it.
+    CHECK(fkey_action(0, 2, 0, true) == FkeyAction::ToggleMenu);
+    CHECK(fkey_action(1, 2, 0, true) == FkeyAction::Focus);
+    CHECK(fkey_action(0, 2, 0, false) == FkeyAction::Focus); // from a page or the top row: back to the game first
+    CHECK(fkey_action(2, 2, 0, true) == FkeyAction::None);
+    CHECK(fkey_action(0, 0, -1, true) == FkeyAction::None);
+
+    // The controller's menu button, unless the player gave it to the Game Boy.
+    Bindings binds = default_bindings();
+    CHECK(menu_button(binds, ControllerKind::XInput) == xi::RThumb);
+    CHECK(menu_button(binds, ControllerKind::Generic) == 11);
+    binds.xinput[(int)GbButton::Select] = xi::RThumb;
+    CHECK(menu_button(binds, ControllerKind::XInput) == -1);
+    CHECK(menu_button(binds, ControllerKind::Generic) == 11);
+    binds.generic[(int)GbButton::Start] = 11;
+    CHECK(menu_button(binds, ControllerKind::Generic) == -1);
+
+    // It opens the menu of the handheld that controller plays.
+    const int pad1 = pad_key(ControllerKind::XInput, 0), pad2 = pad_key(ControllerKind::XInput, 1);
+    InputRouting r;
+    r.window_active = r.keyboard_to_focus = r.pads_to_games = true;
+    r.focus = 0;
+    r.assigned = {-1, pad2, -1};
+    r.live = {true, true, false};
+    CHECK(pad_target(r, pad1) == 0);
+    CHECK(pad_target(r, pad2) == 1);
+    CHECK(pad_target(r, -1) == -1);
+    r.settings_pad = pad2;
+    CHECK(pad_target(r, pad1) == -1); // another controller was chosen in Settings
+    r.settings_pad = -1;
+    r.focus = 2;
+    CHECK(pad_target(r, pad1) == -1); // powering off
+    r.live[1] = false;
+    CHECK(pad_target(r, pad2) == -1);
+
+    // With that menu open, neither the keyboard nor that controller reaches a game; others do.
+    r.focus = 0;
+    r.live = {true, true, true};
+    r.keyboard = gb_button_bit(GbButton::Start);
+    r.pads = {{pad1, gb_button_bit(GbButton::A)}, {pad2, gb_button_bit(GbButton::Up)}};
+    auto out = route_input(r);
+    CHECK(out[0] == (gb_button_bit(GbButton::Start) | gb_button_bit(GbButton::A)) && out[1] == gb_button_bit(GbButton::Up));
+    r.menu_pad = pad1;
+    out = route_input(r);
+    CHECK(out[0] == 0 && out[1] == gb_button_bit(GbButton::Up));
+    r.menu_pad = pad2;
+    out = route_input(r);
+    CHECK(out[0] == gb_button_bit(GbButton::A) && out[1] == 0);
+
+    // A button held while the menu closes stays hidden until it is released.
+    uint32_t hidden = gb_button_bit(GbButton::A);
+    CHECK(without_hidden(hidden, gb_button_bit(GbButton::A) | gb_button_bit(GbButton::Up)) == gb_button_bit(GbButton::Up));
+    CHECK(without_hidden(hidden, gb_button_bit(GbButton::Up)) == gb_button_bit(GbButton::Up));
+    CHECK(hidden == 0);
+    CHECK(without_hidden(hidden, gb_button_bit(GbButton::A)) == gb_button_bit(GbButton::A));
+}
+
+static void test_stage_cable_shape() {
+    using namespace app;
+    auto near = [](double a, double b) { return std::abs(a - b) < 0.01; };
+    // The ports that face each other, at each shell's own scale, whichever side it started from.
+    CableEnds e = cable_ends(100, 200, 3, 900, 200, 3);
+    CHECK(e.a_is_left && near(e.a.x, 679) && near(e.a.y, 330) && near(e.b.x, 901) && near(e.b.y, 330));
+    e = cable_ends(900, 260, 2, 100, 200, 3);
+    CHECK(!e.a_is_left && near(e.a.x, 900 + 2.0 / 3) && near(e.a.y, 260 + 260.0 / 3) && near(e.b.x, 679) && near(e.b.y, 330));
+    // It starts and ends at the ports and its middle hangs by the given amount.
+    const StagePoint p{0, 100}, q{200, 140};
+    CHECK(near(cable_point(p, q, 60, 0).x, 0) && near(cable_point(p, q, 60, 0).y, 100));
+    CHECK(near(cable_point(p, q, 60, 1).x, 200) && near(cable_point(p, q, 60, 1).y, 140));
+    CHECK(near(cable_point(p, q, 60, 0.5).x, 100) && near(cable_point(p, q, 60, 0.5).y, 180));
+    CHECK(near(distance_to_segment({5, 5}, {0, 0}, {10, 0}), 5));
+    CHECK(near(distance_to_segment({-3, 4}, {0, 0}, {10, 0}), 5));
+    CHECK(near(distance_to_segment({3, 4}, {0, 0}, {0, 0}), 5));
+}
+
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
@@ -2506,6 +2883,14 @@ int main(int argc, char** argv) {
         {"stage_focus", test_stage_focus},
         {"stage_layout", test_stage_layout},
         {"stage_routing_and_volume", test_stage_routing_and_volume},
+        {"stage_cable_input", test_stage_cable_input},
+        {"stage_cable_shape", test_stage_cable_shape},
+        {"link_plug", test_link_plug},
+        {"link_unplug", test_link_unplug},
+        {"link_game_gone", test_link_game_gone},
+        {"link_threads", test_link_threads},
+        {"link_blocked_game", test_link_blocked_game},
+        {"link_rules", test_link_rules},
         {"dex_owned_flags", test_dex_owned_flags},
         {"dex_names_and_size", test_dex_names_and_size},
         {"dex_union", test_dex_union},

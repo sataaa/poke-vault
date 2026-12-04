@@ -1,0 +1,436 @@
+// Plays Red, Blue and Yellow through the Cable Club without a person. It looks
+// at the game before each button press (the text on the screen and a few RAM
+// values), so it does not depend on frame timing. Every wait has a time limit;
+// a failure carries the screen it happened on.
+//
+// Starts from a save that stands in the Viridian Pokémon Center with at least
+// one Pokémon and the Pokédex. C++17, used by tools/link-check and tools/pvprobe.
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace linkplay {
+
+using Clock = std::chrono::steady_clock;
+
+// One running game. Buttons are the protocol's pad bits.
+struct Game {
+    virtual ~Game() = default;
+    virtual bool read(uint32_t address, uint32_t length, std::vector<uint8_t>* out) = 0; // WRAM and HRAM
+    virtual void hold(uint32_t buttons) = 0;
+    virtual uint64_t frame() = 0; // number of the last picture
+};
+
+enum : uint32_t { kA = 1, kB = 2, kSelect = 4, kStart = 8, kRight = 16, kLeft = 32, kUp = 64, kDown = 128 };
+
+// Addresses (pret symbols). Yellow's wD... ones are one lower than Red's and Blue's.
+struct Ram {
+    uint32_t walk_counter, enemy_hp, battle_hp, in_battle, link_state, name, party, map, y, x, enemy_name, enemy_party, random;
+    static Ram of(const std::string& game) {
+        const uint32_t d = game == "pokeyellow" ? 1 : 0;
+        return {0xCFC5 - d, 0xCFE6 - d, 0xD015 - d, 0xD057 - d, 0xD12B - d, 0xD158 - d,
+                0xD163 - d, 0xD35E - d, 0xD361 - d, 0xD362 - d, 0xD887 - d, 0xD89C - d, 0xD148 - d};
+    }
+};
+constexpr uint32_t kTileMap = 0xC3A0, kFacing = 0xC109;
+constexpr uint32_t kSerialStatus = 0xFFAA;  // 1: follows the other game's clock, 2: drives it, 0xFF: no link
+constexpr uint32_t kSerialReceived = 0xFFAD;
+constexpr uint32_t kPartyBytes = 404; // count, species, 6 x 44 bytes, 6 OT names, 6 nicknames
+constexpr uint32_t kNameBytes = 11;
+enum : uint8_t { kMapPokecenter = 0x29, kMapTradeCenter = 0xEF, kMapColosseum = 0xF0 };
+
+// Both players of a pair meet here and swap what they know.
+class Meeting {
+public:
+    // Returns what the other player brought. Throws when it does not come.
+    std::vector<uint8_t> meet(int side, std::vector<uint8_t> mine, int seconds, const char* what) {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        const uint64_t round = m_round[side]++;
+        m_brought[side][round % 2] = std::move(mine);
+        m_cv.notify_all();
+        const auto end = Clock::now() + std::chrono::seconds(seconds);
+        while (m_round[1 - side] <= round) {
+            if (m_cancelled) throw std::runtime_error("the other player stopped");
+            if (m_cv.wait_until(lock, end) == std::cv_status::timeout && m_round[1 - side] <= round)
+                throw std::runtime_error(std::string("the other game never came to: ") + what);
+        }
+        return m_brought[1 - side][round % 2];
+    }
+    void cancel() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_cancelled = true;
+        m_cv.notify_all();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    uint64_t m_round[2] = {0, 0};
+    std::vector<uint8_t> m_brought[2][2];
+    bool m_cancelled = false;
+};
+
+enum class Stage { Boot, Walk, Counter, Menu, Room, Block, Select, Animation, Battle, Done };
+
+struct Interrupted : std::runtime_error { // stop() was called
+    Interrupted() : std::runtime_error("interrupted") {}
+};
+
+class Player {
+public:
+    Player(Game& game, const std::string& game_id, uint32_t seed) : m_game(game), ram(Ram::of(game_id)), m_rng(seed) {}
+
+    // --- reading the game
+
+    uint8_t byte(uint32_t address) { return bytes(address, 1)[0]; }
+    std::vector<uint8_t> bytes(uint32_t address, uint32_t length) {
+        check_stop();
+        std::vector<uint8_t> v;
+        if (!m_game.read(address, length, &v) || v.size() != length) {
+            check_stop();
+            throw std::runtime_error("the game's memory cannot be read");
+        }
+        return v;
+    }
+    // The screen as 18 rows of 20 characters. '>' is the menu cursor, 'v' the "press A" arrow.
+    std::array<std::string, 18> screen() {
+        const std::vector<uint8_t> t = bytes(kTileMap, 360);
+        std::array<std::string, 18> rows;
+        for (int y = 0; y < 18; y++)
+            for (int x = 0; x < 20; x++) rows[y] += letter(t[y * 20 + x]);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_last = rows;
+        }
+        return rows;
+    }
+    std::string last_screen() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        std::string s;
+        for (const auto& r : m_last) s += "    |" + r + "|\n";
+        return s;
+    }
+    static bool has(const std::array<std::string, 18>& s, const char* text) {
+        for (const auto& r : s)
+            if (r.find(text) != std::string::npos) return true;
+        return false;
+    }
+    Stage stage() const { return m_stage; }
+    int turns() const { return m_turns; }
+    // Makes the player give up at its next look at the game.
+    void stop() { m_stop = true; }
+
+    // --- time and buttons
+
+    void wait_frames(int n) {
+        const uint64_t until = m_game.frame() + (uint64_t)n;
+        const auto limit = Clock::now() + std::chrono::milliseconds(5000 + n * 40);
+        while (m_game.frame() < until) {
+            check_stop();
+            if (Clock::now() > limit) throw std::runtime_error("the game stopped showing frames");
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    void tap(uint32_t buttons) {
+        m_game.hold(buttons);
+        wait_frames(5 + (int)(m_rng() % 4));
+        m_game.hold(0);
+        wait_frames(7 + (int)(m_rng() % 4));
+    }
+    int random(int below) { return below > 0 ? (int)(m_rng() % (uint32_t)below) : 0; }
+
+    // --- what a person does
+
+    // From power on to standing in the Pokémon Center.
+    void boot() {
+        m_stage = Stage::Boot;
+        to_continue();
+        bool info = false;
+        until(60, "the saved game", [&] {
+            const auto s = screen();
+            if (has(s, "BADGES")) info = true;
+            else if (info) return true;
+            if (info || has(s, "CONTINUE")) tap(kA);
+            return false;
+        });
+        until(20, "the Pokemon Center", [&] { return byte(ram.map) == kMapPokecenter && byte(ram.party) > 0; });
+        wait_frames(90);
+    }
+    void to_continue() {
+        until(30, "the first pictures", [&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            return m_game.frame() > 30;
+        });
+        until(90, "the CONTINUE menu", [&] {
+            const auto s = screen();
+            if (has(s, "CONTINUE") && has(s, "NEW GAME")) return true;
+            tap(kStart);
+            return false;
+        });
+    }
+
+    void walk_to_counter() {
+        m_stage = Stage::Walk;
+        while (byte(ram.y) < 4) step(kDown);
+        while (byte(ram.x) < 11) step(kRight); // a man walks up and down at x = 10: step() waits for him
+        while (byte(ram.y) > 3) step(kUp);
+        face(kUp, 4);
+    }
+
+    // Talks to the receptionist until her menu is there. False: she closed the link.
+    bool talk_at_counter(std::string* said = nullptr) {
+        m_stage = Stage::Counter;
+        until(20, "the receptionist", [&] {
+            if (has(screen(), "Welcome to the")) return true;
+            tap(kA);
+            return false;
+        });
+        bool ok = false;
+        until(120, "the Cable Club menu", [&] {
+            const auto s = screen();
+            for (const char* end : {"reserved for 2", "inactivity", "come again", "preparations"}) {
+                if (!has(s, end)) continue;
+                if (said) *said = end;
+                return true;
+            }
+            if (cursor_at(s, "TRADE CENTER") || cursor_at(s, "COLOSSEUM")) {
+                ok = true;
+                return true;
+            }
+            if (has(s, "YES") && has(s, "NO")) tap(cursor_at(s, "NO") ? kUp : kA);
+            else if (arrow(s)) tap(kA);
+            else wait_frames(3);
+            return false;
+        });
+        return ok;
+    }
+
+    void choose_room(bool battle) {
+        m_stage = Stage::Menu;
+        const char* label = battle ? "COLOSSEUM" : "TRADE CENTER";
+        const uint8_t map = battle ? kMapColosseum : kMapTradeCenter;
+        until(60, "the Cable Club room", [&] {
+            if (byte(ram.map) == map) return true;
+            const auto s = screen();
+            int want = -1, at = -1;
+            for (int y = 0; y < 18; y++) {
+                // The label alone: Yellow also has a COLOSSEUM2.
+                const size_t p = s[y].find(label);
+                if (p != std::string::npos && want < 0) want = y;
+                if (s[y][6] == '>') at = y;
+            }
+            if (want < 0 || at < 0) wait_frames(4);
+            else if (at != want) tap(at < want ? kDown : kUp);
+            else tap(kA);
+            return false;
+        });
+        wait_frames(60);
+    }
+
+    // Uses the Game Boy on the table. Returns when the trade or battle data is being exchanged.
+    void sit_down() {
+        m_stage = Stage::Room;
+        const bool left = byte(ram.x) < 5;
+        face(left ? kRight : kLeft, left ? 0x0C : 0x08);
+        until(30, "the Game Boy on the table", [&] {
+            if (byte(ram.link_state) >= 2) return true;
+            tap(kA);
+            return false;
+        });
+        until(30, "PLEASE WAIT!", [&] {
+            const auto s = screen();
+            if (has(s, "PLEASE WAIT!")) return true;
+            if (arrow(s)) tap(kA);
+            else wait_frames(2);
+            return false;
+        });
+        m_stage = Stage::Block;
+    }
+
+    // The trade screen with both parties.
+    void wait_for_trade_screen() {
+        until(90, "the trade screen", [&] {
+            if (at_trade_screen(screen())) return true;
+            wait_frames(3);
+            return false;
+        });
+        m_stage = Stage::Select;
+    }
+    static bool at_trade_screen(const std::array<std::string, 18>& s) {
+        return s[16].compare(2, 6, "CANCEL") == 0 && s[1][1] == '>' && s[9][2] != ' ';
+    }
+
+    // Trades the first Pokémon. Returns at the next trade screen.
+    void trade() {
+        bool completed = false;
+        until(240, "the end of the trade", [&] {
+            const auto s = screen();
+            if (has(s, "Trade completed!")) {
+                completed = true;
+                m_stage = Stage::Block; // the parties are exchanged again
+                wait_frames(4);
+                return false;
+            }
+            if (has(s, "canceled")) throw std::runtime_error("the trade was cancelled");
+            if (completed) {
+                if (at_trade_screen(s)) return true;
+                wait_frames(4);
+            } else if (s[16].find("STATS     TRADE") != std::string::npos) {
+                tap(s[16][11] == '>' ? kA : kRight);
+            } else if (cursor_at(s, "TRADE")) {
+                tap(kA);
+                m_stage = Stage::Animation;
+            } else if (cursor_at(s, "CANCEL") && has(s, "traded")) {
+                tap(kUp);
+            } else if (at_trade_screen(s)) {
+                tap(kA);
+            } else if (arrow(s)) {
+                tap(kA);
+            } else {
+                wait_frames(4);
+            }
+            return false;
+        });
+        m_stage = Stage::Done;
+    }
+
+    // One battle, always the first move. `turn` runs once at each FIGHT menu.
+    // Returns 1 won, -1 lost, 0 draw, back in the Colosseum.
+    int battle(const std::function<void()>& turn) {
+        until(120, "the start of the battle", [&] {
+            if (byte(ram.in_battle) != 0) return true;
+            wait_frames(4);
+            return false;
+        });
+        m_stage = Stage::Battle;
+        int result = 2;
+        bool asked = false;
+        until(900, "the end of the battle", [&] {
+            const auto s = screen();
+            if (has(s, "YOU WIN")) result = 1;
+            else if (has(s, "YOU LOSE")) result = -1;
+            else if (has(s, " DRAW ")) result = 0;
+            if (result != 2) {
+                if (byte(ram.in_battle) == 0 && byte(ram.map) == kMapColosseum && byte(ram.link_state) == 1) return true;
+                wait_frames(6);
+            } else if (has(s, "TYPE/")) { // the list of moves
+                tap(kA);
+                asked = false;
+            } else if (has(s, "FIGHT")) {
+                if (!asked) {
+                    asked = true;
+                    m_turns++;
+                    turn();
+                }
+                tap(cursor_at(s, "FIGHT") ? kA : kUp);
+            } else if (arrow(s)) {
+                tap(kA);
+            } else {
+                wait_frames(4);
+            }
+            return false;
+        });
+        wait_frames(120);
+        m_stage = Stage::Done;
+        return result;
+    }
+
+    // Goes on as someone would whose partner is gone: presses A now and then, and
+    // in the Cable Club rooms turns to the Game Boy on the table first.
+    void keep_trying() {
+        for (;;) {
+            const auto s = screen();
+            const bool in_room = byte(ram.map) >= kMapTradeCenter && byte(ram.in_battle) == 0;
+            // On the trade screen: back to the own list, then TRADE. Anything else only reads stats.
+            if (s[16].find("STATS     TRADE") != std::string::npos) tap(kRight);
+            else if (s[16].compare(2, 6, "CANCEL") == 0) tap(s[9][1] == '>' || s[11][1] == '>' ? kLeft : kB);
+            else if (in_room) tap(byte(ram.x) < 5 ? kRight : kLeft);
+            tap(kA);
+            wait_frames(20);
+        }
+    }
+
+private:
+    Game& m_game;
+
+public:
+    const Ram ram;
+
+private:
+    std::mt19937 m_rng;
+    std::atomic<bool> m_stop{false};
+    std::atomic<Stage> m_stage{Stage::Boot};
+    std::atomic<int> m_turns{0};
+    std::mutex m_mutex;
+    std::array<std::string, 18> m_last;
+
+    void check_stop() {
+        if (m_stop) throw Interrupted{};
+    }
+    template <class F> void until(int seconds, const char* what, F&& done) {
+        const auto end = Clock::now() + std::chrono::seconds(seconds);
+        while (!done()) {
+            check_stop();
+            if (Clock::now() > end)
+                throw std::runtime_error(std::string("not reached in ") + std::to_string(seconds) + " s: " + what);
+        }
+    }
+    static char letter(uint8_t t) {
+        if (t >= 0x80 && t <= 0x99) return (char)('A' + t - 0x80);
+        if (t >= 0xA0 && t <= 0xB9) return (char)('a' + t - 0xA0);
+        if (t >= 0xF6) return (char)('0' + t - 0xF6);
+        switch (t) {
+        case 0x7F: return ' ';
+        case 0xE6: return '?';
+        case 0xE7: return '!';
+        case 0xE8: case 0xF2: return '.';
+        case 0xF3: return '/';
+        case 0xF4: return ',';
+        case 0xE3: return '-';
+        case 0xE0: return '\'';
+        case 0x9C: return ':';
+        case 0xED: return '>';
+        case 0xEC: return '}'; // the cursor of a choice that was made
+        case 0xEE: return 'v';
+        default: return '#';
+        }
+    }
+    static bool cursor_at(const std::array<std::string, 18>& s, const char* label) {
+        const std::string with = std::string(">") + label;
+        return has(s, with.c_str());
+    }
+    static bool arrow(const std::array<std::string, 18>& s) { return s[16][18] == 'v'; }
+
+    // One tile. Waits while someone stands there.
+    void step(uint32_t direction) {
+        const uint8_t x = byte(ram.x), y = byte(ram.y);
+        m_game.hold(direction);
+        until(60, "the next step", [&] { return byte(ram.walk_counter) != 0 || byte(ram.x) != x || byte(ram.y) != y; });
+        m_game.hold(0);
+        until(10, "the end of a step", [&] { return byte(ram.walk_counter) == 0; });
+        wait_frames(3);
+    }
+    // Only towards something solid: the player would walk otherwise. Holds the button until
+    // the game has seen it. It looks every second or third frame, so short presses in a
+    // steady rhythm can miss it again and again.
+    void face(uint32_t direction, uint8_t facing) {
+        if (byte(kFacing) == facing) return;
+        m_game.hold(direction);
+        until(15, "turning round", [&] { return byte(kFacing) == facing; });
+        m_game.hold(0);
+        wait_frames(16);
+    }
+};
+
+} // namespace linkplay

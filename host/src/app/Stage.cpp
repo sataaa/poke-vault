@@ -65,6 +65,12 @@ int focus_for_fkey(int key, int count, int focus) {
     return focus;
 }
 
+FkeyAction fkey_action(int key, int count, int focus, bool at_games) {
+    const int target = focus_for_fkey(key, count, -1);
+    if (target < 0) return FkeyAction::None;
+    return target == focus && at_games ? FkeyAction::ToggleMenu : FkeyAction::Focus;
+}
+
 int handheld_scale(int count, int index, int focus, int window_h) {
     const int u = unit(window_h);
     if (window_h < kShortWindowHeight) return 2;
@@ -111,9 +117,9 @@ std::vector<uint32_t> route_input(const InputRouting& r) {
         return false;
     };
     if (r.keyboard_to_focus && r.focus >= 0 && r.focus < n && r.live[r.focus]) {
-        uint32_t m = r.keyboard;
+        uint32_t m = r.menu_pad < 0 ? r.keyboard : 0;
         for (const auto& p : r.pads) {
-            if (p.key < 0 || assigned_somewhere(p.key)) continue;
+            if (p.key < 0 || p.key == r.menu_pad || assigned_somewhere(p.key)) continue;
             if (r.settings_pad >= 0 && p.key != r.settings_pad) continue;
             m |= p.mask;
         }
@@ -123,10 +129,55 @@ std::vector<uint32_t> route_input(const InputRouting& r) {
         for (int i = 0; i < n && i < (int)r.assigned.size(); i++) {
             if (!r.live[i] || r.assigned[i] < 0) continue;
             for (const auto& p : r.pads)
-                if (p.key == r.assigned[i]) out[i] |= p.mask;
+                if (p.key == r.assigned[i] && p.key != r.menu_pad) out[i] |= p.mask;
         }
     }
     return out;
+}
+
+int pad_target(const InputRouting& r, int pad) {
+    if (pad < 0) return -1;
+    const int n = (int)r.live.size();
+    for (int i = 0; i < n && i < (int)r.assigned.size(); i++)
+        if (r.assigned[i] == pad) return r.live[i] ? i : -1;
+    if (r.settings_pad >= 0 && pad != r.settings_pad) return -1;
+    return r.focus >= 0 && r.focus < n && r.live[r.focus] ? r.focus : -1;
+}
+
+int menu_button(const Bindings& b, ControllerKind kind) {
+    const int code = kind == ControllerKind::XInput ? xi::RThumb : 11;
+    const auto& bound = b.pad(kind);
+    return std::find(bound.begin(), bound.end(), code) == bound.end() ? code : -1;
+}
+
+uint32_t without_hidden(uint32_t& hidden, uint32_t held) {
+    hidden &= held;
+    return held & ~hidden;
+}
+
+CableEnds cable_ends(double ax, double ay, double ka, double bx, double by, double kb) {
+    // Port centres on the 3x shell: 579 (right side) and 1 (left side), 130 from the top.
+    constexpr double kRight = 579, kLeft = 1, kPortY = 130;
+    CableEnds e;
+    e.a_is_left = ax <= bx;
+    e.a = {ax + (e.a_is_left ? kRight : kLeft) * ka / 3.0, ay + kPortY * ka / 3.0};
+    e.b = {bx + (e.a_is_left ? kLeft : kRight) * kb / 3.0, by + kPortY * kb / 3.0};
+    return e;
+}
+
+StagePoint cable_point(StagePoint p, StagePoint q, double sag, double t) {
+    // A cubic curve; its middle hangs `sag` below the line between the ends.
+    const double drop = sag * 4.0 / 3.0, s = 1.0 - t;
+    const double dx = (q.x - p.x) * 0.22;
+    const double c0 = s * s * s, c1 = 3 * s * s * t, c2 = 3 * s * t * t, c3 = t * t * t;
+    return {c0 * p.x + c1 * (p.x + dx) + c2 * (q.x - dx) + c3 * q.x,
+            c0 * p.y + c1 * (p.y + drop) + c2 * (q.y + drop) + c3 * q.y};
+}
+
+double distance_to_segment(StagePoint p, StagePoint a, StagePoint b) {
+    const double dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+    const double t = len2 > 0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
+    return std::hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
 bool is_audible(int index, int focus, bool powering_off) { return index >= 0 && index == focus && !powering_off; }

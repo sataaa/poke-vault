@@ -315,6 +315,26 @@ void SpokeProcess::reader_main() {
                 m_ack_cv.notify_all();
             }
             break;
+        case PV_MSG_LINK_PACKET:
+            if (p.size() == sizeof(PvLinkPacket) && m_link_callback) {
+                std::array<uint8_t, 8> packet;
+                static_assert(sizeof(packet) == sizeof(PvLinkPacket));
+                memcpy(packet.data(), p.data(), packet.size());
+                m_link_callback(packet);
+            }
+            break;
+        case PV_MSG_DEBUG_RAM_DATA:
+            if (p.size() >= sizeof(PvRamData)) {
+                PvRamData d;
+                memcpy(&d, p.data(), sizeof d);
+                std::lock_guard<std::mutex> lock(m_state_mutex);
+                const auto it = m_ram_data.find(d.request_id);
+                if (it == m_ram_data.end()) break; // nobody waits for it any more
+                auto& bytes = it->second.emplace();
+                if (d.status == PV_ERR_NONE) bytes.assign(p.begin() + sizeof d, p.end());
+                m_ack_cv.notify_all();
+            }
+            break;
         default:
             PV_LOG("[%s] ignored message 0x%04X (%zu bytes)", id(), type, p.size());
             break;
@@ -410,6 +430,35 @@ SpokeResult SpokeProcess::save_flush(uint32_t request_id, DWORD timeout_ms, HAND
         // Short slices so the cancel event is noticed promptly.
         m_ack_cv.wait_for(lock, std::chrono::milliseconds(std::min<int64_t>(left, 20)));
     }
+}
+
+bool SpokeProcess::send_link_attach(int role) {
+    PvLinkAttach a = {(uint8_t)(role == 0 ? PV_LINK_ROLE_A : PV_LINK_ROLE_B), {0, 0, 0}};
+    return send(PV_MSG_LINK_ATTACH, &a, sizeof a);
+}
+
+bool SpokeProcess::send_link_detach() { return send(PV_MSG_LINK_DETACH, NULL, 0); }
+
+bool SpokeProcess::send_link_packet(const std::array<uint8_t, 8>& packet) {
+    return send(PV_MSG_LINK_PACKET, packet.data(), packet.size());
+}
+
+bool SpokeProcess::read_ram(bool cart_ram, uint32_t address, uint32_t length, DWORD timeout_ms,
+                            std::vector<uint8_t>* out) {
+    PvRamRead r = {0, cart_ram ? PV_MEM_CART_RAM : PV_MEM_BUS, address, length};
+    {
+        std::lock_guard<std::mutex> lock(m_state_mutex);
+        r.request_id = m_next_ram_request++;
+        m_ram_data[r.request_id].reset();
+    }
+    const bool sent = send(PV_MSG_DEBUG_RAM_READ, &r, sizeof r);
+    std::unique_lock<std::mutex> lock(m_state_mutex);
+    std::optional<std::vector<uint8_t>>& reply = m_ram_data[r.request_id];
+    if (sent) m_ack_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&] { return m_closed || reply.has_value(); });
+    const bool ok = reply && reply->size() == length;
+    if (ok) *out = std::move(*reply);
+    m_ram_data.erase(r.request_id);
+    return ok;
 }
 
 bool SpokeProcess::send_exit() { return send(PV_MSG_EXIT, NULL, 0); }

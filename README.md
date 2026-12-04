@@ -58,8 +58,8 @@ pvprobe boot pokegold --rtc-check --mute
 pvprobe boot pokecrystal --rtc-check --mute
 pvprobe boot pokered --bad-version
 pvprobe boot pokered --frames 600 --drop-pipe
-pvprobe link pokered pokeblue --script t6
-pvprobe link pokered pokeblue --script t6 --detach-at 8000
+pvprobe link pokered pokeblue --mute
+pvprobe link pokered pokeblue --mute --detach-at 4000
 ```
 
 - Frames are written as PNG to `D:\games\poke-vault\build\pvprobe\out\`.
@@ -67,10 +67,31 @@ pvprobe link pokered pokeblue --script t6 --detach-at 8000
 - The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
 - `--rtc-check` (Gold, Silver, Crystal) starts the game with a cartridge clock at zero, last saved an hour ago, and checks that the clock it writes back is at least an hour on. It fails if the engine loses the clock while booting. Without `--save` it uses a minimal save made on the spot, because the games clear the clock themselves when there is no save.
 - `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
-- `--detach-at F` unplugs the cable mid-trade. Both games must keep running. Gen 1 then shows a still "Waiting...!", as on hardware, so the probe reads the serial state over `PV_MSG_DEBUG_RAM_READ` (Red/Blue HRAM `hSerialConnectionStatus`, `hSerialReceiveData`). The internal-clock side must keep completing transfers with 0xFF (no cable), which shows no transfer was left pending.
-- `link --script t6` replays a Red↔Blue Cable Club trade over the pipes. The trade was recorded from real play (see the next point). Its inputs are game frames in Super Game Boy mode, and SGB packets slow down boot and screen changes, so record it again after any change to engine timing. It then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves. Pass others with `--saves A.sav B.sav`.
-- To record an input script, start the host with `POKEVAULT_PAD_LOG=1` in its environment (from WSL: `POKEVAULT_PAD_LOG=1 WSLENV=POKEVAULT_PAD_LOG PokeVault.exe ...`). Each game then logs every pad change with the frame it lands on (`[PV] pad <frame> <mask>`) to its instance log. Play, then turn the log into a script with `tools/pvprobe/pads2input.py <instanceId>.log <gameId>.input`. Games that are not focused see their buttons released, so switching between games is recorded too. Start the games with `--play` so they boot together, as pvprobe starts them.
+- `link` plays one Cable Club trade between two of Red, Blue and Yellow, over pvprobe's own relay. The player is automatic: it reads the text on the screen and a few RAM values (`PV_MSG_DEBUG_RAM_READ`) before each button press, so it does not depend on frame timing. The probe then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves; pass others with `--saves A.sav B.sav`. They must stand in that Pokémon Center with at least one Pokémon and the Pokédex.
+- `--detach-at F` unplugs the cable when both games have reached frame F; the games must be connected by then and the trade not yet over (with the reference saves about frames 2000 to 5500). Both games must keep running, and the one that drives the clock must go on completing its transfers with 0xFF (no cable), which shows no transfer was left pending. In the middle of a trade, Gen 1 then shows a still "Waiting...!", as on hardware.
+- To record an input script for `boot --script`, start the host with `POKEVAULT_PAD_LOG=1` in its environment (from WSL: `POKEVAULT_PAD_LOG=1 WSLENV=POKEVAULT_PAD_LOG PokeVault.exe ...`). Each game then logs every pad change with the frame it lands on (`[PV] pad <frame> <mask>`) to its instance log. Play, then turn the log into a script with `tools/pvprobe/pads2input.py <instanceId>.log <gameId>.input`. Games that are not focused see their buttons released, so switching between games is recorded too.
 - Sessions go to `%LOCALAPPDATA%\PokeVault\sessions\<instanceId>\` and logs to `%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`.
+
+### Checking the link cable
+
+`link-check.exe` (built by `tools/host-build/build.sh` into `D:\games\poke-vault\build\link-check\`) plays whole trades and battles between two real games, without a window and without a person. It uses the host's own sessions, save library and cable relay, in a scratch data folder; your saves are not touched and every game is muted.
+
+```bat
+set DIRS=--games D:\games\poke-vault\app\games --saves D:\games\poke-vault\build\reference\saves --work D:\games\poke-vault\build\link-check\work
+link-check trade  pokered,pokeblue --runs 60 --jobs 3 --load-every 6 %DIRS%
+link-check battle pokered,pokeyellow --runs 20 --jobs 3 %DIRS%
+link-check unplug pokered,pokeyellow --runs 10 --jobs 3 %DIRS%
+link-check fault  pokered,pokeblue --runs 5 --jobs 3 %DIRS%
+```
+
+- `trade`: both sides compare the whole party block they sent with what the other received, before and after the trade. Afterwards each stored save must hold the other game's Pokémon with every byte unchanged, be valid, and start again.
+- `battle`: one battle in the Colosseum. Both games must agree about both Pokémon's HP before every turn and end with opposite results.
+- `unplug`: pulls the cable at a random moment of each phase (counter, menu, party block, trade animation, battle). Both games must keep running and turn off normally, and both saves must be valid and start again.
+- `fault`: joins two games that already run, then something goes wrong. `alone`: one player talks to the receptionist while the other game is in its title menu. In the middle of the party block, `replug` pulls the cable and puts it back in at once, `off` turns one game off, `kill` ends one game's process, and `stall` suspends one for 5 seconds. The other game must go on and its save must stay valid.
+- The cartridge cannot connect when both receptionists call at the very same moment. She sends both players away, and they talk to her again. The result line then says `talked_again=1`.
+- The cartridges fall out of step in a link battle when the first of the ten random numbers one game sends is 0 (once in 253 battles), with a real cable too: the other game takes it for filler and starts one number later. `link-check` compares both lists before the first turn. Such a battle is printed as `VOID` and played again with another seed.
+- The seed decides which game the cable starts from, who talks first and by how many frames (0 to 16). Repeat one run with `--seed N`. `--load-every N` makes every Nth run while all processor cores are busy; these runs come last, and their frame rate is not checked. At most 4 pairs run at once.
+- Every run also checks the relay and the engine's own counters (`[LINK] stats:` in the game's log): no overlapping, dropped or given-up transfer. Runs without extra load also fail below 58 fps in any 10 seconds, so close heavy programs first. A failed run prints both screens and keeps its folder with every relayed packet (`packets.txt`) and both games' RAM (`.ram`: C000-DFFF, then FF80-FFFE).
 
 Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
 
@@ -90,14 +111,22 @@ Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan pr
 
 On first launch Poke Vault asks for a profile name. Pick a cartridge and press **Play**. The game boots inside a handheld and the shelf shrinks into the top row.
 
-Up to four games run at once, side by side in the order they were started. Click a cartridge in the top row for its details and **Start on its own**; a fifth can start once one is turned off. Each cartridge can run only once at a time; clicking a cart that is already playing focuses its handheld.
+Up to four games run at once, side by side in the order they were started. Click a cartridge in the top row for its details and **Start on its own** (or connected by a [link cable](#link-cable)); a fifth can start once one is turned off. Each cartridge can run only once at a time; clicking a cart that is already playing focuses its handheld.
 
 - **Focus.** One handheld has focus: it gets the keyboard and it is the only one you hear. Click a handheld, or press F1–F4 for handheld 1–4 from the left, to focus it. A newly started game takes focus. The others keep running, muted.
-- **Handheld menu.** Click the focused handheld for **Turn off** and **Use another controller**. Turning one off, or a crash, ends only that game.
+- **Handheld menu.** Click the focused handheld, press its F key again, or press the right stick in on its controller (button 11 on controllers that are not XInput, unless you use that button in the game). It has **Turn off**, **Use another controller** and, for Red, Blue and Yellow, the link cable. Up, Down and Enter work it, or the controller's Up, Down and A; Esc, B or the right stick close it. While it is open, the keyboard and that controller do not reach the games. Turning one off, or a crash, ends only that game.
 - **Controllers.** The controller chosen in Settings (or every controller, when none is chosen) plays the focused game along with the keyboard. **Use another controller** gives a controller to one handheld: it then plays only that game, focused or not, until it is unplugged or Poke Vault closes.
 - Esc moves keyboard focus to the tabs (Left from the first tab reaches the top-row cartridges); F1–F4 give it back to the games. F1–F4 and Esc never reach a game, and no game gets input while the window is in the background.
 
 Closing the window saves and turns off every running game.
+
+### Link cable
+
+Red, Blue and Yellow can trade and battle with each other over a link cable, at the counter of any Pokémon Center, as on two Game Boys. Each handheld has one cable, so four games can form two pairs. Gold, Silver and Crystal have no cable yet.
+
+- **Plug in.** With one game running, click another cartridge in the top row and choose **Start connected to** that game: it starts, and the cable plugs in by itself. For two games that already run, open the menu of either handheld and choose **Connect link cable**; with several possible partners it lists them.
+- **Unplug.** Click the cable between the handhelds, or open the menu of either one, and choose **Unplug link cable**. There is no further question. Turning a game off, a crash and closing Poke Vault unplug it too. You can plug it in again at any time without restarting a game.
+- **What unplugging does.** The games see what they would see if you pulled a real cable. At the counter, the receptionist closes the link. In the middle of a trade or battle, Red, Blue and Yellow wait for the other player forever ("Waiting...!"): turn the game off and on again. Nothing is lost: the game saved at the counter, and it saves again after every completed trade. Pulling the cable during the last moments of a trade can leave a Pokémon in both games or in neither, also as on the real thing.
 
 Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 
@@ -141,6 +170,6 @@ Options for testing:
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
-`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
+`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
 
 See [`tools/host-build/README.md`](tools/host-build/README.md) for the build steps and the pins.

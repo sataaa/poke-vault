@@ -23,9 +23,9 @@ struct Theme {
     ColorF success, success_text, warning, warning_text;
     ColorF danger, danger_fill, danger_ink;
     ColorF tab_on_bg, tab_on_ink, tab_underline;
-    ColorF toast_bg, toast_ink, toast_muted;
+    ColorF toast_bg, toast_ink, toast_muted, toast_link;
     ColorF shell, shell_edge, screen_off, shadow, scrim, modal_shadow;
-    ColorF cart_gb, cart_n64, lens, power_led, dex_body, dex_lens, dpad, start_select, link_port;
+    ColorF cart_gb, cart_n64, lens, power_led, dex_body, dex_lens, dpad, start_select, link_port, link_cable;
 };
 
 const Theme& theme_pokeball();

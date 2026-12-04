@@ -353,4 +353,27 @@ void toast(const String& message, double alpha) {
     text_center(message, 24, r.center(), with_alpha(t.toast_ink, alpha));
 }
 
+void cable_icon(const Vec2& c, double k, const ColorF& color) {
+    RectF{Arg::center = c, 22 * k, 5 * k}.rounded(2.5 * k).draw(color);
+    RectF{Arg::center = c + Vec2{-11 * k, 0}, 8 * k, 13 * k}.rounded(2 * k).draw(color);
+    RectF{Arg::center = c + Vec2{11 * k, 0}, 8 * k, 13 * k}.rounded(2 * k).draw(color);
+}
+
+void link_toast(const String& message, const String& games, double alpha) {
+    if (alpha <= 0) return;
+    const Theme& t = T();
+    const double tw = std::max(text_width(message, 24), text_width(games, 20));
+    const double w = px(14 + 44 + 14 + 34) + tw, h = px(88);
+    const RectF r{Scene::Width() / 2.0 - w / 2, Scene::Height() - px(122), w, h};
+    RoundRect rr = r.rounded(h / 2);
+    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
+    rr.draw(with_alpha(t.toast_bg, alpha));
+    const Vec2 disc{r.x + px(20 + 22), r.center().y};
+    Circle{disc, px(22)}.draw(with_alpha(t.toast_link, 0.22 * alpha));
+    cable_icon(disc, px(1), with_alpha(t.toast_link, alpha));
+    const double x = disc.x + px(22 + 14);
+    text_left_center(message, 24, Vec2{x, r.center().y - px(15)}, with_alpha(t.toast_ink, alpha));
+    text_left_center(games, 20, Vec2{x, r.center().y + px(17)}, with_alpha(t.toast_muted, alpha));
+}
+
 } // namespace pv::ui

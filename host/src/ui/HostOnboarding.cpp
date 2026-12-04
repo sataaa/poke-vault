@@ -36,10 +36,7 @@ void HostApp::draw_onboarding() {
         if (m_onboard_leave_t >= g_ui.dur(0.18)) {
             m_onboarding = false;
             m_tab_t = 0;
-            for (const std::string& id : m_opts.autoplay) {
-                int i = game_index(id);
-                if (i >= 0) start_game(i);
-            }
+            autostart();
             return;
         }
     }

@@ -7,7 +7,7 @@
 #   PV_BUILD_DIR   staging/build folder   (default /mnt/d/games/poke-vault/build/host)
 #   PV_APP_DIR     install folder         (default /mnt/d/games/poke-vault/app)
 #   MSVC_TOOLSET   dev override of the pinned MSVC toolset
-#   PV_SKIP_TESTS  set to 1 to skip the host unit tests
+#   PV_SKIP_TESTS  set to 1 to skip the host unit tests and link-check.exe
 #   PV_REFERENCE_SAVES  folder of real Gen 1 .sav files the tests also read
 #                  (default <build dir>/../reference/saves, used when it exists)
 #
@@ -65,9 +65,10 @@ fi
 # Project folder: our sources + the template's precompiled header and engine resources.
 PROJ="$BUILD/proj"
 mkdir -p "$PROJ/App" "$PROJ/protocol"
-rm -rf "$PROJ/src" "$PROJ/tests"
+rm -rf "$PROJ/src" "$PROJ/tests" "$PROJ/link-check"
 cp -r "$REPO/host/src" "$PROJ/src"
 cp -r "$REPO/host/tests" "$PROJ/tests"
+cp -r "$REPO/tools/link-check" "$PROJ/link-check"
 cp "$REPO/protocol/pvproto.h" "$REPO/protocol/games.json" "$PROJ/protocol/"
 cp "$TPL/stdafx.h" "$TPL/stdafx.cpp" "$PROJ/"
 rm -rf "$PROJ/App/engine"
@@ -106,6 +107,12 @@ cmd.exe /c "$(wslpath -w "$PROJ/build.bat")" "$(wslpath -w "$PROJ")" "$(wslpath 
     "${MSVC_TOOLSET:-$MSVC_VCVARS_VER}" "${PV_SKIP_TESTS:-0}" "$REF_SAVES_WIN" "$GAMES_WIN" 2>&1 | tr -d '\r' | tee "$BUILD/build.log" \
     | grep -E "error|warning C|HOST_TESTS_EXIT|HOST_BUILD_EXIT|FAILED" || true
 grep -q "HOST_BUILD_EXIT=0" "$BUILD/build.log" || { echo "host build failed, see $BUILD/build.log" >&2; exit 1; }
+
+# The link check stays in the build folder: it is not part of the app.
+if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
+    mkdir -p "$BUILD/../link-check"
+    cp "$PROJ/link-check/link-check.exe" "$REPO/protocol/games.json" "$BUILD/../link-check/"
+fi
 
 # Install.
 EXE="$PROJ/Intermediate/PokeVault/Release/PokeVault.exe"
