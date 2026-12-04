@@ -668,12 +668,34 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
 
     // Carts on the ledge
     const double cy = top + px(188);
-    double x = x0;
+    // When the row is wider than the window it slides sideways, so that the selected
+    // cart and the ones next to it are completely on screen.
+    auto cart_w = [&](int i) { return m_games[i].game.platform != "gb" ? 360.0 : 280.0; };
+    constexpr double kGap = 48, kEdge = 96;
+    const double view_w = W / px(1), row_x = x0 / px(1);
+    double row_w = -kGap, sel_x = 0;
+    for (int i = 0; i < n; i++) {
+        if (i == m_selected) sel_x = row_w + kGap;
+        row_w += kGap + cart_w(i);
+    }
+    if (n > 0) {
+        const int s = std::clamp(m_selected, 0, n - 1);
+        const double left = sel_x - (s > 0 ? cart_w(s - 1) + kGap : 0);
+        const double right = sel_x + cart_w(s) + (s + 1 < n ? kGap + cart_w(s + 1) : 0);
+        m_shelf_target = std::max(m_shelf_target, row_x + right - (view_w - kEdge));
+        m_shelf_target = std::min(m_shelf_target, s <= 1 ? 0.0 : row_x + left - kEdge); // back home by the second cart
+        m_shelf_target = std::clamp(m_shelf_target, 0.0, std::max(0.0, row_x + row_w - (view_w - kEdge)));
+    }
+    m_shelf_scroll = g_ui.animations ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * Scene::DeltaTime()))
+                                     : m_shelf_target;
+    if (std::abs(m_shelf_target - m_shelf_scroll) < 0.5) m_shelf_scroll = m_shelf_target;
+    const double slide = px(m_shelf_scroll);
+    double x = x0 - slide;
     RectF play_from{0, 0, 0, 0};
     for (int i = 0; i < n; i++) {
         const auto& g = m_games[i];
         const bool n64 = g.game.platform != "gb";
-        const double w = px(n64 ? 360 : 280), h = px(n64 ? 300 : 320);
+        const double w = px(cart_w(i)), h = px(n64 ? 300 : 320);
         m_lift[i] = approach(m_lift[i], i == m_selected ? 20.0 : 0.0, g_ui.animations ? 20.0 / 0.12 : 1e9);
         const RectF base{x, cy + px(320) - h, w, h};
         const RectF cr = base.movedBy(0, -px(m_lift[i]));
@@ -697,10 +719,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             m_detail_focus = -1;
         }
         if (i == m_selected) play_from = cr;
-        x += w + px(48);
+        x += w + px(kGap);
     }
     m_flight_from = play_from;
-    const RectF ledge{x0 - px(56), cy + px(320), px(1460), px(26)};
+    const RectF ledge{x0 - px(56) - slide, cy + px(320), px(std::max(1460.0, row_w + 112)), px(26)};
     ledge.rounded(ledge.h / 2).drawShadow(Vec2{0, px(10)}, px(24), 0, t.shadow);
     ledge.rounded(ledge.h / 2).draw(t.surface);
 

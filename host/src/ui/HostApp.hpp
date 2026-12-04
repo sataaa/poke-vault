@@ -158,6 +158,7 @@ private:
     int m_selected = 0;
     int m_detail_focus = -1; // -1 shelf, 0 Manage save, 1 Play
     Array<double> m_lift;
+    double m_shelf_scroll = 0, m_shelf_target = 0; // how far the cart row is slid left, in design pixels
     double m_tab_t = 0; // time since the visible page changed
 
     // handheld menu
