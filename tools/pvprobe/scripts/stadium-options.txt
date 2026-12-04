@@ -1,0 +1,54 @@
+# Pokémon Stadium: a second controller, the stick and the save. Changes the sound
+# option of a new save from STEREO to MONO. stadium-options-check.txt then shows that
+# the next start reads it:
+#
+#   pvprobe boot pokestadium --mute --steps stadium-options.txt --refs FOLDER
+#   pvprobe boot pokestadium --mute --steps stadium-options-check.txt --refs FOLDER --save SAV
+#
+# SAV is a copy of the save the first run left in its session folder. For the
+# reference pictures see stadium-battle.txt.
+
+port 2 plug
+port 1 plug
+compare title 8 40
+wait 5
+hold START 0.15
+compare pak-check-2 12 20 19 24 11 9    # the controller in port 2
+wait 0.5
+hold A 0.15
+compare main-menu 3 20
+hold RIGHT 0.15
+wait 0.5
+hold DOWN 0.15                          # OPTIONS
+wait 0.7
+hold A 0.15
+compare options-stereo 4 10 37 28 10 3
+hold A 0.15
+compare options-mono 4 5 37 28 10 3
+hold DOWN 0.15
+wait 0.6
+hold DOWN 0.15
+wait 0.6
+hold DOWN 0.15
+wait 0.6
+hold A 0.15                             # QUIT writes the option
+wait 4
+flush
+
+# The stick moves no menu. In the Gallery it zooms the camera: down is away.
+compare main-menu 4 10 0 0 64 24
+hold DOWN 0.15
+wait 0.7
+hold A 0.15                             # GALLERY
+wait 5
+hold A 0.15                             # Snap photo!
+wait 4
+hold A 0.15                             # Rental Pokémon only
+wait 4
+hold A 0.15                             # Bulbasaur
+wait 7
+stick 0 -110 2
+compare photo-far 12 3 14 18 36 18
+dump photo-far
+stick 0 110 2
+dump photo-near

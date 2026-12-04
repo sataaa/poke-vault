@@ -70,20 +70,49 @@ void HostApp::set_focus(int index) {
 bool HostApp::start_game(int index) {
     if (index < 0 || index >= (int)m_games.size()) return false;
     const app::InstalledGame& g = m_games[index];
-    if (g.game.platform != "gb") {
-        show_toast(tr(Str::PlayN64Later));
-        return false;
+    const bool n64 = is_n64(index);
+    app::RunningGames running_games;
+    for (const auto& h : m_hh) {
+        const bool off = h->off_t >= 0;
+        if (is_n64(h->game)) {
+            (off ? running_games.leaving : running_games.stadium) = true;
+        } else if (n64 && off) {
+            running_games.leaving = true;
+        } else {
+            running_games.handhelds++;
+        }
     }
-    // Each cartridge runs at most once: starting it again focuses its handheld.
-    if (const int existing = handheld_of_game(index); existing >= 0) {
+    running_games.this_one = handheld_of_game(index) >= 0;
+    running_games.start_pending = m_pending.waiting();
+    switch (app::start_action(n64, running_games)) {
+    case app::StartAction::Start: break;
+    case app::StartAction::Focus: { // each cartridge runs at most once
+        const int existing = handheld_of_game(index);
         if (m_hh[existing]->off_t < 0) set_focus(existing);
         return false;
     }
-    if (at_cap()) {
+    case app::StartAction::Full:
         PV_LOG("Play: %s refused, %d games already running", g.game.id.c_str(), (int)m_hh.size());
         show_toast(tr(Str::CapReached));
         g_ui.play(Sfx::Error);
         return false;
+    case app::StartAction::Wait:
+        PV_LOG("Play: %s refused, another game is about to start", g.game.id.c_str());
+        show_toast(tr(Str::StartWaiting));
+        g_ui.play(Sfx::Error);
+        return false;
+    case app::StartAction::ConfirmStadium:
+        m_confirm_start = index;
+        close_handheld_menu();
+        m_cable_menu = 0;
+        m_cart_menu = -1;
+        m_modal = Modal::ConfirmStadium;
+        m_modal_t = 0;
+        m_modal_focus = 0; // Cancel
+        g_ui.play(Sfx::Prompt);
+        return false;
+    case app::StartAction::ReplaceStadium:
+    case app::StartAction::StartWhenEmpty: turn_off_and_start(index); return false;
     }
     const std::string save_id = m_library->cartridge_save(g.game.id);
     if (m_library->is_locked(save_id)) {
@@ -141,7 +170,11 @@ void HostApp::request_turn_off(Handheld& h) {
 }
 
 void HostApp::update_handhelds() {
-    if (m_hh.empty()) return;
+    if (m_hh.empty()) {
+        // The shelf has been drawn once with the waiting cart selected: it flies from there.
+        if (const int next = m_pending.take(0); next >= 0) start_game(next);
+        if (m_hh.empty()) return;
+    }
     m_stage_t += Scene::DeltaTime();
     for (size_t i = 0; i < m_hh.size(); i++) update_handheld(*m_hh[i], (int)i);
 
@@ -153,7 +186,10 @@ void HostApp::update_handhelds() {
             i++;
             continue;
         }
-        if (h.ended && h.ended->end != app::SessionEnd::TurnedOff) m_endings.emplace_back(h.game, *h.ended);
+        const bool cleanly = h.ended && h.ended->end == app::SessionEnd::TurnedOff;
+        if (!cleanly && m_pending.waiting()) PV_LOG("a game did not end cleanly: the waiting start is cancelled");
+        m_pending.game_ended(cleanly);
+        if (h.ended && !cleanly) m_endings.emplace_back(h.game, *h.ended);
         else if (h.ended && !h.ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
         if (m_menu_serial == h.serial) close_handheld_menu();
         m_hh.erase(m_hh.begin() + i);
@@ -195,7 +231,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
     const bool focused = app::is_audible(index, m_focus, h.off_t >= 0);
     h.audio = app::fade_toward(h.audio, focused ? 1.0 : 0.0, dt, kAudioFade);
     if (h.session) {
-        const int vol = app::faded_volume(h.audio, m_cfg.game_volume);
+        const int vol = app::faded_volume(h.audio, is_n64(h.game) ? m_cfg.stadium_volume : m_cfg.game_volume);
         h.session->set_volume(vol, vol == 0);
     }
     const bool glow = focused && m_zone == Zone::Content && page_has_keys();
@@ -266,6 +302,10 @@ double HostApp::stage_reveal() const {
 // ---------------------------------------------------------------------------
 
 void HostApp::draw_stage() {
+    if (Handheld* h = stadium()) {
+        draw_stadium_stage(*h);
+        return;
+    }
     const double W = Scene::Width(), H = Scene::Height();
     const double dt = Scene::DeltaTime();
     const double top = px(124);
@@ -358,31 +398,34 @@ void HostApp::draw_stage() {
             break;
         }
     }
-    if (!g_ui.mouse_consumed && !cart_menu_click && hover >= 0 && MouseL.down()) {
-        Handheld& h = *m_hh[hover];
-        if (h.play_t < g_ui.dur(kSeat + kPowerOn)) {
-            // A click during the boot animation only skips it (and focuses that handheld).
-            h.play_t = kSeat + kPowerOn;
-            m_zone = Zone::Content;
-            set_focus(hover);
-        } else if (hover != m_focus) {
-            m_zone = Zone::Content; // a click on an unfocused handheld focuses it
-            close_handheld_menu();
-            set_focus(hover);
-        } else if (m_zone != Zone::Content) {
-            m_zone = Zone::Content;
-            g_ui.play(Sfx::Tick);
-        } else if (h.session && h.session->turn_off_requested()) {
-            request_turn_off(h); // still saving: offer Turn off anyway
-        } else if (m_menu_open && m_menu_serial == h.serial) {
-            close_handheld_menu();
-            g_ui.play(Sfx::Tick);
-        } else {
-            open_handheld_menu(h, -1); // a click on the focused handheld opens its menu
-            g_ui.play(Sfx::Tick);
-        }
-    }
+    if (!g_ui.mouse_consumed && !cart_menu_click && hover >= 0 && MouseL.down())
+        click_running_game(hover, kSeat + kPowerOn);
     if (hover >= 0 && !g_ui.mouse_consumed) Cursor::RequestStyle(CursorStyle::Hand);
+}
+
+void HostApp::click_running_game(int index, double boot_animation) {
+    Handheld& h = *m_hh[index];
+    if (h.play_t < g_ui.dur(boot_animation)) {
+        // A click during the boot animation only skips it (and focuses that handheld).
+        h.play_t = boot_animation;
+        m_zone = Zone::Content;
+        set_focus(index);
+    } else if (index != m_focus) {
+        m_zone = Zone::Content; // a click on an unfocused handheld focuses it
+        close_handheld_menu();
+        set_focus(index);
+    } else if (m_zone != Zone::Content) {
+        m_zone = Zone::Content;
+        g_ui.play(Sfx::Tick);
+    } else if (h.session && h.session->turn_off_requested()) {
+        request_turn_off(h); // still saving: offer Turn off anyway
+    } else if (m_menu_open && m_menu_serial == h.serial) {
+        close_handheld_menu();
+        g_ui.play(Sfx::Tick);
+    } else {
+        open_handheld_menu(h, -1); // a click on the focused handheld opens its menu
+        g_ui.play(Sfx::Tick);
+    }
 }
 
 void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bool powered, double open,
@@ -527,6 +570,10 @@ void HostApp::close_handheld_menu() {
 std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h) const {
     std::vector<MenuEntry> out;
     out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
+    if (is_n64(h.game)) { // its controllers find their ports by themselves
+        out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
+        return out;
+    }
     out.push_back({MenuItem::Controller, -1, 0, tr(Str::UseAnotherController)});
     if (m_menu_controllers) {
         out.push_back({MenuItem::ControllerChoice, -1, 0, tr(Str::NoOwnController)});
@@ -608,7 +655,10 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             rr.draw(with_alpha(t.surface_alt, 0.7));
         }
         double tx = ir.x + px(12);
-        if (e.kind == MenuItem::Controller) {
+        if (e.kind == MenuItem::KeepPlaying) {
+            const Vec2 c{tx + px(17), ir.center().y};
+            Triangle{c + Vec2{-px(8), -px(10)}, c + Vec2{px(10), 0}, c + Vec2{-px(8), px(10)}}.draw(t.ink_muted);
+        } else if (e.kind == MenuItem::Controller) {
             const RectF padicon{tx, ir.center().y - px(11), px(34), px(22)};
             padicon.rounded(px(11)).draw(t.ink_muted);
             Circle{padicon.x + px(10), padicon.center().y, px(3)}.draw(t.surface);
@@ -631,6 +681,10 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const MenuEntry& e = items[activate];
         switch (e.kind) {
         case MenuItem::TurnOff: request_turn_off(h); break;
+        case MenuItem::KeepPlaying:
+            close_handheld_menu();
+            g_ui.play(Sfx::Tick);
+            break;
         case MenuItem::Controller:
             m_menu_controllers = !m_menu_controllers;
             m_menu_partners = false;
@@ -914,9 +968,11 @@ void HostApp::draw_cart_menu() {
     const Theme& t = T();
     const auto& g = m_games[m_cart_menu];
     const bool gb = g.game.platform == "gb";
-    const bool can_start = gb && !at_cap();
+    // Stadium runs alone, and one start waits at a time.
+    const bool replace = gb && stadium() != nullptr;
+    const bool can_start = !m_pending.waiting() && (!gb || replace || !at_cap());
     // Red, Blue and Yellow can also start joined to the focused game.
-    const bool link = app::has_link_cable(g.game.id);
+    const bool link = app::has_link_cable(g.game.id) && !replace;
     const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
     const app::LinkGame focused = fh && fh->game >= 0
                                       ? app::LinkGame{fh->serial, m_games[fh->game].game.id,
@@ -927,7 +983,9 @@ void HostApp::draw_cart_menu() {
     const bool can_connect = link && refusal == app::LinkRefusal::None;
     const String focus_name = fh ? handheld_name(fh->serial) : String();
     String note;
-    if (!gb) note = tr(Str::PlayN64Later);
+    if (m_pending.waiting()) note = tr(Str::StartWaiting);
+    else if (!gb) note = tr(Str::StadiumRunsAlone);
+    else if (replace) note.clear();
     else if (at_cap()) note = tr(Str::CapReached);
     else if (refusal == app::LinkRefusal::FocusHasCable) note = fill(tr(Str::FocusHasCable), focus_name);
     else if (refusal == app::LinkRefusal::FocusNotLinkable && app::has_link_cable(focused.id)) note = fill(tr(Str::FocusTurningOff), focus_name);
@@ -963,7 +1021,7 @@ void HostApp::draw_cart_menu() {
         y += px(34 + 28);
     }
     y += px(18);
-    const String start = tr(Str::StartOnItsOwn);
+    const String start = tr(replace ? Str::ReplaceStadium : gb ? Str::StartOnItsOwn : Str::StartStadium);
     const RectF sr{menu.x + pad, y, menu.w - pad * 2, px(60)};
     if (!can_connect) m_cart_item = 0;
     else if (KeyDown.down()) m_cart_item = 1;

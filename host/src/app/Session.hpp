@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Catalogue.hpp"
+#include "../platform/PadBits.hpp"
 #include "LinkBroker.hpp"
 #include "SaveLibrary.hpp"
 #include "SessionPolicy.hpp"
@@ -89,7 +90,10 @@ public:
     void request_turn_off(bool closing_app = false);
     // Ends the game now, even mid-save. The working copy is set aside.
     void request_kill();
-    void set_pad(uint32_t buttons);
+    void set_pad(uint32_t buttons); // a Game Boy's buttons
+    void set_ports(const platform::pad::Ports& ports);
+    // Whether the game runs the motor of the controller in `port`.
+    bool rumble(int port) const;
     void set_volume(int percent, bool muted);
 
     SessionPhase phase() const { return m_phase.load(); }
@@ -119,11 +123,11 @@ private:
     std::thread m_thread;
     std::atomic<SessionPhase> m_phase{SessionPhase::Booting};
     std::atomic<bool> m_turn_off{false}, m_closing{false}, m_kill{false}, m_has_frame{false};
-    std::atomic<uint32_t> m_pad{0};
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
     std::atomic<int64_t> m_start_ms{0};
-    mutable std::mutex m_mutex; // guards m_outcome, m_instance_id
+    mutable std::mutex m_mutex; // guards m_outcome, m_instance_id, m_ports
+    platform::pad::Ports m_ports = platform::pad::initial_ports();
     std::optional<SessionOutcome> m_outcome;
     std::string m_instance_id;
 };

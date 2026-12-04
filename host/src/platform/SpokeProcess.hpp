@@ -31,6 +31,8 @@
 #include <thread>
 #include <vector>
 
+#include "PadBits.hpp"
+
 namespace pv::platform {
 
 struct SpokeLaunch {
@@ -86,7 +88,9 @@ public:
     // Starts the pipe reader and the frame copier.
     void start_threads();
 
-    bool send_pad(uint32_t buttons, int8_t axis_x, int8_t axis_y);
+    bool send_pad(int port, const pad::Port& state);
+    // Whether the game runs the motor of the controller in `port`.
+    bool rumble(int port) const { return port >= 0 && port < pad::kPorts && m_rumble[port].load(); }
     bool send_volume(int percent, bool muted);
     // The link cable: plugged in (role 0 = A, 1 = B), pulled, one packet from the other game.
     bool send_link_attach(int role);
@@ -142,6 +146,7 @@ private:
     std::atomic<bool> m_closed{false};
     std::atomic<uint64_t> m_heartbeats{0};
     std::atomic<int64_t> m_last_beat_ms{0};
+    std::array<std::atomic<bool>, pad::kPorts> m_rumble{};
 
     mutable std::mutex m_state_mutex;
     std::condition_variable m_ack_cv;

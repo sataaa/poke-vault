@@ -35,6 +35,18 @@ Red, Blue and Yellow are recompiled on your machine from your own ROMs. Nothing 
 
 See [`tools/gb-build/README.md`](tools/gb-build/README.md) for the steps, options and pins.
 
+## Building Pokémon Stadium
+
+Pokémon Stadium is built the same way, from your own zip of the US 1.0 cartridge:
+
+```sh
+tools/stadium-build/build-all.sh
+```
+
+It needs a few more tools and, the first time, about 10 GB of disk space and most of an hour. The game ends up in `D:\games\poke-vault\app\games\pokestadium\`. See [`tools/stadium-build/README.md`](tools/stadium-build/README.md).
+
+The host, the Game Boy games and Stadium must speak the same protocol version. After an update that changes it, build all of them again; a game of another version does not start and says so.
+
 ### Testing a spoke with pvprobe
 
 `pvprobe` plays the host's part until the real host exists. It creates the pipe and the shared memory, starts a spoke, drives it and checks its obligations: no window, no network endpoints, nothing written to the install folder, heartbeat, frame rate and shutdown.
@@ -56,6 +68,9 @@ pvprobe boot pokecrystal --expect-hash 2400:4C4BBE7F
 pvprobe boot pokered --frames 2400 --pads 2000:S:10 --expect-hash 2300:34E380E0,2400:34E380E0
 pvprobe boot pokegold --rtc-check --mute
 pvprobe boot pokecrystal --rtc-check --mute
+pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-battle.txt --refs D:\games\poke-vault\build\stadium\refs
+pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-options.txt --refs D:\games\poke-vault\build\stadium\refs
+pvprobe boot pokestadium --mute --crash
 pvprobe boot pokered --bad-version
 pvprobe boot pokered --frames 600 --drop-pipe
 pvprobe link pokered pokeblue --mute
@@ -67,6 +82,8 @@ pvprobe link pokered pokeblue --mute --detach-at 4000
 - The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
 - `--rtc-check` (Gold, Silver, Crystal) starts the game with a cartridge clock at zero, last saved an hour ago, and checks that the clock it writes back is at least an hour on. It fails if the engine loses the clock while booting. Without `--save` it uses a minimal save made on the spot, because the games clear the clock themselves when there is no save.
 - `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
+- For Stadium, `boot` checks the rates instead of frame hashes, because no two runs draw the same pictures: the game must update at 59 to 61 per second, publish every picture it draws, and show it no more than 33 ms after it was drawn. `--steps` plays a script by looking at the screen; the steps are listed under "Nintendo 64 games" in `tools/pvprobe/pvprobe.cpp`. `stadium-battle.txt` goes through the menus into a battle with rental Pokémon. `stadium-options.txt` uses a second controller and the stick and changes an option; `stadium-options-check.txt` with that save shows that the game reads it back. The small reference pictures they compare with show the game, so they are not in this repository; the first lines of `stadium-battle.txt` say how to make them.
+- `--crash` (Stadium) makes the game crash on purpose. It must end at once with the Windows exception as its exit code and the cause in its log, and without a dialog.
 - `link` plays one Cable Club trade between two of Red, Blue and Yellow, over pvprobe's own relay. The player is automatic: it reads the text on the screen and a few RAM values (`PV_MSG_DEBUG_RAM_READ`) before each button press, so it does not depend on frame timing. The probe then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves; pass others with `--saves A.sav B.sav`. They must stand in that Pokémon Center with at least one Pokémon and the Pokédex.
 - `--detach-at F` unplugs the cable when both games have reached frame F; the games must be connected by then and the trade not yet over (with the reference saves about frames 2000 to 5500). Both games must keep running, and the one that drives the clock must go on completing its transfers with 0xFF (no cable), which shows no transfer was left pending. In the middle of a trade, Gen 1 then shows a still "Waiting...!", as on hardware.
 - To record an input script for `boot --script`, start the host with `POKEVAULT_PAD_LOG=1` in its environment (from WSL: `POKEVAULT_PAD_LOG=1 WSLENV=POKEVAULT_PAD_LOG PokeVault.exe ...`). Each game then logs every pad change with the frame it lands on (`[PV] pad <frame> <mask>`) to its instance log. Play, then turn the log into a script with `tools/pvprobe/pads2input.py <instanceId>.log <gameId>.input`. Games that are not focused see their buttons released, so switching between games is recorded too.
@@ -97,9 +114,9 @@ Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan pr
 
 ## Building and running Poke Vault
 
-`PokeVault.exe` is the host: the cartridge shelf, the handheld the games play in, saves and settings. It is built with OpenSiv3D 0.6.16 and MSVC 14.44, from WSL.
+`PokeVault.exe` is the host: the cartridge shelf, the handhelds and the TV the games play on, saves and settings. It is built with OpenSiv3D 0.6.16 and MSVC 14.44, from WSL.
 
-1. Build the GB games first (above). The shelf shows every game found under `D:\games\poke-vault\app\games\` that has a valid `BUILD-INFO.txt`.
+1. Build the games first (above): all or some of them. The shelf shows every game found under `D:\games\poke-vault\app\games\` that has a valid `BUILD-INFO.txt`.
 2. From the repo root in WSL, run:
 
    ```sh
@@ -120,6 +137,17 @@ Up to four games run at once, side by side in the order they were started. Click
 
 Closing the window saves and turns off every running game.
 
+### Pokémon Stadium
+
+Stadium plays on a TV with a Nintendo 64 below it, and always alone. Starting it while Game Boys are running asks first: **Turn off and continue** saves and turns off every one of them, then starts Stadium. If one of them does not close properly, Stadium does not start. While Stadium runs, a Game Boy cartridge in the top row offers **Turn off Stadium and start**.
+
+- **Turn off.** Click the TV or the console, press F1, or press the right stick in on any controller that has a port, and choose **Turn off**.
+- **Ports.** The keyboard always plays port 1. So does the controller chosen in Settings, or the first one when none is chosen. Every further controller takes the next free port, up to four. A controller keeps its port while it is plugged in. The ports with a green ring are in use.
+- **Buttons.** On controllers, the buttons you chose in Settings for A, B, Start, Select and the directions work as A, B, Start, Z and the D-pad. The left stick is the stick. On Xbox-style controllers the right stick is the C buttons, the shoulder buttons are L and R, and either trigger is Z; other controllers have no C buttons, L and R yet. On the keyboard, A, B, Start and the directions are as in Settings. Select or left Shift is Z, W A S D is the stick, I J K L are the C buttons, Q is L and E is R. Keys you chose in Settings go first.
+- **Save.** Stadium has one save of its own, 128 KiB as emulators store it, with the last 10 backups next to it. It does not appear in the **Saves** tab. To go back to a backup, turn Stadium off and copy the one you want from `%LOCALAPPDATA%\PokeVault\gamedata\pokestadium\backups\` over `pokestadium.sav` in the folder above it. A copy set aside after a crash is in `%LOCALAPPDATA%\PokeVault\quarantine\` and goes to the same place.
+
+Stadium has its own volume in Settings. Transfer Paks are not supported yet.
+
 ### Link cable
 
 Red, Blue and Yellow can trade and battle with each other over a link cable, at the counter of any Pokémon Center, as on two Game Boys. Each handheld has one cable, so four games can form two pairs. Gold, Silver and Crystal have no cable yet.
@@ -133,6 +161,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `config.json` holds your settings.
 - `library.json` lists the installed games, every save, which save each cartridge holds, and the saves a running game is using.
 - `saves\` holds the saves, one file per save, as emulators store them: the raw 32 KiB of cartridge RAM and, for Gold, Silver and Crystal once their clock exists, the 48-byte clock block that BGB, VBA-M and mGBA append (32,816 bytes in all). A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good. Backups and exports are copies of the same file, so they carry the clock too. Restoring an older backup that has no clock keeps the save's current one. A `<saveId>.rtc` clock file from an earlier version is moved into its save when Poke Vault starts.
+- `gamedata\pokestadium\` holds Stadium's own save, `pokestadium.sav`, and its `backups\`. They stay there when you move the saves folder.
 - `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. If only the clock has moved on, the newest backup is updated instead. The last 10 per save are kept.
 - `sessions\` holds the working copy a running game writes to: a 32 KiB `.sav` and, for Gold, Silver and Crystal, the game engine's `.rtc` clock file, which becomes the clock block of the save. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.

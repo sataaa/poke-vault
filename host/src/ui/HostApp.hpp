@@ -50,10 +50,11 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium };
     enum class Zone { Content, Tabs, Row }; // Row: the top-row cartridges (keyboard)
 
-    // One running game on the stage: its session and everything drawn for it.
+    // One running game on the stage: its session and everything drawn for it. Pokémon
+    // Stadium is one too; it is always alone there, and drawn as a TV and its console.
     struct Handheld {
         uint64 serial = 0; // stable while indices shift
         int game = -1;     // index into m_games
@@ -93,7 +94,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Controller, ControllerChoice, Unplug, Connect, CablePartner };
+    enum class MenuItem { TurnOff, KeepPlaying, Controller, ControllerChoice, Unplug, Connect, CablePartner };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -126,6 +127,17 @@ private:
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, double scale, bool powered, double open, bool audible);
     void draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_left);
+    void click_running_game(int index, double boot_animation);
+    // Pokémon Stadium (HostStadium.cpp)
+    bool is_n64(int game) const;
+    Handheld* stadium() const; // its session and screen while it is on the stage
+    void turn_off_and_start(int game);
+    void draw_stadium_stage(Handheld& h);
+    void draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& offset, double open);
+    void draw_console(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered);
+    void draw_stadium_modal(double scale);
+    void forward_stadium_input(Handheld& h);
+    void update_rumble(const Handheld* h); // null: every motor off
     std::vector<MenuEntry> handheld_menu_entries(const Handheld& h) const;
     void open_handheld_menu(Handheld& h, int pad);
     void close_handheld_menu();
@@ -191,6 +203,7 @@ private:
     RectF content_area() const;
     std::vector<DetectedController> detect_controllers() const;
     uint32 read_controller(app::ControllerKind kind, int index) const;
+    app::ControllerState controller_state(app::ControllerKind kind, int index) const;
     bool controller_button(app::ControllerKind kind, int index, int code) const;
     app::InputRouting routing() const; // who plays what, without the buttons
     String gentle_bind_message(app::BindResult r, app::GbButton other) const;
@@ -209,10 +222,18 @@ private:
     double m_stage_t = 0;      // seconds since the first game started (shelf collapse)
     RectF m_flight_from;       // the selected cart on the shelf
     std::vector<RectF> m_row_carts; // top-row cart rects, per game, as last drawn
+    app::PendingStart m_pending; // starts once every running game is off
     std::deque<std::pair<int, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close
     double m_fps_t = 0;
     double m_slow_frame = 0, m_slow_work = 0; // slowest UI frame since the last frame-rate line (s)
     double m_frame_stamp = -1;
+
+    // Pokémon Stadium
+    app::PortPads m_ports{-1, -1, -1, -1}; // which controller plays which port
+    std::array<bool, 4> m_rumbling{};      // per XInput controller
+    std::vector<int> m_n64_keys_hidden;    // keys held since the game could not see them, until released
+    std::map<int, platform::pad::Port> m_n64_pads_hidden; // the same per controller
+    int m_confirm_start = -1;              // the game the confirm dialog is about
 
     // link cables
     std::vector<DrawnCable> m_cables;
@@ -229,6 +250,7 @@ private:
     int m_selected = 0;
     int m_detail_focus = -1; // -1 shelf, 0 Manage save, 1 Play
     Array<double> m_lift;
+    bool m_shelf_snap = false; // the shelf appears at the selected cart instead of sliding to it
     double m_shelf_scroll = 0, m_shelf_target = 0; // how far the cart row is slid left, in design pixels
     double m_tab_t = 0; // time since the visible page changed
 
@@ -287,7 +309,7 @@ private:
     String m_set_message;
     double m_set_message_t = -1;
     bool m_set_message_ok = false;
-    bool m_drag_game_vol = false, m_drag_ui_vol = false;
+    bool m_drag_game_vol = false, m_drag_stadium_vol = false, m_drag_ui_vol = false;
     std::vector<DetectedController> m_controllers;
     double m_controllers_t = -1;
 

@@ -1,7 +1,8 @@
 // Unit tests for the host logic that does not need a window: catalogue
 // parsing, the save library (commit, quarantine, many saves per game,
 // backups), Gen 1 and Gen 2 save reading, the Gen 2 clock, the end-of-session save rules, config
-// loading, input mapping, the running-games stage rules, the link cables, pixel conversion, and the
+// loading, input mapping, the running-games stage rules, the Nintendo 64
+// rules (its save, input, ports, TV and starts), the link cables, pixel conversion, and the
 // Pokédex (owned species across saves, decoding pictures from a ROM).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
@@ -44,6 +45,7 @@
 #include "app/SessionPolicy.hpp"
 #include "app/Stage.hpp"
 #include "platform/Fs.hpp"
+#include "platform/GameEnvironment.hpp"
 #include "platform/Log.hpp"
 #include "platform/PadBits.hpp"
 #include "platform/PixelConvert.hpp"
@@ -608,7 +610,9 @@ static void test_gen2_formats() {
     CHECK(app::format_for_game("pokeyellow") == SaveFormat::Gen1);
     CHECK(app::format_for_game("pokesilver") == SaveFormat::GoldSilver);
     CHECK(app::format_for_game("pokecrystal") == SaveFormat::Crystal);
-    CHECK(app::format_for_game("pokestadium") == SaveFormat::Unknown);
+    CHECK(app::format_for_game("pokestadium") == SaveFormat::Stadium);
+    CHECK(app::format_for_game("other") == SaveFormat::Unknown);
+    CHECK(app::has_own_save("pokestadium") && !app::has_own_save("pokered"));
 }
 
 static void test_gen2_clock_conversion() {
@@ -1510,6 +1514,8 @@ static void test_config() {
     c.profile_name = "\xE3\x82\xB5\xE3\x82\xBF"; // サタ
     c.theme = "ultraball";
     c.ui_sounds = false;
+    CHECK(c.game_volume == 80 && c.stadium_volume == 80);
+    c.stadium_volume = 35;
     c.bindings.key[(int)app::GbButton::A] = 'K';
     c.saves_dir = "E:\\\xE3\x82\xBB\xE3\x83\xBC\xE3\x83\x96"; // E:\セーブ
     CHECK(app::save_config(d / "config.json", c, &err));
@@ -1520,6 +1526,7 @@ static void test_config() {
     CHECK(!back.ui_sounds);
     CHECK(back.bindings.key[(int)app::GbButton::A] == 'K');
     CHECK(back.saves_dir == c.saves_dir);
+    CHECK(back.game_volume == 80 && back.stadium_volume == 35);
 
     // A hand-edited config cannot bind reserved keys.
     write_file(d / "config.json",
@@ -1528,6 +1535,7 @@ static void test_config() {
     CHECK(back.bindings.key[(int)app::GbButton::A] == app::kNoBinding);
     CHECK(back.bindings.key[(int)app::GbButton::B] == app::kNoBinding);
     CHECK(back.bindings.key[(int)app::GbButton::Start] == app::vk::Enter);
+    CHECK(back.stadium_volume == 80); // a config from before there was one
 
     std::string t;
     CHECK(app::check_profile_name("   ", &t) == app::NameCheck::Empty);
@@ -2822,6 +2830,401 @@ static void test_stage_cable_shape() {
     CHECK(near(distance_to_segment({3, 4}, {0, 0}, {0, 0}), 5));
 }
 
+// --- Nintendo 64 ------------------------------------------------------------
+
+static void test_stadium_save() {
+    app::DataPaths paths{fresh_dir("lib-stadium")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokestadium")});
+    const std::string sid = lib.cartridge_save("pokestadium");
+    CHECK(sid == "pokestadium");
+    const fs::path canonical = paths.root / "gamedata" / "pokestadium" / "pokestadium.sav";
+    CHECK(lib.canonical_path(sid) == canonical);
+    const fs::path working = paths.sessions() / "pokestadium-1" / "pokestadium.sav";
+
+    // First play: no file yet, so the game starts with blank memory. It may never save.
+    write_file(working, "stale");
+    CHECK(lib.backup_before_session(sid, &err));
+    CHECK(lib.prepare_working_copy(sid, working, &err));
+    CHECK(!fs::exists(working));
+    CHECK(lib.commit(sid, working, &err));
+    CHECK(!fs::exists(canonical));
+
+    // One lock; the saved bytes land in gamedata.
+    CHECK(lib.acquire(sid, "pokestadium-1", working));
+    CHECK(!lib.acquire(sid, "pokestadium-2", working));
+    const std::string first(app::kStadiumSaveSize, '\x11');
+    write_file(working, first);
+    CHECK(lib.commit(sid, working, &err));
+    CHECK(platform::read_text(canonical) == first);
+    lib.release(sid);
+
+    // The next session gets it back, and a copy is kept before every session.
+    for (int i = 0; i < 12; i++) {
+        CHECK(lib.backup_before_session(sid, &err));
+        CHECK(lib.prepare_working_copy(sid, working, &err));
+        CHECK(platform::read_text(working) == platform::read_text(canonical));
+        write_file(working, std::string(app::kStadiumSaveSize, (char)('a' + i)));
+        CHECK(lib.commit(sid, working, &err));
+    }
+    const auto backups = lib.list_backups(sid);
+    CHECK((int)backups.size() == app::SaveLibrary::kBackupsKept);
+    CHECK(lib.backups_dir(sid) == paths.root / "gamedata" / "pokestadium" / "backups");
+    if (!backups.empty())
+        CHECK(platform::read_text(backups.front().path) == std::string(app::kStadiumSaveSize, 'a' + 10));
+
+    // A session copy of another size is never kept, a library file of another size never played or backed up.
+    const std::string good = platform::read_text(canonical);
+    for (size_t size : {(size_t)0, (size_t)0x8000, app::kStadiumSaveSize - 1, app::kStadiumSaveSize + 1}) {
+        write_file(working, std::string(size, 'x'));
+        err.clear();
+        CHECK(!lib.commit(sid, working, &err));
+        CHECK(err.find(std::to_string(size)) != std::string::npos);
+        CHECK(err.find("131072") != std::string::npos);
+        CHECK(platform::read_text(canonical) == good);
+        write_file(canonical, std::string(size, 'x'));
+        err.clear();
+        CHECK(!lib.prepare_working_copy(sid, working, &err));
+        CHECK(err.find("pokestadium.sav") != std::string::npos);
+        CHECK(!lib.backup_before_session(sid, &err));
+        CHECK(lib.list_backups(sid).size() == backups.size());
+        write_file(canonical, good);
+    }
+
+    // A crash: the session copy is set aside and the library's save stays.
+    write_file(working, "HALF-WRITTEN");
+    const fs::path q = lib.quarantine(sid, "pokestadium-1", working, &err);
+    CHECK(platform::read_text(q) == "HALF-WRITTEN");
+    CHECK(platform::read_text(canonical) == good);
+
+    // It is no Game Boy save: not listed, not made, not imported, not counted in the Pokédex.
+    CHECK(lib.saves_for_game("pokestadium").empty());
+    std::string id;
+    CHECK(lib.create_save("pokestadium", &id, &err) == app::SaveEdit::WrongGame);
+    write_bytes(paths.root / "red.sav", make_sram(kRed, 0, 1, 1, 1));
+    CHECK(lib.import_save("pokestadium", paths.root / "red.sav", &id, &err) != app::SaveEdit::Ok);
+    write_file(paths.root / "big.sav", good);
+    CHECK(lib.import_save("pokered", paths.root / "big.sav", &id, &err) == app::SaveEdit::WrongSize);
+    CHECK(!lib.summarize(sid).valid);
+    CHECK(lib.cartridge_save("pokestadium") == sid);
+
+    // Moving the saves folder leaves it where it is.
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 1, 1));
+    const fs::path to = paths.root / "moved";
+    app::SavesMove move;
+    CHECK(lib.move_saves(to, [] { return true; }, &move, &err));
+    CHECK(move.moved == 1);
+    CHECK(fs::exists(to / "pokered.sav"));
+    CHECK(!fs::exists(to / "pokestadium.sav"));
+    CHECK(lib.canonical_path(sid) == canonical);
+    CHECK(platform::read_text(canonical) == good);
+    CHECK(lib.list_backups(sid).size() == backups.size());
+    // Its lock still refuses the move, as every lock does.
+    CHECK(lib.acquire(sid, "pokestadium-1", working));
+    CHECK(!lib.move_saves(paths.root / "again", [] { return true; }, &move, &err));
+    CHECK(move.busy);
+}
+
+static void test_n64_input() {
+    using app::GbButton;
+    namespace pad = platform::pad;
+    app::Bindings b = app::default_bindings();
+
+    // Keyboard: the player's own buttons, with Select as Z, and the fixed additions.
+    auto keys = [&](std::vector<int> held) { return app::n64_keyboard(b, held); };
+    CHECK(keys({}).plugged && keys({}).buttons == 0 && keys({}).x == 0 && keys({}).y == 0);
+    CHECK(keys({'X'}).buttons == pad::A);
+    CHECK(keys({'Z', app::vk::Enter}).buttons == (pad::B | pad::Start));
+    CHECK(keys({app::vk::Backspace}).buttons == pad::Z);
+    CHECK(keys({app::vk::LeftShift}).buttons == pad::Z);
+    CHECK(keys({app::vk::Up, app::vk::Left}).buttons == (pad::Up | pad::Left));
+    CHECK(keys({'Q', 'E'}).buttons == (pad::L | pad::R));
+    CHECK(keys({'I', 'J', 'K', 'L'}).buttons == (pad::CUp | pad::CLeft | pad::CDown | pad::CRight));
+    CHECK(keys({'W'}).y == 80 && keys({'W'}).x == 0);
+    CHECK(keys({'S'}).y == -80);
+    CHECK(keys({'A'}).x == -80);
+    CHECK(keys({'D'}).x == 80);
+    CHECK(keys({'A', 'D'}).x == 0);
+    CHECK(keys({'W', 'D'}).x == 57 && keys({'W', 'D'}).y == 57); // on the circle, not in the corner
+    // A key the player gave to a Game Boy button keeps that meaning.
+    CHECK(app::try_bind_key(b, GbButton::A, 'W') == app::BindResult::Ok);
+    CHECK(app::try_bind_key(b, GbButton::B, 'Q') == app::BindResult::Ok);
+    CHECK(keys({'W'}).buttons == pad::A && keys({'W'}).y == 0);
+    CHECK(keys({'Q'}).buttons == pad::B);
+    b = app::default_bindings();
+
+    // Xbox-style controller.
+    using app::ControllerKind;
+    auto xinput = [&](const app::ControllerState& c) { return app::n64_controller(b, ControllerKind::XInput, c); };
+    app::ControllerState c;
+    c.held = {app::xi::B, app::xi::LShoulder, app::xi::DpadDown};
+    CHECK(xinput(c).buttons == (pad::A | pad::L | pad::Down));
+    c.held = {app::xi::RShoulder};
+    CHECK(xinput(c).buttons == pad::R);
+    c = {};
+    c.left_trigger = 1;
+    CHECK(xinput(c).buttons == pad::Z);
+    c = {};
+    c.right_trigger = 1;
+    CHECK(xinput(c).buttons == pad::Z);
+    c = {};
+    c.right_x = 0.9;
+    c.right_y = -0.9; // right and up
+    CHECK(xinput(c).buttons == (pad::CRight | pad::CUp));
+    c = {};
+    c.left_x = -1; // the stick is no D-pad here
+    CHECK(xinput(c).buttons == 0 && xinput(c).x == -80 && xinput(c).y == 0);
+    c = {};
+    c.left_y = -1;
+    CHECK(xinput(c).y == 80); // up is positive on a Nintendo 64
+    // A bumper the player gave to a Game Boy button keeps that meaning.
+    app::Bindings bumper = b;
+    CHECK(app::try_bind_pad(bumper, ControllerKind::XInput, GbButton::Select, app::xi::LShoulder) ==
+          app::BindResult::Ok);
+    c = {};
+    c.held = {app::xi::LShoulder};
+    CHECK(app::n64_controller(bumper, ControllerKind::XInput, c).buttons == pad::Z);
+
+    // Dead zone: a circle of 15 %, then evenly up to 80, and never past the circle.
+    c = {};
+    c.left_x = 0.15;
+    CHECK(xinput(c).x == 0);
+    c.left_x = 0.1;
+    c.left_y = 0.1;
+    CHECK(xinput(c).x == 0 && xinput(c).y == 0);
+    c = {};
+    c.left_x = 0.17;
+    CHECK(xinput(c).x > 0 && xinput(c).x <= 3);
+    c.left_x = 0.575; // halfway between the dead zone and the edge
+    CHECK(xinput(c).x == 40);
+    c.left_x = 1;
+    c.left_y = 1;
+    CHECK(xinput(c).x == 57 && xinput(c).y == -57);
+
+    // Other controllers: the bound buttons, the hat and the first stick only.
+    c = {};
+    c.held = {1, 4, 5}; // button 1 is A, 4 and 5 are bound to nothing
+    c.hat = pad::Up;
+    c.left_x = 1;
+    c.right_x = 1;
+    c.left_trigger = 1;
+    const pad::Port generic = app::n64_controller(b, ControllerKind::Generic, c);
+    CHECK(generic.buttons == (pad::A | pad::Up));
+    CHECK(generic.x == 80);
+
+    // The keyboard and a controller share port 1.
+    pad::Port one = keys({'X'}), two = keys({'Z', 'D'});
+    CHECK(app::n64_merge(one, two).buttons == (pad::A | pad::B));
+    CHECK(app::n64_merge(one, two).x == 80);
+    CHECK(app::n64_merge(keys({'A'}), two).x == -80);
+
+    // What is still held from a menu stays out of the game until it is released.
+    c = {};
+    c.held = {app::xi::B, app::xi::LShoulder, app::xi::Start};
+    c.left_x = 1;
+    c.right_trigger = 1;
+    pad::Port hidden = xinput(c), shown = app::n64_without_hidden(hidden, xinput(c));
+    CHECK(shown.buttons == 0 && shown.x == 0 && shown.plugged);
+    c.held = {app::xi::B, app::xi::A}; // B (the game's A) still down, A pressed since
+    shown = app::n64_without_hidden(hidden, xinput(c));
+    CHECK(shown.buttons == pad::B && shown.x == 0);
+    c = {};
+    CHECK(app::n64_without_hidden(hidden, xinput(c)) == xinput(c));
+    c.held = {app::xi::B, app::xi::LShoulder};
+    c.left_x = -1;
+    shown = app::n64_without_hidden(hidden, xinput(c));
+    CHECK(shown.buttons == (pad::A | pad::L) && shown.x == -80);
+
+    // Shift chosen in Settings is not Z as well.
+    app::Bindings shift = b;
+    shift.key[0] = app::vk::Shift;
+    CHECK(app::n64_keyboard(shift, {app::vk::Shift, app::vk::LeftShift}).buttons == pad::A);
+
+    // The message carries the port, the stick and whether the port is in use.
+    pad::Port sent;
+    sent.plugged = true;
+    sent.buttons = pad::CUp;
+    sent.x = 12;
+    sent.y = -34;
+    const PvPad m = pad::message(2, sent);
+    CHECK(m.buttons == PV_PAD_C_UP && m.axis_x == 12 && m.axis_y == -34 && m.port == 2 && m.flags == 0);
+    CHECK(pad::message(3, pad::Port{}).flags == PV_PAD_UNPLUGGED && pad::message(3, pad::Port{}).port == 3);
+}
+
+static void test_port_assignment() {
+    namespace pad = platform::pad;
+    using app::ControllerKind;
+    auto key = [](int i) { return app::pad_key(ControllerKind::XInput, i); };
+    const int generic = app::pad_key(ControllerKind::Generic, 0);
+    const app::PortPads none{-1, -1, -1, -1};
+
+    // 0 to 5 controllers, all there from the start, none chosen in Settings.
+    CHECK(app::assign_ports(none, {}, -1) == none);
+    CHECK((app::assign_ports(none, {key(0)}, -1) == app::PortPads{key(0), -1, -1, -1}));
+    CHECK((app::assign_ports(none, {key(0), key(1)}, -1) == app::PortPads{key(0), key(1), -1, -1}));
+    CHECK((app::assign_ports(none, {key(0), key(1), key(2)}, -1) == app::PortPads{key(0), key(1), key(2), -1}));
+    CHECK((app::assign_ports(none, {key(0), key(1), key(2), key(3)}, -1) ==
+           app::PortPads{key(0), key(1), key(2), key(3)}));
+    CHECK((app::assign_ports(none, {key(0), key(1), key(2), key(3), generic}, -1) ==
+           app::PortPads{key(0), key(1), key(2), key(3)})); // the fifth one plays nothing
+
+    // The controller chosen in Settings has port 1, even when it comes last or fifth.
+    CHECK((app::assign_ports(none, {key(0), key(1)}, key(1)) == app::PortPads{key(1), key(0), -1, -1}));
+    CHECK((app::assign_ports(none, {key(0), key(1), key(2), key(3), generic}, generic) ==
+           app::PortPads{generic, key(0), key(1), key(2)}));
+    app::PortPads p = app::assign_ports(none, {key(0)}, generic); // not connected yet
+    CHECK((p == app::PortPads{key(0), -1, -1, -1}));
+    p = app::assign_ports(p, {key(0), generic}, generic);
+    CHECK((p == app::PortPads{generic, key(0), -1, -1}));
+
+    // Connection order, not number order; the others stay where they are when one goes.
+    p = app::assign_ports(none, {key(2)}, -1);
+    p = app::assign_ports(p, {key(0), key(2)}, -1);
+    p = app::assign_ports(p, {key(0), key(1), key(2)}, -1);
+    CHECK((p == app::PortPads{key(2), key(0), key(1), -1}));
+    p = app::assign_ports(p, {key(1), key(2)}, -1);
+    CHECK((p == app::PortPads{key(2), -1, key(1), -1}));
+    p = app::assign_ports(p, {key(1), key(2), key(3)}, -1);
+    CHECK((p == app::PortPads{key(2), key(3), key(1), -1}));
+
+    // What the game sees.
+    app::PortRouting r;
+    r.window_active = r.keyboard = r.pads = true;
+    r.keys = app::n64_keyboard(app::default_bindings(), {'X', 'W'});
+    r.ports = app::PortPads{key(0), key(1), -1, -1};
+    pad::Port held;
+    held.plugged = true;
+    held.buttons = pad::B;
+    held.x = -80;
+    r.controllers = {{key(0), held}, {key(1), held}, {key(2), held}};
+    pad::Ports out = app::route_ports(r);
+    CHECK(out[0].plugged && out[0].buttons == (pad::A | pad::B));
+    CHECK(out[1] == held);
+    CHECK(!out[2].plugged && !out[3].plugged);
+    CHECK(out[2] == pad::Port{} && out[3] == pad::Port{});
+
+    // Unplugging releases everything that controller held. Port 1 stays plugged in.
+    app::PortRouting gone = r;
+    gone.ports = app::assign_ports(r.ports, {}, -1);
+    gone.controllers.clear();
+    gone.keyboard = false;
+    out = app::route_ports(gone);
+    CHECK(out == pad::initial_ports());
+    CHECK(out[0].plugged && out[0].buttons == 0 && out[0].x == 0);
+    CHECK(!out[1].plugged && out[1].buttons == 0 && out[1].x == 0);
+
+    // Window in the background, or a dialog or the Pokédex over the stage: nothing held, still plugged in.
+    for (int background = 0; background < 2; background++) {
+        app::PortRouting quiet = r;
+        if (background)
+            quiet.window_active = false;
+        else
+            quiet.keyboard = quiet.pads = false;
+        out = app::route_ports(quiet);
+        for (int i = 0; i < pad::kPorts; i++) {
+            CHECK(out[i].plugged == (i < 2));
+            CHECK(out[i].buttons == 0 && out[i].x == 0 && out[i].y == 0);
+        }
+    }
+    // The controller that has the menu open plays nothing meanwhile, and neither does the keyboard.
+    app::PortRouting menu = r;
+    menu.menu_pad = key(0);
+    out = app::route_ports(menu);
+    CHECK(out[0].plugged && out[0].buttons == 0 && out[1] == held);
+}
+
+static void test_tv_layout() {
+    struct {
+        double w;
+        int h;
+        double top, screen_w;
+    } const cases[] = {{1280, 720, 96, 640}, {1920, 959, 110, 640}, {1920, 1080, 120, 800},
+                       {2560, 1440, 160, 1067}, {3840, 2160, 240, 1600}, {1440, 2560, 280, 1292}};
+    for (const auto& c : cases) {
+        const app::TvLayout t = app::tv_layout(c.w, c.h, c.top);
+        CHECK(std::abs(t.screen.w - c.screen_w) <= 1);
+        CHECK(std::abs(t.screen.w * 3 - t.screen.h * 4) <= 4); // always 4:3
+        // The screen inside the TV, both centred, the console centred below it, all in the window.
+        CHECK(t.screen.x > t.tv.x && t.screen.y > t.tv.y);
+        CHECK(t.screen.x + t.screen.w < t.tv.x + t.tv.w && t.screen.y + t.screen.h < t.tv.y + t.tv.h);
+        CHECK(std::abs(t.tv.x * 2 + t.tv.w - c.w) <= 2);
+        CHECK(std::abs(t.console.x * 2 + t.console.w - c.w) <= 2);
+        CHECK(std::abs(t.cart.x * 2 + t.cart.w - c.w) <= 2);
+        CHECK(t.cart.y >= t.tv.y + t.tv.h);
+        CHECK(t.console.y >= t.cart.y);
+        // In the smallest window only the TV's frame may reach up to the top row.
+        CHECK(t.tv.y >= c.top - 1);
+        CHECK(t.console.y + t.console.h <= c.h);
+    }
+}
+
+static void test_game_environment() {
+    auto filtered = [](const std::wstring& block) {
+        const auto out = platform::game_environment(block.c_str());
+        return std::wstring(out.begin(), out.end());
+    };
+    using namespace std::string_literals;
+    CHECK(filtered(L"=C:=C:\\x\0PATH=p\0PSR_TURBO=1\0psr_Debug=2\0Recomp_X=3\0SPSR_A=4\0PSR=5\0"s) ==
+          L"=C:=C:\\x\0PATH=p\0SPSR_A=4\0PSR=5\0\0"s);
+    CHECK(filtered(L"PSR_TRANSFER_PAK_P1_ROM=x\0"s) == L"\0\0"s);
+    CHECK(filtered(L"\0"s) == L"\0\0"s);
+}
+
+static void test_start_decisions() {
+    using app::StartAction;
+    auto act = [](bool n64, int handhelds, bool stadium, bool this_one = false, bool pending = false) {
+        return app::start_action(n64, app::RunningGames{handhelds, stadium, this_one, pending});
+    };
+    // Stadium never runs beside a Game Boy, and only once.
+    CHECK(act(true, 0, false) == StartAction::Start);
+    for (int n = 1; n <= 4; n++) CHECK(act(true, n, false) == StartAction::ConfirmStadium);
+    CHECK(act(true, 0, true, true) == StartAction::Focus);
+    CHECK(act(false, 0, true) == StartAction::ReplaceStadium);
+    // Game Boy games as before.
+    CHECK(act(false, 0, false) == StartAction::Start);
+    CHECK(act(false, 3, false) == StartAction::Start);
+    CHECK(act(false, 4, false) == StartAction::Full);
+    CHECK(act(false, 2, false, true) == StartAction::Focus);
+    // A game of the other console that is off, but still on the stage, is waited for.
+    auto leaving = [](bool n64, int handhelds) {
+        app::RunningGames r;
+        r.handhelds = handhelds;
+        r.leaving = true;
+        return app::start_action(n64, r);
+    };
+    CHECK(leaving(true, 0) == StartAction::StartWhenEmpty);
+    CHECK(leaving(false, 0) == StartAction::StartWhenEmpty);
+    CHECK(leaving(true, 1) == StartAction::ConfirmStadium);
+    // One start waits at a time.
+    CHECK(act(false, 1, false, false, true) == StartAction::Wait);
+    CHECK(act(true, 1, false, false, true) == StartAction::Wait);
+
+    // Start once everything is off...
+    app::PendingStart p;
+    CHECK(!p.waiting() && p.take(0) == -1);
+    p.set(6);
+    CHECK(p.waiting());
+    CHECK(p.take(2) == -1);
+    p.game_ended(true);
+    CHECK(p.take(1) == -1);
+    p.game_ended(true);
+    CHECK(p.take(0) == 6);
+    CHECK(!p.waiting() && p.take(0) == -1); // only once
+    // ...but not when one of them ended other than cleanly, whichever it was.
+    for (int bad = 0; bad < 2; bad++) {
+        p.set(6);
+        p.game_ended(bad != 0);
+        p.game_ended(bad == 0);
+        CHECK(!p.waiting());
+        CHECK(p.take(0) == -1);
+    }
+    p.set(0);
+    p.cancel();
+    CHECK(p.take(0) == -1);
+}
+
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
@@ -2883,6 +3286,12 @@ int main(int argc, char** argv) {
         {"stage_focus", test_stage_focus},
         {"stage_layout", test_stage_layout},
         {"stage_routing_and_volume", test_stage_routing_and_volume},
+        {"stadium_save", test_stadium_save},
+        {"n64_input", test_n64_input},
+        {"port_assignment", test_port_assignment},
+        {"tv_layout", test_tv_layout},
+        {"start_decisions", test_start_decisions},
+        {"game_environment", test_game_environment},
         {"stage_cable_input", test_stage_cable_input},
         {"stage_cable_shape", test_stage_cable_shape},
         {"link_plug", test_link_plug},

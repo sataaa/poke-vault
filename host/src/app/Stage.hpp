@@ -4,6 +4,7 @@
 // they can be tested on their own.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -56,6 +57,81 @@ struct StageSlot {
 // others, it drops to 2x too; if even that does not fit, they overlap rather
 // than leave the window.
 std::vector<StageSlot> stage_layout(int count, int focus, double window_w, int window_h);
+
+// --- Pokémon Stadium: the Nintendo 64 runs alone
+
+// What picking a cartridge does.
+enum class StartAction {
+    Start,
+    StartWhenEmpty, // a game of the other console is off, but has not left the stage yet
+    Focus,          // it is already running
+    Full,           // four handhelds run
+    ConfirmStadium, // Stadium while Game Boys run: ask before turning them off
+    ReplaceStadium, // a Game Boy game while Stadium runs: offer to turn Stadium off
+    Wait,           // another start is waiting for games that are turning off
+};
+struct RunningGames {
+    int handhelds = 0;
+    bool stadium = false;
+    bool this_one = false;      // the picked cartridge is one of them
+    bool start_pending = false; // see PendingStart
+    bool leaving = false;       // a game of the other console is off and leaving the stage
+};
+StartAction start_action(bool is_n64, const RunningGames& r);
+
+// A start that waits until every running game is off. A game that ends other
+// than cleanly cancels it.
+class PendingStart {
+public:
+    void set(int game) { m_game = game; }
+    void cancel() { m_game = -1; }
+    bool waiting() const { return m_game >= 0; }
+    void game_ended(bool cleanly) {
+        if (!cleanly) cancel();
+    }
+    // The game to start now, or -1.
+    int take(int running) {
+        if (running > 0) return -1;
+        const int game = m_game;
+        m_game = -1;
+        return game;
+    }
+
+private:
+    int m_game = -1; // index of the installed game
+};
+
+struct StageRect {
+    double x = 0, y = 0, w = 0, h = 0;
+};
+struct TvLayout {
+    double scale = 1;         // of everything belonging to the TV: 1 = the 800 x 600 screen
+    double console_scale = 1; // of the console, which gives way when the window is short
+    StageRect tv, screen, console, cart;
+};
+// The TV with the console centred below it, between the top row (`top`) and the
+// bottom of the window. The screen is 2.5 times the console's 320 x 240 in a 1080 px
+// high window, more in a higher one, and twice below kShortWindowHeight.
+TvLayout tv_layout(double window_w, int window_h, double top);
+
+// Which controller (its pad_key) plays which port; -1: nobody.
+using PortPads = std::array<int, 4>;
+// Follows the connected controllers. Each one keeps its port for as long as it is
+// connected. The Settings controller belongs in port 1; without it the first one
+// does. The others take the lowest free port in the order in which they appear.
+PortPads assign_ports(const PortPads& previous, const std::vector<int>& connected, int settings_pad);
+
+struct PortRouting {
+    bool window_active = false; // nothing reaches the game while the window is in the background
+    bool keyboard = false;      // the host UI is not using the keyboard
+    bool pads = false;          // the stage is shown with nothing over it
+    platform::pad::Port keys;   // the keyboard as a controller; it plays port 1
+    PortPads ports{-1, -1, -1, -1};
+    std::vector<std::pair<int, platform::pad::Port>> controllers;
+    int menu_pad = -1;          // the controller that has the menu open
+};
+// What each port sees. Port 1 is always plugged in, the others while they have a controller.
+platform::pad::Ports route_ports(const PortRouting& r);
 
 // --- input routing
 
