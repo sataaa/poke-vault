@@ -45,6 +45,7 @@ void HostApp::init() {
     auto quarantined = m_library->load(&err);
     if (!err.empty()) PV_LOG("%s", err.c_str());
     load_games();
+    load_dex_pictures();
     apply_theme_and_sound_prefs();
     m_controllers = detect_controllers();
     if (!quarantined.empty())
@@ -124,8 +125,7 @@ RectF HostApp::content_area() const {
 // Whether the focused game gets the keyboard: the stage is shown and no host UI uses the keys.
 bool HostApp::game_has_keyboard() const {
     if (m_focus < 0 || m_focus >= (int)m_hh.size() || !m_hh[m_focus]->live()) return false;
-    return m_tab == Tab::Library && m_zone == Zone::Content && m_modal == Modal::None && !m_menu_open &&
-           m_cart_menu < 0;
+    return m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys() && !m_menu_open && m_cart_menu < 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -180,7 +180,16 @@ void HostApp::frame() {
     handle_global_keys();
     forward_input();
 
-    if (m_modal != Modal::None) g_ui.mouse_consumed = true;
+    refresh_dex();
+    const bool modal = m_modal != Modal::None;
+    if (modal || m_dex_open || m_dex_k > 0) { // the device covers the page until it is back in the dock
+        g_ui.mouse_consumed = true;
+    } else if (pokedex_dock_rect().mouseOver()) {
+        // The dock lies above the page, so it takes the click first.
+        Cursor::RequestStyle(CursorStyle::Hand);
+        if (MouseL.down()) open_dex();
+        g_ui.mouse_consumed = true;
+    }
 
     const bool stage = running();
     if (!stage || m_tab != Tab::Library) {
@@ -201,9 +210,11 @@ void HostApp::frame() {
     } else {
         draw_top_bar();
     }
-    pokedex_dock(0, 151);
-    draw_toast();
+    draw_dock();
 
+    g_ui.mouse_consumed = modal;
+    draw_dex();
+    draw_toast();
     g_ui.mouse_consumed = false;
     draw_modal();
     // Dialogs never stack: the next game's ending waits until this dialog is closed.
@@ -337,6 +348,7 @@ void HostApp::handle_global_keys() {
         // F1-F4 focus handheld 1-4 and give the keyboard back to the games; a key with no handheld does nothing.
         const int target = app::focus_for_fkey(key, (int)m_hh.size(), -1);
         if (target < 0 || m_hh[target]->off_t >= 0) continue;
+        close_dex();
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
         m_zone = Zone::Content;
         m_menu_open = false;
@@ -349,6 +361,8 @@ void HostApp::handle_global_keys() {
             m_modal = Modal::None;
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
+        } else if (m_dex_open) {
+            close_dex();
         } else if (m_menu_open) {
             m_menu_open = false;
         } else if (m_cart_menu >= 0) {
@@ -366,6 +380,10 @@ void HostApp::handle_global_keys() {
         return;
     }
     if (m_modal != Modal::None || editing) return;
+    if (m_dex_open) {
+        handle_dex_keys();
+        return;
+    }
     if (m_zone == Zone::Tabs) {
         if (KeyLeft.down() || KeyRight.down() || KeyEnter.down() || KeySpace.down() || KeyDown.down())
             m_keys_used_frame = Scene::FrameCount(); // the page below must not act on the same press
@@ -377,8 +395,11 @@ void HostApp::handle_global_keys() {
             return;
         }
         if (KeyLeft.down()) m_tab_focus = std::max(0, m_tab_focus - 1);
-        if (KeyRight.down()) m_tab_focus = std::min(2, m_tab_focus + 1);
-        if (KeyEnter.down() || KeySpace.down()) switch_tab((Tab)m_tab_focus);
+        if (KeyRight.down()) m_tab_focus = std::min(3, m_tab_focus + 1);
+        if (KeyEnter.down() || KeySpace.down()) {
+            if (m_tab_focus == 3) open_dex();
+            else switch_tab((Tab)m_tab_focus);
+        }
         if (KeyDown.down()) m_zone = Zone::Content;
     } else if (m_zone == Zone::Row && m_cart_menu < 0) {
         if (!running() || m_games.empty()) {
@@ -467,6 +488,7 @@ uint32 HostApp::read_controller(app::ControllerKind kind, int index) const {
 }
 
 void HostApp::forward_input() {
+    std::erase_if(m_dex_swallow, [](int code) { return !Input{InputDeviceType::Keyboard, (uint8)code}.pressed(); });
     if (m_hh.empty()) return;
     app::InputRouting r;
     // Neither the keyboard nor a controller drives a game while the window is in the background.
@@ -484,6 +506,7 @@ void HostApp::forward_input() {
             std::vector<int> held;
             for (int code = 0x08; code <= 0xFE; code++) {
                 if (app::is_reserved_key(code)) continue; // F1-F4 and Esc stay with the host
+                if (std::find(m_dex_swallow.begin(), m_dex_swallow.end(), code) != m_dex_swallow.end()) continue;
                 if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
             }
             r.keyboard = app::keyboard_mask(m_cfg.bindings, held);
@@ -523,7 +546,7 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
             rr.draw(ColorF{1, 0.06});
         }
         text_center(label, 20, r.center(), on ? t.tab_on_ink : t.band_muted);
-        if (m_zone == Zone::Tabs && m_tab_focus == i && m_modal == Modal::None) focus_ring(rr);
+        if (m_zone == Zone::Tabs && m_tab_focus == i && page_has_keys()) focus_ring(rr);
         if (hovered(r)) Cursor::RequestStyle(CursorStyle::Hand);
         if (clicked(r)) {
             switch_tab((Tab)i);
@@ -587,7 +610,7 @@ void HostApp::draw_top_row(double reveal) {
             draw_cartridge(cr, art, true);
         }
         if (playing) text_center(tr(Str::Playing), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
-        const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && m_modal == Modal::None;
+        const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && page_has_keys();
         if (kb || m_cart_menu == (int)i) focus_ring(RoundRect{cr, px(6)});
         // A playing cart focuses its handheld; any other opens its menu.
         if (clicked(cr)) open_cart_menu((int)i);
@@ -629,7 +652,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const int n = (int)m_games.size();
 
     // Keyboard: arrows pick a cart, Enter plays, Down reaches the detail buttons.
-    const bool keys = m_zone == Zone::Content && m_modal == Modal::None && !running() && m_tab == Tab::Library &&
+    const bool keys = m_zone == Zone::Content && page_has_keys() && !running() && m_tab == Tab::Library &&
                       Scene::FrameCount() != m_keys_used_frame;
     if (keys) {
         if (m_detail_focus < 0) {

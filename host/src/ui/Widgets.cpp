@@ -310,10 +310,14 @@ bool chip(const RectF& r, const String& label, bool active, bool focused) {
     return clicked(r);
 }
 
-void pokedex_dock(int owned, int total) {
-    const Theme& t = T();
+RectF pokedex_dock_rect() {
     const double w = px(58), h = px(230);
-    const RectF r{Scene::Width() - w, Scene::Height() - px(30) - h, w, h};
+    return RectF{Scene::Width() - w, Scene::Height() - px(30) - h, w, h};
+}
+
+void pokedex_dock(int owned, int total, bool focused) {
+    const Theme& t = T();
+    const RectF r = pokedex_dock_rect();
     r.drawShadow(Vec2{-px(6), px(8)}, px(22), 0, hex(0x5A1E3240));
     r.rounded(px(26), 0, 0, px(26)).draw(t.dex_body);
     const Vec2 lc{r.x + px(12 + 18), r.y + px(14 + 18)};
@@ -321,10 +325,21 @@ void pokedex_dock(int owned, int total) {
     Circle{lc, px(18)}.draw(t.dex_lens);
     RectF{r.x, r.y + px(66), r.w, px(4)}.draw(hex6(0x2B1F26));
     const String label = U"{} {} / {}"_fmt(tr(Str::Dex), owned, total);
+    const double size = std::min(17.0, 17.0 * px(134) / text_width(label, 17)); // "251 / 251" is the longest
     const double line_h = px(17 * 1.2);
     const Vec2 pivot{r.x + px(14) + line_h, r.y + px(82)};
+    if (focused) {
+        // Open on the right, where the dock meets the window edge.
+        const double far = px(8);
+        RectF{r.x - px(1.5), r.y - px(1.5), r.w + far, r.h + px(3)}
+            .rounded(px(27.5), 0, 0, px(27.5))
+            .drawFrame(px(3), t.focus);
+        RectF{r.x - px(3.5), r.y - px(3.5), r.w + far, r.h + px(7)}
+            .rounded(px(29.5), 0, 0, px(29.5))
+            .drawFrame(px(1), t.focus_edge);
+    }
     const Transformer2D rot{Mat3x2::Rotate(90_deg, pivot)};
-    text(label, 17, pivot, ball::white);
+    text(label, size, pivot, ball::white);
 }
 
 void toast(const String& message, double alpha) {

@@ -52,6 +52,12 @@ std::string decode_name(const uint8_t* p, size_t max_len) {
     return s;
 }
 
+OwnedSet read_owned(const uint8_t* flags, size_t count) {
+    OwnedSet s;
+    for (size_t i = 0; i < count && i < s.size(); i++) s[i] = (flags[i / 8] >> (i % 8)) & 1;
+    return s;
+}
+
 bool parse(const std::vector<uint8_t>& sram, Info* out) {
     if (check(sram) != Check::Ok) return false;
     const uint8_t* d = sram.data();
@@ -62,6 +68,7 @@ bool parse(const std::vector<uint8_t>& sram, Info* out) {
     out->hours = d[kPlayHours];
     out->minutes = d[kPlayMinutes];
     out->seconds = d[kPlaySeconds];
+    out->owned = read_owned(d + kOwned, 151);
     return true;
 }
 

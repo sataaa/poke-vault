@@ -94,7 +94,9 @@ bool slider(const RectF& r, int& value, bool focused, bool& dragging);
 // A chip; returns true when clicked.
 bool chip(const RectF& r, const String& label, bool active, bool focused);
 
-void pokedex_dock(int owned, int total);
+// The minimised Pokédex on the right window edge.
+RectF pokedex_dock_rect();
+void pokedex_dock(int owned, int total, bool focused);
 
 void toast(const String& message, double alpha);
 

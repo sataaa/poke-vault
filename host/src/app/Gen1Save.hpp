@@ -1,8 +1,10 @@
 // Reads what a Gen 1 save (Red, Blue, Yellow) says about itself: the player's
-// name, badges and play time. Pure functions over the raw 32 KiB SRAM, exactly
-// as the games and emulators store it. Nothing here ever changes a save.
+// name, badges, play time and the species its Pokédex owns. Pure functions over
+// the raw 32 KiB SRAM, exactly as the games and emulators store it. Nothing here
+// ever changes a save.
 #pragma once
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -15,6 +17,7 @@ constexpr size_t kSramSize = 0x8000;
 // Offsets into the SRAM image (bank 1 holds the main data).
 constexpr size_t kPlayerName = 0x2598;
 constexpr size_t kPlayerNameLength = 11; // including the 0x50 terminator
+constexpr size_t kOwned = 0x25A3; // Pokédex owned flags: 19 bytes, bit n-1 = species n
 constexpr size_t kBadges = 0x2602;
 constexpr size_t kPlayHours = 0x2CED;
 constexpr size_t kPlayMinutes = 0x2CEF;
@@ -29,10 +32,16 @@ enum class Check {
     BadChecksum, // the main data does not add up: empty, damaged or not a Gen 1 save
 };
 
+// Pokédex owned flags of a Gen 1 or Gen 2 save: bit n-1 = species n.
+using OwnedSet = std::bitset<251>;
+// Reads the flags of species 1..count from packed bytes, lowest bit first.
+OwnedSet read_owned(const uint8_t* flags, size_t count);
+
 struct Info {
     std::string name; // UTF-8, as the game shows it
     int badges = 0;   // 0..8 (Gen 2: 0..16)
     int hours = 0, minutes = 0, seconds = 0;
+    OwnedSet owned;   // Gen 1: species 1..151 only
 };
 
 // The checksum the game would store for this image: the complement of the

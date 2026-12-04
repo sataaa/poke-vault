@@ -163,7 +163,7 @@ void HostApp::draw_settings() {
     const double x0 = std::round((W - px(1344)) / 2);
     const double col_w = px(640);
     const double top = area.y;
-    const bool keys = m_zone == Zone::Content && m_modal == Modal::None && Scene::FrameCount() != m_keys_used_frame;
+    const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
     const bool editing = m_edit != Edit::None;
     const bool capturing = m_capture_row >= 0;
 

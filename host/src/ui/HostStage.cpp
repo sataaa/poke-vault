@@ -191,7 +191,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
         const int vol = app::faded_volume(h.audio, m_cfg.game_volume);
         h.session->set_volume(vol, vol == 0);
     }
-    const bool glow = focused && m_zone == Zone::Content && m_modal == Modal::None;
+    const bool glow = focused && m_zone == Zone::Content && page_has_keys();
     h.glow = app::fade_toward(h.glow, glow ? 1.0 : 0.0, dt, g_ui.animations ? kGlowFade : kQuickFade);
 
     if (h.session && h.session->finished() && h.off_t < 0) {

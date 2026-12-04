@@ -245,6 +245,22 @@ enum class Str : int {
     SvRecoverUnreadable,
     DetBackup,
     BackupFailedToast,
+    // Pokédex
+    DexOwned,
+    DexMinimise,
+    DexFilterAll,
+    DexFilterOwned,
+    DexFilterMissing,
+    DexLegend,
+    DexGameRed, // the six games in the order of app::dex::kGameIds
+    DexGameBlue,
+    DexGameYellow,
+    DexGameGold,
+    DexGameSilver,
+    DexGameCrystal,
+    DexNumber,
+    DexNoneOwned,
+    DexNoneMissing,
     Count
 };
 
