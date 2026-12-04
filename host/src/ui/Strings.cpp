@@ -252,6 +252,22 @@ constexpr const char32_t* kEnglish[] = {
     U"That set-aside copy couldn't be read, so nothing was created.",
     U"The backup before this game failed: {}",
     U"The backup before this game didn't work. Your save is fine; the log has the details.",
+    // Pokédex
+    U"Owned {} / {}",
+    U"— Minimise",
+    U"All",
+    U"Owned",
+    U"Missing",
+    U"Dots show which game owns it",
+    U"Red",
+    U"Blue",
+    U"Yellow",
+    U"Gold",
+    U"Silver",
+    U"Crystal",
+    U"No.{}",
+    U"No Pokémon yet. Catch one and save in the game, then turn the game off: it will be waiting here!",
+    U"Nothing is missing. You own every Pokémon here!",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

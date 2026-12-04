@@ -14,7 +14,9 @@
 #include <vector>
 
 #include "../app/Config.hpp"
+#include "../app/DexPictures.hpp"
 #include "../app/Paths.hpp"
+#include "../app/Pokedex.hpp"
 #include "../app/SaveLibrary.hpp"
 #include "../app/Session.hpp"
 #include "Widgets.hpp"
@@ -102,6 +104,8 @@ private:
     void draw_delete_modal(double scale);
     void draw_settings();
     void draw_onboarding();
+    void draw_dock();
+    void draw_dex();
     void draw_modal();
     void draw_toast();
 
@@ -123,6 +127,17 @@ private:
     void open_saves_on(int game_index);
     void saves_edit_failed(app::SaveEdit r, const std::string& err);
     void switch_tab(Tab t);
+    // Pokédex overlay
+    void load_dex_pictures();
+    void refresh_dex(); // owned species, read again only when the library changes
+    void open_dex();
+    void close_dex();
+    void set_dex_filter(app::dex::Filter f);
+    void handle_dex_keys();
+    void draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest);
+    double dex_max_scroll() const;
+    // No dialog or Pokédex over the page, so the page (or the focused game) may use the keyboard.
+    bool page_has_keys() const { return m_modal == Modal::None && !m_dex_open; }
     bool game_has_keyboard() const;
     bool running() const { return !m_hh.empty(); }
     int handheld_of_game(int game) const;     // -1 when that cart is not playing
@@ -153,7 +168,7 @@ private:
     bool m_onboarding = false;
     Tab m_tab = Tab::Library;
     Zone m_zone = Zone::Content;
-    int m_tab_focus = 0;
+    int m_tab_focus = 0; // 0..2 the tabs, 3 the Pokédex dock
     int32 m_keys_used_frame = -1; // frame whose key press the tabs already handled
     int m_selected = 0;
     int m_detail_focus = -1; // -1 shelf, 0 Manage save, 1 Play
@@ -229,6 +244,23 @@ private:
         std::map<std::string, size_t> deleted_backups;
         std::map<std::string, std::filesystem::path> deleted_newest;
     } m_sv_cache;
+
+    // Pokédex overlay
+    enum class DexFocus { All, Owned, Missing, Minimise, List };
+    bool m_dex_open = false;
+    int32 m_dex_open_frame = -1; // the click that opened it is not a click outside it
+    double m_dex_k = 0;          // 0 docked .. 1 open
+    DexFocus m_dex_focus = DexFocus::All;
+    app::dex::Filter m_dex_filter = app::dex::Filter::All;
+    double m_dex_scroll = 0; // in design pixels
+    uint64 m_dex_rev = 0;
+    int m_dex_size = app::dex::kGen1Size, m_dex_owned = 0;
+    app::dex::Owners m_dex_owners{};
+    std::vector<int> m_dex_list; // the species the filter shows
+    Texture m_dex_atlas;         // every picture, in number order
+    std::vector<ColorF> m_dex_backgrounds;
+    std::vector<int> m_dex_swallow; // keys still held from the overlay: no game sees them until released
+
     // Backups / delete dialogs
     std::string m_sv_target;
     bool m_sv_target_deleted = false;

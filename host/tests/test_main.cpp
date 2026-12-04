@@ -1,15 +1,18 @@
 // Unit tests for the host logic that does not need a window: catalogue
 // parsing, the save library (commit, quarantine, many saves per game,
 // backups), Gen 1 and Gen 2 save reading, the Gen 2 clock, the end-of-session save rules, config
-// loading, input mapping, the running-games stage rules and pixel conversion.
+// loading, input mapping, the running-games stage rules, pixel conversion, and the
+// Pokédex (owned species across saves, decoding pictures from a ROM).
 //
-//   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files]
+//   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
 //
-// The optional folder adds checks against real saves (every *.sav in it must
-// be a valid Gen 1 save); none are part of the repository.
+// The first optional folder adds checks against real saves (every *.sav in it must
+// be a valid Gen 1 save). The second one, the app's games folder, checks that the
+// pictures of every game installed there can be decoded. Pass "" to leave out
+// the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,Pokedex,DexPictures}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <cstdio>
@@ -17,15 +20,18 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "app/Catalogue.hpp"
 #include "app/Config.hpp"
+#include "app/DexPictures.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
 #include "app/InputMap.hpp"
 #include "app/Json.hpp"
+#include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "app/SessionPolicy.hpp"
 #include "app/Stage.hpp"
@@ -67,6 +73,7 @@ static void write_file(const fs::path& p, const std::string& s) {
 
 static std::string games_json_path;
 static std::string reference_saves_dir;
+static std::string installed_games_dir;
 
 // --- catalogue --------------------------------------------------------------
 
@@ -1897,9 +1904,551 @@ static void test_stage_routing_and_volume() {
     CHECK(faded_volume(2.0, 80) == 80);
 }
 
+// --- Pokédex ----------------------------------------------------------------
+
+// A save of `game` that owns the given species, with its flags at literal offsets.
+static std::vector<uint8_t> owning(const std::string& game, const std::vector<int>& species) {
+    const bool gen1 = game == "pokered" || game == "pokeblue" || game == "pokeyellow", crystal = game == "pokecrystal";
+    std::vector<uint8_t> d = gen1 ? make_sram(kRed, 0, 1, 0, 0) : make_gen2(crystal);
+    const size_t flags = gen1 ? 0x25A3 : crystal ? 0x2A27 : 0x2A4C;
+    for (int n : species) d[flags + (n - 1) / 8] |= (uint8_t)(1 << ((n - 1) % 8));
+    if (gen1) {
+        d[0x3523] = app::gen1::checksum(d.data());
+    } else {
+        const unsigned sum = app::gen2::checksum(d.data(), crystal ? app::gen2::Layout::Crystal : app::gen2::Layout::GoldSilver);
+        const size_t at = crystal ? 0x2D0D : 0x2D69;
+        d[at] = (uint8_t)sum;
+        d[at + 1] = (uint8_t)(sum >> 8);
+    }
+    return d;
+}
+
+static std::vector<app::InstalledGame> installed(const std::vector<std::string>& ids) {
+    std::vector<app::InstalledGame> out;
+    for (const std::string& id : ids) out.push_back(fake_game(id));
+    return out;
+}
+
+static app::dex::Owners owners_of(const app::SaveLibrary& lib) {
+    return app::dex::collect_owners(lib, [&](const std::string& id) { return lib.summarize(id); });
+}
+
+constexpr uint8_t kRedDot = 1, kBlueDot = 2, kYellowDot = 4, kGoldDot = 8, kSilverDot = 16, kCrystalDot = 32;
+
+static void test_dex_owned_flags() {
+    for (const char* game : {"pokered", "pokegold", "pokecrystal"}) {
+        const bool gen1 = std::string(game) == "pokered";
+        app::gen1::Info info;
+        info.owned.set(); // stale flags must not survive
+        const auto d = owning(game, {1, 8, 9, 151});
+        CHECK(gen1 ? app::gen1::parse(d, &info) : app::gen2::parse(d, &info));
+        CHECK(info.owned.count() == 4);
+        CHECK(info.owned[0] && info.owned[7] && info.owned[8] && info.owned[150]);
+    }
+    // Every bit set: Gen 1 stops at 151, Gen 2 at 251.
+    std::vector<int> all;
+    for (int n = 1; n <= 152; n++) all.push_back(n);
+    app::gen1::Info info;
+    CHECK(app::gen1::parse(owning("pokered", all), &info));
+    CHECK(info.owned.count() == 151 && !info.owned[151]);
+    for (int n = 153; n <= 256; n++) all.push_back(n);
+    CHECK(app::gen2::parse(owning("pokecrystal", all), &info));
+    CHECK(info.owned.count() == 251);
+}
+
+static void test_dex_names_and_size() {
+    using namespace app::dex;
+    auto name = [](int n) { return std::string(species_name(n)); };
+    CHECK(name(1) == "Bulbasaur" && name(25) == "Pikachu" && name(151) == "Mew" && name(152) == "Chikorita");
+    CHECK(name(29) == "Nidoran\xE2\x99\x80" && name(32) == "Nidoran\xE2\x99\x82");
+    CHECK(name(83) == "Farfetch'd" && name(122) == "Mr. Mime" && name(201) == "Unown");
+    CHECK(name(233) == "Porygon2" && name(250) == "Ho-Oh" && name(251) == "Celebi");
+    CHECK(name(0).empty() && name(252).empty() && name(-1).empty());
+
+    CHECK(dex_size({}) == 151);
+    CHECK(dex_size(installed({"pokered", "pokeblue", "pokeyellow", "pokestadium"})) == 151);
+    for (const char* id : {"pokegold", "pokesilver", "pokecrystal"}) CHECK(dex_size(installed({"pokered", id})) == 251);
+}
+
+static void test_dex_union() {
+    using namespace app::dex;
+    app::SaveLibrary lib(app::DataPaths{fresh_dir("dex-union")});
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed(installed({"pokered", "pokeblue"}));
+    write_bytes(lib.canonical_path("pokered"), owning("pokered", {1}));
+    write_bytes(lib.canonical_path("pokeblue"), owning("pokeblue", {1, 25}));
+    Owners o = owners_of(lib);
+    CHECK(o[0] == (kRedDot | kBlueDot) && o[24] == kBlueDot && o[150] == 0);
+    CHECK(owned_count(o, 151) == 2);
+    CHECK(list_species(o, 151, Filter::All).size() == 151);
+    CHECK(list_species(o, 151, Filter::Owned) == (std::vector<int>{1, 25}));
+    const auto missing = list_species(o, 151, Filter::Missing);
+    CHECK(missing.size() == 149 && missing.front() == 2 && missing.back() == 151);
+
+    // A second Red save adds to the same dot, whichever save is in the cartridge.
+    CHECK(lib.create_save("pokered", &id, &err) == app::SaveEdit::Ok);
+    write_bytes(lib.canonical_path(id), owning("pokered", {1, 4}));
+    o = owners_of(lib);
+    CHECK(o[0] == (kRedDot | kBlueDot) && o[3] == kRedDot && owned_count(o, 151) == 3);
+}
+
+static void test_dex_gen2() {
+    using namespace app::dex;
+    app::DataPaths paths{fresh_dir("dex-gen2")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed(installed({"pokered", "pokegold", "pokesilver", "pokecrystal"}));
+    write_bytes(lib.canonical_path("pokegold"), owning("pokegold", {25, 152}) + clock_block());
+    write_bytes(lib.canonical_path("pokesilver"), owning("pokesilver", {25, 153}));
+    write_bytes(lib.canonical_path("pokecrystal"), owning("pokecrystal", {1}));
+    Owners o = owners_of(lib);
+    CHECK(o[24] == (kGoldDot | kSilverDot) && o[151] == kGoldDot && o[152] == kSilverDot && o[0] == kCrystalDot);
+    CHECK(owned_count(o, 251) == 4);
+
+    // Gold, Silver and Crystal are gone, their saves are not.
+    app::SaveLibrary later(paths);
+    later.load(&err);
+    const auto games = installed({"pokered"});
+    later.set_installed(games);
+    o = owners_of(later);
+    CHECK(o[24] == (kGoldDot | kSilverDot) && o[0] == kCrystalDot);
+    CHECK(dex_size(games) == 151 && owned_count(o, dex_size(games)) == 2);
+    CHECK(list_species(o, 151, Filter::Owned) == (std::vector<int>{1, 25}));
+    CHECK(list_species(o, 151, Filter::All).back() == 151);
+}
+
+static void test_dex_saves_not_counted() {
+    using namespace app::dex;
+    app::SaveLibrary lib(app::DataPaths{fresh_dir("dex-not-counted")});
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed(installed({"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver"}));
+    std::vector<uint8_t> damaged = owning("pokered", {1, 2, 3});
+    damaged[0x2700] ^= 1;
+    write_bytes(lib.canonical_path("pokered"), damaged);
+    write_bytes(lib.canonical_path("pokeblue"), std::vector<uint8_t>(0x8000, 0xFF)); // blank
+    write_bytes(lib.canonical_path("pokeyellow"), owning("pokeyellow", {7}));
+    std::vector<uint8_t> never_saved(0x8000, 0);
+    never_saved[0x10] = 5;
+    write_bytes(lib.canonical_path("pokegold"), never_saved);
+    Owners o = owners_of(lib); // Silver's file does not exist
+    CHECK(owned_count(o, 251) == 1 && o[6] == kYellowDot);
+}
+
+static void test_dex_follows_the_library() {
+    using namespace app::dex;
+    app::DataPaths paths{fresh_dir("dex-commit")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed(installed({"pokered"}));
+    uint64_t rev = lib.revision();
+    auto changed_to = [&](std::vector<int> expected) {
+        const bool changed = lib.revision() != rev;
+        rev = lib.revision();
+        return changed && list_species(owners_of(lib), 151, Filter::Owned) == expected;
+    };
+    const fs::path working = paths.sessions() / "pokered-1" / "pokered.sav";
+    write_bytes(working, owning("pokered", {1}));
+    CHECK(owned_count(owners_of(lib), 151) == 0); // only committed saves count
+    CHECK(lib.commit("pokered", working, &err));
+    CHECK(changed_to({1}));
+    CHECK(lib.backup_before_session("pokered", &err));
+    write_bytes(working, owning("pokered", {1, 4}));
+    CHECK(lib.commit("pokered", working, &err));
+    CHECK(changed_to({1, 4}));
+    CHECK(lib.restore_backup("pokered", lib.list_backups("pokered").back().path, &err) == app::SaveEdit::Ok);
+    CHECK(changed_to({1}));
+    const fs::path file = fresh_dir("dex-import") / "red.sav";
+    write_bytes(file, owning("pokered", {7}));
+    CHECK(lib.import_save("pokered", file, &id, &err) == app::SaveEdit::Ok);
+    CHECK(changed_to({1, 7}));
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Ok);
+    CHECK(changed_to({7}));
+}
+
+// Bits written as text, packed from the high bit down.
+static std::vector<uint8_t> pack(uint8_t header, const std::string& bits) {
+    std::vector<uint8_t> out{header};
+    for (size_t i = 0; i < bits.size(); i++) {
+        if (i % 8 == 0) out.push_back(0);
+        if (bits[i] == '1') out.back() |= (uint8_t)(0x80 >> (i % 8));
+    }
+    return out;
+}
+
+// A run of `n` empty bit pairs, as Gen 1 picture data stores it.
+static std::string empty_pairs(int n) {
+    int width = 1;
+    while (n > (2 << width) - 2) width++;
+    std::string s(width - 1, '1');
+    s += '0';
+    for (int i = width - 1; i >= 0; i--) s += ((n - ((1 << width) - 1)) >> i) & 1 ? '1' : '0';
+    return s;
+}
+
+static void test_dex_gen1_pictures() {
+    using app::dex::decode_gen1_picture;
+    CHECK(empty_pairs(1) == "00" && empty_pairs(2) == "01" && empty_pairs(3) == "1000" && empty_pairs(32) == "1111000001");
+    // One tile, 32 pairs a plane. `a` starts with the pair 10, `b` with 01; the rest is empty.
+    const std::string a = "1" "10" "00" "1111000000", b = "1" "01" "00" "1111000000", none = "0" "1111000001";
+    auto top_row = [](const std::string& bits) {
+        std::vector<uint8_t> shades;
+        if (!decode_gen1_picture(pack(0x11, bits).data(), pack(0x11, bits).size(), 1, &shades)) return std::string("bad");
+        std::string row;
+        for (int i = 0; i < 8; i++) row += (char)('0' + shades[i]);
+        for (size_t i = 8; i < shades.size(); i++)
+            if (shades[i]) return std::string("stray pixel");
+        return shades.size() == 64 ? row : std::string("bad size");
+    };
+    // <which plane is first> <first plane> <mode> <second plane>
+    CHECK(top_row("0" + a + "0" + none) == "11111111"); // the low plane alone
+    CHECK(top_row("1" + a + "0" + none) == "22222222"); // the high plane alone
+    CHECK(top_row("0" + a + "0" + b) == "13333333");  // mode 0: both planes are deltas
+    CHECK(top_row("0" + a + "10" + b) == "31333333"); // mode 1: the second is a plain difference from the first
+    CHECK(top_row("0" + a + "11" + b) == "31111111"); // mode 2: a delta of that difference
+    CHECK(top_row("1" + a + "10" + b) == "32333333");
+    CHECK(top_row("1" + a + "11" + b) == "32222222");
+
+    // Pairs run down a two-pixel column before the next one; deltas run on across tiles.
+    const std::string wide = "1" "11" "01" "00" + empty_pairs(15) + "10" "00" + empty_pairs(128 - 18);
+    const std::vector<uint8_t> two = pack(0x22, "0" + wide + "0" "0" + empty_pairs(128));
+    std::vector<uint8_t> shades;
+    CHECK(decode_gen1_picture(two.data(), two.size(), 2, &shades) && shades.size() == 256);
+    if (shades.size() == 256) {
+        std::string rows;
+        for (int i = 0; i < 48; i++) rows += (char)('0' + shades[i]);
+        // Row 0: 11 = on, off. Row 1: 01 in the first column and 10 in the second = one pixel.
+        CHECK(rows == "1000000000000000" "0100000000000000" "0000000000000000");
+    }
+
+    // Wrong size, cut off anywhere, or a run that leaves the picture.
+    const std::vector<uint8_t> good = pack(0x11, "0" + a + "11" + b);
+    CHECK(!decode_gen1_picture(good.data(), good.size(), 2, &shades));
+    CHECK(!decode_gen1_picture(good.data(), good.size(), 0, &shades));
+    CHECK(!decode_gen1_picture(good.data(), good.size(), 8, &shades));
+    for (size_t n = 0; n < good.size(); n++) {
+        const std::vector<uint8_t> cut(good.begin(), good.begin() + n);
+        CHECK(!decode_gen1_picture(cut.data(), cut.size(), 1, &shades));
+    }
+    const std::vector<uint8_t> over = pack(0x11, "0" "0" + empty_pairs(33) + std::string(64, '0'));
+    CHECK(!decode_gen1_picture(over.data(), over.size(), 1, &shades));
+    const std::vector<uint8_t> endless(64, 0xFF);
+    std::vector<uint8_t> ones = endless;
+    ones[0] = 0x11;
+    ones[1] = 0x3F; // a length that never ends
+    CHECK(!decode_gen1_picture(ones.data(), ones.size(), 1, &shades));
+}
+
+static void test_dex_lz3() {
+    using app::dex::decompress_lz3;
+    using Bytes = std::vector<uint8_t>;
+    auto unpack = [](const Bytes& in, size_t max = 4096) {
+        Bytes out;
+        return decompress_lz3(in.data(), in.size(), max, &out) ? out : Bytes{0xBA, 0xD0};
+    };
+    const Bytes bad{0xBA, 0xD0};
+    CHECK(unpack({0xFF}).empty());
+    CHECK(unpack({0x02, 1, 2, 3, 0xFF}) == (Bytes{1, 2, 3}));                         // literal
+    CHECK(unpack({0x23, 7, 0xFF}) == (Bytes{7, 7, 7, 7}));                            // one byte repeated
+    CHECK(unpack({0x44, 1, 2, 0x40, 9, 8, 0xFF}) == (Bytes{1, 2, 1, 2, 1, 9}));       // two bytes in turn
+    CHECK(unpack({0x62, 0xFF}) == (Bytes{0, 0, 0}));                                  // zeros
+    CHECK(unpack({0x02, 1, 2, 3, 0x81, 0x00, 0x01, 0xFF}) == (Bytes{1, 2, 3, 2, 3})); // copy, from the start
+    CHECK(unpack({0x02, 1, 2, 3, 0x83, 0x81, 0xFF}) == (Bytes{1, 2, 3, 2, 3, 2, 3})); // copy, back from here, overlapping
+    CHECK(unpack({0x01, 0x01, 0xC0, 0xA1, 0x81, 0xFF}) == (Bytes{0x01, 0xC0, 0x80, 0x03})); // mirrored bits
+    CHECK(unpack({0x02, 1, 2, 3, 0xC2, 0x80, 0xFF}) == (Bytes{1, 2, 3, 3, 2, 1}));    // backwards
+    CHECK(unpack({0x02, 1, 2, 3, 0xC1, 0x00, 0x01, 0xFF}) == (Bytes{1, 2, 3, 2, 1}));
+    CHECK(unpack({0xE5, 0x2B, 9, 0xFF}) == Bytes(300, 9)); // long form: command 1, 0x12B + 1 bytes
+    CHECK(unpack({0xEC, 0x20, 0xFF}) == Bytes(33, 0));
+
+    CHECK(unpack({}) == bad);
+    CHECK(unpack({0x02, 1, 2, 3}) == bad); // no end mark
+    for (const Bytes& cut : {Bytes{0x02, 1, 2}, Bytes{0x23}, Bytes{0x44, 1}, Bytes{0xE5}, Bytes{0x00, 1, 0x80},
+                             Bytes{0x00, 1, 0x80, 0x00}})
+        CHECK(unpack(cut) == bad);
+    CHECK(unpack({0x00, 1, 0x80, 0x81, 0xFF}) == bad);       // before the start
+    CHECK(unpack({0x00, 1, 0x80, 0x00, 0x01, 0xFF}) == bad); // not written yet
+    CHECK(unpack({0x80, 0x80, 0xFF}) == bad);
+    CHECK(unpack({0x01, 1, 2, 0xC2, 0x80, 0xFF}) == bad); // backwards past the start
+    CHECK(unpack({0xFC, 0x00, 0xFF}) == bad);             // a long form of the long form
+    CHECK(unpack({0x23, 7, 0xFF}, 4).size() == 4);
+    CHECK(unpack({0x23, 7, 0xFF}, 3) == bad);
+}
+
+// Hand-made ROMs: the tables where the games have them, and made-up pictures and
+// colours that differ for every species. Each picture bank holds another picture
+// at the same address, so a wrong bank shows.
+static int dex_tiles(int n) { return 5 + n % 3; }
+
+static void put_colour(std::vector<uint8_t>* rom, size_t at, int r, int g, int b) {
+    const int v = r | g << 5 | b << 10;
+    (*rom)[at] = (uint8_t)v;
+    (*rom)[at + 1] = (uint8_t)(v >> 8);
+}
+
+// Internal index numbers run against the species numbers, with a gap from 0x20 to 0x46.
+static int gen1_index(int n) { return n >= 121 ? 152 - n : 191 - n; }
+static int gen1_palette(int n) { return 152 - n; }
+
+constexpr size_t kGen1Banks[] = {0x01, 0x09, 0x0A, 0x0B, 0x0C, 0x0D};
+static int gen1_bank_slot(const std::string& game, int n) {
+    if (n == 151 && game != "pokeyellow") return 0;
+    const int index = gen1_index(n);
+    return index <= 0x1E ? 1 : index <= 0x49 ? 2 : index <= 0x73 ? 3 : index <= 0x98 ? 4 : 5;
+}
+// The bit pair that starts the picture's only line, which runs on to the right edge.
+static int gen1_pair(int n, int bank_slot) { return n + 100 * bank_slot; }
+
+static std::vector<uint8_t> make_gen1_rom(const std::string& game) {
+    const bool yellow = game == "pokeyellow";
+    std::vector<uint8_t> rom(0x100000, 0);
+    rom[0x14E] = yellow ? 0x04 : game == "pokeblue" ? 0x9D : 0x91;
+    rom[0x14F] = yellow ? 0x7C : game == "pokeblue" ? 0x0A : 0xE6;
+    const size_t order = yellow ? 0x410B1 : 0x41024, ids = yellow ? 0x72921 : 0x725C8, colours = yellow ? 0x72AF9 : 0x72660;
+    for (int n = 1; n <= 151; n++) {
+        const int tiles = dex_tiles(n), pairs = 32 * tiles * tiles, at = 0x6000 + n * 16;
+        for (int slot = 0; slot < 6; slot++) {
+            // Odd species use the high plane (shade 2), even ones the low plane (shade 1).
+            const int first = gen1_pair(n, slot);
+            const auto pic = pack((uint8_t)(tiles * 0x11), (n % 2 ? "1" : "0") + ("0" + empty_pairs(first)) + "10" "00" +
+                                                               empty_pairs(pairs - first - 1) + "0" "0" + empty_pairs(pairs));
+            CHECK(pic.size() <= 16);
+            std::copy(pic.begin(), pic.end(), rom.begin() + kGen1Banks[slot] * 0x4000 + at - 0x4000);
+        }
+        uint8_t* stats = &rom[!yellow && n == 151 ? 0x425B : 0x383DE + (n - 1) * 28];
+        stats[10] = (uint8_t)(tiles * 0x11);
+        stats[11] = (uint8_t)at;
+        stats[12] = (uint8_t)(at >> 8);
+        rom[order + gen1_index(n) - 1] = (uint8_t)n;
+        const int id = gen1_palette(n);
+        rom[ids + n] = (uint8_t)id;
+        put_colour(&rom, colours + id * 8, 31, 31, id % 32);
+        put_colour(&rom, colours + id * 8 + 2, id % 32, id / 32, 4);
+        put_colour(&rom, colours + id * 8 + 4, id % 32, id / 32, 9);
+    }
+    return rom;
+}
+
+// The picture's only marked row, counted down the tile columns.
+static int gen2_row(int n) { return n % 200; }
+
+static std::vector<uint8_t> make_gen2_rom(const std::string& game) {
+    const bool crystal = game == "pokecrystal";
+    std::vector<uint8_t> rom(0x200000, 0);
+    rom[0x14E] = crystal ? 0x18 : game == "pokegold" ? 0x68 : 0x0D;
+    rom[0x14F] = crystal ? 0xD2 : game == "pokegold" ? 0x2D : 0xAE;
+    const size_t pointers = (crystal ? 0x48 : 0x12) * 0x4000, unown = (crystal ? 0x49 : 0x1F) * 0x4000;
+    const size_t stats = crystal ? 0x51424 : 0x51B0B, colours = crystal ? 0xA8CE : 0xAD3D;
+    // Each stored bank and the one it stands for.
+    const std::vector<std::pair<uint8_t, size_t>> banks =
+        crystal ? std::vector<std::pair<uint8_t, size_t>>{{0x13, 0x49}, {0x14, 0x4A}, {0x1F, 0x55}, {0x15, 0x4B}}
+                : std::vector<std::pair<uint8_t, size_t>>{{0x13, 0x1F}, {0x14, 0x20}, {0x1F, 0x2E}, {0x15, 0x15}};
+    for (int n = 1; n <= 251; n++) {
+        const int tiles = dex_tiles(n), before = gen2_row(n) * 2, after = tiles * tiles * 16 - before - 2, at = 0x6000 + n * 16;
+        for (int slot = 0; slot < 4; slot++) {
+            std::vector<uint8_t> pic;
+            auto zeros = [&](int count) {
+                if (count > 0) pic.insert(pic.end(), {(uint8_t)(0xE0 | 3 << 2 | (count - 1) >> 8), (uint8_t)(count - 1)});
+            };
+            zeros(before);
+            // Shades 1, 2 and 3 side by side, further right in each bank.
+            pic.insert(pic.end(), {0x01, (uint8_t)(0xA0 >> slot), (uint8_t)(0x60 >> slot)});
+            zeros(after);
+            pic.insert(pic.end(), {0x3F, 0xFF, 0xFF}); // 32 bytes of animation, then the end
+            CHECK(pic.size() <= 16);
+            std::copy(pic.begin(), pic.end(), rom.begin() + banks[slot].second * 0x4000 + at - 0x4000);
+        }
+        rom[stats + (n - 1) * 32 + 17] = (uint8_t)(tiles * 0x11);
+        uint8_t* pointer = &rom[n == 201 ? unown : pointers + (n - 1) * 6]; // Unown has a table of its own
+        pointer[0] = banks[n % 4].first;
+        pointer[1] = (uint8_t)at;
+        pointer[2] = (uint8_t)(at >> 8);
+        put_colour(&rom, colours + n * 8, n % 32, n / 32, 4);
+        put_colour(&rom, colours + n * 8 + 2, n % 32, n / 32, 9);
+    }
+    return rom;
+}
+
+using Rgba = std::vector<int>;
+
+static Rgba pixel(const app::dex::Picture& p, int x, int y) {
+    const uint8_t* c = &p.rgba[(y * 56 + x) * 4];
+    return {c[0], c[1], c[2], c[3]};
+}
+
+// Whether the picture is exactly `ink` (by position inside the picture) on an empty background.
+static bool shows(const app::dex::Picture& p, int tiles, const Rgba& background, const std::map<std::pair<int, int>, Rgba>& ink) {
+    const int left = tiles == 7 ? 0 : 8, top = tiles == 7 ? 0 : tiles == 6 ? 8 : 16;
+    if (p.rgba.size() != 56 * 56 * 4) return false;
+    for (int i = 0; i < 3; i++)
+        if (p.background[i] != background[i]) return false;
+    for (int y = 0; y < 56; y++)
+        for (int x = 0; x < 56; x++) {
+            const auto it = ink.find({x - left, y - top});
+            if (pixel(p, x, y) != (it == ink.end() ? background : it->second)) return false;
+        }
+    return true;
+}
+
+static void test_dex_rom_pictures() {
+    using namespace app::dex;
+    std::string err;
+    std::vector<Picture> p;
+    auto gbc = [](int v) { return v * 255 / 31; };
+    auto sgb = [](int v) { return v << 3 | v >> 2; };
+
+    // The made-up index numbers reach both sides of every bank threshold.
+    const std::map<int, size_t> thresholds = {{0x1E, 0x09}, {0x1F, 0x0A}, {0x49, 0x0A}, {0x4A, 0x0B},
+                                              {0x73, 0x0B}, {0x74, 0x0C}, {0x98, 0x0C}, {0x99, 0x0D}};
+    size_t reached = 0;
+    for (int n = 1; n <= 151; n++) {
+        const auto it = thresholds.find(gen1_index(n));
+        if (it == thresholds.end()) continue;
+        CHECK(kGen1Banks[gen1_bank_slot("pokered", n)] == it->second);
+        reached++;
+    }
+    CHECK(reached == thresholds.size());
+
+    for (const std::string game : {"pokered", "pokeblue", "pokeyellow"}) {
+        const bool yellow = game == "pokeyellow"; // GBC and SGB scale colours differently
+        CHECK(decode_pictures(game, make_gen1_rom(game), &p, &err));
+        CHECK(p.size() == 151);
+        if (p.size() != 151) continue;
+        for (int n = 1; n <= 151; n++) {
+            auto scale = [&](int v) { return yellow ? gbc(v) : sgb(v); };
+            const int tiles = dex_tiles(n), id = gen1_palette(n), pair = gen1_pair(n, gen1_bank_slot(game, n));
+            const Rgba colour = {scale(id % 32), scale(id / 32), scale(n % 2 ? 9 : 4), 255};
+            std::map<std::pair<int, int>, Rgba> ink;
+            for (int x = pair / (tiles * 8) * 2; x < tiles * 8; x++) ink[{x, pair % (tiles * 8)}] = colour;
+            const bool ok = shows(p[n - 1], tiles, {255, 255, scale(id % 32), 0}, ink);
+            if (!ok) printf("     %s: picture %d is wrong\n", game.c_str(), n);
+            CHECK(ok);
+        }
+        // Species 148, worked out by hand: 6 tiles, palette 4, index 4 (bank 09), pair 248 = row 8 from x 10.
+        CHECK(pixel(p[147], 18, 16) == (yellow ? Rgba{32, 0, 32, 255} : Rgba{33, 0, 33, 255}));
+        CHECK(pixel(p[147], 17, 16) == (yellow ? Rgba{255, 255, 32, 0} : Rgba{255, 255, 33, 0}));
+    }
+    for (const std::string game : {"pokegold", "pokesilver", "pokecrystal"}) {
+        CHECK(decode_pictures(game, make_gen2_rom(game), &p, &err));
+        CHECK(p.size() == 251);
+        if (p.size() != 251) continue;
+        for (int n = 1; n <= 251; n++) {
+            const int tiles = dex_tiles(n), row = gen2_row(n), x = row / (tiles * 8) * 8 + n % 4, y = row % (tiles * 8);
+            const bool ok = shows(p[n - 1], tiles, {255, 255, 255, 0},
+                                  {{{x, y}, {gbc(n % 32), gbc(n / 32), gbc(4), 255}},
+                                   {{x + 1, y}, {gbc(n % 32), gbc(n / 32), gbc(9), 255}},
+                                   {{x + 2, y}, {0, 0, 0, 255}}});
+            if (!ok) printf("     %s: picture %d is wrong\n", game.c_str(), n);
+            CHECK(ok);
+        }
+    }
+
+    // Not the known version of that game.
+    const auto red = make_gen1_rom("pokered");
+    CHECK(!decode_pictures("pokeblue", red, &p, &err) && p.empty() && !err.empty());
+    CHECK(!decode_pictures("pokestadium", red, &p, &err));
+    CHECK(!decode_pictures("pokered", {}, &p, &err));
+    CHECK(!decode_pictures("pokered", std::vector<uint8_t>(red.begin(), red.end() - 1), &p, &err));
+    // One broken picture is enough to refuse the game.
+    auto broken = red;
+    broken[0x383DE + 70 * 28 + 12] = 0x80; // points outside the bank
+    CHECK(!decode_pictures("pokered", broken, &p, &err) && p.empty());
+    broken = red;
+    broken[0x383DE + 70 * 28 + 10] = 0x44; // no picture is 4 tiles wide
+    CHECK(!decode_pictures("pokered", broken, &p, &err));
+    broken = red;
+    broken[0x41024 + gen1_index(70) - 1] = 0; // no index number
+    CHECK(!decode_pictures("pokered", broken, &p, &err));
+    broken = make_gen2_rom("pokecrystal");
+    broken[0x48 * 0x4000 + 70 * 6] = 0xF0; // a bank the ROM does not have
+    CHECK(!decode_pictures("pokecrystal", broken, &p, &err) && p.empty());
+    broken = make_gen2_rom("pokecrystal");
+    broken[0x49 * 0x4000 + 0x2000 + 4 * 16] = 0xFF; // species 4: an empty picture
+    CHECK(!decode_pictures("pokecrystal", broken, &p, &err));
+
+    // Garbage behind a good header never reads outside the ROM.
+    uint32_t seed = 1;
+    auto noise = [&] { return (uint8_t)((seed = seed * 1664525u + 1013904223u) >> 24); };
+    for (int round = 0; round < 20; round++)
+        for (const char* game : {"pokered", "pokeyellow", "pokegold", "pokecrystal"}) {
+            const bool gen1 = std::string(game) == "pokered" || std::string(game) == "pokeyellow";
+            auto rom = gen1 ? make_gen1_rom(game) : make_gen2_rom(game);
+            const uint8_t sum[2] = {rom[0x14E], rom[0x14F]};
+            for (uint8_t& b : rom) b = noise();
+            rom[0x14E] = sum[0];
+            rom[0x14F] = sum[1];
+            CHECK(!decode_pictures(game, rom, &p, &err));
+        }
+    std::vector<uint8_t> out;
+    for (int round = 0; round < 5000; round++) {
+        std::vector<uint8_t> junk(1 + noise() % 200);
+        for (uint8_t& b : junk) b = noise();
+        decompress_lz3(junk.data(), junk.size(), 4096, &out);
+        CHECK(out.size() <= 4096);
+        junk[0] = 0x11;
+        decode_gen1_picture(junk.data(), junk.size(), 1, &out);
+    }
+}
+
+static void test_dex_picture_source() {
+    using namespace app::dex;
+    auto order = [](const std::vector<std::string>& ids) {
+        std::string s;
+        for (const auto& g : picture_sources(installed(ids))) s += g.game.id + " ";
+        return s;
+    };
+    CHECK(order({"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal", "pokestadium"}) ==
+          "pokecrystal pokegold pokesilver pokeyellow pokered pokeblue ");
+    CHECK(order({"pokered", "pokeyellow"}) == "pokeyellow pokered ");
+    CHECK(order({"pokestadium"}).empty());
+
+    const fs::path dir = fresh_dir("dex-roms");
+    auto games = installed({"pokered", "pokeyellow", "pokecrystal"});
+    for (auto& g : games) g.rom = dir / (g.game.id + ".rom");
+    write_bytes(games[0].rom, make_gen1_rom("pokered"));
+    write_bytes(games[1].rom, make_gen1_rom("pokeyellow"));
+    write_bytes(games[2].rom, make_gen2_rom("pokecrystal"));
+    PictureSet s = load_pictures(games);
+    CHECK(s.game_id == "pokecrystal" && s.pictures.size() == 251 && s.problems.empty());
+    // Crystal's ROM is damaged: Yellow's pictures, and the size stays 251.
+    write_file(games[2].rom, "not a ROM");
+    s = load_pictures(games);
+    CHECK(s.game_id == "pokeyellow" && s.pictures.size() == 151 && s.problems.size() == 1);
+    CHECK(dex_size(games) == 251);
+    // Crystal's is missing and Yellow's is another game's.
+    fs::remove(games[2].rom);
+    write_bytes(games[1].rom, make_gen1_rom("pokered"));
+    s = load_pictures(games);
+    CHECK(s.game_id == "pokered" && s.pictures.size() == 151 && s.problems.size() == 2);
+    fs::remove(games[0].rom);
+    s = load_pictures(games);
+    CHECK(s.game_id.empty() && s.pictures.empty() && s.problems.size() == 3);
+}
+
+// The player's own installed games, when their folder is given.
+static void test_dex_installed_games() {
+    if (installed_games_dir.empty()) return;
+    std::string err;
+    const auto scan = app::scan_install_root(platform::path_from_utf8(installed_games_dir),
+                                             app::parse_games_json(platform::read_text(games_json_path), &err));
+    int n = 0;
+    for (const auto& g : app::dex::picture_sources(scan.games)) {
+        std::vector<app::dex::Picture> p;
+        const bool ok = app::dex::decode_pictures(g.game.id, platform::read_bytes(g.rom), &p, &err);
+        if (!ok) printf("     %s: %s\n", g.game.id.c_str(), err.c_str());
+        CHECK(ok);
+        CHECK((int)p.size() == app::dex::dex_size({g}));
+        n++;
+    }
+    printf("     pictures of %d installed game(s) decoded\n", n);
+}
+
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
+    installed_games_dir = argc > 3 ? argv[3] : "";
     g_tmp_root = fs::temp_directory_path() / "pokevault-host-tests";
     std::error_code ec;
     fs::remove_all(g_tmp_root, ec);
@@ -1957,6 +2506,17 @@ int main(int argc, char** argv) {
         {"stage_focus", test_stage_focus},
         {"stage_layout", test_stage_layout},
         {"stage_routing_and_volume", test_stage_routing_and_volume},
+        {"dex_owned_flags", test_dex_owned_flags},
+        {"dex_names_and_size", test_dex_names_and_size},
+        {"dex_union", test_dex_union},
+        {"dex_gen2", test_dex_gen2},
+        {"dex_saves_not_counted", test_dex_saves_not_counted},
+        {"dex_follows_the_library", test_dex_follows_the_library},
+        {"dex_gen1_pictures", test_dex_gen1_pictures},
+        {"dex_lz3", test_dex_lz3},
+        {"dex_rom_pictures", test_dex_rom_pictures},
+        {"dex_picture_source", test_dex_picture_source},
+        {"dex_installed_games", test_dex_installed_games},
         {"bgra_to_rgba", test_bgra_to_rgba},
         {"json", test_json},
     };

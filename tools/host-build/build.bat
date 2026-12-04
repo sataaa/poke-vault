@@ -1,5 +1,5 @@
 @echo off
-rem build.bat <proj_dir> <siv3d_sdk_dir> [vcvars_ver] [skip_tests] [reference_saves_dir]
+rem build.bat <proj_dir> <siv3d_sdk_dir> [vcvars_ver] [skip_tests] [reference_saves_dir] [installed_games_dir]
 rem Builds the host tests and PokeVault.exe (Release x64) with the pinned MSVC toolset.
 setlocal
 set PROJ=%~1
@@ -7,6 +7,7 @@ set SDK=%~2
 set VCVARS=%~3
 set SKIP_TESTS=%~4
 set REF_SAVES=%~5
+set GAMES=%~6
 if "%VCVARS%"=="" set VCVARS=14.44
 if "%VSDEVCMD%"=="" set VSDEVCMD=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat
 call "%VSDEVCMD%" -arch=x64 -host_arch=x64 -vcvars_ver=%VCVARS% >nul
@@ -19,10 +20,10 @@ if "%SKIP_TESTS%"=="1" goto build
 if not exist tests\obj mkdir tests\obj
 cl /nologo /std:c++20 /EHsc /O2 /W3 /utf-8 /DUNICODE /D_UNICODE /Isrc /Iprotocol ^
   tests\test_main.cpp src\app\Json.cpp src\app\Catalogue.cpp src\app\Config.cpp src\app\InputMap.cpp ^
-  src\app\SaveLibrary.cpp src\app\Gen1Save.cpp src\app\Gen2Save.cpp src\app\SessionPolicy.cpp src\app\Paths.cpp src\app\Stage.cpp src\platform\Fs.cpp src\platform\Log.cpp ^
+  src\app\SaveLibrary.cpp src\app\Gen1Save.cpp src\app\Gen2Save.cpp src\app\SessionPolicy.cpp src\app\Paths.cpp src\app\Stage.cpp src\app\Pokedex.cpp src\app\DexPictures.cpp src\platform\Fs.cpp src\platform\Log.cpp ^
   /Fo:tests\obj\ /Fe:tests\host_tests.exe
 if errorlevel 1 (echo HOST_TESTS_EXIT=1 & echo HOST_BUILD_EXIT=1 & exit /b 1)
-tests\host_tests.exe protocol\games.json "%REF_SAVES%"
+tests\host_tests.exe protocol\games.json "%REF_SAVES%" "%GAMES%"
 if errorlevel 1 (echo HOST_BUILD_EXIT=1 & exit /b 1)
 
 :build

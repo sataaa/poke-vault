@@ -111,6 +111,15 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 
 You can move the saves folder in Settings, for example to a synced drive. Poke Vault moves your saves and their backups there; any files already in that folder with the same names are renamed to `<name>.backup-<time>.sav` first, and Poke Vault tells you which.
 
+### Pokédex
+
+The Pokédex on the right edge of the window counts the Pokémon you own across all your saves. Click it, or press Esc, move right past **Settings** and press Enter, to open it. Games keep running underneath, and controllers keep playing them.
+
+- It lists 251 Pokémon when Gold, Silver or Crystal is installed, otherwise 151. A Pokémon you own shows its picture, its name and one dot per game that owns it; for the others you see only the number. **All**, **Owned** and **Missing** choose what is listed.
+- Every save in the library counts, whether or not it is in a cartridge or its game is installed. Pokémon 152 to 251 are only listed and counted while Gold, Silver or Crystal is installed. Deleted saves do not count. A new catch appears once the game has saved and you have turned it off.
+- The pictures come from the ROM of one of your installed games, the first of Crystal, Gold, Silver, Yellow, Red and Blue that can be read. They are read when Poke Vault starts and kept in memory only. Red, Blue and Yellow only have pictures up to 151, so when one of them supplies the pictures for a list of 251, a Poké Ball stands in from 152 up. Without a usable ROM, every picture is a Poké Ball.
+- **Minimise**, Esc or a click outside puts it away. F1–F4 do too, and focus that handheld.
+
 ### Saves
 
 A cartridge holds one save at a time, and a game can have as many saves as you like. **Manage save** on the shelf, or the **Saves** tab, opens a cartridge to show its saves, each with the player name, play time and badges read from the save itself:
