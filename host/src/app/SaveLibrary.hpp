@@ -31,16 +31,24 @@ struct SaveRecord {
     std::string deleted_at;    // "YYYY-MM-DD HH:MM"
 };
 
+// The save formats the library reads. Told from the bytes of a save, not its name.
+enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal };
+// The format of a whole save file, with or without a clock block.
+SaveFormat detect_format(const std::vector<uint8_t>& file);
+// The format a game reads and writes; Unknown for games without a Game Boy save.
+SaveFormat format_for_game(const std::string& game_id);
+
 // What a save says about itself.
 struct SaveSummary {
-    bool has_data = false; // a non-empty canonical file exists
-    bool valid = false;    // it is a Gen 1 save with a good checksum
+    bool has_data = false; // the file holds a save (not empty, blank or never saved)
+    bool valid = false;    // it is a Gen 1 or Gen 2 save with a good checksum
     gen1::Info info;
 };
 
 // Reads any save file (a backup, a set-aside copy) and what it says.
 SaveSummary summarize_file(const fs::path& file);
-// The real-time-clock file kept beside a save (<stem>.rtc), for carts with a clock.
+// The engine's clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
+// In the library the clock is part of the save file itself.
 fs::path rtc_companion(const fs::path& save_file);
 
 struct BackupInfo {
@@ -60,10 +68,10 @@ struct QuarantinedCopy {
 enum class SaveEdit {
     Ok,
     NoSuchSave,
-    WrongGame,   // the save belongs to another game
+    WrongGame,   // the save belongs to another game, or an import has another game's format
     Locked,      // a running game holds the save (or the save in that cartridge)
     InCartridge, // delete: the save is in a cartridge
-    WrongSize,   // import: not a 32 KiB save
+    WrongSize,   // import: not the size of a Game Boy save
     BadChecksum, // import: the save data does not add up
     Unreadable,  // the file could not be read
     WriteFailed, // see err
@@ -117,8 +125,10 @@ public:
     // A new, empty save that goes straight into the game's cartridge. The save
     // that was in it stays in the library.
     SaveEdit create_save(const std::string& game_id, std::string* new_id, std::string* err);
-    // A copy of `file` (a raw 32 KiB Gen 1 save with a good checksum) as a new
-    // save in the game's cartridge. Nothing is created when it is refused.
+    // A copy of `file` as a new save in the game's cartridge. It must be a save
+    // in the game's format with a good checksum: 32 KiB, and for Gen 2 also with
+    // the clock block emulators append (44 or 48 bytes, stored as 48). Nothing
+    // is created when it is refused.
     SaveEdit import_save(const std::string& game_id, const fs::path& file, std::string* new_id, std::string* err);
     // Writes the canonical bytes to `dest`. Allowed while the save is in use.
     SaveEdit export_save(const std::string& save_id, const fs::path& dest, std::string* err);
@@ -153,11 +163,13 @@ public:
     bool is_locked(const std::string& save_id) const;
 
     // Puts a copy of the canonical save at `working`. With no canonical save,
-    // makes sure no file is there, so the game starts fresh.
+    // makes sure no file is there, so the game starts fresh. A Gen 2 save is
+    // split into what the engine reads: the 32 KiB .sav and the .rtc beside it.
     bool prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err);
-    // True if `working` exists and its bytes differ from the canonical save.
+    // True if `working` exists and its bytes differ from the canonical save (clock aside).
     bool differs_from_canonical(const std::string& save_id, const fs::path& working) const;
-    // Atomically replaces the canonical save with the working copy.
+    // Atomically replaces the canonical save with the working copy, with the
+    // clock from its .rtc appended for a Gen 2 save.
     bool commit(const std::string& save_id, const fs::path& working, std::string* err);
     // Moves the working copy aside, under quarantine/; the canonical save is untouched.
     // Returns the new path, or empty if there was nothing to keep.
@@ -187,6 +199,7 @@ private:
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,
                              std::string* err);
+    void fold_old_clocks_locked();
     void touch() { m_revision++; }
     fs::path quarantine_locked(const std::string& save_id, const std::string& instance_id, const fs::path& working,
                                std::string* err);

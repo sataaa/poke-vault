@@ -86,7 +86,7 @@ String HostApp::save_line(const app::SaveSummary& s, bool badges) const {
 }
 
 void HostApp::open_saves_on(int game_index) {
-    // Only Game Boy cartridges hold Gen 1 saves.
+    // Only Game Boy cartridges have saves here.
     if (game_index >= 0 && game_index < (int)m_games.size() && m_games[game_index].game.platform == "gb") {
         if (m_sv_cart != game_index) m_sv_open_t = 0;
         m_sv_cart = game_index;
@@ -486,13 +486,15 @@ void HostApp::draw_saves() {
                 g_ui.play(Sfx::Seat);
                 show_toast(fill_first(tr(Str::SvImported), save_name(summary(new_id))));
                 m_sv_focus_save = new_id;
-            } else if (r == app::SaveEdit::WrongSize || r == app::SaveEdit::BadChecksum || r == app::SaveEdit::Unreadable) {
+            } else if (r == app::SaveEdit::WrongSize || r == app::SaveEdit::BadChecksum ||
+                       r == app::SaveEdit::WrongGame || r == app::SaveEdit::Unreadable) {
                 PV_LOG("import of %s refused: %s", platform::path_utf8(p).c_str(), err.c_str());
                 std::error_code ec;
                 const auto size = std::filesystem::file_size(p, ec);
                 const String why = r == app::SaveEdit::WrongSize
                                        ? fill_first(tr(Str::SvImportWrongSize), Format(ec ? 0 : (uint64)size))
                                    : r == app::SaveEdit::BadChecksum ? tr(Str::SvImportBadChecksum)
+                                   : r == app::SaveEdit::WrongGame ? fill_first(tr(Str::SvImportWrongGame), short_name)
                                                                      : tr(Str::SvImportUnreadable);
                 open_notice(tr(Str::TabSaves), tr(Str::SvImportFailedTitle), why);
             } else {

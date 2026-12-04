@@ -236,6 +236,7 @@ enum class Str : int {
     SvImportFailedTitle,
     SvImportWrongSize,
     SvImportBadChecksum,
+    SvImportWrongGame,
     SvImportUnreadable,
     SvExportFailedTitle,
     SvExportFailedBody,

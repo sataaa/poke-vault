@@ -31,7 +31,7 @@ enum class Check {
 
 struct Info {
     std::string name; // UTF-8, as the game shows it
-    int badges = 0;   // 0..8
+    int badges = 0;   // 0..8 (Gen 2: 0..16)
     int hours = 0, minutes = 0, seconds = 0;
 };
 

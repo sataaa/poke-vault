@@ -5,6 +5,7 @@
 
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
+#include "Gen2Save.hpp"
 #include "Json.hpp"
 
 namespace pv::app {
@@ -21,19 +22,54 @@ fs::path rtc_companion(const fs::path& save_file) {
 }
 
 namespace {
-// Copies an existing file atomically; true when `from` does not exist.
-bool copy_if_present(const fs::path& from, const fs::path& to, std::string* err) {
+bool game_has_clock(const std::string& game_id) {
+    const SaveFormat f = format_for_game(game_id);
+    return f == SaveFormat::GoldSilver || f == SaveFormat::Crystal;
+}
+
+// Turns the bytes of the working copy `working` into the library's form: for a
+// Gen 2 game, the clock from the .rtc beside it is appended. No .rtc, or one
+// that is not a clock: no block. False (and `data` unchanged) only when the
+// .rtc is there but cannot be read.
+bool append_clock(const std::string& game_id, const fs::path& working, std::vector<uint8_t>* data, std::string* err) {
     std::error_code ec;
-    if (!fs::is_regular_file(from, ec)) return true;
+    const fs::path rtc = rtc_companion(working);
+    if (!game_has_clock(game_id) || data->size() != gen2::kSramSize || !fs::is_regular_file(rtc, ec)) return true;
     bool ok = false;
-    std::vector<uint8_t> data = platform::read_bytes(from, &ok);
+    const std::vector<uint8_t> clock = platform::read_bytes(rtc, &ok);
     if (!ok) {
-        if (err) *err = "cannot read " + path_utf8(from);
+        if (err) *err = "cannot read " + path_utf8(rtc);
         return false;
     }
-    return platform::write_file_atomic(to, data.data(), data.size(), err);
+    std::vector<uint8_t> block;
+    if (gen2::block_from_engine(clock, &block)) data->insert(data->end(), block.begin(), block.end());
+    else PV_LOG("%s is not a clock file (%zu bytes): the save is kept without its clock", path_utf8(rtc).c_str(), clock.size());
+    return true;
 }
 } // namespace
+
+SaveFormat detect_format(const std::vector<uint8_t>& file) {
+    std::vector<uint8_t> sram, block;
+    if (!gen2::split(file, &sram, &block)) return SaveFormat::Unknown;
+    // Gen 2 first: its checks are far stronger than Gen 1's single checksum
+    // byte, which a Gen 2 save matches by chance once in 256.
+    switch (gen2::detect(sram)) {
+    case gen2::Layout::GoldSilver: return SaveFormat::GoldSilver;
+    case gen2::Layout::Crystal: return SaveFormat::Crystal;
+    case gen2::Layout::None: break;
+    }
+    // A Gen 2 game that was played but never saved leaves scratch bytes that can
+    // fit Gen 1's checksum too. A real Gen 1 save has data in this area.
+    if (gen2::never_saved(sram)) return SaveFormat::Unknown;
+    return gen1::check(sram) == gen1::Check::Ok ? SaveFormat::Gen1 : SaveFormat::Unknown;
+}
+
+SaveFormat format_for_game(const std::string& game_id) {
+    if (game_id == "pokered" || game_id == "pokeblue" || game_id == "pokeyellow") return SaveFormat::Gen1;
+    if (game_id == "pokegold" || game_id == "pokesilver") return SaveFormat::GoldSilver;
+    if (game_id == "pokecrystal") return SaveFormat::Crystal;
+    return SaveFormat::Unknown;
+}
 
 std::vector<fs::path> SaveLibrary::load(std::string* err) {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -89,8 +125,52 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
                q.empty() ? (qerr.empty() ? "absent" : qerr.c_str()) : ("quarantined at " + path_utf8(q)).c_str());
     }
     if (j["locks"].size() > 0) persist_locked();
+    fold_old_clocks_locked();
     touch();
     return quarantined;
+}
+
+// The library used to keep a Gen 2 save's clock as <save stem>.rtc beside it.
+// Moves each one into the block at the end of its save.
+void SaveLibrary::fold_old_clocks_locked() {
+    std::error_code ec;
+    for (const auto& [id, r] : m_saves) {
+        if (r.deleted || !game_has_clock(r.game_id)) continue;
+        const fs::path sav = canonical_locked(r), rtc = rtc_companion(sav);
+        if (!fs::is_regular_file(rtc, ec) || !fs::is_regular_file(sav, ec)) continue;
+        auto leave = [&](const std::string& why) {
+            PV_LOG("old clock file %s left in place: %s", path_utf8(rtc).c_str(), why.c_str());
+        };
+        bool ok_rtc = false, ok_sav = false;
+        const std::vector<uint8_t> clock = platform::read_bytes(rtc, &ok_rtc);
+        std::vector<uint8_t> data = platform::read_bytes(sav, &ok_sav), sram, have, block;
+        if (!ok_rtc || !ok_sav) {
+            leave("cannot read it or its save");
+            continue;
+        }
+        if (!gen2::block_from_engine(clock, &block)) {
+            leave("not a clock file (" + std::to_string(clock.size()) + " bytes)");
+            continue;
+        }
+        if (!gen2::split(data, &sram, &have)) {
+            leave("its save has " + std::to_string(data.size()) + " bytes");
+            continue;
+        }
+        if (have.empty()) {
+            data.insert(data.end(), block.begin(), block.end());
+            std::string err;
+            if (!platform::write_file_atomic(sav, data.data(), data.size(), &err)) {
+                leave(err);
+                continue;
+            }
+            PV_LOG("clock of save '%s' moved from its .rtc file into the save", id.c_str());
+        } else if (have != block) {
+            leave("its save already has a clock");
+            continue;
+        } // else: an earlier fold stopped before removing the .rtc
+        fs::remove(rtc, ec);
+        if (ec) leave(ec.message());
+    }
 }
 
 void SaveLibrary::set_installed(const std::vector<InstalledGame>& games) {
@@ -165,11 +245,12 @@ bool SaveLibrary::is_locked(const std::string& save_id) const {
 }
 
 bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err) {
-    fs::path canonical = canonical_path(save_id);
-    if (canonical.empty()) {
+    const std::optional<SaveRecord> rec = record(save_id);
+    if (!rec) {
         if (err) *err = "no save record '" + save_id + "'";
         return false;
     }
+    const fs::path canonical = canonical_path(save_id);
     std::error_code ec;
     fs::create_directories(working.parent_path(), ec);
     fs::remove(working, ec);
@@ -181,9 +262,15 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
         if (err) *err = "cannot read " + path_utf8(canonical);
         return false;
     }
-    if (!platform::write_file_atomic(working, data.data(), data.size(), err)) return false;
-    // Carts with a clock (Gold, Silver, Crystal) keep it beside the save.
-    return copy_if_present(rtc_companion(canonical), rtc_companion(working), err);
+    // Carts with a clock (Gold, Silver, Crystal): the engine reads it from its own file.
+    std::vector<uint8_t> sram, block, rtc;
+    if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
+        data = std::move(sram);
+        if (gen2::engine_from_block(block, &rtc) &&
+            !platform::write_file_atomic(rtc_companion(working), rtc.data(), rtc.size(), err))
+            return false;
+    }
+    return platform::write_file_atomic(working, data.data(), data.size(), err);
 }
 
 bool SaveLibrary::differs_from_canonical(const std::string& save_id, const fs::path& working) const {
@@ -191,16 +278,19 @@ bool SaveLibrary::differs_from_canonical(const std::string& save_id, const fs::p
     if (!fs::is_regular_file(working, ec)) return false;
     bool ok_w = false, ok_c = false;
     std::vector<uint8_t> w = platform::read_bytes(working, &ok_w);
-    std::vector<uint8_t> c = platform::read_bytes(canonical_path(save_id), &ok_c);
+    std::vector<uint8_t> c = platform::read_bytes(canonical_path(save_id), &ok_c), sram, block;
+    const std::optional<SaveRecord> rec = record(save_id);
+    if (rec && game_has_clock(rec->game_id) && gen2::split(c, &sram, &block)) c = std::move(sram);
     return !ok_c || w != c;
 }
 
 bool SaveLibrary::commit(const std::string& save_id, const fs::path& working, std::string* err) {
-    fs::path canonical = canonical_path(save_id);
-    if (canonical.empty()) {
+    const std::optional<SaveRecord> rec = record(save_id);
+    if (!rec) {
         if (err) *err = "no save record '" + save_id + "'";
         return false;
     }
+    const fs::path canonical = canonical_path(save_id);
     std::error_code ec;
     if (!fs::is_regular_file(working, ec)) {
         // The game never wrote a save in this session: nothing to commit.
@@ -212,8 +302,8 @@ bool SaveLibrary::commit(const std::string& save_id, const fs::path& working, st
         if (err) *err = "cannot read the working copy " + path_utf8(working);
         return false;
     }
+    if (!append_clock(rec->game_id, working, &data, err)) return false;
     if (!platform::write_file_atomic(canonical, data.data(), data.size(), err)) return false;
-    if (!copy_if_present(rtc_companion(working), rtc_companion(canonical), err)) return false;
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_saves.find(save_id);
     if (it != m_saves.end()) it->second.last_played = platform::timestamp_human();
@@ -256,7 +346,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
 
     struct Item {
         fs::path src, dst, staged, backup;
-        bool has_src = false, placed = false, is_backup = false, is_clock = false;
+        bool has_src = false, placed = false, is_backup = false;
     };
     std::vector<Item> items;
     auto add_item = [&](const fs::path& rel, bool is_backup) {
@@ -269,15 +359,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
         it.is_backup = is_backup;
         items.push_back(std::move(it));
     };
-    for (const std::string& n : names) {
-        add_item(path_from_utf8(n), false);
-        // A cart's clock (<save stem>.rtc) moves with its save, when it has one.
-        const fs::path rtc = rtc_companion(path_from_utf8(n));
-        if (fs::is_regular_file(old_dir / rtc, ec)) {
-            add_item(rtc, false);
-            items.back().is_clock = true;
-        }
-    }
+    for (const std::string& n : names) add_item(path_from_utf8(n), false);
     // The backups travel with the saves, so a moved folder keeps its history.
     const fs::path old_backups = old_dir / "backups";
     std::vector<fs::path> old_backup_dirs;
@@ -356,7 +438,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
     // 5. The originals go last.
     for (Item& it : items) {
         if (!it.has_src) continue;
-        if (!it.is_clock) (it.is_backup ? out->moved_backups : out->moved)++;
+        (it.is_backup ? out->moved_backups : out->moved)++;
         fs::remove(it.src, ec);
         if (ec) out->left_behind.push_back(it.src);
     }
@@ -536,9 +618,19 @@ SaveSummary summarize_file(const fs::path& p) {
     if (p.empty() || !fs::is_regular_file(p, ec) || fs::file_size(p, ec) == 0) return s;
     bool ok = false;
     std::vector<uint8_t> data = platform::read_bytes(p, &ok);
-    if (!ok || data.empty() || gen1::is_blank(data)) return s; // blank RAM: nothing saved yet
+    if (!ok || data.empty()) return s;
+    const SaveFormat format = detect_format(data);
+    std::vector<uint8_t> sram, block;
+    if (!gen2::split(data, &sram, &block)) sram = std::move(data);
+    // Nothing saved yet: blank RAM, or a game that was played but never saved.
+    if (format == SaveFormat::Unknown && (gen1::is_blank(sram) || gen2::never_saved(sram))) return s;
     s.has_data = true;
-    s.valid = gen1::parse(data, &s.info);
+    switch (format) {
+    case SaveFormat::Unknown: break;
+    case SaveFormat::Gen1: s.valid = block.empty() && gen1::parse(sram, &s.info); break; // always 32 KiB
+    case SaveFormat::GoldSilver:
+    case SaveFormat::Crystal: s.valid = gen2::parse(sram, &s.info); break;
+    }
     return s;
 }
 
@@ -642,8 +734,10 @@ SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& fi
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
-    if (size != gen1::kSramSize) { // checked before reading: a wrong file may be huge
-        if (err) *err = std::to_string(size) + " bytes, expected " + std::to_string(gen1::kSramSize);
+    // Checked before reading: a wrong file may be huge.
+    if (size != gen2::kSramSize && size != gen2::kSramSize + gen2::kShortClockBlockSize &&
+        size != gen2::kSramSize + gen2::kClockBlockSize) {
+        if (err) *err = std::to_string(size) + " bytes, not the size of a Game Boy save";
         return SaveEdit::WrongSize;
     }
     bool ok = false;
@@ -652,15 +746,22 @@ SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& fi
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
-    switch (gen1::check(data)) {
-    case gen1::Check::WrongSize:
-        if (err) *err = std::to_string(data.size()) + " bytes, expected " + std::to_string(gen1::kSramSize);
-        return SaveEdit::WrongSize;
-    case gen1::Check::BadChecksum:
+    const SaveFormat format = detect_format(data);
+    if (format == SaveFormat::Unknown) {
         if (err) *err = "checksum mismatch";
         return SaveEdit::BadChecksum;
-    case gen1::Check::Ok: break;
     }
+    if (format != format_for_game(game_id)) {
+        if (err) *err = "not a " + game_id + " save";
+        return SaveEdit::WrongGame;
+    }
+    std::vector<uint8_t> sram, block;
+    if (!gen2::split(data, &sram, &block) || (format == SaveFormat::Gen1 && !block.empty())) {
+        if (err) *err = std::to_string(data.size()) + " bytes, expected " + std::to_string(gen1::kSramSize);
+        return SaveEdit::WrongSize;
+    }
+    data = std::move(sram);
+    data.insert(data.end(), block.begin(), block.end()); // a 44-byte block is now 48
     std::lock_guard<std::mutex> lock(m_mutex);
     return add_save_locked(game_id, &data, path_utf8(file.filename()), true, new_id, err);
 }
@@ -744,7 +845,13 @@ bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vec
     std::vector<BackupFile> have = scan_backups(dir);
     if (!have.empty()) {
         bool ok = false;
-        if (platform::read_bytes(have.back().path, &ok) == data && ok) return true; // already the newest backup
+        const std::vector<uint8_t> newest = platform::read_bytes(have.back().path, &ok);
+        if (ok && newest == data) return true; // already the newest backup
+        // Only the clock ticked: bring the newest backup up to date instead of
+        // adding one, so sessions without a save don't push out older progress.
+        std::vector<uint8_t> a, b, old_clock, clock;
+        if (ok && gen2::split(newest, &a, &old_clock) && gen2::split(data, &b, &clock) && a == b)
+            return clock.empty() || platform::write_file_atomic(have.back().path, data.data(), data.size(), err);
     }
     // Name it after the time, and always after the newest one, even within the
     // same second or if the clock went back.
@@ -816,6 +923,11 @@ SaveEdit SaveLibrary::restore_backup(const std::string& save_id, const fs::path&
         }
         // So the restore can itself be undone.
         if (!current.empty() && !backup_bytes_locked(save_id, current, err)) return SaveEdit::WriteFailed;
+        // A backup from before the clock was part of the save: the cartridge keeps its clock.
+        std::vector<uint8_t> sram, block, clock;
+        if (game_has_clock(it->second.game_id) && gen2::split(restored, &sram, &block) && block.empty() &&
+            gen2::split(current, &sram, &clock))
+            restored.insert(restored.end(), clock.begin(), clock.end());
     }
     if (!platform::write_file_atomic(p, restored.data(), restored.size(), err)) return SaveEdit::WriteFailed;
     touch();
@@ -888,14 +1000,14 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
         std::lock_guard<std::mutex> lock(m_mutex);
         auto rec = m_saves.find(save_id);
         const std::string game_id = rec != m_saves.end() ? rec->second.game_id : path_utf8(q.file.stem());
+        // The clock set aside with the copy comes back with it.
+        std::string clock_err;
+        if (!append_clock(game_id, q.file, &data, &clock_err))
+            PV_LOG("set-aside copy %s recovered without its clock: %s", path_utf8(dir).c_str(), clock_err.c_str());
         r = add_save_locked(game_id, &data, "", false, &id, err);
     }
     if (r != SaveEdit::Ok) return r;
     if (new_id) *new_id = id;
-    // The clock set aside with the copy comes back with it.
-    std::string rtc_err;
-    if (!copy_if_present(rtc_companion(q.file), rtc_companion(canonical_path(id)), &rtc_err))
-        PV_LOG("recovered %s without its clock: %s", id.c_str(), rtc_err.c_str());
     fs::remove_all(dir, ec);
     if (ec) PV_LOG("recovered copy kept, but %s could not be removed: %s", path_utf8(dir).c_str(), ec.message().c_str());
     touch();

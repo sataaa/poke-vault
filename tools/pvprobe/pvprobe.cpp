@@ -12,6 +12,7 @@
 //   pvprobe boot <gameId> [--frames N] [--dump] [--dump-at F,F,...] [--expect-hash F:HASH,...]
 //                [--pads F:BUTTONS:DUR,...] [--script FILE] [--save SAV] [--rom ROM]
 //                [--install DIR] [--out DIR] [--volume 0-100] [--bad-version] [--drop-pipe]
+//                [--rtc-check]
 //   pvprobe link <gameA> <gameB> [--script t6] [--saves SAV_A SAV_B] [--frames N]
 //                [--detach-at F] [--install-root DIR] [--out DIR] [--volume 0-100]
 //
@@ -42,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -369,6 +371,73 @@ static std::string party_text(const Gen1Save& s) {
         out += buf;
     }
     return out.empty() ? "(empty)" : out;
+}
+
+// ---------------------------------------------------------------------------
+// cartridge clock (Gold, Silver, Crystal)
+// ---------------------------------------------------------------------------
+
+// The engine's <save stem>.rtc, little-endian (GBRTCPersistedState in runtime/src/gbrt.c).
+#pragma pack(push, 1)
+struct EngineRtc {
+    uint32_t magic, version;
+    uint64_t saved_unix_time, cycle_remainder;
+    uint8_t s, m, h, dl, dh;
+    uint8_t latched[5];
+    uint8_t latch_state;
+    uint8_t pad[5];
+};
+#pragma pack(pop)
+static_assert(sizeof(EngineRtc) == 40, "engine .rtc layout");
+static const uint32_t kEngineRtcMagic = 0x47525443;
+static const uint64_t kRtcSeedBehind = 3600; // seconds
+
+static bool is_gen2(const std::string& game) {
+    return game == "pokegold" || game == "pokesilver" || game == "pokecrystal";
+}
+
+static fs::path rtc_path(const fs::path& save) {
+    fs::path p = save;
+    return p.replace_extension(".rtc");
+}
+
+// A clock at zero, last saved an hour ago: the game must boot with it at one hour.
+static bool seed_rtc(const fs::path& p) {
+    EngineRtc r = {};
+    r.magic = kEngineRtcMagic;
+    r.version = 1;
+    r.saved_unix_time = (uint64_t)time(NULL) - kRtcSeedBehind;
+    std::ofstream f(p, std::ios::binary);
+    f.write((const char*)&r, sizeof r);
+    f.close();
+    return !f.fail();
+}
+
+// Without a save the game clears the clock itself at boot (TryLoadSaveData),
+// so the check needs one: an empty save area with the two check bytes is enough.
+static bool seed_gen2_save(const std::string& game, const fs::path& p) {
+    std::vector<uint8_t> d(0x8000, 0); // the checksum of an all-zero save area is 0
+    d[0x2008] = 99;
+    d[game == "pokecrystal" ? 0x2D0F : 0x2D6B] = 127;
+    std::ofstream f(p, std::ios::binary);
+    f.write((const char*)d.data(), (std::streamsize)d.size());
+    f.close();
+    return !f.fail();
+}
+
+static void check_rtc(const std::string& id, const fs::path& p) {
+    std::vector<uint8_t> d = read_bytes(p);
+    EngineRtc r = {};
+    bool ok = d.size() == sizeof r;
+    if (ok) memcpy(&r, d.data(), sizeof r);
+    ok = ok && r.magic == kEngineRtcMagic && r.version == 1;
+    check(ok, "[%s] clock file written at flush (%zu bytes)", id.c_str(), d.size());
+    if (!ok) return;
+    uint64_t days = r.dl | (uint64_t)(r.dh & 1) << 8;
+    uint64_t clock = ((days * 24 + r.h) * 60 + r.m) * 60 + r.s;
+    check(clock >= kRtcSeedBehind, "[%s] clock seeded %llu s behind reads %llu s after the boot (at least %llu)",
+          id.c_str(), (unsigned long long)kRtcSeedBehind, (unsigned long long)clock,
+          (unsigned long long)kRtcSeedBehind);
 }
 
 // ---------------------------------------------------------------------------
@@ -863,7 +932,7 @@ struct OptionSpec {
     std::vector<std::string> flags, values;
 };
 static const OptionSpec kBootOptions = {
-    {"--dump", "--bad-version", "--mute", "--drop-pipe"},
+    {"--dump", "--bad-version", "--mute", "--drop-pipe", "--rtc-check"},
     {"--frames", "--dump-at", "--expect-hash", "--pads", "--script", "--save", "--rom", "--install", "--install-root",
      "--out", "--volume", "--catalog"}};
 static const OptionSpec kLinkOptions = {
@@ -1024,6 +1093,11 @@ static int cmd_boot(const Options& o) {
         return 2;
     }
     std::string game = o.positional[0];
+    const bool rtc_check = o.has("--rtc-check");
+    if (rtc_check && (!is_gen2(game) || o.has("--bad-version") || o.has("--drop-pipe"))) {
+        say("--rtc-check needs pokegold, pokesilver or pokecrystal, and no --bad-version or --drop-pipe");
+        return 2;
+    }
     uint64_t frames = strtoull(o.get("--frames", "3000").c_str(), NULL, 10);
     fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("boot-" + game);
     std::error_code ec;
@@ -1051,6 +1125,10 @@ static int cmd_boot(const Options& o) {
     Instance in;
     if (!prepare_instance(in, game, 1, o, o.get("--save"), o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot))
         return 2;
+    if (rtc_check && (!seed_rtc(rtc_path(in.save)) || (!o.has("--save") && !seed_gen2_save(game, in.save)))) {
+        say("cannot write the seeded clock and save in %ls", in.save.parent_path().c_str());
+        return 2;
+    }
     Snapshot before = snapshot_dir(in.install_dir);
     bool bad_version = o.has("--bad-version");
     double t_start = now_ms();
@@ -1150,13 +1228,13 @@ static int cmd_boot(const Options& o) {
     check(acked && status == PV_ERR_NONE, "[%s] SAVE_FLUSH acknowledged (status %u)", in.id.c_str(), status);
     check(fs::exists(in.save) && fs::file_size(in.save, ec) == 0x8000, "[%s] save written to the session copy %ls",
           in.id.c_str(), in.save.c_str());
+    if (rtc_check) check_rtc(in.id, rtc_path(in.save));
     double run_ms = now_ms() - t_start;
     final_checks(in, before, run_ms);
     in.exit_and_check(2000);
     // the game may create only its --save and, for carts with a clock, <save stem>.rtc
     // beside it (the ROM copy is ours).
-    fs::path rtc = in.save;
-    rtc.replace_extension(".rtc");
+    const fs::path rtc = rtc_path(in.save);
     std::vector<std::string> extra;
     for (auto& e : fs::directory_iterator(in.save.parent_path(), ec))
         if (e.path() != in.save && e.path() != in.rom && e.path() != rtc)
@@ -1408,6 +1486,7 @@ int main(int argc, char** argv) {
                "  pvprobe boot <gameId> [--frames N] [--dump] [--dump-at F,..] [--expect-hash F:HASH,..]\n"
                "               [--pads F:BUTTONS:DUR,..] [--script FILE] [--save SAV] [--rom ROM]\n"
                "               [--install DIR] [--out DIR] [--volume 0-100|--mute] [--bad-version] [--drop-pipe]\n"
+               "               [--rtc-check]\n"
                "  pvprobe link <gameA> <gameB> [--script t6] [--saves SAV_A SAV_B] [--frames N]\n"
                "               [--detach-at F] [--install-root DIR] [--out DIR] [--volume 0-100|--mute]\n",
                PV_PROTOCOL_VERSION);

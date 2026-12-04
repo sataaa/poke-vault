@@ -1,6 +1,6 @@
 // Unit tests for the host logic that does not need a window: catalogue
 // parsing, the save library (commit, quarantine, many saves per game,
-// backups), Gen 1 save reading, the end-of-session save rules, config
+// backups), Gen 1 and Gen 2 save reading, the Gen 2 clock, the end-of-session save rules, config
 // loading, input mapping, the running-games stage rules and pixel conversion.
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files]
@@ -9,7 +9,7 @@
 // be a valid Gen 1 save); none are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,SessionPolicy,Paths,Stage}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <cstdio>
@@ -23,6 +23,7 @@
 #include "app/Catalogue.hpp"
 #include "app/Config.hpp"
 #include "app/Gen1Save.hpp"
+#include "app/Gen2Save.hpp"
 #include "app/InputMap.hpp"
 #include "app/Json.hpp"
 #include "app/SaveLibrary.hpp"
@@ -266,70 +267,6 @@ static void test_quarantine() {
     CHECK(lib.quarantine(sid, "pokeblue-1", working, &err).empty());
 }
 
-// Gold, Silver and Crystal keep a real-time clock in <save stem>.rtc beside the save.
-static void test_rtc_carry() {
-    app::DataPaths paths{fresh_dir("data-rtc")};
-    app::SaveLibrary lib(paths);
-    std::string err;
-    lib.load(&err);
-    lib.set_installed({fake_game("pokegold")});
-    std::string sid = lib.cartridge_save("pokegold");
-    fs::path canonical = lib.canonical_path(sid);
-    CHECK(app::rtc_companion(canonical) == paths.saves() / "pokegold.rtc");
-    fs::path working = paths.sessions() / "pokegold-1" / "pokegold.sav";
-    fs::path working_rtc = paths.sessions() / "pokegold-1" / "pokegold.rtc";
-
-    // A save without a clock yet: the session starts without one (the game asks to set it).
-    write_file(canonical, "SAVE-1");
-    write_file(working_rtc, "stale clock");
-    CHECK(lib.prepare_working_copy(sid, working, &err));
-    CHECK(platform::read_text(working) == "SAVE-1");
-    CHECK(!fs::exists(working_rtc));
-
-    // The game wrote save and clock: both are committed.
-    write_file(working, "SAVE-2");
-    write_file(working_rtc, "CLOCK-2");
-    CHECK(lib.commit(sid, working, &err));
-    CHECK(platform::read_text(canonical) == "SAVE-2");
-    CHECK(platform::read_text(paths.saves() / "pokegold.rtc") == "CLOCK-2");
-    CHECK(!fs::exists(paths.saves() / "pokegold.rtc.tmp"));
-
-    // The next session gets both.
-    fs::remove(working);
-    fs::remove(working_rtc);
-    CHECK(lib.prepare_working_copy(sid, working, &err));
-    CHECK(platform::read_text(working) == "SAVE-2");
-    CHECK(platform::read_text(working_rtc) == "CLOCK-2");
-
-    // A crash quarantines the clock with its save; the canonical pair is untouched.
-    write_file(working, "HALF");
-    write_file(working_rtc, "CLOCK-HALF");
-    fs::path q = lib.quarantine(sid, "pokegold-1", working, &err);
-    CHECK(!q.empty());
-    CHECK(platform::read_text(q.parent_path() / "pokegold.rtc") == "CLOCK-HALF");
-    CHECK(!fs::exists(working_rtc));
-    CHECK(platform::read_text(paths.saves() / "pokegold.rtc") == "CLOCK-2");
-
-    // Recovering the set-aside copy brings its clock back with it.
-    std::string recovered;
-    CHECK(lib.recover_quarantined(q.parent_path(), &recovered, &err) == app::SaveEdit::Ok);
-    CHECK(!recovered.empty() && recovered != sid);
-    CHECK(platform::read_text(lib.canonical_path(recovered)) == "HALF");
-    CHECK(platform::read_text(app::rtc_companion(lib.canonical_path(recovered))) == "CLOCK-HALF");
-    CHECK(!fs::exists(q.parent_path()));
-
-    // Moving the saves folder takes each clock along; it does not count as a save.
-    fs::path to = g_tmp_root / "moved-saves-rtc";
-    std::error_code ec;
-    fs::remove_all(to, ec);
-    app::SavesMove mv;
-    CHECK(lib.move_saves(to, nullptr, &mv, &err));
-    CHECK(mv.moved == 2); // pokegold and the recovered save
-    CHECK(platform::read_text(to / "pokegold.rtc") == "CLOCK-2");
-    CHECK(platform::read_text(to / (recovered + ".rtc")) == "CLOCK-HALF");
-    CHECK(!fs::exists(paths.saves() / "pokegold.rtc"));
-}
-
 static void test_stale_lock_after_host_crash() {
     app::DataPaths paths{fresh_dir("data3")};
     fs::path working = paths.sessions() / "pokered-1" / "pokered.sav";
@@ -558,6 +495,488 @@ static void test_gen1_charset_and_blank() {
     CHECK(!app::summarize_file(d / "junk.sav").has_data);
     auto dm = app::summarize_file(d / "damaged.sav");
     CHECK(dm.has_data && !dm.valid);
+}
+
+// --- Gen 2 saves and their clock ---------------------------------------------
+
+// Literal offsets, so a wrong constant in the parser cannot hide behind itself.
+// Play time 258:07:09, all 8 Johto badges and 3 Kanto ones, name "GOLD".
+static std::vector<uint8_t> make_gen2(bool crystal, uint8_t filler = 0) {
+    std::vector<uint8_t> d(0x8000, filler);
+    const uint8_t name[11] = {0x86, 0x8E, 0x8B, 0x83, 0x50, 0, 0, 0, 0, 0, 0};
+    std::copy(name, name + 11, d.begin() + 0x200B);
+    const size_t time = crystal ? 0x2052 : 0x2053, badges = crystal ? 0x23E5 : 0x23E4;
+    d[time] = 1; // 1 * 256 + 2 hours
+    d[time + 1] = 2;
+    d[time + 2] = 7;
+    d[time + 3] = 9;
+    d[badges] = 0xFF;
+    d[badges + 1] = 0x07;
+    unsigned sum = 0;
+    for (size_t i = 0x2009; i <= (crystal ? 0x2B82u : 0x2D68u); i++) sum += d[i];
+    const size_t at = crystal ? 0x2D0D : 0x2D69;
+    d[at] = (uint8_t)sum;
+    d[at + 1] = (uint8_t)(sum >> 8);
+    d[0x2008] = 0x63;
+    d[at + 2] = 0x7F;
+    return d;
+}
+
+// Engine clock file: 5 d 4 h 3 min 2 s, latched a second earlier, saved at 0x6B104FD4.
+static std::vector<uint8_t> engine_clock(uint8_t seconds = 2) {
+    return {'C', 'T', 'R', 'G', 1, 0, 0, 0, 0xD4, 0x4F, 0x10, 0x6B, 0, 0, 0, 0, 0, 0, 0, 0,
+            0,   0,   0,   0,   seconds, 3, 4, 5, 0x81, (uint8_t)(seconds - 1), 3, 4, 5, 0x81, 0, 0, 0, 0, 0, 0};
+}
+// The same clock as emulators append it.
+static std::vector<uint8_t> clock_block(uint8_t seconds = 2) {
+    return {seconds, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 0x81, 0, 0, 0, (uint8_t)(seconds - 1), 0, 0, 0,
+            3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 0x81, 0, 0, 0, 0xD4, 0x4F, 0x10, 0x6B, 0, 0, 0, 0};
+}
+static std::vector<uint8_t> operator+(std::vector<uint8_t> a, const std::vector<uint8_t>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+static void test_gen2_known_answer() {
+    // "GOLD" in Gold: sum of 0x86+0x8E+0x8B+0x83+0x50 + 0+1+24 = 0x028B, as a real save would store it.
+    std::vector<uint8_t> d(0x8000, 0);
+    const uint8_t name[5] = {0x86, 0x8E, 0x8B, 0x83, 0x50};
+    std::copy(name, name + 5, d.begin() + 0x200B);
+    d[0x2055] = 1;
+    d[0x2056] = 24;
+    d[0x2D69] = 0x8B;
+    d[0x2D6A] = 0x02;
+    d[0x2008] = 99;
+    d[0x2D6B] = 127;
+    app::gen1::Info info;
+    CHECK(app::gen2::detect(d) == app::gen2::Layout::GoldSilver);
+    CHECK(app::gen2::parse(d, &info));
+    CHECK(info.name == "GOLD" && info.badges == 0 && info.hours == 0 && info.minutes == 1 && info.seconds == 24);
+}
+
+static void test_gen2_formats() {
+    using app::SaveFormat;
+    for (bool crystal : {false, true}) {
+        const std::vector<uint8_t> good = make_gen2(crystal);
+        const SaveFormat want = crystal ? SaveFormat::Crystal : SaveFormat::GoldSilver;
+        CHECK(app::detect_format(good) == want);
+        CHECK(app::detect_format(make_gen2(crystal, 0xFF)) == want);
+        CHECK(app::detect_format(good + clock_block()) == want);
+        app::gen1::Info info;
+        CHECK(app::gen2::parse(good, &info));
+        CHECK(info.name == "GOLD" && info.badges == 11);
+        CHECK(info.hours == 258 && info.minutes == 7 && info.seconds == 9);
+        // The checksum covers both ends of its range and nothing after it; both check bytes count.
+        const size_t last = crystal ? 0x2B82 : 0x2D68, sum = crystal ? 0x2D0D : 0x2D69;
+        for (size_t at : {(size_t)0x2008, (size_t)0x2009, last, sum, sum + 1, sum + 2}) {
+            std::vector<uint8_t> bad = good;
+            bad[at] ^= 1;
+            CHECK(app::gen2::detect(bad) == app::gen2::Layout::None);
+            CHECK(!app::gen2::parse(bad, &info));
+        }
+        std::vector<uint8_t> outside = good;
+        outside[sum + 3] ^= 1;
+        outside[0x2007] ^= 1;
+        CHECK(app::detect_format(outside) == want);
+        // Gen 1's one-byte checksum fits a Gen 2 save by chance once in 256: still Gen 2.
+        std::vector<uint8_t> both = good;
+        both[app::gen1::kChecksum] = app::gen1::checksum(both.data());
+        CHECK(app::gen1::check(both) == app::gen1::Check::Ok);
+        CHECK(app::detect_format(both) == want);
+    }
+    CHECK(app::detect_format(make_sram(kRed, 1, 2, 3, 4)) == SaveFormat::Gen1);
+    for (size_t n : {(size_t)0, (size_t)0x7FFF, (size_t)0x8001, (size_t)0x8000 + 47, (size_t)0x10000}) {
+        std::vector<uint8_t> d = make_gen2(false);
+        d.resize(n, 0);
+        CHECK(app::detect_format(d) == SaveFormat::Unknown);
+    }
+    CHECK(app::format_for_game("pokeyellow") == SaveFormat::Gen1);
+    CHECK(app::format_for_game("pokesilver") == SaveFormat::GoldSilver);
+    CHECK(app::format_for_game("pokecrystal") == SaveFormat::Crystal);
+    CHECK(app::format_for_game("pokestadium") == SaveFormat::Unknown);
+}
+
+static void test_gen2_clock_conversion() {
+    using namespace app::gen2;
+    std::vector<uint8_t> out, sram, block;
+    CHECK(block_from_engine(engine_clock(), &out) && out == clock_block());
+    CHECK(engine_from_block(clock_block(), &out) && out == engine_clock());
+    // The engine's own cycle count and latch state have no place in the block.
+    std::vector<uint8_t> running = engine_clock();
+    running[16] = 0x2C;
+    running[34] = 1;
+    CHECK(block_from_engine(running, &out) && out == clock_block());
+    // A time past 2^32 survives.
+    std::vector<uint8_t> late = clock_block();
+    late[44] = 1;
+    CHECK(engine_from_block(late, &out) && out[12] == 1);
+    CHECK(block_from_engine(out, &block) && block == late);
+
+    // Not a clock file: wrong size, magic or version.
+    std::vector<uint8_t> bad = engine_clock();
+    bad.pop_back();
+    CHECK(!block_from_engine(bad, &out));
+    bad = engine_clock();
+    bad[0] = 'X';
+    CHECK(!block_from_engine(bad, &out));
+    bad = engine_clock();
+    bad[4] = 2;
+    CHECK(!block_from_engine(bad, &out));
+    CHECK(!block_from_engine({}, &out));
+    CHECK(!engine_from_block({}, &out));
+
+    // Splitting: no block, 48 bytes, and 44 bytes widened to 48.
+    const std::vector<uint8_t> d = make_gen2(false);
+    CHECK(split(d, &sram, &block) && sram == d && block.empty());
+    CHECK(split(d + clock_block(), &sram, &block) && sram == d && block == clock_block());
+    std::vector<uint8_t> short_block = clock_block();
+    short_block.resize(44);
+    CHECK(split(d + short_block, &sram, &block) && sram == d && block == clock_block());
+    CHECK(!split(std::vector<uint8_t>(0x8000 + 40, 0), &sram, &block));
+    CHECK(!split(std::vector<uint8_t>(100, 0), &sram, &block));
+}
+
+static void test_gen2_summary() {
+    fs::path d = fresh_dir("gen2-summary");
+    for (bool crystal : {false, true})
+        for (bool clock : {false, true}) {
+            write_bytes(d / "s.sav", clock ? make_gen2(crystal) + clock_block() : make_gen2(crystal));
+            auto s = app::summarize_file(d / "s.sav");
+            CHECK(s.has_data && s.valid && s.info.name == "GOLD" && s.info.badges == 11);
+            CHECK(s.info.hours == 258 && s.info.minutes == 7);
+        }
+    // Played but never saved: blank, or only scratch space used. The clock does not make it a save.
+    std::vector<uint8_t> scratch(0x8000, 0);
+    for (size_t i = 0; i < 0x188; i++) scratch[i] = (uint8_t)i;
+    scratch[0x2D6D] = 0x80;
+    for (const auto& v : {std::vector<uint8_t>(0x8000, 0), std::vector<uint8_t>(0x8000, 0xFF), scratch}) {
+        write_bytes(d / "s.sav", v + clock_block());
+        CHECK(!app::summarize_file(d / "s.sav").has_data);
+        write_bytes(d / "s.sav", v);
+        CHECK(!app::summarize_file(d / "s.sav").has_data);
+    }
+    // One 0xFF scratch byte, as Gold leaves it, makes Gen 1's checksum fit by chance: still not a save.
+    scratch[0x2D6D] = 0xFF;
+    CHECK(app::gen1::check(scratch) == app::gen1::Check::Ok);
+    CHECK(app::detect_format(scratch) == app::SaveFormat::Unknown);
+    for (const auto& v : {scratch, scratch + clock_block()}) {
+        write_bytes(d / "s.sav", v);
+        CHECK(!app::summarize_file(d / "s.sav").has_data);
+    }
+    // Damaged: there, but unreadable.
+    std::vector<uint8_t> damaged = make_gen2(false);
+    damaged[0x2100] ^= 1;
+    write_bytes(d / "s.sav", damaged + clock_block());
+    auto s = app::summarize_file(d / "s.sav");
+    CHECK(s.has_data && !s.valid);
+    // A Gen 1 save has no clock block.
+    write_bytes(d / "s.sav", make_sram(kRed, 0, 1, 0, 0) + clock_block());
+    CHECK(!app::summarize_file(d / "s.sav").valid);
+}
+
+static void test_gen2_import() {
+    using app::SaveEdit;
+    app::DataPaths paths{fresh_dir("lib-gen2-import")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    lib.load(&err);
+    const std::vector<std::string> ids = {"pokered", "pokegold", "pokesilver", "pokecrystal"};
+    std::vector<app::InstalledGame> games;
+    for (const auto& g : ids) games.push_back(fake_game(g));
+    lib.set_installed(games);
+    const fs::path in = fresh_dir("gen2-import-files");
+    const std::vector<uint8_t> gold = make_gen2(false), crystal = make_gen2(true), red = make_sram(kRed, 0, 1, 0, 0);
+    std::vector<uint8_t> short_block = clock_block();
+    short_block.resize(44);
+    write_bytes(in / "gold.sav", gold);
+    write_bytes(in / "gold44.sav", gold + short_block);
+    write_bytes(in / "gold48.sav", gold + clock_block());
+    write_bytes(in / "crystal48.sav", crystal + clock_block());
+    write_bytes(in / "red.sav", red);
+    write_bytes(in / "red48.sav", red + clock_block());
+    write_bytes(in / "odd.sav", gold + std::vector<uint8_t>(40, 0));
+    std::vector<uint8_t> bad = gold;
+    bad[0x2100] ^= 1;
+    write_bytes(in / "bad.sav", bad + clock_block());
+
+    // Refused: nothing is created and the cartridge keeps its save.
+    const struct {
+        const char *game, *file;
+        SaveEdit want;
+    } refused[] = {
+        {"pokegold", "red.sav", SaveEdit::WrongGame},       {"pokecrystal", "gold.sav", SaveEdit::WrongGame},
+        {"pokecrystal", "gold48.sav", SaveEdit::WrongGame}, {"pokegold", "crystal48.sav", SaveEdit::WrongGame},
+        {"pokered", "gold.sav", SaveEdit::WrongGame},       {"pokered", "gold48.sav", SaveEdit::WrongGame},
+        {"pokered", "red48.sav", SaveEdit::WrongSize},      {"pokegold", "odd.sav", SaveEdit::WrongSize},
+        {"pokegold", "bad.sav", SaveEdit::BadChecksum},
+    };
+    for (const auto& c : refused) {
+        CHECK(lib.import_save(c.game, in / c.file, &id, &err) == c.want);
+        CHECK(lib.saves_for_game(c.game).size() == 1);
+        CHECK(lib.cartridge_save(c.game) == c.game);
+    }
+
+    // Imported: the stored file has no block or the 48-byte one.
+    const struct {
+        const char *game, *file;
+        std::vector<uint8_t> want;
+    } accepted[] = {
+        {"pokegold", "gold.sav", gold},
+        {"pokegold", "gold44.sav", gold + clock_block()},
+        {"pokesilver", "gold48.sav", gold + clock_block()},
+        {"pokecrystal", "crystal48.sav", crystal + clock_block()},
+        {"pokered", "red.sav", red},
+    };
+    for (const auto& c : accepted) {
+        CHECK(lib.import_save(c.game, in / c.file, &id, &err) == SaveEdit::Ok);
+        CHECK(lib.cartridge_save(c.game) == id);
+        CHECK(platform::read_bytes(lib.canonical_path(id)) == c.want);
+        CHECK(lib.summarize(id).valid);
+    }
+}
+
+static void test_gen2_session_round_trip() {
+    app::DataPaths paths{fresh_dir("lib-gen2-session")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokegold"), fake_game("pokered")});
+    const std::string sid = lib.cartridge_save("pokegold");
+    const fs::path canonical = lib.canonical_path(sid);
+    const fs::path working = paths.sessions() / "pokegold-1" / "pokegold.sav";
+    const fs::path rtc = paths.sessions() / "pokegold-1" / "pokegold.rtc";
+    CHECK(app::rtc_companion(working) == rtc);
+    const std::vector<uint8_t> first = make_gen2(false), second = make_gen2(false, 1);
+
+    // No clock yet: the session starts without one, and a stale .rtc goes.
+    write_bytes(canonical, first);
+    write_file(rtc, "stale clock");
+    CHECK(lib.prepare_working_copy(sid, working, &err));
+    CHECK(platform::read_bytes(working) == first);
+    CHECK(!fs::exists(rtc));
+
+    // The game wrote its save and clock: one file in the library.
+    write_bytes(working, second);
+    write_bytes(rtc, engine_clock());
+    CHECK(lib.differs_from_canonical(sid, working));
+    CHECK(lib.commit(sid, working, &err));
+    CHECK(platform::read_bytes(canonical) == second + clock_block());
+    CHECK(platform::read_bytes(canonical).size() == 32816);
+    CHECK(!fs::exists(paths.saves() / "pokegold.rtc"));
+    CHECK(!lib.differs_from_canonical(sid, working)); // the clock is not part of the comparison
+    // A second commit of the same session (after EXIT) replaces the block, it does not add one.
+    write_bytes(rtc, engine_clock(9));
+    CHECK(lib.commit(sid, working, &err));
+    CHECK(platform::read_bytes(canonical) == second + clock_block(9));
+
+    // The next session gets both parts back.
+    fs::remove_all(working.parent_path());
+    CHECK(lib.prepare_working_copy(sid, working, &err));
+    CHECK(platform::read_bytes(working) == second);
+    CHECK(platform::read_bytes(rtc) == engine_clock(9));
+    CHECK(!lib.differs_from_canonical(sid, working));
+
+    // A clock file that is not one, or none at all: saved without a block.
+    write_file(rtc, "garbage");
+    CHECK(lib.commit(sid, working, &err));
+    CHECK(platform::read_bytes(canonical) == second);
+    write_bytes(rtc, engine_clock());
+    CHECK(lib.commit(sid, working, &err));
+    fs::remove(rtc);
+    CHECK(lib.commit(sid, working, &err));
+    CHECK(platform::read_bytes(canonical) == second);
+
+    // Gen 1 saves never get a block.
+    const fs::path red = paths.sessions() / "pokered-1" / "pokered.sav";
+    write_bytes(red, make_sram(kRed, 0, 1, 0, 0));
+    write_bytes(app::rtc_companion(red), engine_clock());
+    CHECK(lib.commit("pokered", red, &err));
+    CHECK(platform::read_bytes(lib.canonical_path("pokered")).size() == 0x8000);
+}
+
+static void test_gen2_clock_in_backups() {
+    app::DataPaths paths{fresh_dir("lib-gen2-backups")};
+    app::SaveLibrary lib(paths);
+    std::string err, other, back;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokecrystal")});
+    const std::vector<uint8_t> a = make_gen2(true) + clock_block(5), b = make_gen2(true) + clock_block(6);
+    const fs::path canonical = lib.canonical_path("pokecrystal");
+    write_bytes(canonical, a);
+    CHECK(lib.backup_before_session("pokecrystal", &err));
+    write_bytes(canonical, b);
+    const auto backups = lib.list_backups("pokecrystal");
+    CHECK(backups.size() == 1);
+    if (backups.empty()) return;
+    CHECK(app::summarize_file(backups[0].path).valid);
+    CHECK(lib.restore_backup("pokecrystal", backups[0].path, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(canonical) == a);
+    const fs::path out = fresh_dir("gen2-export") / "crystal.sav";
+    CHECK(lib.export_save("pokecrystal", out, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(out) == a);
+    // Deleted and brought back, clock included.
+    CHECK(lib.create_save("pokecrystal", &other, &err) == app::SaveEdit::Ok);
+    CHECK(lib.delete_save("pokecrystal", &err) == app::SaveEdit::Ok);
+    CHECK(lib.restore_deleted("pokecrystal", lib.list_backups("pokecrystal").front().path, &back, &err) ==
+          app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(back)) == a);
+    // So does moving the saves folder: one file per save.
+    const fs::path to = g_tmp_root / "moved-saves-gen2";
+    std::error_code ec;
+    fs::remove_all(to, ec);
+    app::SavesMove mv;
+    CHECK(lib.move_saves(to, nullptr, &mv, &err));
+    CHECK(platform::read_bytes(to / (back + ".sav")) == a);
+}
+
+// Sessions without a save change only the clock: they must not push out older progress.
+static void test_gen2_backup_rotation() {
+    app::DataPaths paths{fresh_dir("lib-gen2-rotation")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokegold")});
+    const fs::path canonical = lib.canonical_path("pokegold");
+    const std::vector<uint8_t> older = make_gen2(false), newer = make_gen2(false, 1);
+    write_bytes(canonical, older + clock_block());
+    CHECK(lib.backup_before_session("pokegold", &err));
+    for (int i = 1; i <= 12; i++) {
+        write_bytes(canonical, newer + clock_block((uint8_t)i));
+        CHECK(lib.backup_before_session("pokegold", &err));
+    }
+    auto backups = lib.list_backups("pokegold");
+    CHECK(backups.size() == 2);
+    if (backups.size() != 2) return;
+    CHECK(platform::read_bytes(backups[0].path) == newer + clock_block(12)); // with the latest clock
+    CHECK(platform::read_bytes(backups[1].path) == older + clock_block());
+    // A copy without a clock never takes the clock out of a backup.
+    write_bytes(canonical, newer);
+    CHECK(lib.backup_before_session("pokegold", &err));
+    CHECK(platform::read_bytes(lib.list_backups("pokegold")[0].path) == newer + clock_block(12));
+}
+
+// Backups from before the clock was part of the save are bare 32 KiB files.
+static void test_gen2_restore_old_backup() {
+    app::DataPaths paths{fresh_dir("lib-gen2-old-backup")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokegold")});
+    const fs::path canonical = lib.canonical_path("pokegold");
+    const std::vector<uint8_t> older = make_gen2(false), newer = make_gen2(false, 1);
+    write_bytes(canonical, older);
+    CHECK(lib.backup_before_session("pokegold", &err));
+    write_bytes(canonical, newer + clock_block());
+    const fs::path bare = lib.list_backups("pokegold")[0].path;
+    CHECK(lib.restore_backup("pokegold", bare, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(canonical) == older + clock_block());
+    CHECK(platform::read_bytes(bare) == older);
+}
+
+// The old clock file goes only once its clock is in the save.
+static void test_gen2_fold_write_failure() {
+    app::DataPaths paths{fresh_dir("lib-gen2-fold-fail")};
+    std::string err;
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        lib.set_installed({fake_game("pokegold")});
+    }
+    const fs::path sav = paths.saves() / "pokegold.sav", rtc = paths.saves() / "pokegold.rtc";
+    const fs::path in_the_way = paths.saves() / "pokegold.sav.tmp";
+    write_bytes(sav, make_gen2(false));
+    write_bytes(rtc, engine_clock());
+    fs::create_directories(in_the_way);
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        CHECK(platform::read_bytes(sav) == make_gen2(false));
+        CHECK(platform::read_bytes(rtc) == engine_clock());
+    }
+    fs::remove_all(in_the_way);
+    app::SaveLibrary lib(paths);
+    lib.load(&err);
+    CHECK(platform::read_bytes(sav) == make_gen2(false) + clock_block());
+    CHECK(!fs::exists(rtc));
+}
+
+static void test_gen2_set_aside() {
+    app::DataPaths paths{fresh_dir("lib-gen2-aside")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokegold")});
+    const std::vector<uint8_t> kept = make_gen2(false) + clock_block(), crash = make_gen2(false, 3);
+    write_bytes(lib.canonical_path("pokegold"), kept);
+    const fs::path working = paths.sessions() / "pokegold-1" / "pokegold.sav";
+    const fs::path rtc = app::rtc_companion(working);
+
+    // The working pair is set aside as it is; the canonical save is untouched.
+    auto set_aside = [&](const std::vector<uint8_t>& clock) {
+        write_bytes(working, crash);
+        write_bytes(rtc, clock);
+        const fs::path q = lib.quarantine("pokegold", "pokegold-1", working, &err);
+        CHECK(!q.empty() && !fs::exists(working) && !fs::exists(rtc));
+        CHECK(platform::read_bytes(q) == crash);
+        CHECK(platform::read_bytes(app::rtc_companion(q)) == clock);
+        CHECK(platform::read_bytes(lib.canonical_path("pokegold")) == kept);
+        return q.parent_path();
+    };
+    // Recovering it makes one library file again.
+    fs::path dir = set_aside(engine_clock(7));
+    CHECK(lib.recover_quarantined(dir, &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(id)) == crash + clock_block(7));
+    CHECK(!fs::exists(app::rtc_companion(lib.canonical_path(id))));
+    CHECK(!fs::exists(dir));
+    // A damaged clock does not stop the save from coming back.
+    dir = set_aside({1, 2, 3});
+    CHECK(lib.recover_quarantined(dir, &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(id)) == crash);
+}
+
+static void test_gen2_old_clock_files() {
+    app::DataPaths paths{fresh_dir("lib-gen2-old")};
+    std::string err, second;
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        lib.set_installed({fake_game("pokegold"), fake_game("pokesilver"), fake_game("pokecrystal"), fake_game("pokered")});
+        CHECK(lib.create_save("pokegold", &second, &err) == app::SaveEdit::Ok);
+    }
+    const fs::path s = paths.saves();
+    const std::vector<uint8_t> gold = make_gen2(false), crystal = make_gen2(true), red = make_sram(kRed, 0, 1, 0, 0);
+    std::vector<uint8_t> bad_magic = engine_clock();
+    bad_magic[0] = 'X';
+    write_bytes(s / "pokegold.sav", gold); // folded
+    write_bytes(s / "pokegold.rtc", engine_clock());
+    write_bytes(s / (second + ".sav"), gold); // not a clock: wrong size
+    write_file(s / (second + ".rtc"), "CLOCK");
+    write_bytes(s / "pokecrystal.sav", crystal); // not a clock: wrong magic
+    write_bytes(s / "pokecrystal.rtc", bad_magic);
+    write_bytes(s / "pokesilver.sav", gold + clock_block()); // an earlier fold stopped before removing the .rtc
+    write_bytes(s / "pokesilver.rtc", engine_clock());
+    write_bytes(s / "pokered.sav", red); // no clock in Gen 1
+    write_bytes(s / "pokered.rtc", engine_clock());
+
+    app::SaveLibrary lib(paths);
+    lib.load(&err);
+    CHECK(platform::read_bytes(s / "pokegold.sav") == gold + clock_block());
+    CHECK(!fs::exists(s / "pokegold.rtc"));
+    CHECK(platform::read_bytes(s / (second + ".sav")) == gold);
+    CHECK(platform::read_text(s / (second + ".rtc")) == "CLOCK");
+    CHECK(platform::read_bytes(s / "pokecrystal.sav") == crystal);
+    CHECK(platform::read_bytes(s / "pokecrystal.rtc") == bad_magic);
+    CHECK(platform::read_bytes(s / "pokesilver.sav") == gold + clock_block());
+    CHECK(!fs::exists(s / "pokesilver.rtc"));
+    CHECK(platform::read_bytes(s / "pokered.sav") == red);
+    CHECK(fs::exists(s / "pokered.rtc"));
+
+    // A leftover .rtc never replaces the clock a save already has.
+    write_bytes(s / "pokegold.rtc", engine_clock(30));
+    app::SaveLibrary again(paths);
+    again.load(&err);
+    CHECK(platform::read_bytes(s / "pokegold.sav") == gold + clock_block());
+    CHECK(fs::exists(s / "pokegold.rtc"));
 }
 
 static void test_revision_changes() {
@@ -1498,12 +1917,23 @@ int main(int argc, char** argv) {
         {"cart_label", test_cart_label},
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
-        {"rtc_carry", test_rtc_carry},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
         {"gen1_known_answer", test_gen1_known_answer},
         {"gen1_charset_and_blank", test_gen1_charset_and_blank},
+        {"gen2_known_answer", test_gen2_known_answer},
+        {"gen2_formats", test_gen2_formats},
+        {"gen2_clock_conversion", test_gen2_clock_conversion},
+        {"gen2_summary", test_gen2_summary},
+        {"gen2_import", test_gen2_import},
+        {"gen2_session_round_trip", test_gen2_session_round_trip},
+        {"gen2_clock_in_backups", test_gen2_clock_in_backups},
+        {"gen2_backup_rotation", test_gen2_backup_rotation},
+        {"gen2_restore_old_backup", test_gen2_restore_old_backup},
+        {"gen2_fold_write_failure", test_gen2_fold_write_failure},
+        {"gen2_set_aside", test_gen2_set_aside},
+        {"gen2_old_clock_files", test_gen2_old_clock_files},
         {"revision_changes", test_revision_changes},
         {"cartridge_repair_on_load", test_cartridge_repair_on_load},
         {"ids_skip_leftovers_and_sort", test_ids_skip_leftovers_and_sort},
