@@ -11,20 +11,20 @@ tools/host-build/build.sh
 | `PV_BUILD_DIR` | `/mnt/d/games/poke-vault/build/host` | Downloads, unpacked SDK and template, generated project, build log |
 | `PV_APP_DIR` | `/mnt/d/games/poke-vault/app` | Install folder |
 | `MSVC_TOOLSET` | `14.44` (from `pins.env`) | Override the pinned toolset, for development only |
-| `PV_SKIP_TESTS` | `0` | `1` skips the host unit tests |
+| `PV_SKIP_TESTS` | `0` | `1` skips the host unit tests and `link-check.exe` |
 
 ## Steps
 
 1. **Fetch and verify.** The OpenSiv3D SDK zip, the OpenSiv3D Visual Studio template zip, Kosugi Maru with its licence (google/fonts at a fixed commit), and Kenney's Interface Sounds (CC0). Each one is checked against the SHA-256 in `pins.env`. A mismatch stops the build. Verified files are cached in `downloads/`.
-2. **Stage.** `host/src`, `host/tests`, `protocol/pvproto.h`, `protocol/games.json`, the template's `stdafx.*` and its `App/engine` resources are copied to `proj/`.
+2. **Stage.** `host/src`, `host/tests`, `tools/link-check`, `protocol/pvproto.h`, `protocol/games.json`, the template's `stdafx.*` and its `App/engine` resources are copied to `proj/`.
 3. **Generate.** `gen_project.py` turns the template's `.vcxproj` into `PokeVault.vcxproj`:
    - it removes the sample items and the post-build copy;
    - it adds `/utf-8` and the source include paths;
    - it compiles `platform/` and `app/` without the Siv3D precompiled header.
 
    It also writes `App/Resource.rc` without the optional engine fonts and soundfont, and draws an original ball icon.
-4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset. It compiles and runs `host_tests.exe` with `cl`, then runs `msbuild` with `SIV3D_0_6_16` set to the unpacked SDK.
-5. **Install.** `PokeVault.exe`, `games.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder.
+4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset. It compiles and runs `host_tests.exe` with `cl`, compiles `link-check.exe` (see "Checking the link cable" in the [main README](../../README.md)), then runs `msbuild` with `SIV3D_0_6_16` set to the unpacked SDK.
+5. **Install.** `PokeVault.exe`, `games.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `link-check.exe` goes to `link-check\` beside the build folder; it is not part of the app.
 
 The build log is `build.log` in the build folder. A successful build ends with `HOST_BUILD_EXIT=0`.
 

@@ -89,7 +89,8 @@ void HostApp::open_dex() {
     m_dex_open_frame = Scene::FrameCount();
     m_dex_focus = (DexFocus)m_dex_filter;
     // Nothing beneath stays half open.
-    m_menu_open = false;
+    close_handheld_menu();
+    m_cable_menu = 0;
     m_cart_menu = -1;
     m_edit = Edit::None;
     m_capture_row = -1;

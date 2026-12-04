@@ -1,6 +1,7 @@
 #include "HostApp.hpp"
 
 #include "../app/Catalogue.hpp"
+#include "../app/InputMap.hpp"
 #include "../app/Stage.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
@@ -54,12 +55,29 @@ void HostApp::init() {
         m_onboard_t = 0;
         g_ui.play(Sfx::Chime);
     } else {
-        for (const std::string& id : m_opts.autoplay) {
-            int i = game_index(id);
-            if (i >= 0) start_game(i);
-            else PV_LOG("--play %s: no such installed game", id.c_str());
-        }
+        autostart();
     }
+}
+
+// --play and --link.
+void HostApp::autostart() {
+    for (const std::string& id : m_opts.autoplay) {
+        int i = game_index(id);
+        if (i >= 0) start_game(i);
+        else PV_LOG("--play %s: no such installed game", id.c_str());
+    }
+    if (m_opts.autolink.empty()) return;
+    if (m_opts.autolink.size() != 2) {
+        PV_LOG("--link needs two games");
+        return;
+    }
+    const int a = handheld_of_game(game_index(m_opts.autolink[0]));
+    const int b = handheld_of_game(game_index(m_opts.autolink[1]));
+    const auto partners = a >= 0 ? app::link_partners(link_games(), m_links.cables(), m_hh[a]->serial)
+                                 : std::vector<uint64_t>{};
+    if (b >= 0 && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end())
+        connect_cable(m_hh[a]->serial, m_hh[b]->serial);
+    else PV_LOG("--link: these two games cannot be joined");
 }
 
 std::filesystem::path HostApp::install_root() const {
@@ -101,6 +119,13 @@ void HostApp::save_config() {
 
 void HostApp::show_toast(const String& s) {
     m_toast = s;
+    m_toast_games.clear();
+    m_toast_t = 0;
+}
+
+void HostApp::show_link_toast(const String& message, const String& games) {
+    m_toast = message;
+    m_toast_games = games;
     m_toast_t = 0;
 }
 
@@ -112,7 +137,8 @@ void HostApp::switch_tab(Tab t) {
     }
     m_edit = Edit::None;
     m_capture_row = -1;
-    m_menu_open = false;
+    close_handheld_menu();
+    m_cable_menu = 0;
     m_cart_menu = -1;
     m_zone = Zone::Content;
 }
@@ -125,7 +151,8 @@ RectF HostApp::content_area() const {
 // Whether the focused game gets the keyboard: the stage is shown and no host UI uses the keys.
 bool HostApp::game_has_keyboard() const {
     if (m_focus < 0 || m_focus >= (int)m_hh.size() || !m_hh[m_focus]->live()) return false;
-    return m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys() && !m_menu_open && m_cart_menu < 0;
+    return m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys() && !m_menu_open && m_cart_menu < 0 &&
+           m_cable_menu == 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +165,15 @@ void HostApp::update_layout() {
 }
 
 void HostApp::frame() {
+    // The slowest frame goes into the frame-rate log line: start to start, and the work alone.
+    const double start = (double)Time::GetMicrosec() / 1e6;
+    if (m_frame_stamp >= 0) m_slow_frame = std::max(m_slow_frame, start - m_frame_stamp);
+    m_frame_stamp = start;
+    run_frame();
+    m_slow_work = std::max(m_slow_work, (double)Time::GetMicrosec() / 1e6 - start);
+}
+
+void HostApp::run_frame() {
     const double dt = Scene::DeltaTime();
     g_ui.mouse_consumed = false;
     update_layout();
@@ -151,6 +187,7 @@ void HostApp::frame() {
     if (m_copied_t >= 0) m_copied_t += dt;
     if (m_set_message_t >= 0) m_set_message_t += dt;
     m_cart_menu_t += dt;
+    m_cable_menu_t += dt;
     m_controllers_t += dt;
     if (m_controllers_t < 0 || m_controllers_t > 1.0) {
         m_controllers = detect_controllers();
@@ -177,7 +214,9 @@ void HostApp::frame() {
     }
 
     update_handhelds();
+    update_cables();
     handle_global_keys();
+    handle_pad_menu();
     forward_input();
 
     refresh_dex();
@@ -345,15 +384,27 @@ void HostApp::handle_global_keys() {
     const Input fkeys[app::kMaxHandhelds] = {KeyF1, KeyF2, KeyF3, KeyF4};
     for (int key = 0; key < app::kMaxHandhelds; key++) {
         if (!fkeys[key].down() || !running() || m_modal != Modal::None || editing) continue;
-        // F1-F4 focus handheld 1-4 and give the keyboard back to the games; a key with no handheld does nothing.
-        const int target = app::focus_for_fkey(key, (int)m_hh.size(), -1);
-        if (target < 0 || m_hh[target]->off_t >= 0) continue;
+        // F1-F4 focus handheld 1-4 and give the keyboard back to the games; the key of the
+        // handheld that has it opens or closes its menu; a key with no handheld does nothing.
+        const bool at_games = m_tab == Tab::Library && m_zone == Zone::Content && !m_dex_open && m_cart_menu < 0 &&
+                              m_cable_menu == 0;
+        const app::FkeyAction action = app::fkey_action(key, (int)m_hh.size(), m_focus, at_games);
+        if (action == app::FkeyAction::None || m_hh[key]->off_t >= 0) continue;
+        if (action == app::FkeyAction::ToggleMenu) {
+            Handheld& h = *m_hh[key];
+            if (h.session && h.session->turn_off_requested()) request_turn_off(h); // still saving: offer Turn off anyway
+            else if (m_menu_open && m_menu_serial == h.serial) close_handheld_menu();
+            else open_handheld_menu(h, -1);
+            g_ui.play(Sfx::Tick);
+            continue;
+        }
         close_dex();
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
         m_zone = Zone::Content;
-        m_menu_open = false;
+        close_handheld_menu();
+        m_cable_menu = 0;
         m_cart_menu = -1;
-        set_focus(target);
+        set_focus(key);
     }
     if (KeyEscape.down() && !editing) {
         if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
@@ -364,7 +415,10 @@ void HostApp::handle_global_keys() {
         } else if (m_dex_open) {
             close_dex();
         } else if (m_menu_open) {
-            m_menu_open = false;
+            close_handheld_menu();
+        } else if (m_cable_menu != 0) {
+            m_cable_menu = 0;
+            hide_held_input(-1);
         } else if (m_cart_menu >= 0) {
             m_cart_menu = -1;
         } else if (m_zone == Zone::Row) {
@@ -487,31 +541,109 @@ uint32 HostApp::read_controller(app::ControllerKind kind, int index) const {
     return app::pad_mask(m_cfg.bindings, kind, held) | app::direction_mask(ax, ay) | hat;
 }
 
-void HostApp::forward_input() {
-    std::erase_if(m_dex_swallow, [](int code) { return !Input{InputDeviceType::Keyboard, (uint8)code}.pressed(); });
-    if (m_hh.empty()) return;
+bool HostApp::controller_button(app::ControllerKind kind, int index, int code) const {
+    if (code < 0) return false;
+    std::vector<int> held;
+    double ax = 0, ay = 0;
+    uint32 hat = 0;
+    if (kind == app::ControllerKind::XInput) xinput_held((size_t)index, held, ax, ay);
+    else generic_held((size_t)index, held, ax, ay, hat);
+    return std::find(held.begin(), held.end(), code) != held.end();
+}
+
+app::InputRouting HostApp::routing() const {
     app::InputRouting r;
     // Neither the keyboard nor a controller drives a game while the window is in the background.
     r.window_active = Window::GetState().focused;
-    r.keyboard_to_focus = game_has_keyboard();
+    // A menu opened with a controller takes the keyboard and that controller only.
+    const bool pad_menu = m_menu_open && m_menu_pad >= 0 && m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys();
+    r.keyboard_to_focus = game_has_keyboard() || pad_menu;
     r.pads_to_games = m_tab == Tab::Library && m_modal == Modal::None;
     r.focus = m_focus;
     r.settings_pad = app::pad_key(m_cfg.controller.kind, m_cfg.controller.index);
+    r.menu_pad = m_menu_open ? m_menu_pad : -1;
     for (const auto& h : m_hh) {
         r.assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
         r.live.push_back(h->live());
     }
+    return r;
+}
+
+// Buttons held while a menu closes belong to the menu: no game sees them until they are released.
+void HostApp::hide_held_input(int pad) {
+    std::vector<int> held;
+    for (int code = 0x08; code <= 0xFE; code++)
+        if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
+    m_keys_hidden |= app::keyboard_mask(m_cfg.bindings, held);
+    if (pad < 0) return;
+    for (const auto& c : m_controllers)
+        if (app::pad_key(c.kind, c.index) == pad) m_pad_hidden[pad] |= read_controller(c.kind, c.index);
+}
+
+// The right stick, pressed in, opens the menu of the handheld that controller
+// plays. The controller then drives the menu instead of the game.
+void HostApp::handle_pad_menu() {
+    m_menu_nav = 0;
+    m_menu_confirm = false;
+    if (m_hh.empty()) {
+        m_pad_stick.clear();
+        return;
+    }
+    const app::InputRouting r = routing();
+    for (const auto& c : m_controllers) {
+        const int key = app::pad_key(c.kind, c.index);
+        // Followed in the background too: a press made in another program opens nothing here.
+        const bool down = controller_button(c.kind, c.index, app::menu_button(m_cfg.bindings, c.kind));
+        const bool pressed = r.window_active && down && !m_pad_stick[key];
+        m_pad_stick[key] = down;
+        if (!r.window_active) continue;
+        if (m_menu_open && m_menu_pad == key) {
+            const uint32 held = read_controller(c.kind, c.index);
+            const uint32 now = held & ~m_menu_pad_held;
+            m_menu_pad_held = held;
+            if (m_modal != Modal::None) continue; // a dialog covers the menu
+            if (pressed || (now & app::gb_button_bit(app::GbButton::B))) {
+                close_handheld_menu();
+                g_ui.play(Sfx::Tick);
+                continue;
+            }
+            if (now & app::gb_button_bit(app::GbButton::Up)) m_menu_nav = -1;
+            if (now & app::gb_button_bit(app::GbButton::Down)) m_menu_nav = 1;
+            m_menu_confirm = (now & app::gb_button_bit(app::GbButton::A)) != 0;
+            continue;
+        }
+        if (!pressed || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
+        const int target = app::pad_target(r, key);
+        if (target < 0) continue;
+        Handheld& h = *m_hh[target];
+        if (h.session && h.session->turn_off_requested()) continue; // it is saving
+        m_zone = Zone::Content;
+        m_cart_menu = -1;
+        m_cable_menu = 0;
+        open_handheld_menu(h, key);
+        m_menu_pad_held = read_controller(c.kind, c.index);
+        g_ui.play(Sfx::Tick);
+    }
+}
+
+void HostApp::forward_input() {
+    std::erase_if(m_dex_swallow, [](int code) { return !Input{InputDeviceType::Keyboard, (uint8)code}.pressed(); });
+    if (m_hh.empty()) return;
+    app::InputRouting r = routing();
     if (r.window_active) {
-        if (r.keyboard_to_focus) {
+        if (r.keyboard_to_focus || m_keys_hidden) {
             std::vector<int> held;
             for (int code = 0x08; code <= 0xFE; code++) {
                 if (app::is_reserved_key(code)) continue; // F1-F4 and Esc stay with the host
                 if (std::find(m_dex_swallow.begin(), m_dex_swallow.end(), code) != m_dex_swallow.end()) continue;
                 if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
             }
-            r.keyboard = app::keyboard_mask(m_cfg.bindings, held);
+            r.keyboard = app::without_hidden(m_keys_hidden, app::keyboard_mask(m_cfg.bindings, held));
         }
-        for (const auto& c : m_controllers) r.pads.push_back({app::pad_key(c.kind, c.index), read_controller(c.kind, c.index)});
+        for (const auto& c : m_controllers) {
+            const int key = app::pad_key(c.kind, c.index);
+            r.pads.push_back({key, app::without_hidden(m_pad_hidden[key], read_controller(c.kind, c.index))});
+        }
     }
     const std::vector<uint32_t> pads = app::route_input(r);
     for (size_t i = 0; i < m_hh.size(); i++)
@@ -920,7 +1052,8 @@ void HostApp::draw_toast() {
     double a = 1.0;
     if (m_toast_t < 0.12) a = m_toast_t / 0.12;
     if (m_toast_t > kToast - 0.3) a = (kToast - m_toast_t) / 0.3;
-    toast(m_toast, clamp01(a));
+    if (m_toast_games.isEmpty()) toast(m_toast, clamp01(a));
+    else link_toast(m_toast, m_toast_games, clamp01(a));
 }
 
 } // namespace pv::ui

@@ -29,6 +29,11 @@ int focus_after_stop(int focus, int removed, int count_after);
 int nearest_live(const std::vector<bool>& live, int from);
 // F1-F4 (`key` 0..3) focus handheld 1-4; a key with no handheld changes nothing.
 int focus_for_fkey(int key, int count, int focus);
+// What F1-F4 does: the key of another handheld focuses it, the key of the one that
+// already has the keyboard opens or closes its menu, like a click on it. `at_games`:
+// the stage is shown and the keyboard is with the games (or with that menu).
+enum class FkeyAction { None, Focus, ToggleMenu };
+FkeyAction fkey_action(int key, int count, int focus, bool at_games);
 
 // --- layout (window pixels)
 
@@ -72,6 +77,7 @@ struct InputRouting {
     std::vector<PadState> pads;     // connected controllers
     std::vector<int> assigned;      // per handheld: the key of its own controller, or -1
     std::vector<bool> live;         // per handheld: booting or running (not powering off)
+    int menu_pad = -1;              // the controller that has a handheld menu open: it and the keyboard reach no game
 };
 
 // Which assignments survive: each handheld's own controller key (or -1), with
@@ -82,6 +88,36 @@ std::vector<int> surviving_assignments(const std::vector<int>& assigned, const s
 // controller (or every unassigned one) drive the focused handheld only; a
 // controller assigned to a handheld drives that one only, focused or not.
 std::vector<uint32_t> route_input(const InputRouting& r);
+
+// The handheld a controller plays: its own one, else the focused one when it is
+// allowed to (the Settings controller, or any when none is chosen). -1: none.
+int pad_target(const InputRouting& r, int pad);
+
+// The controller button that opens the menu of the handheld it plays: the right
+// stick pressed in (XInput), button 11 on other controllers. -1 when the player
+// bound that button to a Game Boy button.
+int menu_button(const Bindings& b, ControllerKind kind);
+
+// Buttons still held from a menu that has closed. No game sees them until they
+// are released: `hidden` starts as what was held then and loses each bit that is
+// released. Returns what is left of `held`.
+uint32_t without_hidden(uint32_t& hidden, uint32_t held);
+
+// --- link cable
+
+struct StagePoint {
+    double x = 0, y = 0;
+};
+struct CableEnds {
+    StagePoint a, b;      // centres of the two ports it is plugged into
+    bool a_is_left = true; // `a` is the handheld further left
+};
+// The facing ports of two handhelds whose shells start at (ax, ay) and (bx, by),
+// drawn at Game Boy scales ka and kb (animated scales are fractions).
+CableEnds cable_ends(double ax, double ay, double ka, double bx, double by, double kb);
+// Point of the hanging cable between `from` and `to`, t = 0..1. `sag`: how far its middle hangs down.
+StagePoint cable_point(StagePoint from, StagePoint to, double sag, double t);
+double distance_to_segment(StagePoint p, StagePoint a, StagePoint b);
 
 // --- sound
 

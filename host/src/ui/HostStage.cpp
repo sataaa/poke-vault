@@ -25,7 +25,10 @@ constexpr double kSlide = 0.18;     // handhelds slide to their new places
 constexpr double kAudioFade = 0.08; // focus change: audio crossfade
 constexpr double kGlowFade = 0.12;  // focus change: glow fades in
 constexpr double kQuickFade = 0.08; // state fades when animations are off
+constexpr double kPlugIn = 0.26;    // the cable runs from one port to the other
+constexpr double kPlugOut = 0.22;   // it springs back
 constexpr double kFpsLogEvery = 10.0;
+constexpr int kCableParts = 96;     // straight pieces a cable is drawn with
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
@@ -64,30 +67,30 @@ void HostApp::set_focus(int index) {
 // start, turn off, per-handheld updates
 // ---------------------------------------------------------------------------
 
-void HostApp::start_game(int index) {
-    if (index < 0 || index >= (int)m_games.size()) return;
+bool HostApp::start_game(int index) {
+    if (index < 0 || index >= (int)m_games.size()) return false;
     const app::InstalledGame& g = m_games[index];
     if (g.game.platform != "gb") {
         show_toast(tr(Str::PlayN64Later));
-        return;
+        return false;
     }
     // Each cartridge runs at most once: starting it again focuses its handheld.
     if (const int existing = handheld_of_game(index); existing >= 0) {
         if (m_hh[existing]->off_t < 0) set_focus(existing);
-        return;
+        return false;
     }
     if (at_cap()) {
         PV_LOG("Play: %s refused, %d games already running", g.game.id.c_str(), (int)m_hh.size());
         show_toast(tr(Str::CapReached));
         g_ui.play(Sfx::Error);
-        return;
+        return false;
     }
     const std::string save_id = m_library->cartridge_save(g.game.id);
     if (m_library->is_locked(save_id)) {
         show_toast(tr(Str::SvLockedToast));
         g_ui.play(Sfx::Error);
         PV_LOG("Play: %s refused, save %s is in use", g.game.id.c_str(), save_id.c_str());
-        return;
+        return false;
     }
     app::SessionSettings s;
     s.game = g;
@@ -98,6 +101,8 @@ void HostApp::start_game(int index) {
     auto h = std::make_unique<Handheld>();
     h->serial = m_next_serial++;
     h->game = index;
+    s.links = &m_links;
+    s.link_id = h->serial;
     h->session = std::make_unique<app::Session>(*m_library, s);
     h->session->start();
     // The first cart leaves the shelf; later ones leave the top row.
@@ -112,14 +117,16 @@ void HostApp::start_game(int index) {
     m_focus = app::focus_after_start((int)m_hh.size()); // a newly started game takes focus
     if (m_tab != Tab::Library) switch_tab(Tab::Library);
     m_zone = Zone::Content;
-    m_menu_open = false;
+    close_handheld_menu();
+    m_cable_menu = 0;
     m_cart_menu = -1;
     PV_LOG("Play: %s (save %s), %zu running", g.game.id.c_str(), save_id.c_str(), m_hh.size());
+    return true;
 }
 
 void HostApp::request_turn_off(Handheld& h) {
     if (!h.session || h.off_t >= 0) return;
-    m_menu_open = false;
+    close_handheld_menu();
     if (h.session->turn_off_requested()) {
         // A second Turn off while the game is still saving: warn first.
         m_modal = Modal::MidSave;
@@ -148,7 +155,7 @@ void HostApp::update_handhelds() {
         }
         if (h.ended && h.ended->end != app::SessionEnd::TurnedOff) m_endings.emplace_back(h.game, *h.ended);
         else if (h.ended && !h.ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
-        if (m_menu_serial == h.serial) m_menu_open = false;
+        if (m_menu_serial == h.serial) close_handheld_menu();
         m_hh.erase(m_hh.begin() + i);
         m_focus = app::focus_after_stop(m_focus, i, (int)m_hh.size());
         if (m_hh.empty()) {
@@ -197,7 +204,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
     if (h.session && h.session->finished() && h.off_t < 0) {
         h.ended = h.session->outcome();
         h.off_t = 0;
-        if (m_menu_serial == h.serial) m_menu_open = false;
+        if (m_menu_serial == h.serial) close_handheld_menu();
         if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) m_modal = Modal::None;
         g_ui.play(Sfx::PowerOff);
         // Focus moves to the nearest neighbour that still runs.
@@ -234,7 +241,10 @@ void HostApp::log_frame_rates() {
         h->log_seq = h->frame_seq;
         h->log_time = now;
     }
-    if (!line.empty()) PV_LOG("frame rate: %s", line.c_str());
+    if (!line.empty())
+        PV_LOG("frame rate: %s; slowest UI frame %.1f ms (work %.1f ms)", line.c_str(), m_slow_frame * 1000,
+               m_slow_work * 1000);
+    m_slow_frame = m_slow_work = 0;
 }
 
 double HostApp::stage_reveal() const {
@@ -325,6 +335,11 @@ void HostApp::draw_stage() {
         }
     }
 
+    // Cables lie above the shells and their ports, but behind the handhelds in between.
+    layout_cables(shells);
+    draw_cables();
+    draw_cable_menu();
+
     // Menu beside its handheld, then clicks on the handhelds themselves.
     if (m_menu_open) {
         Handheld* mh = handheld_by_serial(m_menu_serial);
@@ -332,7 +347,7 @@ void HostApp::draw_stage() {
         for (int i = 0; i < n; i++)
             if (m_hh[i].get() == mh) mi = i;
         if (mh && mh->off_t < 0 && mi >= 0) draw_handheld_menu(*mh, shells[mi], mi == 0 && n > 1);
-        else m_menu_open = false;
+        else close_handheld_menu();
     }
     // While the cart menu is open, a click either lands in it or closes it.
     const bool cart_menu_click = m_cart_menu >= 0 && MouseL.down();
@@ -352,7 +367,7 @@ void HostApp::draw_stage() {
             set_focus(hover);
         } else if (hover != m_focus) {
             m_zone = Zone::Content; // a click on an unfocused handheld focuses it
-            m_menu_open = false;
+            close_handheld_menu();
             set_focus(hover);
         } else if (m_zone != Zone::Content) {
             m_zone = Zone::Content;
@@ -360,14 +375,10 @@ void HostApp::draw_stage() {
         } else if (h.session && h.session->turn_off_requested()) {
             request_turn_off(h); // still saving: offer Turn off anyway
         } else if (m_menu_open && m_menu_serial == h.serial) {
-            m_menu_open = false;
+            close_handheld_menu();
             g_ui.play(Sfx::Tick);
         } else {
-            m_menu_open = true; // a click on the focused handheld opens its menu
-            m_menu_serial = h.serial;
-            m_menu_controllers = false;
-            m_menu_item = 1; // focus never starts on Turn off
-            m_menu_t = 0;
+            open_handheld_menu(h, -1); // a click on the focused handheld opens its menu
             g_ui.play(Sfx::Tick);
         }
     }
@@ -493,19 +504,55 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
     }
 }
 
+void HostApp::open_handheld_menu(Handheld& h, int pad) {
+    if (m_menu_open && m_menu_pad >= 0 && m_menu_pad != pad) hide_held_input(m_menu_pad);
+    m_menu_open = true;
+    m_menu_serial = h.serial;
+    m_menu_controllers = false;
+    m_menu_partners = false;
+    m_menu_item = 1; // focus never starts on Turn off
+    m_menu_pad = pad;
+    m_menu_pad_held = 0;
+    m_menu_t = 0;
+    m_cable_menu = 0;
+}
+
+void HostApp::close_handheld_menu() {
+    if (!m_menu_open) return;
+    m_menu_open = false;
+    hide_held_input(m_menu_pad);
+    m_menu_pad = -1;
+}
+
+std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h) const {
+    std::vector<MenuEntry> out;
+    out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
+    out.push_back({MenuItem::Controller, -1, 0, tr(Str::UseAnotherController)});
+    if (m_menu_controllers) {
+        out.push_back({MenuItem::ControllerChoice, -1, 0, tr(Str::NoOwnController)});
+        for (size_t i = 0; i < m_controllers.size(); i++)
+            out.push_back({MenuItem::ControllerChoice, (int)i, 0, m_controllers[i].name});
+    }
+    // Below the controller item, where a repeated press does not pull the cable by accident.
+    const std::vector<app::Cable> cables = m_links.cables();
+    if (const app::Cable* c = app::cable_of(cables, h.serial)) {
+        out.push_back({MenuItem::Unplug, -1, c->id, tr(Str::UnplugCable)});
+    } else if (const auto partners = app::link_partners(link_games(), cables, h.serial); !partners.empty()) {
+        out.push_back({MenuItem::Connect, -1, 0, tr(Str::ConnectCable)});
+        if (m_menu_partners)
+            for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
+    }
+    return out;
+}
+
 void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_left) {
     const Theme& t = T();
     const double open = g_ui.animations ? ease_out(m_menu_t / 0.12) : 1.0;
-    const String off = tr(Str::TurnOff), other = tr(Str::UseAnotherController);
-    std::vector<String> items = {off, other};
-    if (m_menu_controllers) {
-        items.push_back(tr(Str::NoOwnController));
-        for (auto& c : m_controllers) items.push_back(c.name);
-    }
+    const std::vector<MenuEntry> items = handheld_menu_entries(h);
     double w = px(252);
-    for (auto& s : items) w = std::max(w, text_width(s, 20) + px(12 + 46 + 14 + 12));
+    for (const MenuEntry& e : items) w = std::max(w, text_width(e.label, 20) + px(12 + 46 + 14 + 12));
     const double item_h = px(52), off_h = px(60), gap = px(10), pad = px(12);
-    const double h_menu = pad * 2 + off_h + gap + item_h + (m_menu_controllers ? (items.size() - 2) * (item_h + gap) : 0);
+    const double h_menu = pad * 2 + off_h + (items.size() - 1) * (item_h + gap);
     // On the handheld's outer side; it may overlap the shell when space is tight.
     double x;
     double slide;
@@ -524,11 +571,12 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     mr.draw(t.surface);
 
     const int count = (int)items.size();
-    // The controller list can shrink while the menu is open (it is refreshed every second).
+    // The lists can shrink while the menu is open (controllers are looked for every second).
     m_menu_item = std::clamp(m_menu_item, 0, count - 1);
-    if (KeyUp.down()) m_menu_item = std::max(0, m_menu_item - 1);
-    if (KeyDown.down()) m_menu_item = std::min(count - 1, m_menu_item + 1);
-    int activate = KeyEnter.down() ? m_menu_item : -1;
+    const bool keys = page_has_keys(); // not while a dialog covers the menu
+    if ((keys && KeyUp.down()) || m_menu_nav < 0) m_menu_item = std::max(0, m_menu_item - 1);
+    if ((keys && KeyDown.down()) || m_menu_nav > 0) m_menu_item = std::min(count - 1, m_menu_item + 1);
+    int activate = (keys && KeyEnter.down()) || m_menu_confirm ? m_menu_item : -1;
 
     double y = menu.y + pad;
     // Turn off: white pill outlined in danger red.
@@ -540,7 +588,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const Vec2 ic{off_r.x + px(24 + 13), off_r.center().y};
         Circle{ic, px(10)}.drawArc(35_deg, 290_deg, px(1.3), px(1.3), t.danger);
         Line{ic + Vec2{0, -px(13)}, ic + Vec2{0, -px(3)}}.draw(LineStyle::RoundCap, px(2.6), t.danger);
-        text_left_center(off, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
+        text_left_center(items[0].label, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
         if (m_menu_item == 0) focus_ring(rr);
         if (hovered(off_r)) Cursor::RequestStyle(CursorStyle::Hand);
         if (clicked(off_r)) activate = 0;
@@ -550,6 +598,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         return h.pad && h.pad->kind == c.kind && h.pad->index == c.index;
     };
     for (int i = 1; i < count; i++) {
+        const MenuEntry& e = items[i];
         const RectF ir{menu.x + pad, y, menu.w - pad * 2, item_h};
         RoundRect rr = ir.rounded(item_h / 2);
         if (m_menu_item == i) {
@@ -559,48 +608,267 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             rr.draw(with_alpha(t.surface_alt, 0.7));
         }
         double tx = ir.x + px(12);
-        if (i == 1) {
+        if (e.kind == MenuItem::Controller) {
             const RectF padicon{tx, ir.center().y - px(11), px(34), px(22)};
             padicon.rounded(px(11)).draw(t.ink_muted);
             Circle{padicon.x + px(10), padicon.center().y, px(3)}.draw(t.surface);
             Circle{padicon.x + px(24), padicon.center().y, px(3)}.draw(t.surface);
-            tx += px(34 + 12);
-        } else {
-            tx += px(46);
-            const bool chosen = (i == 2 && !h.pad) || (i > 2 && is_own(m_controllers[i - 3]));
-            if (chosen) Circle{ir.x + px(28), ir.center().y, px(6)}.draw(t.accent);
+        } else if (e.kind == MenuItem::Unplug || e.kind == MenuItem::Connect) {
+            cable_icon(Vec2{tx + px(17), ir.center().y}, px(1), t.link_cable);
+        } else if (e.kind == MenuItem::CablePartner) {
+            if (Handheld* o = handheld_by_serial(e.target); o && o->game >= 0)
+                ball_icon(Vec2{ir.x + px(29), ir.center().y}, px(10), game_color(m_games[o->game].game.id));
+        } else if (e.index < 0 ? !h.pad : is_own(m_controllers[e.index])) {
+            Circle{ir.x + px(28), ir.center().y, px(6)}.draw(t.accent);
         }
-        text_fit(items[i], 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink);
+        tx += px(46);
+        text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink);
         if (hovered(ir)) Cursor::RequestStyle(CursorStyle::Hand);
         if (clicked(ir)) activate = i;
         y += item_h + gap;
     }
-    if (activate >= count) activate = -1;
-    if (activate == 0) {
-        request_turn_off(h);
-    } else if (activate == 1) {
-        m_menu_controllers = !m_menu_controllers;
-        m_controllers = detect_controllers();
-        g_ui.play(Sfx::Tick);
-    } else if (activate >= 2) {
-        // Assigns a controller to this handheld only (for this run; not saved).
-        if (activate == 2) {
-            h.pad.reset();
-        } else {
-            const auto& c = m_controllers[activate - 3];
-            for (auto& o : m_hh) // a controller drives one handheld at a time
-                if (o.get() != &h && o->pad && o->pad->kind == c.kind && o->pad->index == c.index) o->pad.reset();
-            h.pad = app::ControllerChoice{c.kind, c.index, c.name.toUTF8()};
-            PV_LOG("controller %s assigned to %s", h.pad->name.c_str(),
-                   h.session ? h.session->instance_id().c_str() : "?");
+    if (activate >= 0) {
+        const MenuEntry& e = items[activate];
+        switch (e.kind) {
+        case MenuItem::TurnOff: request_turn_off(h); break;
+        case MenuItem::Controller:
+            m_menu_controllers = !m_menu_controllers;
+            m_menu_partners = false;
+            m_controllers = detect_controllers();
+            g_ui.play(Sfx::Tick);
+            break;
+        case MenuItem::ControllerChoice:
+            // Assigns a controller to this handheld only (for this run; not saved).
+            if (e.index < 0) {
+                h.pad.reset();
+            } else {
+                const auto& c = m_controllers[e.index];
+                for (auto& o : m_hh) // a controller drives one handheld at a time
+                    if (o.get() != &h && o->pad && o->pad->kind == c.kind && o->pad->index == c.index) o->pad.reset();
+                h.pad = app::ControllerChoice{c.kind, c.index, c.name.toUTF8()};
+                PV_LOG("controller %s assigned to %s", h.pad->name.c_str(),
+                       h.session ? h.session->instance_id().c_str() : "?");
+            }
+            g_ui.play(Sfx::Tick);
+            close_handheld_menu();
+            break;
+        case MenuItem::Unplug:
+            unplug_cable(e.target);
+            close_handheld_menu();
+            break;
+        case MenuItem::Connect: {
+            const auto partners = app::link_partners(link_games(), m_links.cables(), h.serial);
+            if (partners.size() == 1) {
+                connect_cable(h.serial, partners[0]);
+                close_handheld_menu();
+            } else {
+                m_menu_partners = !m_menu_partners;
+                m_menu_controllers = false;
+                g_ui.play(Sfx::Tick);
+                // The list of controllers above may have closed: stay on this item.
+                m_menu_item = 2;
+            }
+            break;
         }
-        g_ui.play(Sfx::Tick);
-        m_menu_open = false;
+        case MenuItem::CablePartner:
+            connect_cable(h.serial, e.target);
+            close_handheld_menu();
+            break;
+        }
     }
     // A click outside closes the menu (and is not passed to the handheld).
     if (MouseL.down() && !menu.mouseOver()) {
-        if (!shell.mouseOver()) m_menu_open = false;
+        if (!shell.mouseOver()) close_handheld_menu();
     } else if (MouseL.down()) {
+        g_ui.mouse_consumed = true;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// link cables
+// ---------------------------------------------------------------------------
+
+std::vector<app::LinkGame> HostApp::link_games() const {
+    std::vector<app::LinkGame> out;
+    for (const auto& h : m_hh)
+        out.push_back({h->serial, h->game >= 0 ? m_games[h->game].game.id : std::string(),
+                       h->live() && !h->session->turn_off_requested()});
+    return out;
+}
+
+String HostApp::handheld_name(uint64 serial) const {
+    for (const auto& h : m_hh)
+        if (h->serial == serial && h->game >= 0) return u8(app::cart_label(m_games[h->game].game.title).name);
+    return String();
+}
+
+void HostApp::start_connected(int index) {
+    const uint64 partner = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
+    if (!start_game(index) || partner == 0) return;
+    connect_cable(partner, m_hh.back()->serial); // plugs in once the new game runs
+}
+
+// `a`: the handheld the cable starts from.
+void HostApp::connect_cable(uint64 a, uint64 b) {
+    const uint64 id = m_links.connect(a, b);
+    if (id == 0) { // one of them has just stopped or been joined to another
+        PV_LOG("the link cable could not be connected");
+        show_toast(tr(Str::CableFailed));
+        return;
+    }
+    DrawnCable c;
+    c.id = id;
+    c.a = a;
+    c.b = b;
+    c.names = tr(Str::CablePair).replaced(U"{0}", handheld_name(a)).replaced(U"{1}", handheld_name(b));
+    m_cables.push_back(std::move(c));
+}
+
+void HostApp::unplug_cable(uint64 cable) { m_links.unplug(cable); }
+
+// Follows the broker: a cable is drawn from the moment both games were told, and
+// springs back when it is gone, whoever took it out.
+void HostApp::update_cables() {
+    if (m_cables.empty()) return;
+    const double dt = Scene::DeltaTime();
+    const std::vector<app::Cable> live = m_links.cables();
+    for (DrawnCable& c : m_cables) {
+        const auto it = std::find_if(live.begin(), live.end(), [&](const app::Cable& l) { return l.id == c.id; });
+        if (it == live.end()) {
+            if (c.out_t < 0) {
+                c.out_t = 0;
+                if (m_cable_menu == c.id) m_cable_menu = 0;
+                if (c.plugged) {
+                    g_ui.play(Sfx::Seat);
+                    show_link_toast(tr(Str::CableUnplugged), c.names);
+                }
+            } else {
+                c.out_t += dt;
+            }
+            continue;
+        }
+        if (!it->plugged) continue;
+        c.plugged = true;
+        c.in_t = c.in_t < 0 ? 0 : c.in_t + dt;
+        if (c.clicks == 0) {
+            c.clicks = 1;
+            g_ui.play(Sfx::Seat);
+        }
+        if (c.clicks == 1 && c.in_t >= g_ui.dur(kPlugIn) + (g_ui.animations ? 0.0 : 0.12)) {
+            c.clicks = 2;
+            g_ui.play(Sfx::Seat);
+            show_link_toast(tr(Str::CableConnected), c.names);
+        }
+    }
+    std::erase_if(m_cables, [](const DrawnCable& c) {
+        return c.out_t >= 0 && (!c.plugged || c.out_t >= g_ui.dur(kPlugOut));
+    });
+}
+
+void HostApp::layout_cables(const std::vector<RectF>& shells) {
+    for (DrawnCable& c : m_cables) {
+        c.points.clear();
+        c.visible.clear();
+        if (!c.plugged) continue;
+        int ia = -1, ib = -1;
+        for (int i = 0; i < (int)m_hh.size(); i++) {
+            if (m_hh[i]->serial == c.a) ia = i;
+            if (m_hh[i]->serial == c.b) ib = i;
+        }
+        if (ia >= 0 && ib >= 0) {
+            const app::CableEnds e = app::cable_ends(shells[ia].x, shells[ia].y, m_hh[ia]->k, shells[ib].x,
+                                                     shells[ib].y, m_hh[ib]->k);
+            c.from = Vec2{e.a.x, e.a.y};
+            c.to = Vec2{e.b.x, e.b.y};
+            c.scale = std::min(m_hh[ia]->k, m_hh[ib]->k) / 3.0;
+            c.placed = true;
+        }
+        if (!c.placed) continue;
+        double run = g_ui.animations ? ease_out(c.in_t / kPlugIn) : 1.0;
+        if (c.out_t >= 0) run *= g_ui.animations ? 1.0 - ease_out(c.out_t / kPlugOut) : 0.0;
+        if (run <= 0) continue;
+        const Vec2 end = c.from.lerp(c.to, run);
+        const double sag = std::clamp(c.from.distanceFrom(end) * 0.24, 46 * c.scale, 190 * c.scale) * (0.35 + 0.65 * run);
+        for (int i = 0; i <= kCableParts; i++) {
+            const app::StagePoint p = app::cable_point({c.from.x, c.from.y}, {end.x, end.y}, sag, (double)i / kCableParts);
+            c.points.emplace_back(p.x, p.y);
+        }
+        // Behind every handheld that stands between its two.
+        for (int i = 0; i < kCableParts; i++) {
+            const Vec2 mid = (c.points[i] + c.points[i + 1]) / 2;
+            bool seen = true;
+            for (int j = std::min(ia, ib) + 1; ia >= 0 && ib >= 0 && j < std::max(ia, ib); j++)
+                seen = seen && !shells[j].contains(mid);
+            c.visible.push_back(seen);
+        }
+    }
+}
+
+HostApp::DrawnCable* HostApp::cable_under(const Vec2& pos) {
+    for (DrawnCable& c : m_cables) {
+        if (c.out_t >= 0) continue;
+        const double reach = std::max(12.0, px(14)); // at least 24 real pixels wide, also in a small window
+        for (size_t i = 0; i < c.visible.size(); i++) {
+            const Vec2 &a = c.points[i], &b = c.points[i + 1];
+            if (c.visible[i] && app::distance_to_segment({pos.x, pos.y}, {a.x, a.y}, {b.x, b.y}) <= reach) return &c;
+        }
+    }
+    return nullptr;
+}
+
+void HostApp::draw_cables() {
+    const Theme& t = T();
+    const bool free_mouse = page_has_keys() && m_cable_menu == 0 && !g_ui.mouse_consumed && !m_menu_open && m_cart_menu < 0;
+    DrawnCable* hover = free_mouse ? cable_under(Cursor::PosF()) : nullptr;
+    for (DrawnCable& c : m_cables) {
+        if (c.points.empty()) continue;
+        const bool hot = &c == hover || m_cable_menu == c.id;
+        const double width = std::max(2.0, px(4)) * (hot ? 1.9 : 1.0);
+        for (size_t i = 0; i < c.visible.size(); i++)
+            if (c.visible[i]) Line{c.points[i], c.points[i + 1]}.draw(LineStyle::RoundCap, width, t.link_cable);
+        for (const Vec2& p : {c.points.front(), c.points.back()})
+            RectF{Arg::center = p, 24 * c.scale}.rounded(6 * c.scale).draw(t.link_cable);
+    }
+    if (!hover) return;
+    Cursor::RequestStyle(CursorStyle::Hand);
+    if (MouseL.down()) {
+        m_zone = Zone::Content;
+        m_cable_menu = hover->id;
+        m_cable_menu_at = Cursor::PosF();
+        m_cable_menu_t = 0;
+        g_ui.mouse_consumed = true;
+        g_ui.play(Sfx::Tick);
+    }
+}
+
+// One pill at the pointer: a click on the cable never pulls it by itself.
+void HostApp::draw_cable_menu() {
+    if (m_cable_menu == 0) return;
+    const Theme& t = T();
+    const double open = g_ui.animations ? ease_out(m_cable_menu_t / 0.12) : 1.0;
+    const String label = tr(Str::UnplugCable);
+    const double pad = px(12), w = text_width(label, 20) + px(12 + 46 + 18) + pad * 2, h = px(52) + pad * 2;
+    const RectF menu{std::clamp(m_cable_menu_at.x - w / 2, px(24), Scene::Width() - px(24) - w),
+                     std::min(m_cable_menu_at.y + px(18), Scene::Height() - px(24) - h) - px(8) * (1.0 - open), w, h};
+    const ScopedColorMul2D fade{ColorF{1, open}};
+    menu.rounded(px(18)).drawShadow(Vec2{0, px(14)}, px(40), 0, t.modal_shadow);
+    menu.rounded(px(18)).draw(t.surface);
+    const RectF item = menu.stretched(-pad);
+    const RoundRect rr = item.rounded(item.h / 2);
+    rr.draw(t.surface_alt);
+    focus_ring(rr);
+    cable_icon(Vec2{item.x + px(12 + 17), item.center().y}, px(1), t.link_cable);
+    text_left_center(label, 20, Vec2{item.x + px(12 + 46), item.center().y}, t.ink);
+    if (hovered(item)) Cursor::RequestStyle(CursorStyle::Hand);
+    const bool fresh = m_cable_menu_t <= 0; // the click that opened it
+    const bool key = page_has_keys() && (KeyEnter.down() || KeySpace.down()); // not the Enter for a dialog above
+    if ((!fresh && clicked(item)) || key) {
+        unplug_cable(m_cable_menu);
+        m_cable_menu = 0;
+        hide_held_input(-1);
+        g_ui.mouse_consumed = true;
+    } else if (!fresh && MouseL.down()) {
+        if (!menu.mouseOver()) m_cable_menu = 0;
         g_ui.mouse_consumed = true;
     }
 }
@@ -616,7 +884,8 @@ void HostApp::open_cart_menu(int game) {
         if (m_hh[h]->off_t >= 0) return;
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
         m_cart_menu = -1;
-        m_menu_open = false;
+        close_handheld_menu();
+        m_cable_menu = 0;
         m_zone = Zone::Content;
         set_focus(h);
         return;
@@ -628,7 +897,9 @@ void HostApp::open_cart_menu(int game) {
     if (m_tab != Tab::Library) switch_tab(Tab::Library); // the menu opens over the stage, not a page
     m_cart_menu = game;
     m_cart_menu_t = 0;
-    m_menu_open = false;
+    m_cart_item = 0;
+    close_handheld_menu();
+    m_cable_menu = 0;
     m_keys_used_frame = Scene::FrameCount(); // the Enter that opened it must not start the game
     g_ui.play(Sfx::Tick);
 }
@@ -644,13 +915,29 @@ void HostApp::draw_cart_menu() {
     const auto& g = m_games[m_cart_menu];
     const bool gb = g.game.platform == "gb";
     const bool can_start = gb && !at_cap();
-    const String note = !gb ? tr(Str::PlayN64Later) : at_cap() ? tr(Str::CapReached) : String();
+    // Red, Blue and Yellow can also start joined to the focused game.
+    const bool link = app::has_link_cable(g.game.id);
+    const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
+    const app::LinkGame focused = fh && fh->game >= 0
+                                      ? app::LinkGame{fh->serial, m_games[fh->game].game.id,
+                                                      fh->live() && !fh->session->turn_off_requested()}
+                                      : app::LinkGame{};
+    const app::LinkRefusal refusal =
+        app::start_connected_refusal(g.game.id, fh ? &focused : nullptr, m_links.cables(), at_cap());
+    const bool can_connect = link && refusal == app::LinkRefusal::None;
+    const String focus_name = fh ? handheld_name(fh->serial) : String();
+    String note;
+    if (!gb) note = tr(Str::PlayN64Later);
+    else if (at_cap()) note = tr(Str::CapReached);
+    else if (refusal == app::LinkRefusal::FocusHasCable) note = fill(tr(Str::FocusHasCable), focus_name);
+    else if (refusal == app::LinkRefusal::FocusNotLinkable && app::has_link_cable(focused.id)) note = fill(tr(Str::FocusTurningOff), focus_name);
+    else if (refusal == app::LinkRefusal::FocusNotLinkable) note = fill(tr(Str::FocusNoCable), focus_name);
     const RectF from = m_row_carts[m_cart_menu];
     const double open = g_ui.animations ? ease_out(m_cart_menu_t / 0.12) : 1.0;
 
     const double w = px(480), pad = px(24);
     const double note_h = note.isEmpty() ? 0 : px(10 + 52);
-    const double h = pad + px(36) + (gb ? px(34 + 28) : 0) + px(18) + px(60) + note_h + pad;
+    const double h = pad + px(36) + (gb ? px(34 + 28) : 0) + px(18) + px(60) + (link ? px(12 + 60) : 0) + note_h + pad;
     const double x = std::clamp(from.x, px(24), Scene::Width() - px(24) - w);
     const RectF menu{x, from.y + from.h + px(30) - px(12) * (1.0 - open), w, h};
     const ScopedColorMul2D fade{ColorF{1, open}};
@@ -678,14 +965,33 @@ void HostApp::draw_cart_menu() {
     y += px(18);
     const String start = tr(Str::StartOnItsOwn);
     const RectF sr{menu.x + pad, y, menu.w - pad * 2, px(60)};
-    bool hit = pill_button(sr, start, ButtonKind::Primary, can_start, can_start, 22);
-    if (can_start && (KeyEnter.down() || KeySpace.down()) && Scene::FrameCount() != m_keys_used_frame) hit = true;
+    if (!can_connect) m_cart_item = 0;
+    else if (KeyDown.down()) m_cart_item = 1;
+    else if (KeyUp.down()) m_cart_item = 0;
+    bool hit = pill_button(sr, start, ButtonKind::Primary, can_start && m_cart_item == 0, can_start, 22);
+    const bool enter = (KeyEnter.down() || KeySpace.down()) && Scene::FrameCount() != m_keys_used_frame;
+    if (can_start && enter && m_cart_item == 0) hit = true;
     y += px(60);
+    bool connect_hit = false;
+    if (link) {
+        y += px(12);
+        const RectF lr{menu.x + pad, y, menu.w - pad * 2, px(60)};
+        connect_hit = pill_button(lr, fill(tr(Str::StartConnectedTo), focus_name), ButtonKind::Secondary,
+                                  m_cart_item == 1, can_connect, 22);
+        if (can_connect && enter && m_cart_item == 1) connect_hit = true;
+        y += px(60);
+    }
     if (!note.isEmpty()) text_box(note, 17, RectF{menu.x + pad, y + px(10), menu.w - pad * 2, px(52)}, t.ink_muted);
 
     if (MouseL.down() && menu.mouseOver()) g_ui.mouse_consumed = true;
     if (hit && can_start) {
         start_game(m_cart_menu);
+        hide_held_input(-1);
+        return;
+    }
+    if (connect_hit && can_connect) {
+        start_connected(m_cart_menu);
+        hide_held_input(-1);
         return;
     }
     // A click outside closes it (a click on another cart opens that one instead).
