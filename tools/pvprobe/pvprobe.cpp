@@ -1,6 +1,6 @@
 // pvprobe -- host-side test harness for Poke Vault spokes.
 //
-// It does what the host's platform layer will do:
+// It does what the host's platform layer does:
 // creates each instance's pipe, frame mapping and frame event, spawns the
 // game in a kill-on-close job object with CWD = its install folder, runs the
 // pvproto handshake, and then drives the game: pads, input scripts, volume,
@@ -36,8 +36,7 @@
 // Exit code 0 when every check passed.
 //
 // Build: tools/pvprobe/build.sh (MSVC, C++17, links iphlpapi). Single file on
-// purpose: it is the seed of the host's platform/ layer. Only the automated
-// player for `link` is shared, with tools/link-check.
+// purpose. Only the automated players are shared, with tools/link-check.
 
 #define _CRT_SECURE_NO_WARNINGS
 #ifndef _WIN32_WINNT
@@ -77,7 +76,7 @@
 #include <vector>
 
 #include "Gen1Player.hpp"
-#include "StadiumPlayer.hpp"
+#include "StadiumSteps.hpp"
 #include "pvproto.h"
 
 namespace fs = std::filesystem;
@@ -242,88 +241,6 @@ static fs::path find_catalog() {
         if (fs::exists(p)) return p;
     }
     return fs::path();
-}
-
-// ---------------------------------------------------------------------------
-// PNG writer (stored deflate blocks; no dependencies)
-// ---------------------------------------------------------------------------
-
-static uint32_t crc32_update(uint32_t crc, const uint8_t* d, size_t n) {
-    static uint32_t table[256];
-    static bool init = false;
-    if (!init) {
-        for (uint32_t i = 0; i < 256; i++) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
-        }
-        init = true;
-    }
-    crc ^= 0xFFFFFFFFu;
-    for (size_t i = 0; i < n; i++) crc = table[(crc ^ d[i]) & 0xFF] ^ (crc >> 8);
-    return crc ^ 0xFFFFFFFFu;
-}
-
-static void put_be32(std::vector<uint8_t>& v, uint32_t x) {
-    v.push_back((uint8_t)(x >> 24));
-    v.push_back((uint8_t)(x >> 16));
-    v.push_back((uint8_t)(x >> 8));
-    v.push_back((uint8_t)x);
-}
-
-static void png_chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_t>& data) {
-    put_be32(out, (uint32_t)data.size());
-    std::vector<uint8_t> td(type, type + 4);
-    td.insert(td.end(), data.begin(), data.end());
-    out.insert(out.end(), td.begin(), td.end());
-    put_be32(out, crc32_update(0, td.data(), td.size()));
-}
-
-static bool write_png_bgra(const fs::path& path, const uint8_t* bgra, uint32_t w, uint32_t h, uint32_t stride) {
-    std::vector<uint8_t> raw;
-    raw.reserve((size_t)h * (w * 4 + 1));
-    for (uint32_t y = 0; y < h; y++) {
-        raw.push_back(0);
-        const uint8_t* row = bgra + (size_t)y * stride;
-        for (uint32_t x = 0; x < w; x++) {
-            raw.push_back(row[x * 4 + 2]);
-            raw.push_back(row[x * 4 + 1]);
-            raw.push_back(row[x * 4 + 0]);
-            raw.push_back(255);
-        }
-    }
-    std::vector<uint8_t> z = {0x78, 0x01};
-    size_t pos = 0;
-    do {
-        size_t n = std::min<size_t>(65535, raw.size() - pos);
-        bool last = pos + n == raw.size();
-        z.push_back(last ? 1 : 0);
-        z.push_back((uint8_t)n);
-        z.push_back((uint8_t)(n >> 8));
-        z.push_back((uint8_t)~n);
-        z.push_back((uint8_t)(~n >> 8));
-        z.insert(z.end(), raw.begin() + pos, raw.begin() + pos + n);
-        pos += n;
-    } while (pos < raw.size());
-    uint32_t a = 1, b = 0;
-    for (uint8_t c : raw) {
-        a = (a + c) % 65521;
-        b = (b + a) % 65521;
-    }
-    put_be32(z, (b << 16) | a);
-    std::vector<uint8_t> png = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    std::vector<uint8_t> ihdr;
-    put_be32(ihdr, w);
-    put_be32(ihdr, h);
-    ihdr.insert(ihdr.end(), {8, 6, 0, 0, 0});
-    png_chunk(png, "IHDR", ihdr);
-    png_chunk(png, "IDAT", z);
-    png_chunk(png, "IEND", {});
-    std::error_code ec;
-    fs::create_directories(path.parent_path(), ec);
-    std::ofstream f(path, std::ios::binary);
-    f.write((const char*)png.data(), (std::streamsize)png.size());
-    return (bool)f;
 }
 
 // Same hash as the runtime's --dump-frames log line ("[AUTO] Frame N hash: X").
@@ -1072,12 +989,23 @@ static bool parse_options(int argc, char** argv, int first, const OptionSpec& sp
     return true;
 }
 
-static const fs::path kDefaultAppRoot = L"D:\\games\\poke-vault\\app\\games";
-static const fs::path kDefaultRomRoot = L"D:\\games\\poke-vault\\build\\gb\\roms";
-static const fs::path kDefaultN64RomRoot = L"D:\\games\\poke-vault\\build\\stadium\\roms";
-static const fs::path kDefaultRefs = L"D:\\games\\poke-vault\\build\\stadium\\refs";
-static const fs::path kDefaultOutRoot = L"D:\\games\\poke-vault\\build\\pvprobe\\out";
-static const fs::path kRefSaves = L"D:\\games\\poke-vault\\build\\reference\\saves";
+// The folder for everything: build.sh writes it into root.txt beside the exe, wherever that is.
+static fs::path root_folder() {
+    std::ifstream f(exe_dir() / "root.txt");
+    std::string line;
+    if (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) return fs::path(widen(line));
+    }
+    return exe_dir().parent_path().parent_path(); // <root>\build\pvprobe
+}
+static const fs::path kRoot = root_folder();
+static const fs::path kDefaultAppRoot = kRoot / "app" / "games";
+static const fs::path kDefaultRomRoot = kRoot / "build" / "gb" / "roms";
+static const fs::path kDefaultN64RomRoot = kRoot / "build" / "stadium" / "roms";
+static const fs::path kDefaultRefs = kRoot / "build" / "stadium" / "refs";
+static const fs::path kDefaultOutRoot = kRoot / "build" / "pvprobe" / "out";
+static const fs::path kRefSaves = kRoot / "build" / "reference" / "saves";
 
 // Prepares a session like the host would: a working directory under
 // %LOCALAPPDATA%\PokeVault\sessions\<instanceId>\ with a copy of the ROM and,
@@ -1146,7 +1074,7 @@ static void dump_frame(Instance& in, const fs::path& out_dir, uint64_t seq, cons
     char name[96];
     snprintf(name, sizeof name, "%s_%05llu.png", in.id.c_str(), (unsigned long long)seq);
     fs::path p = out_dir / name;
-    write_png_bgra(p, in.frame_buf.data(), h->width, h->height, h->stride);
+    stadium::write_png_bgra(p, in.frame_buf.data(), h->width, h->height, h->stride);
     say("[%s] frame %llu %ux%u hash %08X -> %ls", in.id.c_str(), (unsigned long long)seq, h->width, h->height, hash,
         p.c_str());
     auto it = expect.find(seq);
@@ -1218,88 +1146,19 @@ static void check_drop_pipe(Instance& in, DWORD timeout_ms = 5000) {
 //
 // They publish a picture only when it changed, so a run is timed in seconds and
 // not in frames. --steps names a text file (- reads the steps from stdin while
-// the game runs). One step a line, # starts a comment:
+// the game runs). The steps are listed in tools/link-check/StadiumSteps.hpp, and
+// these are only here:
 //
-//   wait SECONDS
-//   hold BUTTONS SECONDS           press, then release
-//   down BUTTONS | up BUTTONS      press or release until told otherwise
-//   stick X Y SECONDS              -128..127, right and up positive, then centred
-//   port N [plug|unplug]           plug in controller N (1-4) and use it for the steps that follow, or unplug it
-//   dump NAME                      NAME.png and the small picture NAME.thumb in the output folder
-//   compare NAME TOLERANCE [SECONDS [X Y W H]]
-//                                  wait until the picture is like NAME.thumb in --refs:
-//                                  average difference of a colour value (0-255), of the whole
-//                                  picture or of a part of it, counted in points of the 64x48 thumb
 //   measure NAME [PICTURES]        start checking the rates: 60 screen updates/s, no hitches,
 //                                  picture times; and at least PICTURES/s with none dropped
 //   end                            end of the measurement
 //   flush                          SAVE_FLUSH; the save must exist
-//   peek ADDRESS LENGTH            prints console memory (0x80000000 and up)
-//   cart PORT OFFSET LENGTH        prints the RAM of the cartridge in a Transfer Pak
-//   expect ADDRESS HEX [SECONDS]   waits until console memory holds these bytes
-//   saving PORT SECONDS [BUTTONS]  waits until the game is in the middle of saving to that cartridge
-//   saved PORT SECONDS [BUTTONS]   waits until the cartridge in this Transfer Pak holds a whole save that is
-//                                  not the one of the start, pressing the buttons every three seconds
-//   loaded ID [SECONDS]            waits until this part of Stadium is loaded (hex, see StadiumPlayer.hpp)
-//   enter PLACE...                takes Pokémon from the list of a team entry by their place (1 is the first)
-//   play SECONDS [won|over]        plays battles until a cup, a gym or a single battle is over: won
-//                                  fails when it was lost; over accepts any end
-//   run FILE                       the steps in another file, from the folder of this one
-//
-// Buttons: A B Z START L R UP DOWN LEFT RIGHT CU CD CL CR, joined with +.
 
 static const uint32_t kN64Width = 960, kN64Height = 720;
 static const uintmax_t kN64SaveBytes = 0x20000;
-static const uint32_t kThumbWidth = 64, kThumbHeight = 48;
 static const DWORD kN64ExitMs = 2000;
 
 static const char* const kN64DefaultSteps = "wait 15\nmeasure start\nwait 20\nend\ndump end\n";
-
-static bool n64_buttons(const std::string& text, uint32_t* out) {
-    static const std::map<std::string, uint32_t> names = {
-        {"A", PV_PAD_A},       {"B", PV_PAD_B},         {"Z", PV_PAD_Z},         {"START", PV_PAD_START},
-        {"L", PV_PAD_L},       {"R", PV_PAD_R},         {"UP", PV_PAD_UP},       {"DOWN", PV_PAD_DOWN},
-        {"LEFT", PV_PAD_LEFT}, {"RIGHT", PV_PAD_RIGHT}, {"CU", PV_PAD_C_UP},     {"CD", PV_PAD_C_DOWN},
-        {"CL", PV_PAD_C_LEFT}, {"CR", PV_PAD_C_RIGHT}};
-    *out = 0;
-    for (auto& t : split(text, '+')) {
-        auto it = names.find(t);
-        if (it == names.end()) return false;
-        *out |= it->second;
-    }
-    return *out != 0;
-}
-
-// The picture in 64x48, so that a comparison does not depend on fine detail.
-static std::vector<uint8_t> thumbnail(const uint8_t* bgra, uint32_t w, uint32_t h, uint32_t stride) {
-    std::vector<uint8_t> out;
-    for (uint32_t ty = 0; ty < kThumbHeight; ty++) {
-        for (uint32_t tx = 0; tx < kThumbWidth; tx++) {
-            const uint32_t x0 = tx * w / kThumbWidth, x1 = (tx + 1) * w / kThumbWidth;
-            const uint32_t y0 = ty * h / kThumbHeight, y1 = (ty + 1) * h / kThumbHeight;
-            uint32_t sum[3] = {0, 0, 0};
-            for (uint32_t y = y0; y < y1; y++)
-                for (uint32_t x = x0; x < x1; x++)
-                    for (int c = 0; c < 3; c++) sum[c] += bgra[(size_t)y * stride + x * 4 + c];
-            for (int c = 0; c < 3; c++) out.push_back((uint8_t)(sum[c] / ((x1 - x0) * (y1 - y0))));
-        }
-    }
-    return out;
-}
-
-struct ThumbPart {
-    uint32_t x = 0, y = 0, w = kThumbWidth, h = kThumbHeight;
-    bool valid() const { return w > 0 && h > 0 && x < kThumbWidth && y < kThumbHeight && w <= kThumbWidth - x && h <= kThumbHeight - y; }
-};
-
-static double thumbnail_difference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, const ThumbPart& part) {
-    if (a.size() != kThumbWidth * kThumbHeight * 3 || a.size() != b.size()) return 255.0;
-    double sum = 0;
-    for (uint32_t y = part.y; y < part.y + part.h; y++)
-        for (uint32_t i = (y * kThumbWidth + part.x) * 3; i < (y * kThumbWidth + part.x + part.w) * 3; i++)
-            sum += abs((int)a[i] - (int)b[i]);
-    return sum / (part.w * part.h * 3.0);
-}
 
 // Looks for a visible window of the game ten times a second.
 struct WindowWatch {
@@ -1348,109 +1207,63 @@ static Snapshot snapshot_user_folders() {
     return s;
 }
 
-struct N64Run {
+// Stadium as the steps of tools/link-check/StadiumSteps.hpp see it.
+struct ProbeStadium : stadium::Game {
     Instance& in;
-    const Options& o;
-    fs::path out_dir, refs;
-    PvPad pads[PV_PAD_PORTS] = {};
-    uint32_t port = 0;
     std::string measuring;
     double measure_min = 0;
     uintmax_t measure_from = 0;
-
     uint32_t next_request = 1000;
-    fs::path folder;   // of the steps
-    fs::path gen1_rom; // the battle player takes the moves and the type chart from it
-    std::unique_ptr<stadium::Player> player;
 
-    stadium::Player& battles() {
-        if (!player) {
-            stadium::Rules rules;
-            check(rules.load(read_bytes(gen1_rom)), "[%s] moves and types read from %ls", in.id.c_str(), gen1_rom.filename().c_str());
-            stadium::Player::Console c;
-            c.read = [this](uint32_t address, uint32_t length, std::vector<uint8_t>* out) { return read(PV_MEM_BUS, address, length, out); };
-            c.press = [this](uint32_t buttons, double seconds) {
-                pads[port].buttons = buttons;
-                send_pad();
-                const bool alive = sleep(seconds);
-                pads[port].buttons = 0;
-                send_pad();
-                return alive;
-            };
-            c.wait = [this](double seconds) { return sleep(seconds); };
-            c.seconds = [] { return now_ms() / 1000.0; };
-            c.log = [this](const std::string& text) { say("[%s] %s", in.id.c_str(), text.c_str()); };
-            c.picture = [this](const std::string& name) { dump(name); };
-            player = std::make_unique<stadium::Player>(std::move(c), std::move(rules));
+    explicit ProbeStadium(Instance& i) : in(i) {}
+
+    bool read(bool cartridge, uint32_t address, uint32_t length, std::vector<uint8_t>* out) override {
+        return in.ram_read(next_request++, cartridge ? PV_MEM_CART_RAM : PV_MEM_BUS, address, length, out);
+    }
+    void send(const PvPad& pad) override { in.send(PV_MSG_PAD, &pad, sizeof pad); }
+    bool picture(stadium::Picture* out) override {
+        if (pv_frame_read(in.view, in.frame_buf.data(), in.frame_buf.size()) == 0) return false;
+        const PvFrameHeader* h = in.header();
+        out->width = h->width;
+        out->height = h->height;
+        out->stride = h->stride;
+        out->bgra.assign(in.frame_buf.begin(), in.frame_buf.begin() + (ptrdiff_t)h->height * h->stride);
+        return true;
+    }
+    bool alive() override { return !in.process_exited(); }
+    void check(bool ok, const std::string& what) override { ::check(ok, "[%s] %s", in.id.c_str(), what.c_str()); }
+    void log(const std::string& text) override { say("[%s] %s", in.id.c_str(), text.c_str()); }
+
+    bool other(const std::string& verb, std::istringstream& words, bool* ok, bool* go_on) override {
+        (void)go_on;
+        if (verb == "measure") {
+            std::string name;
+            *ok = words >> name && measuring.empty();
+            if (!(words >> measure_min)) measure_min = 0;
+            if (*ok) {
+                measuring = name;
+                measure_from = log_size();
+            }
+        } else if (verb == "end") {
+            *ok = !measuring.empty();
+            if (*ok) finish_measurement();
+            measuring.clear();
+        } else if (verb == "flush") {
+            uint32_t status = 0xFFFFFFFF;
+            std::error_code ec;
+            const bool acked = in.save_flush(next_request++, 5000, &status);
+            ::check(acked && status == PV_ERR_NONE && fs::file_size(in.save, ec) == kN64SaveBytes,
+                    "[%s] SAVE_FLUSH: status %u, the save has %llu bytes", in.id.c_str(), status,
+                    (unsigned long long)(fs::exists(in.save, ec) ? fs::file_size(in.save, ec) : 0));
+        } else {
+            return false;
         }
-        return *player;
+        return true;
     }
-
-    bool read(uint32_t region, uint32_t address, uint32_t length, std::vector<uint8_t>* out) {
-        return in.ram_read(next_request++, region, address, length, out);
-    }
-
-    std::map<int, std::vector<uint8_t>> paks_before;
-    // The cartridge's RAM, only its bank with the main data.
-    std::vector<uint8_t> cart_main(uint32_t cart) {
-        std::vector<uint8_t> ram(0x8000), part;
-        for (uint32_t at = 0x2000; at < 0x4000; at += PV_DEBUG_RAM_MAX) {
-            if (!read(PV_MEM_CART_RAM, (cart - 1) << 16 | at, PV_DEBUG_RAM_MAX, &part)) return {};
-            std::copy(part.begin(), part.end(), ram.begin() + at);
-        }
-        return ram;
-    }
-
-    void send_pad() { in.send(PV_MSG_PAD, &pads[port], sizeof(PvPad)); }
 
     uintmax_t log_size() const {
         std::error_code ec;
         return fs::file_size(in.log, ec);
-    }
-
-    // The game must stay alive and answer while the steps wait.
-    bool sleep(double seconds) {
-        const double until = now_ms() + seconds * 1000.0;
-        while (now_ms() < until) {
-            if (in.process_exited()) return false;
-            Sleep((DWORD)std::max(1.0, std::min(20.0, until - now_ms())));
-        }
-        return !in.process_exited();
-    }
-
-    bool picture(std::vector<uint8_t>* thumb) {
-        if (pv_frame_read(in.view, in.frame_buf.data(), in.frame_buf.size()) == 0) return false;
-        const PvFrameHeader* h = in.header();
-        if (thumb) *thumb = thumbnail(in.frame_buf.data(), h->width, h->height, h->stride);
-        return true;
-    }
-
-    void dump(const std::string& name) {
-        std::vector<uint8_t> thumb;
-        if (!picture(&thumb)) {
-            check(false, "[%s] no picture to dump as %s", in.id.c_str(), name.c_str());
-            return;
-        }
-        const PvFrameHeader* h = in.header();
-        const fs::path png = out_dir / fs::u8path(name + ".png");
-        write_png_bgra(png, in.frame_buf.data(), h->width, h->height, h->stride);
-        std::ofstream(out_dir / fs::u8path(name + ".thumb"), std::ios::binary)
-            .write((const char*)thumb.data(), (std::streamsize)thumb.size());
-        say("[%s] picture %llu -> %ls", in.id.c_str(), (unsigned long long)in.current_sequence(), png.c_str());
-    }
-
-    bool compare(const std::string& name, double tolerance, double seconds, const ThumbPart& part) {
-        const std::vector<uint8_t> want = read_bytes(refs / fs::u8path(name + ".thumb"));
-        double best = 255.0;
-        const double t0 = now_ms();
-        do {
-            std::vector<uint8_t> have;
-            if (picture(&have)) best = std::min(best, thumbnail_difference(want, have, part));
-        } while (best > tolerance && now_ms() - t0 < seconds * 1000.0 && sleep(0.05));
-        check(best <= tolerance, "[%s] picture like %s: difference %.1f (limit %.1f), %.1f s%s", in.id.c_str(), name.c_str(),
-              best, tolerance, (now_ms() - t0) / 1000.0, want.empty() ? ", no such reference" : "");
-        if (best > tolerance) dump(name + "-failed");
-        return best <= tolerance;
     }
 
     // The game writes both lines every 5 s.
@@ -1484,7 +1297,7 @@ struct N64Run {
         }
         const char* id = in.id.c_str();
         const char* name = measuring.c_str();
-        check(periods >= 2 && periods == pictures, "[%s] %s: %d periods of 5 s in the log", id, name, periods);
+        ::check(periods >= 2 && periods == pictures, "[%s] %s: %d periods of 5 s in the log", id, name, periods);
         if (periods == 0) return;
         if (published > 0) {
             copy /= published;
@@ -1496,229 +1309,18 @@ struct N64Run {
         dls /= periods;
         published /= periods;
         const double minutes = periods * 5.0 / 60.0;
-        check(fps >= 59.5 && fps <= 60.6, "[%s] %s: %.2f screen updates/s", id, name, fps);
-        check(gaps <= std::max(2.0, 2.0 * minutes), "[%s] %s: %d gaps over 50 ms in %.1f min, longest %.0f ms", id, name, gaps,
+        ::check(fps >= 59.5 && fps <= 60.6, "[%s] %s: %.2f screen updates/s", id, name, fps);
+        ::check(gaps <= std::max(2.0, 2.0 * minutes), "[%s] %s: %d gaps over 50 ms in %.1f min, longest %.0f ms", id, name, gaps,
               minutes, max_gap);
         // Mostly time of the graphics card: under 2 ms, or two to four times that when it runs at its
         // power-saving clocks. What counts for the player is the age of the picture.
         say("[%s] %s: copy and publish average %.2f ms, %.2f%% over 8 ms", id, name, copy, slow);
-        check(late <= 1.0, "[%s] %s: picture age average %.1f ms, %.2f%% over 33 ms", id, name, age, late);
+        ::check(late <= 1.0, "[%s] %s: picture age average %.1f ms, %.2f%% over 33 ms", id, name, age, late);
         if (measure_min > 0)
-            check(published >= measure_min && fabs(published - dls) <= dls * 0.01,
+            ::check(published >= measure_min && fabs(published - dls) <= dls * 0.01,
                   "[%s] %s: %.2f pictures/s published of %.2f drawn, %.0f skipped", id, name, published, dls, skipped);
         else
             say("[%s] %s: %.2f pictures/s published of %.2f drawn, %.0f skipped", id, name, published, dls, skipped);
-    }
-
-    // False when the run cannot go on.
-    bool step(const std::string& line) {
-        std::istringstream words(line.substr(0, line.find('#')));
-        std::string verb;
-        if (!(words >> verb)) return true;
-        std::string a;
-        double seconds = 0;
-        bool ok = true;
-        PvPad& pad = pads[port];
-        if (verb == "wait") {
-            ok = (bool)(words >> seconds);
-            if (ok) return sleep(seconds);
-        } else if (verb == "hold") {
-            uint32_t buttons = 0;
-            ok = words >> a >> seconds && n64_buttons(a, &buttons);
-            if (ok) {
-                const uint32_t before = pad.buttons;
-                pad.buttons |= buttons;
-                send_pad();
-                const bool alive = sleep(seconds);
-                pad.buttons = before;
-                send_pad();
-                return alive;
-            }
-        } else if (verb == "down" || verb == "up") {
-            uint32_t buttons = 0;
-            ok = words >> a && n64_buttons(a, &buttons);
-            if (ok) {
-                pad.buttons = verb == "down" ? pad.buttons | buttons : pad.buttons & ~buttons;
-                send_pad();
-            }
-        } else if (verb == "stick") {
-            int x = 0, y = 0;
-            ok = words >> x >> y >> seconds && x >= -128 && x <= 127 && y >= -128 && y <= 127;
-            if (ok) {
-                pad.axis_x = (int8_t)x;
-                pad.axis_y = (int8_t)y;
-                send_pad();
-                const bool alive = sleep(seconds);
-                pad.axis_x = pad.axis_y = 0;
-                send_pad();
-                return alive;
-            }
-        } else if (verb == "port") {
-            uint32_t n = 0;
-            ok = words >> n && n >= 1 && n <= PV_PAD_PORTS;
-            if (ok) {
-                if (!(words >> a)) a = "plug";
-                ok = a == "plug" || a == "unplug";
-            }
-            if (ok) {
-                const uint32_t before = port;
-                port = n - 1;
-                pads[port] = {};
-                pads[port].port = (uint8_t)port;
-                pads[port].flags = a == "unplug" ? PV_PAD_UNPLUGGED : 0;
-                send_pad();
-                if (a == "unplug") port = before;
-            }
-        } else if (verb == "dump") {
-            ok = (bool)(words >> a);
-            if (ok) dump(a);
-        } else if (verb == "compare") {
-            double tolerance = 0;
-            ok = (bool)(words >> a >> tolerance);
-            if (!(words >> seconds)) seconds = 0;
-            ThumbPart part;
-            if (words >> part.x) ok = ok && words >> part.y >> part.w >> part.h && part.valid();
-            else part = {};
-            if (ok) return compare(a, tolerance, seconds, part);
-        } else if (verb == "measure") {
-            ok = (bool)(words >> a) && measuring.empty();
-            if (!(words >> measure_min)) measure_min = 0;
-            if (ok) {
-                measuring = a;
-                measure_from = log_size();
-            }
-        } else if (verb == "end") {
-            ok = !measuring.empty();
-            if (ok) finish_measurement();
-            measuring.clear();
-        } else if (verb == "peek" || verb == "cart") {
-            std::string at, len;
-            uint32_t cart = 0;
-            ok = (verb == "peek" || (words >> cart && cart >= 1 && cart <= PV_PAD_PORTS)) && words >> at >> len;
-            if (ok) {
-                const uint32_t address = (uint32_t)strtoul(at.c_str(), NULL, 0), length = (uint32_t)strtoul(len.c_str(), NULL, 0);
-                std::vector<uint8_t> bytes;
-                if (!read(cart ? PV_MEM_CART_RAM : PV_MEM_BUS, cart ? (cart - 1) << 16 | address : address, length, &bytes))
-                    say("%s: refused", trim(line).c_str());
-                for (size_t i = 0; i < bytes.size(); i += 32) {
-                    std::string hex;
-                    char buf[8];
-                    for (size_t j = i; j < bytes.size() && j < i + 32; j++) {
-                        snprintf(buf, sizeof buf, "%s%02X", j % 4 ? "" : " ", bytes[j]);
-                        hex += buf;
-                    }
-                    say("%08X%s", address + (uint32_t)i, hex.c_str());
-                }
-            }
-        } else if (verb == "expect") {
-            std::string at, hex;
-            ok = words >> at >> hex && hex.size() % 2 == 0;
-            if (!(words >> seconds)) seconds = 0;
-            if (ok) {
-                std::vector<uint8_t> want, have;
-                for (size_t i = 0; i + 1 < hex.size(); i += 2) want.push_back((uint8_t)strtoul(hex.substr(i, 2).c_str(), NULL, 16));
-                const double t0 = now_ms();
-                bool same = false;
-                while (!(same = read(PV_MEM_BUS, (uint32_t)strtoul(at.c_str(), NULL, 0), (uint32_t)want.size(), &have) && have == want) &&
-                       now_ms() - t0 < seconds * 1000.0 && sleep(0.05)) {
-                }
-                check(same, "[%s] memory at %s is %s, after %.1f s", in.id.c_str(), at.c_str(), hex.c_str(), (now_ms() - t0) / 1000.0);
-                return same;
-            }
-        } else if (verb == "saved" || verb == "saving") {
-            const bool whole = verb == "saved";
-            uint32_t cart = 0, buttons = 0;
-            ok = words >> cart >> seconds && in.paks.count((int)cart);
-            if (words >> a) ok = ok && n64_buttons(a, &buttons);
-            if (ok) {
-                const std::vector<uint8_t> start = paks_before[(int)cart];
-                const double t0 = now_ms();
-                double pressed = t0;
-                bool done = false;
-                while (!done && now_ms() - t0 < seconds * 1000.0) {
-                    if (buttons && now_ms() - pressed > 3000) {
-                        pad.buttons |= buttons;
-                        send_pad();
-                        if (!sleep(0.15)) return false;
-                        pad.buttons &= ~buttons;
-                        send_pad();
-                        pressed = now_ms();
-                    }
-                    if (!sleep(whole ? 0.2 : 0.002)) return false;
-                    const std::vector<uint8_t> now = cart_main(cart);
-                    done = !whole ? now.size() > 0x3523 && !gen1_checksum_ok(now)
-                                  : gen1_checksum_ok(now) && !std::equal(now.begin() + 0x2598, now.begin() + 0x3523, start.begin() + 0x2598);
-                }
-                check(done, "[%s] port %u: the game %s, after %.1f s", in.id.c_str(), cart, whole ? "saved" : "is saving", (now_ms() - t0) / 1000.0);
-                if (!done) dump("not-saved");
-                return done;
-            }
-        } else if (verb == "loaded") {
-            ok = (bool)(words >> a);
-            if (!(words >> seconds)) seconds = 0;
-            if (ok) {
-                const uint32_t id = (uint32_t)strtoul(a.c_str(), NULL, 16);
-                const double t0 = now_ms();
-                while (battles().fragment(id) == 0 && now_ms() - t0 < seconds * 1000.0 && sleep(0.1)) {
-                }
-                const bool there = battles().fragment(id) != 0;
-                check(there, "[%s] part %s of the game is loaded, after %.1f s (loaded:%s)", in.id.c_str(), a.c_str(),
-                      (now_ms() - t0) / 1000.0, battles().loaded().c_str());
-                if (!there) dump("not-loaded");
-                return there;
-            }
-        } else if (verb == "enter") {
-            int place = 0;
-            std::string done;
-            ok = (bool)(words >> place);
-            while (ok) {
-                if (place < 1 || !battles().enter(place)) {
-                    check(false, "[%s] team entry: took%s, then not %d", in.id.c_str(), done.c_str(), place);
-                    dump("not-entered");
-                    return false;
-                }
-                done += " " + std::to_string(place);
-                if (!(words >> place)) break;
-            }
-        } else if (verb == "play") {
-            ok = (bool)(words >> seconds);
-            if (!(words >> a)) a = "won";
-            if (ok) {
-                stadium::Progress end;
-                const double t0 = now_ms();
-                const bool over = battles().play(seconds, &end);
-                const bool won = end.mode == 0 || end.mode >= 9 ? end.won : (end.flags & (stadium::kCupWon | stadium::kGymWon | stadium::kCastleWon)) != 0;
-                check(over && (won || a == "over"), "[%s] %s: %s, %d battles won and %d lost, %.1f min", in.id.c_str(), trim(line).c_str(),
-                      !over ? "not over" : won ? "WON" : "LOST", battles().won(), battles().lost(), (now_ms() - t0) / 60000.0);
-                return over && (won || a == "over");
-            }
-        } else if (verb == "run") {
-            ok = (bool)(words >> a);
-            if (ok) {
-                const fs::path file = folder / fs::u8path(a), before = folder;
-                const std::string text = read_text(file);
-                check(!text.empty(), "[%s] steps of %ls", in.id.c_str(), file.filename().c_str());
-                if (text.empty()) return false;
-                folder = file.parent_path();
-                std::istringstream lines(text);
-                std::string next;
-                bool alive = true;
-                while (alive && std::getline(lines, next)) alive = step(next);
-                folder = before;
-                return alive;
-            }
-        } else if (verb == "flush") {
-            uint32_t status = 0xFFFFFFFF;
-            std::error_code ec;
-            const bool acked = in.save_flush(next_request++, 5000, &status);
-            check(acked && status == PV_ERR_NONE && fs::file_size(in.save, ec) == kN64SaveBytes,
-                  "[%s] SAVE_FLUSH: status %u, the save has %llu bytes", in.id.c_str(), status,
-                  (unsigned long long)(fs::exists(in.save, ec) ? fs::file_size(in.save, ec) : 0));
-        } else {
-            ok = false;
-        }
-        if (!ok) check(false, "bad step: %s", line.c_str());
-        return ok;
     }
 };
 
@@ -1894,7 +1496,10 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
     check(h->width == kN64Width && h->height == kN64Height && h->stride == kN64Width * 4, "[%s] picture %ux%u stride %u",
           in.id.c_str(), h->width, h->height, h->stride);
 
-    N64Run run{in, o, out_dir, o.has("--refs") ? fs::u8path(o.get("--refs")) : kDefaultRefs};
+    ProbeStadium game_io(in);
+    stadium::Steps run(game_io);
+    run.out_dir = out_dir;
+    run.refs = o.has("--refs") ? fs::u8path(o.get("--refs")) : kDefaultRefs;
     if (o.has("--steps") && steps_file != "-") run.folder = fs::u8path(steps_file).parent_path();
     run.paks_before = paks_before;
     run.gen1_rom = kDefaultRomRoot / "pokered.gb";
@@ -1924,7 +1529,7 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
         finish_windows();
         return result();
     }
-    if (alive) check(run.measuring.empty(), "[%s] every measurement in the steps has an end", in.id.c_str());
+    if (alive) check(game_io.measuring.empty(), "[%s] every measurement in the steps has an end", in.id.c_str());
     if (in.process_exited()) {
         DWORD code = 0;
         GetExitCodeProcess(in.pi.hProcess, &code);
@@ -2415,7 +2020,7 @@ static bool play_save(Instance& in, const Options& o, const fs::path& out_dir, c
         if (in.wait_frame(1, 1000) == 0) return;
         const PvFrameHeader* h = in.header();
         const fs::path png = out_dir / fs::u8path(what + "-" + name + ".png");
-        write_png_bgra(png, in.frame_buf.data(), h->width, h->height, h->stride);
+        stadium::write_png_bgra(png, in.frame_buf.data(), h->width, h->height, h->stride);
         say("[%s] picture -> %ls", in.id.c_str(), png.c_str());
     };
     std::string error;

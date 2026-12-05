@@ -346,6 +346,35 @@ public:
         return result;
     }
 
+    // Leaves the trade screen by CANCEL, which needs both players. Returns in the Trade Center.
+    void cancel_trade() {
+        bool chosen = false;
+        until(90, "the Trade Center after CANCEL", [&] {
+            const auto s = screen();
+            if (!at_trade_screen(s) && s[16].compare(2, 6, "CANCEL") != 0 && byte(ram.map) == kMapTradeCenter &&
+                byte(ram.link_state) == 1)
+                return true;
+            if (s[16].compare(2, 6, "CANCEL") != 0) wait_frames(4);
+            else if (s[16][1] == '>') {
+                tap(kA);
+                chosen = true;
+            } else if (!chosen) tap(kDown);
+            else wait_frames(4);
+            return false;
+        });
+        wait_frames(60);
+        m_stage = Stage::Done;
+    }
+    // Nobody walks out of a Cable Club room: the games expect A+B+START+SELECT, which starts
+    // them again (the trade has saved the party). Returns at the title screen.
+    void soft_reset() {
+        m_game.hold(kA | kB | kSelect | kStart);
+        until(20, "the soft reset", [&] { return byte(ram.link_state) == 0 && byte(ram.map) == 0; });
+        m_game.hold(0);
+        m_stage = Stage::Boot;
+        wait_frames(30);
+    }
+
     // Opens the START menu and one of its items. `at` is text that only its screen shows.
     void start_menu(const char* item, const char* at) {
         until(20, "the START menu", [&] {

@@ -5,14 +5,16 @@
 #
 #   tools/stadium-build/build-all.sh [options]
 #
-#   --roms DIR          folder with the ROM zips      (default /mnt/d/games/poke-vault/roms)
-#   --build-root DIR    work dir, ROM-derived output  (default /mnt/d/games/poke-vault/build/stadium)
-#   --install-root DIR  games install root            (default /mnt/d/games/poke-vault/app/games)
+#   --roms DIR          folder with the ROM zips      (default $PV_ROOT/roms)
+#   --build-root DIR    work dir, ROM-derived output  (default $PV_ROOT/build/stadium)
+#   --install-root DIR  games install root            (default $PV_ROOT/app/games)
 #   --game-repo URL     override the game's fork (e.g. a local clone while developing)
 #   --game-commit SHA   override the game's pin
 #   --jobs N            parallel jobs of the pret build (default nproc)
 #   --clang-jobs N      parallel clang-cl compiles      (default 6; about 500 MB each)
 #   --no-install        build only
+#
+# PV_ROOT is the folder for everything (default /mnt/d/games/poke-vault).
 #
 # Steps: fetch pins -> extract + verify the ROM -> build pret's .elf -> build
 # N64Recomp -> generate C -> clang-cl build (PV_SPOKE=ON) -> install to
@@ -24,11 +26,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$(cd "$HERE/../.." && pwd -P)"
 # shellcheck source=pins.env
 source "$HERE/pins.env"
+# shellcheck source=../pv-root.sh
+source "$HERE/../pv-root.sh"
 
 GAME=pokestadium
-ROMS_DIR=/mnt/d/games/poke-vault/roms
-BUILD_ROOT=/mnt/d/games/poke-vault/build/stadium
-INSTALL_ROOT=/mnt/d/games/poke-vault/app/games
+ROMS_DIR="$PV_ROOT/roms"
+BUILD_ROOT="$PV_ROOT/build/stadium"
+INSTALL_ROOT="$PV_ROOT/app/games"
 JOBS="$(nproc)"
 CLANG_JOBS=6
 INSTALL=1
@@ -61,7 +65,7 @@ for tool in git python3 make gcc curl unzip rsync sha256sum md5sum cmp mips-linu
 done
 case "$(realpath -m "$BUILD_ROOT")/" in "$REPO"/*) die "--build-root must be outside the repo" ;; esac
 # clang-cl reaches it through its Windows path: it must be on a Windows drive.
-case "$(realpath -m "$BUILD_ROOT")/" in /mnt/[a-z]/*) ;; *) die "--build-root must be under /mnt/<drive>/ (a Windows drive)" ;; esac
+pv_on_windows_drive "$(realpath -m "$BUILD_ROOT")" || pv_refuse "The build folder $BUILD_ROOT is not on a Windows drive that exists."
 case "$(realpath -m "$INSTALL_ROOT")/" in "$REPO"/*) die "--install-root must be outside the repo" ;; esac
 [[ "$STADIUM_COMMIT" != __*__ ]] || die "STADIUM_COMMIT is not set in pins.env"
 mkdir -p "$BUILD_ROOT"

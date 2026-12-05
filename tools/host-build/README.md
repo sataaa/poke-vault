@@ -8,8 +8,9 @@ tools/host-build/build.sh
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PV_BUILD_DIR` | `/mnt/d/games/poke-vault/build/host` | Downloads, unpacked SDK and template, generated project, build log |
-| `PV_APP_DIR` | `/mnt/d/games/poke-vault/app` | Install folder |
+| `PV_ROOT` | `/mnt/d/games/poke-vault` | Folder for everything; the two below follow it |
+| `PV_BUILD_DIR` | `$PV_ROOT/build/host` | Downloads, unpacked SDK and template, generated project, build log |
+| `PV_APP_DIR` | `$PV_ROOT/app` | Install folder |
 | `MSVC_TOOLSET` | `14.44` (from `pins.env`) | Override the pinned toolset, for development only |
 | `PV_SKIP_TESTS` | `0` | `1` skips the host unit tests and `link-check.exe` |
 
@@ -23,8 +24,8 @@ tools/host-build/build.sh
    - it compiles `platform/` and `app/` without the Siv3D precompiled header.
 
    It also writes `App/Resource.rc` without the optional engine fonts and soundfont, and draws an original ball icon.
-4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset. It compiles and runs `host_tests.exe` with `cl`, compiles `link-check.exe` (see "Checking the link cable" in the [main README](../../README.md)), then runs `msbuild` with `SIV3D_0_6_16` set to the unpacked SDK.
-5. **Install.** `PokeVault.exe`, `games.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `link-check.exe` goes to `link-check\` beside the build folder; it is not part of the app.
+4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset. It compiles and runs `host_tests.exe` with `cl`, compiles `link-check.exe` (see "Checking the link cable" and "One save through the whole trip" in the [main README](../../README.md)), then runs `msbuild` with `SIV3D_0_6_16` set to the unpacked SDK.
+5. **Install.** `PokeVault.exe`, `games.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `link-check.exe` goes to `link-check\` beside the build folder, with the Stadium steps of `tools/pvprobe/scripts/stadium-pak` in `link-check\scripts`; it is not part of the app.
 
 The build log is `build.log` in the build folder. A successful build ends with `HOST_BUILD_EXIT=0`.
 

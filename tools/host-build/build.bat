@@ -29,10 +29,10 @@ if errorlevel 1 (echo HOST_BUILD_EXIT=1 & exit /b 1)
 rem The unattended trade and battle player: everything of the host but its window.
 if not exist link-check\obj mkdir link-check\obj
 cl /nologo /std:c++20 /EHsc /O2 /W3 /utf-8 /DUNICODE /D_UNICODE /Isrc /Iprotocol ^
-  link-check\link_check.cpp src\app\Json.cpp src\app\Catalogue.cpp src\app\SaveLibrary.cpp src\app\Gen1Save.cpp ^
+  link-check\link_check.cpp link-check\journey.cpp link-check\window.cpp src\app\Json.cpp src\app\Catalogue.cpp src\app\SaveLibrary.cpp src\app\Gen1Save.cpp ^
   src\app\Gen2Save.cpp src\app\SessionPolicy.cpp src\app\SessionSaves.cpp src\app\TransferPak.cpp src\app\Paths.cpp src\app\LinkBroker.cpp src\app\Session.cpp ^
   src\platform\SpokeProcess.cpp src\platform\Win32Util.cpp src\platform\Fs.cpp src\platform\Log.cpp ^
-  /Fo:link-check\obj\ /Fe:link-check\link-check.exe /link user32.lib
+  /Fo:link-check\obj\ /Fe:link-check\link-check.exe /link user32.lib gdi32.lib
 if errorlevel 1 (echo HOST_BUILD_EXIT=1 & exit /b 1)
 
 :build

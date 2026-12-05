@@ -13,126 +13,60 @@ Early development.
 - [gb-recompiled](https://github.com/GB-Recomp/gb-recompiled) (MIT): Game Boy static recompiler
 - [PokemonStadiumRecomp](https://github.com/bearfeet0511/PokemonStadiumRecomp) (GPL-3.0), via [N64Recomp](https://github.com/N64Recomp/N64Recomp), [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) and [RT64](https://github.com/rt64/rt64)
 
-## Development
+## Build everything
 
-Development happens in WSL2, cross-compiling to Windows x64.
+Poke Vault is built on your own PC, because the games are recompiled from your own ROMs. Nothing ROM-derived is ever committed or distributed. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. You need about 20 GB of free disk space. On a six-core PC, plan two and a half hours for the first build. Later ones only redo what changed.
 
-## Building the GB games
+1. **On Windows**, install
+   - WSL 2 with Ubuntu 22.04 or newer;
+   - [Git for Windows](https://git-scm.com/download/win);
+   - the [Visual Studio 2022 Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with the workload **Desktop development with C++** and, under its individual components, **MSVC v143 - VS 2022 C++ x64/x86 build tools (v14.44)**, a **Windows 11 SDK**, **C++ CMake tools for Windows** and **C++ Clang tools for Windows** (clang-cl 19.1.5).
+2. **In WSL**, install
 
-Red, Blue and Yellow are recompiled on your machine from your own ROMs. Nothing ROM-derived is ever committed or distributed.
+   ```bash
+   sudo apt update
+   sudo apt install git make gcc g++ python3 python3-venv pipx curl tar xz-utils unzip rsync ninja-build binutils-mips-linux-gnu
+   pipx install cmake
+   pipx ensurepath   # then open a new shell
+   ```
 
-1. Put your ROM zips in one folder, by default `D:\games\poke-vault\roms\`. The accepted dumps are listed in [`protocol/games.json`](protocol/games.json). Zips are matched by hash, so their names do not matter.
-2. Install the toolchain:
-   - WSL (Ubuntu 22.04): `git`, `python3`, `make`, `gcc`, `curl`, `tar`, `xz`, `sha256sum`, `sha1sum`, `cmp`, `ninja`, and CMake 3.24 or newer.
-   - Windows: VS 2022 Build Tools with the C++ workload, the **MSVC v143 14.44** toolset, a **Windows 10/11 SDK** and **C++ CMake tools for Windows**, plus Git.
-3. From the repo root in WSL, run:
+   CMake must be 3.24 or newer, and the package of Ubuntu 22.04 is older; that is why it comes from `pipx`.
+3. **Clone this repository** into your WSL home folder:
+
+   ```bash
+   git clone https://github.com/sataaa/poke-vault.git
+   cd poke-vault
+   ```
+4. **Choose one folder for everything else**, on a Windows drive and without spaces in its path. It gets three folders: `roms` (your ROMs), `build` (downloads, generated and compiled files) and `app` (the finished app). Without this step it is `D:\games\poke-vault`, and the paths in this README assume that.
+
+   ```bash
+   export PV_ROOT=/mnt/c/poke-vault   # C:\poke-vault; not needed for D:\games\poke-vault
+   echo 'export PV_ROOT=/mnt/c/poke-vault' >> ~/.bashrc   # so that every new shell has it
+   ```
+5. **Put your ROM zips** into its `roms` folder. Zips are matched by hash, so their names do not matter. These dumps are accepted (the hashes are in [`protocol/games.json`](protocol/games.json)):
+   - Pokémon Red, Blue, Yellow, Gold and Silver (USA, Europe)
+   - Pokémon Crystal (USA, Europe) (**Rev A**)
+   - Pokémon Stadium (USA), the first version, not Rev A or Rev B
+
+   The next step, as written, needs all seven. To build fewer Game Boy games, give the first command a list such as `--games "pokered pokeblue"`; leave the second one out if you have no Stadium.
+6. **Build**, from the folder of the repository:
 
    ```sh
    tools/gb-build/build-all.sh
-   ```
-
-   The first run also sets up vcpkg (SDL2 only, a few minutes). The spokes end up in `D:\games\poke-vault\app\games\<gameId>\`, each with a copy of your ROM that Poke Vault boots it from. Generated C, objects and logs stay in `D:\games\poke-vault\build\gb\`.
-
-See [`tools/gb-build/README.md`](tools/gb-build/README.md) for the steps, options and pins.
-
-## Building Pokémon Stadium
-
-Pokémon Stadium is built the same way, from your own zip of the US 1.0 cartridge:
-
-```sh
-tools/stadium-build/build-all.sh
-```
-
-It needs a few more tools and, the first time, about 10 GB of disk space and most of an hour. The game ends up in `D:\games\poke-vault\app\games\pokestadium\`. See [`tools/stadium-build/README.md`](tools/stadium-build/README.md).
-
-The host, the Game Boy games and Stadium must speak the same protocol version. After an update that changes it, build all of them again; a game of another version does not start and says so.
-
-### Testing a spoke with pvprobe
-
-`pvprobe` plays the host's part until the real host exists. It creates the pipe and the shared memory, starts a spoke, drives it and checks its obligations: no window, no network endpoints, nothing written to the install folder, heartbeat, frame rate and shutdown.
-
-```sh
-tools/pvprobe/build.sh        # builds D:\games\poke-vault\build\pvprobe\pvprobe.exe
-```
-
-Then, on Windows:
-
-```bat
-pvprobe boot pokered --frames 3000 --dump
-pvprobe boot pokered --expect-hash 1650:EDF5413F
-pvprobe boot pokeblue --expect-hash 1650:593C1EF3
-pvprobe boot pokeyellow --expect-hash 1000:D77CDF67,1650:192EEF20,2900:E18B6970
-pvprobe boot pokegold --frames 3700 --expect-hash 3600:9E96194B
-pvprobe boot pokesilver --frames 3700 --expect-hash 3600:6E393B76
-pvprobe boot pokecrystal --expect-hash 2400:4C4BBE7F
-pvprobe boot pokered --frames 2400 --pads 2000:S:10 --expect-hash 2300:34E380E0,2400:34E380E0
-pvprobe boot pokegold --rtc-check --mute
-pvprobe boot pokecrystal --rtc-check --mute
-pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-battle.txt --refs D:\games\poke-vault\build\stadium\refs
-pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-options.txt --refs D:\games\poke-vault\build\stadium\refs
-pvprobe boot pokestadium --mute --crash
-pvprobe boot pokestadium --mute --pak 1=pokered:A.sav --pak 2=pokeblue:B.sav --steps tools\pvprobe\scripts\stadium-pak\trade.txt --expect-save "1=OT BLUE" --expect-save "2=OT RED"
-pvprobe pc pokered --save C.sav --box 2 --withdraw CHARMANDER --mute
-pvprobe sav A.sav B.sav
-pvprobe boot pokered --bad-version
-pvprobe boot pokered --frames 600 --drop-pipe
-pvprobe link pokered pokeblue --mute
-pvprobe link pokered pokeblue --mute --detach-at 4000
-```
-
-- Frames are written as PNG to `D:\games\poke-vault\build\pvprobe\out\`.
-- `--expect-hash` compares a frame with a known hash. Red and Blue hashes are in their Super Game Boy colours, Yellow's, Gold's, Silver's and Crystal's in Game Boy Color colours (Gold and Silver at their own title screens, after the intro they share), so a wrong colour mode fails them. pvprobe prints the hash of every frame it dumps (`frame N 160x144 hash X`); take new reference hashes from a `--dump-at` run whose PNGs look right. If the probe does not land exactly on a reference frame, the run fails.
-- The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
-- `--rtc-check` (Gold, Silver, Crystal) starts the game with a cartridge clock at zero, last saved an hour ago, and checks that the clock it writes back is at least an hour on. It fails if the engine loses the clock while booting. Without `--save` it uses a minimal save made on the spot, because the games clear the clock themselves when there is no save.
-- `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
-- For Stadium, `boot` checks the rates instead of frame hashes, because no two runs draw the same pictures: the game must update at 59 to 61 per second, publish every picture it draws, and show it no more than 33 ms after it was drawn. `--steps` plays a script by looking at the screen; the steps are listed under "Nintendo 64 games" in `tools/pvprobe/pvprobe.cpp`. `stadium-battle.txt` goes through the menus into a battle with rental Pokémon. `stadium-options.txt` uses a second controller and the stick and changes an option; `stadium-options-check.txt` with that save shows that the game reads it back. The small reference pictures they compare with show the game, so they are not in this repository; the first lines of `stadium-battle.txt` say how to make them.
-- `--pak PORT=GAME:SAV` (Stadium) puts a copy of a Red, Blue or Yellow save into the Transfer Pak of that port, with that game's installed ROM. At the end every copy must be one complete save, and pvprobe prints what it holds; the file you named is not touched. `--expect-save PORT=TEXT` looks for a text in that.
-- The scripts in `tools/pvprobe/scripts/stadium-pak/` go through the menus with such saves: `check.txt` (Game Pak Check), `lab-party.txt`, `trade.txt`, `store.txt` (a Pokémon to PC box 2), `item.txt` and `battle.txt` (a Free Battle to its end). `trade-off.txt` turns Stadium off while the Lab is saving. They need saves like the reference ones: with the Pokédex, saved in a Pokémon Center.
-- `--kill-during-write saving|writing` (Stadium) ends the game while it saves to a cartridge, or while the file is being written, and checks that each file is one complete version. `--expect-error CODE` is for a save or ROM that must be refused: the game has to report that error for its port, end with code 1 and change nothing.
-- `play SECONDS` in a script plays real battles without a person: it reads the state of the battle from the console's memory (`tools/pvprobe/StadiumPlayer.hpp`) and presses buttons, at the game's normal speed. `battle-now.txt`, `petit-cup.txt` and `castle.txt` use it with rental Pokémon and need no saves; a cup takes 40 minutes or more and can be lost.
-- `pc` checks that Red, Blue or Yellow can use such a save afterwards: it continues, changes the PC box, takes out a Pokémon, saves, turns off and continues once more. `sav` and `sav-diff` print what is in saves and how two of them differ.
-- `--crash` (Stadium) makes the game crash on purpose. It must end at once with the Windows exception as its exit code and the cause in its log, and without a dialog.
-- `link` plays one Cable Club trade between two of Red, Blue and Yellow, over pvprobe's own relay. The player is automatic: it reads the text on the screen and a few RAM values (`PV_MSG_DEBUG_RAM_READ`) before each button press, so it does not depend on frame timing. The probe then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves; pass others with `--saves A.sav B.sav`. They must stand in that Pokémon Center with at least one Pokémon and the Pokédex.
-- `--detach-at F` unplugs the cable when both games have reached frame F; the games must be connected by then and the trade not yet over (with the reference saves about frames 2000 to 5500). Both games must keep running, and the one that drives the clock must go on completing its transfers with 0xFF (no cable), which shows no transfer was left pending. In the middle of a trade, Gen 1 then shows a still "Waiting...!", as on hardware.
-- To record an input script for `boot --script`, start the host with `POKEVAULT_PAD_LOG=1` in its environment (from WSL: `POKEVAULT_PAD_LOG=1 WSLENV=POKEVAULT_PAD_LOG PokeVault.exe ...`). Each game then logs every pad change with the frame it lands on (`[PV] pad <frame> <mask>`) to its instance log. Play, then turn the log into a script with `tools/pvprobe/pads2input.py <instanceId>.log <gameId>.input`. Games that are not focused see their buttons released, so switching between games is recorded too.
-- Sessions go to `%LOCALAPPDATA%\PokeVault\sessions\<instanceId>\` and logs to `%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`.
-
-### Checking the link cable
-
-`link-check.exe` (built by `tools/host-build/build.sh` into `D:\games\poke-vault\build\link-check\`) plays whole trades and battles between two real games, without a window and without a person. It uses the host's own sessions, save library and cable relay, in a scratch data folder; your saves are not touched and every game is muted.
-
-```bat
-set DIRS=--games D:\games\poke-vault\app\games --saves D:\games\poke-vault\build\reference\saves --work D:\games\poke-vault\build\link-check\work
-link-check trade  pokered,pokeblue --runs 60 --jobs 3 --load-every 6 %DIRS%
-link-check battle pokered,pokeyellow --runs 20 --jobs 3 %DIRS%
-link-check unplug pokered,pokeyellow --runs 10 --jobs 3 %DIRS%
-link-check fault  pokered,pokeblue --runs 5 --jobs 3 %DIRS%
-```
-
-- `trade`: both sides compare the whole party block they sent with what the other received, before and after the trade. Afterwards each stored save must hold the other game's Pokémon with every byte unchanged, be valid, and start again.
-- `battle`: one battle in the Colosseum. Both games must agree about both Pokémon's HP before every turn and end with opposite results.
-- `unplug`: pulls the cable at a random moment of each phase (counter, menu, party block, trade animation, battle). Both games must keep running and turn off normally, and both saves must be valid and start again.
-- `fault`: joins two games that already run, then something goes wrong. `alone`: one player talks to the receptionist while the other game is in its title menu. In the middle of the party block, `replug` pulls the cable and puts it back in at once, `off` turns one game off, `kill` ends one game's process, and `stall` suspends one for 5 seconds. The other game must go on and its save must stay valid.
-- The cartridge cannot connect when both receptionists call at the very same moment. She sends both players away, and they talk to her again. The result line then says `talked_again=1`.
-- The cartridges fall out of step in a link battle when the first of the ten random numbers one game sends is 0 (once in 253 battles), with a real cable too: the other game takes it for filler and starts one number later. `link-check` compares both lists before the first turn. Such a battle is printed as `VOID` and played again with another seed.
-- The seed decides which game the cable starts from, who talks first and by how many frames (0 to 16). Repeat one run with `--seed N`. `--load-every N` makes every Nth run while all processor cores are busy; these runs come last, and their frame rate is not checked. At most 4 pairs run at once.
-- Every run also checks the relay and the engine's own counters (`[LINK] stats:` in the game's log): no overlapping, dropped or given-up transfer. Runs without extra load also fail below 58 fps in any 10 seconds, so close heavy programs first. A failed run prints both screens and keeps its folder with every relayed packet (`packets.txt`) and both games' RAM (`.ram`: C000-DFFF, then FF80-FFFE).
-
-Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
-
-## Building and running Poke Vault
-
-`PokeVault.exe` is the host: the cartridge shelf, the handhelds and the TV the games play on, saves and settings. It is built with OpenSiv3D 0.6.16 and MSVC 14.44, from WSL.
-
-1. Build the games first (above): all or some of them. The shelf shows every game found under `D:\games\poke-vault\app\games\` that has a valid `BUILD-INFO.txt`.
-2. From the repo root in WSL, run:
-
-   ```sh
+   tools/stadium-build/build-all.sh
    tools/host-build/build.sh
    ```
 
-   The script downloads the pinned OpenSiv3D SDK and project template, the Kosugi Maru font and the UI sounds, and checks every download against its SHA-256 in [`tools/host-build/pins.env`](tools/host-build/pins.env). It then runs the host unit tests, builds the project and installs `PokeVault.exe`, `games.json` and `assets\` into `D:\games\poke-vault\app\`. Downloads and build files stay in `D:\games\poke-vault\build\host\`. Nothing it fetches or builds is committed.
-3. Run `D:\games\poke-vault\app\PokeVault.exe`.
+   The first command builds the Game Boy games, the second one Pokémon Stadium and the third one the app itself. Each stops with a message when something is missing, and can simply be started again. The app's shelf shows every game that is installed.
+7. **Start** `app\PokeVault.exe` in that folder, by default `D:\games\poke-vault\app\PokeVault.exe`.
+
+After `git pull`, run the commands of step 6 again. The app and the games must speak the same protocol version; a game of another version does not start and says so.
+
+The steps, options and pinned versions of each build are in [`tools/gb-build/README.md`](tools/gb-build/README.md), [`tools/stadium-build/README.md`](tools/stadium-build/README.md) and [`tools/host-build/README.md`](tools/host-build/README.md).
+
+## Using Poke Vault
+
+`PokeVault.exe` is the host: the cartridge shelf, the handhelds and the TV the games play on, saves and settings.
 
 On first launch Poke Vault asks for a profile name. Pick a cartridge and press **Play**. The game boots inside a handheld and the shelf shrinks into the top row.
 
@@ -210,9 +144,13 @@ A cartridge holds one save at a time, and a game can have as many saves as you l
 
 While a game runs, the save it uses cannot be swapped, restored, replaced or deleted. Export still works.
 
-Each game boots from the ROM installed in its own folder under `app\games\`. A game folder without its ROM is not shown on the shelf; build and install the game again to put it back.
+Each game boots from the ROM installed in its own folder under `app\games\`. A game folder without its ROM is not shown on the shelf; build the game again to put it back.
 
-Options for testing:
+## Testing
+
+None of this is needed to play.
+
+### Options of PokeVault.exe
 
 ```bat
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
@@ -220,4 +158,98 @@ PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 
 `--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
 
-See [`tools/host-build/README.md`](tools/host-build/README.md) for the build steps and the pins.
+### Testing a spoke with pvprobe
+
+`pvprobe` plays the host's part for one game (a *spoke*), or for two with a cable. It creates the pipe and the shared memory, starts a spoke, drives it and checks its obligations: no window, no network endpoints, nothing written to the install folder, heartbeat, frame rate and shutdown.
+
+```sh
+tools/pvprobe/build.sh        # builds D:\games\poke-vault\build\pvprobe\pvprobe.exe
+```
+
+Then, on Windows:
+
+```bat
+pvprobe boot pokered --frames 3000 --dump
+pvprobe boot pokered --expect-hash 1650:EDF5413F
+pvprobe boot pokeblue --expect-hash 1650:593C1EF3
+pvprobe boot pokeyellow --expect-hash 1000:D77CDF67,1650:192EEF20,2900:E18B6970
+pvprobe boot pokegold --frames 3700 --expect-hash 3600:9E96194B
+pvprobe boot pokesilver --frames 3700 --expect-hash 3600:6E393B76
+pvprobe boot pokecrystal --expect-hash 2400:4C4BBE7F
+pvprobe boot pokered --frames 2400 --pads 2000:S:10 --expect-hash 2300:34E380E0,2400:34E380E0
+pvprobe boot pokegold --rtc-check --mute
+pvprobe boot pokecrystal --rtc-check --mute
+pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-battle.txt --refs D:\games\poke-vault\build\stadium\refs
+pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-options.txt --refs D:\games\poke-vault\build\stadium\refs
+pvprobe boot pokestadium --mute --crash
+pvprobe boot pokestadium --mute --pak 1=pokered:A.sav --pak 2=pokeblue:B.sav --steps tools\pvprobe\scripts\stadium-pak\trade.txt --expect-save "1=OT BLUE" --expect-save "2=OT RED"
+pvprobe pc pokered --save C.sav --box 2 --withdraw CHARMANDER --mute
+pvprobe sav A.sav B.sav
+pvprobe boot pokered --bad-version
+pvprobe boot pokered --frames 600 --drop-pipe
+pvprobe link pokered pokeblue --mute
+pvprobe link pokered pokeblue --mute --detach-at 4000
+```
+
+- Frames are written as PNG to `D:\games\poke-vault\build\pvprobe\out\`.
+- `--expect-hash` compares a frame with a known hash. Red and Blue hashes are in their Super Game Boy colours, Yellow's, Gold's, Silver's and Crystal's in Game Boy Color colours (Gold and Silver at their own title screens, after the intro they share), so a wrong colour mode fails them. pvprobe prints the hash of every frame it dumps (`frame N 160x144 hash X`); take new reference hashes from a `--dump-at` run whose PNGs look right. If the probe does not land exactly on a reference frame, the run fails.
+- The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
+- `--rtc-check` (Gold, Silver, Crystal) starts the game with a cartridge clock at zero, last saved an hour ago, and checks that the clock it writes back is at least an hour on. It fails if the engine loses the clock while booting. Without `--save` it uses a minimal save made on the spot, because the games clear the clock themselves when there is no save.
+- `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
+- For Stadium, `boot` checks the rates instead of frame hashes, because no two runs draw the same pictures: the game must update at 59 to 61 per second, publish every picture it draws, and show it no more than 33 ms after it was drawn. `--steps` plays a script by looking at the screen; the steps are listed in `tools/link-check/StadiumSteps.hpp`. `stadium-battle.txt` goes through the menus into a battle with rental Pokémon. `stadium-options.txt` uses a second controller and the stick and changes an option; `stadium-options-check.txt` with that save shows that the game reads it back. The small reference pictures they compare with show the game, so they are not in this repository; the first lines of `stadium-battle.txt` say how to make them.
+- `--pak PORT=GAME:SAV` (Stadium) puts a copy of a Red, Blue or Yellow save into the Transfer Pak of that port, with that game's installed ROM. At the end every copy must be one complete save, and pvprobe prints what it holds; the file you named is not touched. `--expect-save PORT=TEXT` looks for a text in that.
+- The scripts in `tools/pvprobe/scripts/stadium-pak/` go through the menus with such saves: `check.txt` (Game Pak Check), `lab-party.txt`, `trade.txt`, `store.txt` (a Pokémon to PC box 2), `item.txt` and `battle.txt` (a Free Battle to its end). `trade-off.txt` turns Stadium off while the Lab is saving. They need saves like the reference ones: with the Pokédex, saved in a Pokémon Center.
+- `--kill-during-write saving|writing` (Stadium) ends the game while it saves to a cartridge, or while the file is being written, and checks that each file is one complete version. `--expect-error CODE` is for a save or ROM that must be refused: the game has to report that error for its port, end with code 1 and change nothing.
+- `play SECONDS` in a script plays real battles without a person: it reads the state of the battle from the console's memory (`tools/link-check/StadiumPlayer.hpp`) and presses buttons, at the game's normal speed. `battle-now.txt`, `petit-cup.txt` and `castle.txt` use it with rental Pokémon and need no saves; a cup takes 40 minutes or more and can be lost.
+- `pc` checks that Red, Blue or Yellow can use such a save afterwards: it continues, changes the PC box, takes out a Pokémon, saves, turns off and continues once more. `sav` and `sav-diff` print what is in saves and how two of them differ.
+- `--crash` (Stadium) makes the game crash on purpose. It must end at once with the Windows exception as its exit code and the cause in its log, and without a dialog.
+- `link` plays one Cable Club trade between two of Red, Blue and Yellow, over pvprobe's own relay. The player is automatic: it reads the text on the screen and a few RAM values (`PV_MSG_DEBUG_RAM_READ`) before each button press, so it does not depend on frame timing. The probe then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves; pass others with `--saves A.sav B.sav`. They must stand in that Pokémon Center with at least one Pokémon and the Pokédex.
+- `--detach-at F` unplugs the cable when both games have reached frame F; the games must be connected by then and the trade not yet over (with the reference saves about frames 2000 to 5500). Both games must keep running, and the one that drives the clock must go on completing its transfers with 0xFF (no cable), which shows no transfer was left pending. In the middle of a trade, Gen 1 then shows a still "Waiting...!", as on hardware.
+- To record an input script for `boot --script`, start the host with `POKEVAULT_PAD_LOG=1` in its environment (from WSL: `POKEVAULT_PAD_LOG=1 WSLENV=POKEVAULT_PAD_LOG PokeVault.exe ...`). Each game then logs every pad change with the frame it lands on (`[PV] pad <frame> <mask>`) to its instance log. Play, then turn the log into a script with `tools/pvprobe/pads2input.py <instanceId>.log <gameId>.input`. Games that are not focused see their buttons released, so switching between games is recorded too.
+- Sessions go to `%LOCALAPPDATA%\PokeVault\sessions\<instanceId>\` and logs to `%LOCALAPPDATA%\PokeVault\logs\<instanceId>.log`.
+
+### Checking the link cable
+
+`link-check.exe` (built by `tools/host-build/build.sh` into `D:\games\poke-vault\build\link-check\`) plays whole trades and battles between two real games, without a window and without a person. It uses the host's own sessions, save library and cable relay, in a scratch data folder; your saves are not touched and every game is muted.
+
+```bat
+set DIRS=--games D:\games\poke-vault\app\games --saves D:\games\poke-vault\build\reference\saves --work D:\games\poke-vault\build\link-check\work
+link-check trade  pokered,pokeblue --runs 60 --jobs 3 --load-every 6 %DIRS%
+link-check battle pokered,pokeyellow --runs 20 --jobs 3 %DIRS%
+link-check unplug pokered,pokeyellow --runs 10 --jobs 3 %DIRS%
+link-check fault  pokered,pokeblue --runs 5 --jobs 3 %DIRS%
+```
+
+- `trade`: both sides compare the whole party block they sent with what the other received, before and after the trade. Afterwards each stored save must hold the other game's Pokémon with every byte unchanged, be valid, and start again.
+- `battle`: one battle in the Colosseum. Both games must agree about both Pokémon's HP before every turn and end with opposite results.
+- `unplug`: pulls the cable at a random moment of each phase (counter, menu, party block, trade animation, battle). Both games must keep running and turn off normally, and both saves must be valid and start again.
+- `fault`: joins two games that already run, then something goes wrong. `alone`: one player talks to the receptionist while the other game is in its title menu. In the middle of the party block, `replug` pulls the cable and puts it back in at once, `off` turns one game off, `kill` ends one game's process, and `stall` suspends one for 5 seconds. The other game must go on and its save must stay valid.
+- The cartridge cannot connect when both receptionists call at the very same moment. She sends both players away, and they talk to her again. The result line then says `talked_again=1`.
+- The cartridges fall out of step in a link battle when the first of the ten random numbers one game sends is 0 (once in 253 battles), with a real cable too: the other game takes it for filler and starts one number later. `link-check` compares both lists before the first turn. Such a battle is printed as `VOID` and played again with another seed.
+- The seed decides which game the cable starts from, who talks first and by how many frames (0 to 16). Repeat one run with `--seed N`. `--load-every N` makes every Nth run while all processor cores are busy; these runs come last, and their frame rate is not checked. At most 4 pairs run at once.
+- Every run also checks the relay and the engine's own counters (`[LINK] stats:` in the game's log): no overlapping, dropped or given-up transfer. Runs without extra load also fail below 58 fps in any 10 seconds, so close heavy programs first. A failed run prints both screens and keeps its folder with every relayed packet (`packets.txt`) and both games' RAM (`.ram`: C000-DFFF, then FF80-FFFE).
+
+### One save through the whole trip
+
+`link-check journey` takes save A (Red) and save B (Blue) through everything, with the host's own code and one save library from start to end. It refuses a data folder that is not empty and stops when `PokeVault.exe` or a game is running.
+
+```bat
+link-check journey --install-root D:\games\poke-vault\app --data-dir D:\games\poke-vault\build\journey\data ^
+  --save-a red.sav --save-b blue.sav --out D:\games\poke-vault\build\journey\out --seed 1
+```
+
+1. An empty library imports A into Red's cartridge and B into Blue's.
+2. Red and Blue start, the cable goes in, both connect at the receptionist; on average at least 58 pictures a second while linked.
+3. One Pokémon each way. Each game must hold exactly what the other sent: 44 bytes, OT name and nickname.
+4. In the same sessions both start again with A+B+START+SELECT (in Red and Blue nobody walks out of a Cable Club room), connect again and battle in the Colosseum. The results must be opposite.
+5. Both are turned off. Each save holds the other's former Pokémon with species, moves, OT, experience, stat experience, DVs, level and nickname unchanged, and has a backup of its state from before.
+6. Stadium, with A in the Transfer Pak of port 1 (`journey-stadium.txt`): the Lab shows the party, the Potion goes from the PC to the bag, the game saves; then one battle of the Prime Cup, Poké Ball class, with the traded level 6 Charmander sent out first and five rentals to choose from. A lost battle counts. Stadium may change only bank 0, box banks 2 and 3, the items, the flag that the boxes were set up (bit 7 of the current box) and the checksum of A.
+7. Red with A: CONTINUE, the party and the bag are read from memory and pictured, the game is saved and turned off.
+
+At the end `library.json` has no lock and `sessions\` and `quarantine\` are empty. A save must stand in the Viridian Pokémon Center with the Pokédex and exactly one Pokémon, a Charmander; B's must be level 6 (the Prime Cup steps send it out first, `lead 4 6`); A's bag must be empty and its item PC must hold exactly one Potion, as the reference saves do. Stop 1 checks this and names what does not fit. One line per stop, then `JOURNEY PASSED`; a failure names its stop and keeps the data folder, the pictures and the logs.
+
+`link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
+
+`tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; `journey` runs three journeys in a row; `window` runs the window checks with the last journey's data; `verify-untouched` shows that your own app, saves and ROMs did not change.
+
+Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
