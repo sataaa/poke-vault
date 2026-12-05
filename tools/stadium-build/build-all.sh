@@ -56,7 +56,7 @@ log() { printf '\n[stadium-build] %s\n' "$*"; }
 die() { printf '[stadium-build] ERROR: %s\n' "$*" >&2; exit 1; }
 
 # --- 0. sanity ---------------------------------------------------------------
-for tool in git python3 make gcc curl unzip sha256sum md5sum cmp mips-linux-gnu-ld cmd.exe wslpath; do
+for tool in git python3 make gcc curl unzip rsync sha256sum md5sum cmp mips-linux-gnu-ld cmd.exe wslpath; do
     command -v "$tool" >/dev/null || die "missing tool: $tool (see README.md, Requirements)"
 done
 case "$(realpath -m "$BUILD_ROOT")/" in "$REPO"/*) die "--build-root must be outside the repo" ;; esac
@@ -132,7 +132,8 @@ if [[ ! -d "$SRC/n64recomp/.git" ]] || ! stamped n64recomp "$N64RECOMP_COMMIT"; 
     stamp n64recomp "$N64RECOMP_COMMIT"
 fi
 # A library is its pin plus the fork's numbered patches. It is put together again
-# when either changed; only then do its files get new times.
+# when either changed, beside the old one, and only what differs is copied over: the
+# other files keep their times, so a changed patch does not compile everything again.
 for lib in N64ModernRuntime rt64 concurrentqueue SlotMap; do
     repo_var="LIB_REPO_$lib"; commit_var="LIB_COMMIT_$lib"
     patches=()
@@ -144,20 +145,24 @@ for lib in N64ModernRuntime rt64 concurrentqueue SlotMap; do
         continue
     fi
     rm -f "$STAMPS/lib-$lib"
-    rm -rf "$SRC/lib/$lib"
-    fetch_pin "${!repo_var}" "${!commit_var}" "$SRC/lib/$lib"
+    new="$BUILD_ROOT/lib.new/$lib"
+    rm -rf "$new"
+    fetch_pin "${!repo_var}" "${!commit_var}" "$new"
     case "$lib" in
-        rt64) submodules "$SRC/lib/rt64" --recursive ;;
+        rt64) submodules "$new" --recursive ;;
         N64ModernRuntime)
-            submodules "$SRC/lib/$lib" thirdparty/miniz thirdparty/o1heap thirdparty/xxHash
+            submodules "$new" thirdparty/miniz thirdparty/o1heap thirdparty/xxHash
             # Its own engine pin is an unpublished commit, and the generated code needs ours.
-            rm -rf "$SRC/lib/$lib/N64Recomp"
-            fetch_pin "$N64RECOMP_REPO" "$N64RECOMP_COMMIT" "$SRC/lib/$lib/N64Recomp"
-            submodules "$SRC/lib/$lib/N64Recomp" "${ENGINE_SUBMODULES[@]}" ;;
+            rm -rf "$new/N64Recomp"
+            fetch_pin "$N64RECOMP_REPO" "$N64RECOMP_COMMIT" "$new/N64Recomp"
+            submodules "$new/N64Recomp" "${ENGINE_SUBMODULES[@]}" ;;
     esac
     for patch in "${patches[@]}"; do
-        git -C "$SRC/lib/$lib" apply --whitespace=nowarn "$patch" || die "$(basename "$patch") does not apply to $lib"
+        git -C "$new" apply --whitespace=nowarn "$patch" || die "$(basename "$patch") does not apply to $lib"
     done
+    mkdir -p "$SRC/lib/$lib"
+    rsync -rlc --delete "$new/" "$SRC/lib/$lib/" || die "cannot copy $lib into place"
+    rm -rf "$BUILD_ROOT/lib.new"
     stamp "lib-$lib" "$want"
 done
 if [[ ! -d "$BUILD_ROOT/sdl2" ]] || ! stamped sdl2 "$SDL2_SHA256"; then

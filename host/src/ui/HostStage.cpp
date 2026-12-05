@@ -107,6 +107,7 @@ bool HostApp::start_game(int index) {
         m_cable_menu = 0;
         m_cart_menu = -1;
         m_modal = Modal::ConfirmStadium;
+        m_dialog_pads.open();
         m_modal_t = 0;
         m_modal_focus = 0; // Cancel
         g_ui.play(Sfx::Prompt);
@@ -114,6 +115,15 @@ bool HostApp::start_game(int index) {
     case app::StartAction::ReplaceStadium:
     case app::StartAction::StartWhenEmpty: turn_off_and_start(index); return false;
     }
+    if (n64) {
+        open_transfer_pak(index); // it starts the game
+        return false;
+    }
+    return start_session(index, {});
+}
+
+bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
+    const app::InstalledGame& g = m_games[index];
     const std::string save_id = m_library->cartridge_save(g.game.id);
     if (m_library->is_locked(save_id)) {
         show_toast(tr(Str::SvLockedToast));
@@ -124,6 +134,7 @@ bool HostApp::start_game(int index) {
     app::SessionSettings s;
     s.game = g;
     s.save_id = save_id;
+    s.paks = std::move(paks);
     s.volume = 0; // fades in as it takes focus
     s.muted = true;
     s.log_frame_hash_at = m_opts.log_frame_hash_at;
@@ -149,6 +160,7 @@ bool HostApp::start_game(int index) {
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
+    if (is_n64(index)) hide_n64_input(); // the press that started it
     PV_LOG("Play: %s (save %s), %zu running", g.game.id.c_str(), save_id.c_str(), m_hh.size());
     return true;
 }
@@ -172,7 +184,9 @@ void HostApp::request_turn_off(Handheld& h) {
 void HostApp::update_handhelds() {
     if (m_hh.empty()) {
         // The shelf has been drawn once with the waiting cart selected: it flies from there.
-        if (const int next = m_pending.take(0); next >= 0) start_game(next);
+        // A dialog that is open comes first: Stadium has one of its own.
+        if (m_modal == Modal::None)
+            if (const int next = m_pending.take(0); next >= 0) start_game(next);
         if (m_hh.empty()) return;
     }
     m_stage_t += Scene::DeltaTime();

@@ -1,0 +1,34 @@
+# The Petit Cup with rental Pokémon, until it is won or the time is up. Works with empty
+# Transfer Paks. A lost cup is started again by the game with the same team.
+run to-map.txt
+hold A 0.15                     # Stadium
+wait 4
+hold LEFT 0.15                  # Petit Cup
+wait 1.5
+hold A 0.15
+wait 4
+hold A 0.15                     # Battle
+wait 3
+hold A 0.15                     # Rental Only
+wait 3
+enter 7 32 37 39 42 43          # Rattata, Gastly, Koffing, Goldeen, Eevee, Omanyte
+dump team
+hold A 0.15                     # OK
+wait 4
+play 10800 won
+dump end-1
+wait 8
+dump end-2
+hold A 0.15
+wait 8
+dump end-3
+hold A 0.15
+wait 8
+dump end-4
+hold A 0.15
+wait 8
+dump end-5
+hold A 0.15
+wait 8
+dump end-6
+flush

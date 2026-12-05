@@ -1,0 +1,12 @@
+# From power on, through Game Pak Check, to the map with the cursor on the Stadium.
+# START ends the intro, the next one the title.
+wait 12
+hold START 0.15
+wait 5
+hold START 0.15
+wait 5
+dump pak-check
+hold A 0.15
+wait 3.5
+hold A 0.15                     # Pokémon Stadium
+wait 7

@@ -9,7 +9,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 OUT="${1:-/mnt/d/games/poke-vault/build/pvprobe}"
 mkdir -p "$OUT/src"
-cp "$HERE/pvprobe.cpp" "$HERE/../link-check/Gen1Player.hpp" "$REPO/protocol/pvproto.h" "$HERE/build.bat" "$OUT/src/"
+cp "$HERE/pvprobe.cpp" "$HERE/StadiumPlayer.hpp" "$HERE/../link-check/Gen1Player.hpp" "$REPO/protocol/pvproto.h" "$HERE/build.bat" "$OUT/src/"
 cp "$REPO/protocol/games.json" "$OUT/"
 rm -rf "$OUT/scripts" # older versions had recorded input there
 cd "$OUT"

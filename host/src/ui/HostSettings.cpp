@@ -61,6 +61,8 @@ String key_label(int c) {
     return u8(n);
 }
 
+} // namespace
+
 String pad_label(app::ControllerKind kind, int c) {
     if (c == app::kNoBinding) return u8(app::pad_button_name(kind, c));
     if (kind == app::ControllerKind::Generic) return tr(Str::PadButton).replaced(U"{}", Format(c + 1));
@@ -78,6 +80,8 @@ String pad_label(app::ControllerKind kind, int c) {
     default: return tr(Str::PadButton).replaced(U"{}", Format(c));
     }
 }
+
+namespace {
 
 // A text field pill; shows the live text plus any IME composition while editing.
 void text_field(const RectF& r, const String& value, bool editing, const String& edit_text, bool focused) {

@@ -1,0 +1,11 @@
+# Shows the party of the cartridge in port 1 in the Lab and changes nothing.
+run to-lab.txt
+hold A 0.15                     # PC
+wait 3
+hold A 0.15                     # Pokémon
+wait 4
+dump lab-party
+hold B 0.15
+wait 2
+hold B 0.15
+wait 3

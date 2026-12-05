@@ -2,7 +2,8 @@
 // parsing, the save library (commit, quarantine, many saves per game,
 // backups), Gen 1 and Gen 2 save reading, the Gen 2 clock, the end-of-session save rules, config
 // loading, input mapping, the running-games stage rules, the Nintendo 64
-// rules (its save, input, ports, TV and starts), the link cables, pixel conversion, and the
+// rules (its save, input, ports, TV and starts), the Transfer Pak (its saves stored all or
+// none, the picker, controllers in a dialog), the link cables, pixel conversion, and the
 // Pokédex (owned species across saves, decoding pictures from a ROM).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
@@ -13,7 +14,7 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -43,7 +44,9 @@
 #include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "app/SessionPolicy.hpp"
+#include "app/SessionSaves.hpp"
 #include "app/Stage.hpp"
+#include "app/TransferPak.hpp"
 #include "platform/Fs.hpp"
 #include "platform/GameEnvironment.hpp"
 #include "platform/Log.hpp"
@@ -1626,6 +1629,21 @@ static void test_session_save_policy() {
     CHECK(!app::flush_allows_commit(true, 1));
     CHECK(!app::flush_allows_commit(true, 0xFFFFFFFFu));
     CHECK(!app::flush_allows_commit(false, 0)); // timed out or abandoned
+    // With cartridges in the Transfer Pak nothing is stored before the game is gone.
+    CHECK(app::commits_after_flush(true, 0));
+    CHECK(!app::commits_after_flush(false, 0));
+    CHECK(!app::commits_after_flush(true, 1));
+    CHECK(!app::commits_after_flush(true, 4));
+    // Stadium gets longer than it waits itself for the end of a save, and closing the window allows for all of it.
+    for (bool closing : {false, true}) {
+        const app::OffTimes t = app::off_times(true, closing);
+        CHECK(t.flush > app::kStadiumWaits.flush && t.exit > app::kStadiumWaits.exit);
+    }
+    for (int paks : {0, 4}) {
+        const app::OffTimes t = app::off_times(true, true);
+        CHECK(app::closing_budget_ms(true, paks) >= t.flush + t.exit + (paks ? 500 : 0));
+    }
+    CHECK(app::closing_budget_ms(false, 0) == 1800);
     // Exit: only a self-exit with code 0 commits.
     CHECK(app::exit_allows_commit(true, 0));
     CHECK(!app::exit_allows_commit(true, 1));
@@ -3169,6 +3187,9 @@ static void test_game_environment() {
     CHECK(filtered(L"=C:=C:\\x\0PATH=p\0PSR_TURBO=1\0psr_Debug=2\0Recomp_X=3\0SPSR_A=4\0PSR=5\0"s) ==
           L"=C:=C:\\x\0PATH=p\0SPSR_A=4\0PSR=5\0\0"s);
     CHECK(filtered(L"PSR_TRANSFER_PAK_P1_ROM=x\0"s) == L"\0\0"s);
+    // The Transfer Pak of this session, and no other one's.
+    const auto with = platform::game_environment(L"A=1\0PSR_TRANSFER_PAK_P1_ROM=old\0", {{L"PSR_TRANSFER_PAK_P1_ROM", L"C:\\J\u00F6\u30DD\\r.gb"}});
+    CHECK(std::wstring(with.begin(), with.end()) == L"A=1\0PSR_TRANSFER_PAK_P1_ROM=C:\\J\u00F6\u30DD\\r.gb\0\0"s);
     CHECK(filtered(L"\0"s) == L"\0\0"s);
 }
 
@@ -3223,6 +3244,550 @@ static void test_start_decisions() {
     p.set(0);
     p.cancel();
     CHECK(p.take(0) == -1);
+}
+
+// --- Transfer Pak -------------------------------------------------------------
+
+// A library with Stadium's save and Red, Blue, Yellow and a second Red in ports 1-4.
+struct PakRig {
+    app::DataPaths paths;
+    app::SaveLibrary lib;
+    std::vector<app::SaveUse> uses;
+    std::map<std::string, std::vector<uint8_t>> before;
+
+    explicit PakRig(const char* name) : paths{fresh_dir(name)}, lib(paths) {
+        std::string err, second;
+        lib.load(&err);
+        lib.set_installed({fake_game("pokered"), fake_game("pokeblue"), fake_game("pokeyellow"), fake_game("pokestadium")});
+        CHECK(lib.create_save("pokered", &second, &err) == app::SaveEdit::Ok);
+        write_file(lib.canonical_path("pokestadium"), std::string(app::kStadiumSaveSize, 's'));
+        int badges = 0;
+        for (const char* id : {"pokered", "pokeblue", "pokeyellow"}) write_bytes(lib.canonical_path(id), make_sram(kRed, badges++, 1, 2, 3));
+        write_bytes(lib.canonical_path(second), make_sram(kAsh, 7, 1, 2, 3));
+        const fs::path dir = paths.sessions() / "pokestadium-1";
+        uses = {{"pokestadium", dir / "pokestadium.sav", 0},
+                {"pokered", dir / "port1" / "pokered.sav", 1},
+                {"pokeblue", dir / "port2" / "pokeblue.sav", 2},
+                {"pokeyellow", dir / "port3" / "pokeyellow.sav", 3},
+                {second, dir / "port4" / "pokered.sav", 4}};
+        remember();
+    }
+    void remember() {
+        for (const auto& u : uses) before[u.save_id] = platform::read_bytes(lib.canonical_path(u.save_id));
+    }
+    // What a session leaves behind: every copy changed, the cartridges still whole.
+    std::map<std::string, std::vector<uint8_t>> play() {
+        std::map<std::string, std::vector<uint8_t>> after;
+        for (const auto& u : uses) {
+            after[u.save_id] = u.port ? make_sram(kAsh, u.port, 9, 9, u.port) : std::vector<uint8_t>(app::kStadiumSaveSize, 'n');
+            write_bytes(u.working, after[u.save_id]);
+        }
+        return after;
+    }
+    bool library_unchanged() const {
+        for (const auto& u : uses) {
+            const fs::path p = lib.canonical_path(u.save_id);
+            if (platform::read_bytes(p) != before.at(u.save_id)) return false;
+            fs::path tmp = p;
+            tmp += ".tmp";
+            if (fs::is_regular_file(tmp)) return false;
+        }
+        return true;
+    }
+    bool any_locked() const {
+        return std::any_of(uses.begin(), uses.end(), [&](const app::SaveUse& u) { return lib.is_locked(u.save_id); });
+    }
+};
+
+static void test_session_saves() {
+    PakRig r("pak-session");
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    CHECK(s.backup_error().empty());
+    for (const auto& u : r.uses) {
+        CHECK(r.lib.is_locked(u.save_id));
+        CHECK(platform::read_bytes(u.working) == r.before[u.save_id]);
+        CHECK(r.lib.list_backups(u.save_id).size() == 1);
+    }
+    CHECK(!s.changed());
+
+    // While a save is in a port it can be exported, but not changed.
+    std::string err, id;
+    CHECK(r.lib.export_save("pokeblue", r.paths.root / "out.sav", &err) == app::SaveEdit::Ok);
+    CHECK(r.lib.create_save("pokeblue", &id, &err) == app::SaveEdit::Locked);
+    CHECK(r.lib.swap("pokered", "pokered") == app::SaveEdit::Locked);
+    CHECK(r.lib.restore_backup("pokeblue", r.lib.list_backups("pokeblue")[0].path, &err) == app::SaveEdit::Locked);
+    CHECK(r.lib.delete_save("pokered", &err) != app::SaveEdit::Ok);
+    CHECK(!r.lib.acquire("pokeblue", "pokeblue-1", r.paths.sessions() / "x.sav"));
+
+    // Stadium writes its own data over the first bytes and into the box banks: that is no damage.
+    auto after = r.play();
+    for (auto& [save, data] : after)
+        if (data.size() == app::gen1::kSramSize) {
+            std::fill(data.begin(), data.begin() + 0x20, (uint8_t)0xA5);
+            std::fill(data.begin() + 0x4000, data.end(), (uint8_t)0xFF);
+        }
+    for (const auto& u : r.uses) write_bytes(u.working, after[u.save_id]);
+    CHECK(s.changed());
+    const app::CommitResult c = s.commit();
+    CHECK(c.ok);
+    for (const auto& u : r.uses) CHECK(platform::read_bytes(r.lib.canonical_path(u.save_id)) == after[u.save_id]);
+    CHECK(!s.changed());
+    s.close();
+    CHECK(!r.any_locked());
+    app::SaveLibrary again(r.paths);
+    CHECK(again.load(&err).empty()); // no lock is left on disk
+
+    // The next session starts from there, and its backup is what was just stored.
+    app::SessionSaves next(r.lib, "pokestadium-1", r.uses);
+    CHECK(next.open() == app::SessionSaves::Open::Ok);
+    CHECK(platform::read_bytes(r.uses[2].working) == after["pokeblue"]);
+    CHECK(platform::read_bytes(r.lib.list_backups("pokeblue")[0].path) == after["pokeblue"]);
+    next.close();
+}
+
+static void test_session_saves_refused() {
+    PakRig r("pak-refused");
+    const std::string library = platform::read_text(r.paths.library());
+
+    // The third save is in a running game: no save gets locked, nothing is copied.
+    CHECK(r.lib.acquire("pokeblue", "pokeblue-1", r.paths.sessions() / "b.sav"));
+    {
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::InUse);
+        CHECK(s.problem_save() == "pokeblue");
+        CHECK(!s.is_open());
+        s.close();
+    }
+    CHECK(r.lib.is_locked("pokeblue")); // still the other game's
+    for (const char* id : {"pokestadium", "pokered", "pokeyellow"}) CHECK(!r.lib.is_locked(id));
+    CHECK(!fs::exists(r.paths.sessions() / "pokestadium-1"));
+    CHECK(r.lib.list_backups("pokered").empty());
+    r.lib.release("pokeblue");
+    CHECK(platform::read_text(r.paths.library()) == library);
+
+    // One save twice is refused as well.
+    auto twice = r.uses;
+    twice[2].save_id = "pokered";
+    CHECK(app::SessionSaves(r.lib, "pokestadium-1", twice).open() == app::SessionSaves::Open::InUse);
+    CHECK(!r.any_locked());
+
+    // A damaged, empty or missing save never gets into a port.
+    for (const std::vector<uint8_t>& bad : {std::vector<uint8_t>(app::gen1::kSramSize, 0xFF), std::vector<uint8_t>(100, 1), std::vector<uint8_t>()}) {
+        write_bytes(r.lib.canonical_path("pokeyellow"), bad);
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Unusable);
+        CHECK(s.problem_save() == "pokeyellow");
+        CHECK(!s.error().empty());
+        s.close();
+        CHECK(!r.any_locked());
+    }
+    write_bytes(r.lib.canonical_path("pokeyellow"), r.before["pokeyellow"]);
+
+    // The locks cannot be recorded: nothing starts.
+    fs::path in_the_way = r.paths.library();
+    in_the_way += ".tmp";
+    write_file(in_the_way / "x", "");
+    {
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Failed);
+        CHECK(!s.error().empty());
+        s.close();
+    }
+    CHECK(!r.any_locked());
+    fs::remove_all(in_the_way);
+    CHECK(r.library_unchanged());
+
+    // A backup that fails is reported and stops nothing.
+    write_file(r.lib.backups_dir("pokered"), "in the way");
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    CHECK(!s.backup_error().empty());
+    CHECK(r.lib.list_backups("pokeblue").size() == 1);
+    s.close();
+}
+
+// Every way storing can fail leaves the library as it was and every copy recoverable.
+static void test_session_saves_all_or_none() {
+    struct Case {
+        const char* name;
+        const char* failed;
+        std::function<void(PakRig&)> spoil;
+        bool copy_lost = false;
+    };
+    auto use = [](PakRig& r, const char* id) {
+        return *std::find_if(r.uses.begin(), r.uses.end(), [&](const app::SaveUse& u) { return u.save_id == id; });
+    };
+    const Case cases[] = {
+        {"checksum", "pokeyellow", [&](PakRig& r) {
+             auto d = make_sram(kRed, 1, 1, 1, 1);
+             d[app::gen1::kChecksum] ^= 0xFF; // as while the game is writing
+             write_bytes(use(r, "pokeyellow").working, d);
+         }},
+        {"size", "pokeblue", [&](PakRig& r) { write_bytes(use(r, "pokeblue").working, std::vector<uint8_t>(0x7FFF, 1)); }},
+        {"empty", "pokeblue", [&](PakRig& r) { write_file(use(r, "pokeblue").working, ""); }},
+        {"missing", "pokered", [&](PakRig& r) { fs::remove(use(r, "pokered").working); }, true},
+        {"own-missing", "pokestadium", [&](PakRig& r) { fs::remove(use(r, "pokestadium").working); }, true},
+        {"own-size", "pokestadium", [&](PakRig& r) { write_file(use(r, "pokestadium").working, "short"); }},
+        {"temporary", "pokeyellow", [&](PakRig& r) { // a folder where the new file would be written
+             fs::path tmp = r.lib.canonical_path("pokeyellow");
+             tmp += ".tmp";
+             write_file(tmp / "x", "");
+         }},
+    };
+    for (const Case& c : cases) {
+        PakRig r((std::string("pak-none-") + c.name).c_str());
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        r.play();
+        c.spoil(r);
+        std::map<std::string, std::vector<uint8_t>> copies;
+        for (const auto& u : r.uses) copies[u.save_id] = platform::read_bytes(u.working);
+        const app::CommitResult res = s.commit();
+        CHECK(!res.ok);
+        CHECK(res.failed_save == c.failed);
+        CHECK(!res.error.empty());
+        CHECK(res.not_restored.empty());
+        CHECK(r.library_unchanged());
+        const auto aside = s.set_aside();
+        CHECK(s.error().empty());
+        CHECK(aside.size() == r.uses.size() - (c.copy_lost ? 1 : 0));
+        for (const app::SetAside& a : aside) CHECK(platform::read_bytes(a.file) == copies[a.save_id]);
+        s.close();
+        CHECK(!r.any_locked());
+        CHECK(r.library_unchanged());
+    }
+
+    // The second and the last of the files cannot be replaced: the ones before get their bytes back.
+    for (int at : {1, 4}) {
+        PakRig r("pak-replace");
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        r.play();
+        int calls = 0;
+        const auto res = r.lib.commit_all(r.uses, [&](const fs::path& target, std::string* err) {
+            if (calls++ != at) return platform::replace_with_temporary(target, err);
+            CHECK(platform::read_bytes(r.lib.canonical_path("pokestadium")) != r.before["pokestadium"]); // one is replaced already
+            if (err) *err = "in the way";
+            return false;
+        });
+        CHECK(!res.ok);
+        CHECK(res.failed_save == r.uses[(size_t)at].save_id);
+        CHECK(res.error == "in the way");
+        CHECK(res.not_restored.empty());
+        CHECK(r.library_unchanged());
+        CHECK(s.set_aside().size() == r.uses.size());
+        s.close();
+    }
+
+    // Putting one back fails too: the result names it, and its backup is from before.
+    {
+        PakRig r("pak-not-restored");
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        r.play();
+        int calls = 0;
+        const auto res = r.lib.commit_all(r.uses, [&](const fs::path& target, std::string* err) {
+            return ++calls <= 2 && platform::replace_with_temporary(target, err);
+        });
+        CHECK(!res.ok);
+        CHECK(res.failed_save == "pokeblue");
+        CHECK((res.not_restored == std::vector<std::string>{"pokered", "pokestadium"}));
+        CHECK(platform::read_bytes(r.lib.list_backups("pokered")[0].path) == r.before["pokered"]);
+        CHECK(platform::read_bytes(r.lib.canonical_path("pokeblue")) == r.before["pokeblue"]);
+        s.close();
+    }
+
+#ifdef _WIN32
+    // The real thing: another program has a library file open.
+    {
+        PakRig r("pak-open-file");
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        r.play();
+        std::ifstream reader(r.lib.canonical_path("pokeyellow"), std::ios::binary);
+        const auto res = s.commit();
+        CHECK(!res.ok);
+        CHECK(res.failed_save == "pokeyellow");
+        reader.close();
+        CHECK(r.library_unchanged());
+        s.close();
+    }
+#endif
+}
+
+static void test_session_saves_recover() {
+    // A crash: the copies go back to the right games.
+    PakRig r("pak-recover");
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    const auto after = r.play();
+    CHECK(s.set_aside().size() == 5);
+    s.close();
+    CHECK(r.library_unchanged());
+    std::string err, id;
+    CHECK(r.lib.list_quarantined("pokered").size() == 2);
+    CHECK(r.lib.list_quarantined("pokeblue").size() == 1);
+    for (const char* game : {"pokeblue", "pokeyellow"}) {
+        const auto q = r.lib.list_quarantined(game);
+        if (q.size() != 1) continue;
+        CHECK(q[0].save_id == game);
+        CHECK(r.lib.recover_quarantined(q[0].dir, &id, &err) == app::SaveEdit::Ok);
+        CHECK(r.lib.record(id)->game_id == game);
+        CHECK(platform::read_bytes(r.lib.canonical_path(id)) == after.at(game));
+    }
+    for (const auto& q : r.lib.list_quarantined("pokered")) {
+        CHECK(r.lib.recover_quarantined(q.dir, &id, &err) == app::SaveEdit::Ok);
+        CHECK(platform::read_bytes(r.lib.canonical_path(id)) == after.at(q.save_id));
+    }
+
+    // The host itself was ended: the next start sets all five aside and frees the saves.
+    PakRig h("pak-host-killed");
+    app::SessionSaves open(h.lib, "pokestadium-1", h.uses);
+    CHECK(open.open() == app::SessionSaves::Open::Ok);
+    const auto played = h.play();
+    app::SaveLibrary again(h.paths);
+    const auto aside = again.load(&err);
+    CHECK(aside.size() == 5);
+    for (const auto& u : h.uses) CHECK(!again.is_locked(u.save_id));
+    CHECK(h.library_unchanged());
+    CHECK(again.list_quarantined("pokered").size() == 2);
+    for (const auto& q : again.list_quarantined("pokeyellow")) CHECK(platform::read_bytes(q.file) == played.at("pokeyellow"));
+}
+
+// The host ends while it replaces the files of one session: the next start finishes it.
+static void test_session_saves_interrupted() {
+    PakRig r("pak-interrupted");
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    const auto after = r.play();
+    const fs::path crashed = r.paths.root / "crashed.json";
+    int calls = 0;
+    const auto res = r.lib.commit_all(r.uses, [&](const fs::path& target, std::string* err) {
+        if (++calls == 3) fs::copy_file(r.paths.library(), crashed); // as it is now, with two of five replaced
+        return platform::replace_with_temporary(target, err);
+    });
+    CHECK(res.ok);
+    const std::string done = platform::read_text(r.paths.library());
+    CHECK(done.find("storing") == std::string::npos);
+    auto mixed = [&] {
+        for (size_t i = 2; i < r.uses.size(); i++) write_bytes(r.lib.canonical_path(r.uses[i].save_id), r.before[r.uses[i].save_id]);
+        fs::copy_file(crashed, r.paths.library(), fs::copy_options::overwrite_existing);
+    };
+    mixed();
+    std::string err;
+    {
+        app::SaveLibrary again(r.paths);
+        CHECK(again.load(&err).empty()); // nothing to set aside
+        for (const auto& u : r.uses) {
+            CHECK(platform::read_bytes(again.canonical_path(u.save_id)) == after.at(u.save_id));
+            CHECK(!again.is_locked(u.save_id));
+            CHECK(!fs::exists(u.working));
+        }
+    }
+    // A copy is gone: what is left is set aside as after any other end.
+    for (const auto& u : r.uses) write_bytes(u.working, after.at(u.save_id));
+    fs::remove(r.uses[4].working);
+    mixed();
+    app::SaveLibrary again(r.paths);
+    CHECK(again.load(&err).size() == 4);
+    CHECK(!again.is_locked("pokered"));
+}
+
+// The first session with Stadium: it has no save of its own yet.
+static void test_session_saves_first() {
+    for (bool fails : {false, true}) {
+        PakRig r("pak-first");
+        const fs::path own = r.lib.canonical_path("pokestadium");
+        fs::remove(own);
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        CHECK(!fs::exists(r.uses[0].working));
+        const auto after = r.play();
+        int calls = 0;
+        const auto res = r.lib.commit_all(r.uses, [&](const fs::path& target, std::string* err) {
+            return (!fails || ++calls != 3) && platform::replace_with_temporary(target, err);
+        });
+        CHECK(res.ok == !fails);
+        CHECK(res.not_restored.empty());
+        CHECK(fs::exists(own) == !fails); // put back means gone again
+        CHECK(platform::read_bytes(r.lib.canonical_path("pokered")) == (fails ? r.before : after).at("pokered"));
+        s.close();
+    }
+    // It may also never save of its own.
+    PakRig r("pak-no-own");
+    fs::remove(r.lib.canonical_path("pokestadium"));
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    const auto after = r.play();
+    fs::remove(r.uses[0].working);
+    CHECK(s.commit().ok);
+    CHECK(!fs::exists(r.lib.canonical_path("pokestadium")));
+    CHECK(platform::read_bytes(r.lib.canonical_path("pokeblue")) == after.at("pokeblue"));
+    s.close();
+}
+
+static void test_pak_offered() {
+    using app::pak::CartState;
+    app::DataPaths paths{fresh_dir("pak-offered")};
+    app::SaveLibrary lib(paths);
+    std::string err, red2, blue2, red3;
+    lib.load(&err);
+    app::InstalledGame gold = fake_game("pokegold");
+    std::vector<app::InstalledGame> games = {fake_game("pokeyellow"), gold, fake_game("pokered"), fake_game("pokeblue"), fake_game("pokestadium")};
+    for (auto& g : games) g.rom = fs::path("roms") / g.game.rom_file;
+    lib.set_installed(games);
+    // Decided by the game, never by the bytes: a Red save in Gold's cartridge is not offered.
+    write_bytes(lib.canonical_path("pokegold"), make_sram(kRed, 1, 1, 1, 1));
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 1, 1, 1, 1));
+    CHECK(lib.create_save("pokered", &red2, &err) == app::SaveEdit::Ok); // red2 is in the cartridge now
+    write_bytes(lib.canonical_path(red2), make_sram(kAsh, 1, 1, 1, 1));
+    auto damaged = make_sram(kAsh, 1, 1, 1, 1);
+    damaged[0x2600] ^= 1;
+    write_bytes(lib.canonical_path("pokeblue"), damaged);
+
+    auto carts = app::pak::offered(lib, games);
+    CHECK(carts.size() == 4);
+    if (carts.size() == 4) {
+        // Shelf order first, then the save that is in no cartridge.
+        CHECK(carts[0].save_id == "pokeyellow" && carts[0].in_cartridge && carts[0].state == CartState::NoData);
+        CHECK(carts[1].save_id == red2 && carts[1].in_cartridge && carts[1].state == CartState::Ready && carts[1].game == 2);
+        CHECK(carts[2].save_id == "pokeblue" && carts[2].state == CartState::Damaged);
+        CHECK(carts[3].save_id == "pokered" && !carts[3].in_cartridge && carts[3].state == CartState::Ready);
+    }
+    CHECK(lib.acquire("pokered", "pokered-1", paths.sessions() / "r.sav"));
+    CHECK(app::pak::offered(lib, games)[3].state == CartState::InUse);
+    lib.release("pokered");
+    // A game that is not installed offers nothing; neither do deleted saves.
+    games.erase(games.begin() + 3);
+    CHECK(app::pak::offered(lib, games).size() == 3);
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Ok);
+    CHECK(app::pak::offered(lib, games).size() == 2);
+
+    // --pak
+    std::vector<app::PakCart> paks;
+    CHECK(app::pak::carts_for({"-", red2}, lib, games, &paks, &err));
+    CHECK(paks.size() == 1);
+    if (paks.size() == 1) CHECK(paks[0].port == 2 && paks[0].save_id == red2 && paks[0].game_id == "pokered" && paks[0].rom == fs::path("roms") / "pokered.gb");
+    CHECK(app::pak::carts_for({}, lib, games, &paks, &err) && paks.empty());
+    for (const std::vector<std::string>& bad :
+         {std::vector<std::string>{red2, red2}, {"pokegold"}, {"pokeyellow"}, {"pokestadium"}, {"nope"}, {"", "", "", "", red2}})
+        CHECK(!app::pak::carts_for(bad, lib, games, &paks, &err));
+}
+
+// Each port gets the ROM and the copy of its own save, and the copy is what gets stored.
+static void test_pak_load() {
+    const fs::path dir = fs::absolute("sessions") / "pokestadium-1";
+    const std::vector<app::PakCart> carts = {{1, "pokeblue-3", "pokeblue", "roms/blue.gb"}, {4, "pokered", "pokered", "roms/red.gb"}};
+    std::vector<app::SaveUse> uses = {{"pokestadium", dir / "pokestadium.sav", 0}};
+    const auto vars = app::pak::load(carts, dir, &uses);
+    CHECK(uses.size() == 3 && vars.size() == 4);
+    if (uses.size() != 3 || vars.size() != 4) return;
+    CHECK(uses[0].save_id == "pokestadium" && uses[0].port == 0);
+    for (size_t i = 0; i < carts.size(); i++) {
+        const app::SaveUse& u = uses[i + 1];
+        const std::wstring name = L"PSR_TRANSFER_PAK_P" + std::to_wstring(carts[i].port);
+        CHECK(u.save_id == carts[i].save_id && u.port == carts[i].port);
+        CHECK(u.working == dir / ("port" + std::to_string(carts[i].port)) / (carts[i].game_id + ".sav"));
+        CHECK(vars[i * 2].first == name + L"_ROM" && fs::path(vars[i * 2].second) == fs::absolute(carts[i].rom));
+        CHECK(vars[i * 2 + 1].first == name + L"_SAVE" && fs::path(vars[i * 2 + 1].second) == u.working);
+    }
+    uses.resize(1);
+    CHECK(app::pak::load({}, dir, &uses).empty() && uses.size() == 1);
+}
+
+static void test_pak_picker() {
+    using app::pak::CartState;
+    using app::pak::Pick;
+    using app::pak::Picker;
+    auto cart = [](const std::string& id, CartState state = CartState::Ready) { return app::pak::Cart{id, "pokered", 0, true, state}; };
+    std::vector<app::pak::Cart> carts = {cart("none", CartState::NoData), cart("a"), cart("b"), cart("c"), cart("d"), cart("e"), cart("bad", CartState::Damaged)};
+    Picker p(carts);
+    CHECK(p.row() == Picker::Row::Carts && p.focused_cart() == 1); // the first one that can be used
+    CHECK(!p.any_picked());
+
+    // The lowest empty port; the others keep theirs.
+    CHECK(p.toggle(1) == Pick::Picked && p.toggle(2) == Pick::Picked && p.toggle(3) == Pick::Picked);
+    CHECK(p.in_port(0) == "a" && p.in_port(1) == "b" && p.in_port(2) == "c" && p.in_port(3).empty());
+    CHECK(p.toggle(1) == Pick::Unpicked);
+    CHECK(p.in_port(0).empty() && p.port_of("b") == 1);
+    CHECK(p.toggle(4) == Pick::Picked && p.port_of("d") == 0);
+    CHECK(p.toggle(1) == Pick::Picked && p.port_of("a") == 3);
+    CHECK(p.toggle(5) == Pick::Full && p.port_of("e") == -1);
+    CHECK(p.toggle(0) == Pick::Unusable && p.toggle(6) == Pick::Unusable && p.toggle(99) == Pick::Unusable);
+    p.empty_port(1);
+    CHECK(p.port_of("b") == -1 && p.port_of("c") == 2);
+
+    // What the session gets.
+    app::InstalledGame red = fake_game("pokered");
+    red.rom = "red.gb";
+    const auto out = p.session_carts({red});
+    CHECK(out.size() == 3);
+    if (out.size() == 3) CHECK(out[0].port == 1 && out[0].save_id == "d" && out[1].port == 3 && out[2].port == 4 && out[2].rom == "red.gb");
+
+    // Focus: along the carts, down to Start, left to No thanks, back up to the same cart.
+    CHECK(!p.move(0, -1));
+    CHECK(p.move(1, 0) && p.focused_cart() == 2);
+    CHECK(p.move(0, 1) && p.row() == Picker::Row::Buttons && p.focused_button() == Picker::kStart);
+    CHECK(!p.move(1, 0));
+    CHECK(p.move(-1, 0) && p.focused_button() == Picker::kNoThanks);
+    CHECK(!p.move(0, 1));
+    CHECK(p.move(0, -1) && p.row() == Picker::Row::Carts && p.focused_cart() == 2);
+    p.focus_cart(6);
+    CHECK(!p.move(1, 0) && p.focused_cart() == 6);
+    p.focus_cart(0);
+    CHECK(!p.move(-1, 0) && p.focused_cart() == 0);
+
+    // Saves that changed meanwhile are taken out; the focus stays on its save.
+    p.focus_cart(4);
+    carts[4].state = CartState::InUse;       // d, port 1
+    carts.erase(carts.begin() + 1);          // a, port 4
+    const auto gone = p.refresh(carts);
+    CHECK((gone == std::vector<std::string>{"d", "a"}));
+    CHECK(p.focused_cart() == 3 && p.carts()[3].save_id == "d");
+    CHECK(p.port_of("c") == 2 && p.any_picked());
+    CHECK(p.refresh(carts).empty());
+    // The last one taken out: Start cannot be reached.
+    p.focus_button(Picker::kStart);
+    p.empty_port(2);
+    CHECK(!p.any_picked() && p.focused_button() == Picker::kNoThanks);
+    CHECK(!p.move(1, 0));
+
+    // Nothing to use: the focus is on No thanks.
+    Picker none({cart("x", CartState::NoData)});
+    CHECK(!none.any_ready() && none.row() == Picker::Row::Buttons && none.focused_button() == Picker::kNoThanks);
+    CHECK(none.move(0, -1) && none.focused_cart() == 0);
+    Picker empty;
+    CHECK(empty.row() == Picker::Row::Buttons && !empty.move(0, -1) && !empty.move(1, 0) && !empty.move(0, 1));
+    CHECK(empty.refresh({cart("x")}).empty() && empty.focused_cart() == 0);
+    CHECK(empty.move(0, -1) && empty.refresh({}).empty() && empty.row() == Picker::Row::Buttons);
+}
+
+static void test_dialog_pads() {
+    using namespace platform;
+    app::pak::DialogPads d;
+    // Held when the dialog opens: nothing until it was released.
+    CHECK(d.pressed(1, pad::A, 0.00) == 0);
+    CHECK(d.pressed(1, pad::A | pad::Right, 0.02) == pad::Right);
+    CHECK(d.pressed(1, pad::Right, 0.04) == 0);
+    CHECK(d.pressed(1, pad::Right | pad::A, 0.06) == pad::A);
+    CHECK(d.pressed(1, pad::Right | pad::A, 0.08) == 0); // once per press
+    // A held direction repeats after 400 ms, then every 120 ms.
+    CHECK(d.pressed(1, pad::Right, 0.41) == 0);
+    CHECK(d.pressed(1, pad::Right, 0.43) == pad::Right);
+    CHECK(d.pressed(1, pad::Right, 0.50) == 0);
+    CHECK(d.pressed(1, pad::Right, 0.56) == pad::Right);
+    CHECK(d.pressed(1, 0, 0.58) == 0);
+    CHECK(d.pressed(1, pad::Left, 0.60) == pad::Left);
+    // Other buttons never repeat, and every controller counts for itself.
+    CHECK(d.pressed(1, pad::Start, 0.62) == pad::Start);
+    CHECK(d.pressed(1, pad::Start, 9.00) == 0);
+    CHECK(d.pressed(2, 0, 9.00) == 0);
+    CHECK(d.pressed(2, pad::B, 9.02) == pad::B);
+    // The next dialog starts over.
+    d.open();
+    CHECK(d.pressed(2, pad::B, 9.04) == 0);
+    CHECK(d.pressed(1, pad::Start, 9.04) == 0);
 }
 
 int main(int argc, char** argv) {
@@ -3292,6 +3857,16 @@ int main(int argc, char** argv) {
         {"tv_layout", test_tv_layout},
         {"start_decisions", test_start_decisions},
         {"game_environment", test_game_environment},
+        {"session_saves", test_session_saves},
+        {"session_saves_refused", test_session_saves_refused},
+        {"session_saves_all_or_none", test_session_saves_all_or_none},
+        {"session_saves_recover", test_session_saves_recover},
+        {"session_saves_interrupted", test_session_saves_interrupted},
+        {"session_saves_first", test_session_saves_first},
+        {"pak_offered", test_pak_offered},
+        {"pak_load", test_pak_load},
+        {"pak_picker", test_pak_picker},
+        {"dialog_pads", test_dialog_pads},
         {"stage_cable_input", test_stage_cable_input},
         {"stage_cable_shape", test_stage_cable_shape},
         {"link_plug", test_link_plug},

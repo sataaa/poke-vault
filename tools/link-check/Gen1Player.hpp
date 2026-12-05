@@ -346,6 +346,100 @@ public:
         return result;
     }
 
+    // Opens the START menu and one of its items. `at` is text that only its screen shows.
+    void start_menu(const char* item, const char* at) {
+        until(20, "the START menu", [&] {
+            const auto s = screen();
+            if (has(s, "SAVE") && has(s, "EXIT")) return true;
+            tap(kStart);
+            wait_frames(10);
+            return false;
+        });
+        choose(item);
+        until(20, item, [&] {
+            if (has(screen(), at)) return true;
+            wait_frames(4);
+            return false;
+        });
+        wait_frames(40);
+    }
+    void leave_menus() {
+        for (int i = 0; i < 6; i++) { // B does nothing once they are closed
+            tap(kB);
+            wait_frames(25);
+        }
+    }
+    // SAVE in the START menu.
+    void save_game() {
+        start_menu("SAVE", "Would you like to");
+        bool saved = false;
+        until(60, "the end of saving", [&] {
+            const auto s = screen();
+            if (has(s, "saved") && has(s, "the game!")) saved = true;
+            if (saved) return !has(s, "the game!");
+            if (has(s, "YES") && has(s, "NO")) tap(kA);
+            else wait_frames(4);
+            return false;
+        });
+        wait_frames(60);
+    }
+
+    // In the Viridian Pokémon Center: the menu of the Pokémon PC.
+    void open_box_pc() {
+        while (byte(ram.y) < 4) step(kDown);
+        while (byte(ram.x) < 13) step(kRight);
+        face(kUp, 4);
+        until(30, "the Pokemon PC", [&] {
+            const auto s = screen();
+            if (has(s, "CHANGE BOX")) return true;
+            if (cursor_at(s, "BILL") || cursor_at(s, "SOMEONE") || arrow(s) || !cursor(s)) tap(kA);
+            else wait_frames(4);
+            wait_frames(10);
+            return false;
+        });
+    }
+    // Saves the game, as CHANGE BOX always does. 1 to 12.
+    void change_box(int box) {
+        choose("CHANGE BOX");
+        until(30, "the list of boxes", [&] {
+            const auto s = screen();
+            if (has(s, "BOX 5")) return true;
+            if ((has(s, "YES") && has(s, "NO")) || arrow(s)) tap(kA);
+            else wait_frames(4);
+            return false;
+        });
+        choose(("BOX " + std::to_string(box)).c_str());
+        until(30, "the end of changing the box", [&] {
+            const auto s = screen();
+            if (has(s, "SEE YA!") && !has(s, "BOX 5")) return true;
+            if (arrow(s)) tap(kA);
+            else wait_frames(4);
+            return false;
+        });
+        wait_frames(90);
+    }
+    // Takes a Pokémon out of the box.
+    void withdraw(const char* name) {
+        const uint8_t before = byte(ram.party);
+        choose("WITHDRAW");
+        until(20, "the Pokemon in the box", [&] {
+            if (has(screen(), name)) return true;
+            wait_frames(4);
+            return false;
+        });
+        choose(name);
+        until(40, "the withdrawn Pokemon", [&] {
+            const auto s = screen();
+            if (byte(ram.party) == before + 1 && has(s, "SEE YA!") && !has(s, "STATS")) return true;
+            if (cursor_at(s, "WITHDRAW") && has(s, "STATS")) tap(kA);
+            else if (arrow(s)) tap(kA);
+            else if (cursor_at(s, name) && byte(ram.party) == before) tap(kA); // the list did not listen yet
+            else wait_frames(4);
+            return false;
+        });
+        wait_frames(60);
+    }
+
     // Goes on as someone would whose partner is gone: presses A now and then, and
     // in the Cable Club rooms turns to the Game Boy on the table first.
     void keep_trying() {
@@ -411,6 +505,36 @@ private:
         return has(s, with.c_str());
     }
     static bool arrow(const std::array<std::string, 18>& s) { return s[16][18] == 'v'; }
+    static bool cursor(const std::array<std::string, 18>& s) { return has(s, ">"); }
+    // Moves the cursor of a menu to the line that starts with this label and presses A.
+    void choose(const char* label) {
+        until(30, label, [&] {
+            const auto s = screen();
+            int want = -1, at = -1;
+            size_t column = std::string::npos;
+            for (int y = 0; y < 18; y++) {
+                const size_t c = s[y].find('>');
+                if (c == std::string::npos) continue;
+                at = y; // the menu on top is drawn last, its cursor is the only one
+                column = c;
+            }
+            for (int y = 0; at >= 0 && y < 18; y++) {
+                const size_t p = s[y].find(label, column + 1);
+                const size_t end = p + std::char_traits<char>::length(label);
+                if (p != std::string::npos && p <= column + 2 && (end >= 20 || s[y][end] < '0' || s[y][end] > '9')) want = y;
+            }
+            if (at < 0) {
+                wait_frames(4);
+            } else if (want == at) {
+                tap(kA);
+                return true;
+            } else {
+                tap(want >= 0 && want < at ? kUp : kDown);
+                wait_frames(8);
+            }
+            return false;
+        });
+    }
 
     // One tile. Waits while someone stands there.
     void step(uint32_t direction) {

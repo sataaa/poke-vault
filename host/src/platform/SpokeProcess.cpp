@@ -5,7 +5,6 @@
 #include <cstring>
 
 #include "Fs.hpp"
-#include "GameEnvironment.hpp"
 #include "Log.hpp"
 #include "PixelConvert.hpp"
 #include "Win32Util.hpp"
@@ -92,13 +91,11 @@ bool SpokeProcess::spawn(std::string* err) {
     std::vector<wchar_t> cmdbuf(cmd.begin(), cmd.end());
     cmdbuf.push_back(0);
     std::wstring cwd = m_launch.install_dir.wstring();
-    std::vector<wchar_t> env;
-    if (wchar_t* own = GetEnvironmentStringsW()) {
-        env = game_environment(own);
-        FreeEnvironmentStringsW(own);
-    }
+    wchar_t* own = GetEnvironmentStringsW();
+    const std::vector<wchar_t> env = game_environment(own ? own : L"\0", m_launch.environment);
+    if (own) FreeEnvironmentStringsW(own);
     if (!CreateProcessW(NULL, cmdbuf.data(), NULL, NULL, FALSE,
-                        CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.empty() ? NULL : env.data(),
+                        CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, (void*)env.data(),
                         cwd.c_str(), &si, &m_pi)) {
         *err = "CreateProcess " + path_utf8(m_launch.exe) + ": " + win_error(GetLastError());
         m_pi = {};

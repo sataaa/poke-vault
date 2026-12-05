@@ -1,0 +1,498 @@
+// "Put a cartridge in the Transfer Pak?": the dialog before Pokémon Stadium starts. The
+// cartridges leave the shelf for it, take the controller ports in the order they are
+// picked, and drop into their Transfer Paks on Start. Works by mouse, keyboard and controller.
+#include <algorithm>
+#include <cmath>
+
+#include "../app/Catalogue.hpp"
+#include "../app/InputMap.hpp"
+#include "../app/Stage.hpp"
+#include "../platform/Log.hpp"
+#include "HostApp.hpp"
+#include "Strings.hpp"
+
+namespace pv::ui {
+
+namespace {
+
+constexpr double kFly = 0.18;     // carts leave the shelf and go back
+constexpr double kPick = 0.12;    // a picked cart lifts, its port fills
+constexpr double kDropIn = 0.22;  // loading: a cart drops into its Pak
+constexpr double kDock = 0.40;    // the Pak clicks into the controller
+constexpr double kSlideOff = 0.56;
+constexpr double kLoaded = 0.80;
+
+constexpr double kCartW = 168, kCartH = 192, kCardW = 920, kCardH = 800, kInset = 40;
+
+String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
+RectF lerp(const RectF& a, const RectF& b, double k) {
+    return RectF{Math::Lerp(a.x, b.x, k), Math::Lerp(a.y, b.y, k), Math::Lerp(a.w, b.w, k), Math::Lerp(a.h, b.h, k)};
+}
+
+// The Pak, seen from the front, with its slot on top.
+void draw_pak(const RectF& r) {
+    const double k = r.w / 56;
+    r.rounded(14 * k).draw(T().console);
+    r.rounded(14 * k).drawFrame(3 * k, 0, ColorF{1, 0.18});
+    RectF{r.x + 10 * k, r.y + 10 * k, r.w - 20 * k, 12 * k}.rounded(4 * k).draw(hex6(0x2B1F26));
+    RectF{r.x + 18 * k, r.y + r.h - 16 * k, r.w - 36 * k, 8 * k}.rounded(4 * k).draw(ColorF{1, 0.25});
+}
+
+// A controller with three grips, 260 x 150 at k = 1.
+void draw_controller(const Vec2& c, double k, int port) {
+    const Theme& t = T();
+    auto at = [&](double x, double y) { return Vec2{c.x + x * k, c.y + y * k}; };
+    for (double x : {-92.0, 0.0, 92.0}) RectF{Arg::topCenter = at(x, -30), 52 * k, (x == 0 ? 118 : 104) * k}.rounded(26 * k).draw(t.controller);
+    RectF{Arg::center = at(0, -18), 260 * k, 84 * k}.rounded(40 * k).draw(t.controller);
+    RectF{Arg::center = at(0, -18), 260 * k, 84 * k}.rounded(40 * k).drawFrame(2 * k, 0, ColorF{1, 0.12});
+    const ColorF dark = hex6(0x2B1F26);
+    RectF{Arg::center = at(-84, -18), 42 * k, 14 * k}.rounded(4 * k).draw(dark);
+    RectF{Arg::center = at(-84, -18), 14 * k, 42 * k}.rounded(4 * k).draw(dark);
+    Circle{at(0, 22), 17 * k}.draw(dark);
+    Circle{at(0, 22), 11 * k}.draw(hex6(0xC9C5BC));
+    Circle{at(0, -22), 7 * k}.draw(ball::red);
+    Circle{at(52, 2), 10 * k}.draw(ball::blue);
+    Circle{at(38, -20), 10 * k}.draw(t.success);
+    for (const Vec2& d : {Vec2{0, -14}, Vec2{0, 14}, Vec2{-14, 0}, Vec2{14, 0}}) Circle{at(92 + d.x, -22 + d.y), 7 * k}.draw(ball::yellow);
+    text_center(fill(tr(Str::PakPort), Format(port)), 20, at(0, 116), hex6(0xFFFFFF));
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// opening, leaving, starting
+// ---------------------------------------------------------------------------
+
+void HostApp::open_transfer_pak(int game) {
+    close_dex();
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    if (m_tab != Tab::Library) switch_tab(Tab::Library);
+    m_pak_game = game;
+    m_pak_rev = m_library->revision();
+    m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games));
+    m_pak_phase = PakPhase::Choose;
+    m_pak_t = 0;
+    m_pak_scroll = 0;
+    m_pak_fill.fill(0);
+    m_pak_lift.clear();
+    m_dialog_pads.open();
+    m_modal = Modal::TransferPak;
+    m_modal_t = 0;
+    PV_LOG("Transfer Pak: %zu save(s) offered", m_pak.carts().size());
+    g_ui.play(Sfx::Prompt);
+}
+
+bool HostApp::pak_holds(int game) const {
+    if (m_modal != Modal::TransferPak) return false;
+    for (const auto& c : m_pak.carts())
+        if (c.game == game && c.in_cartridge) return true;
+    return false;
+}
+
+int HostApp::pak_port(int game) const {
+    const Handheld* h = stadium();
+    if (!h || !h->session || h->off_t >= 0 || game < 0 || game >= (int)m_games.size()) return 0;
+    if (app::format_for_game(m_games[game].game.id) != app::SaveFormat::Gen1) return 0;
+    const std::string save = m_library->cartridge_save(m_games[game].game.id);
+    for (const app::PakCart& p : h->session->paks())
+        if (p.save_id == save) return p.port;
+    return 0;
+}
+
+// The saves may change while the dialog is open: shows them as they are now.
+bool HostApp::refresh_pak() {
+    m_pak_rev = m_library->revision();
+    const app::pak::Picker before = m_pak;
+    const std::vector<std::string> out = m_pak.refresh(app::pak::offered(*m_library, m_games));
+    if (out.empty()) return true;
+    for (const std::string& id : out) PV_LOG("Transfer Pak: save '%s' can no longer be used", id.c_str());
+    // The player's name can't be read from a damaged or deleted save; its cartridge's can.
+    const app::pak::Cart* now = m_pak.cart(out[0]);
+    const app::pak::Cart* was = before.cart(out[0]);
+    const bool readable = now && now->state == app::pak::CartState::InUse;
+    const String name = readable || !was || was->game < 0 ? save_names({out[0]}) : u8(app::cart_label(m_games[was->game].game.title).name);
+    show_toast(fill(tr(Str::PakTakenOut), name));
+    g_ui.play(Sfx::Error);
+    return false;
+}
+
+void HostApp::toggle_pak_cart(int cart) {
+    const app::pak::Pick r = m_pak.toggle(cart);
+    switch (r) {
+    case app::pak::Pick::Picked:
+    case app::pak::Pick::Unpicked: g_ui.play(Sfx::Tick); return;
+    case app::pak::Pick::Full: show_toast(tr(Str::PakFull)); break;
+    case app::pak::Pick::Unusable: {
+        if (cart < 0 || cart >= (int)m_pak.carts().size()) return;
+        const auto state = m_pak.carts()[(size_t)cart].state;
+        show_toast(tr(state == app::pak::CartState::NoData    ? Str::PakNoData
+                      : state == app::pak::CartState::Damaged ? Str::PakDamaged
+                                                              : Str::PakInUse));
+        break;
+    }
+    }
+    g_ui.play(Sfx::Error);
+}
+
+// with_carts: load the picked ones and start. start without them: "No thanks". Neither: back to the shelf.
+void HostApp::leave_transfer_pak(bool with_carts, bool start) {
+    if (with_carts) {
+        if (!m_pak.any_picked()) return;
+        // Last look at the files themselves: one may have changed without the library.
+        if (!refresh_pak()) return;
+    }
+    m_pak_start = start;
+    m_pak_phase = with_carts ? PakPhase::Loading : PakPhase::Leaving;
+    m_pak_t = 0;
+    m_pak_clicks = 0;
+    g_ui.play(Sfx::Tick);
+}
+
+void HostApp::finish_transfer_pak() {
+    const bool with_carts = m_pak_phase == PakPhase::Loading;
+    m_modal = Modal::None;
+    m_selected = m_pak_game;
+    m_keys_used_frame = Scene::FrameCount(); // the shelf must not act on the same press
+    if (!with_carts && !m_pak_start) return;
+    start_session(m_pak_game, with_carts ? m_pak.session_carts(m_games) : std::vector<app::PakCart>{});
+}
+
+uint32 HostApp::dialog_input() {
+    uint32 out = 0;
+    for (const auto& c : m_controllers) {
+        const uint32 now = m_dialog_pads.pressed(app::pad_key(c.kind, c.index), read_controller(c.kind, c.index), Scene::Time());
+        if (!Window::GetState().focused || now == 0) continue;
+        out |= now;
+        m_pak_device = c.kind;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// drawing
+// ---------------------------------------------------------------------------
+
+void HostApp::draw_pak_cart(const app::pak::Cart& c, const RectF& r) {
+    const ScopedColorMul2D dim{ColorF{1, c.state == app::pak::CartState::Ready ? 1.0 : 0.42}};
+    const auto label = app::cart_label(m_games[c.game].game.title);
+    draw_cartridge(r, CartArt{c.game_id, u8(label.kicker), u8(label.name), U"", U"", false}, true);
+}
+
+void HostApp::draw_transfer_pak() {
+    using app::pak::CartState;
+    using app::pak::Picker;
+    const Theme& t = T();
+    const double W = Scene::Width(), H = Scene::Height(), dt = Scene::DeltaTime();
+    m_pak_t += dt;
+    const bool choosing = m_pak_phase == PakPhase::Choose;
+
+    // Input. The press that opened the dialog does nothing here.
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    const bool fresh = m_modal_t > 0;
+    const bool key = fresh && (KeyLeft.down() || KeyRight.down() || KeyUp.down() || KeyDown.down() || KeyEnter.down());
+    if (key || (fresh && (MouseL.down() || !Cursor::Delta().isZero()))) m_pak_device.reset();
+    if (choosing && fresh && m_library->revision() != m_pak_rev) refresh_pak();
+    if (choosing && fresh) {
+        const int dx = (KeyRight.down() || pressed(app::GbButton::Right)) - (KeyLeft.down() || pressed(app::GbButton::Left));
+        const int dy = (KeyDown.down() || pressed(app::GbButton::Down)) - (KeyUp.down() || pressed(app::GbButton::Up));
+        if ((dx || dy) && m_pak.move(dx, dy)) g_ui.play(Sfx::Tick);
+    }
+    bool choose = choosing && fresh && (KeyEnter.down() || pressed(app::GbButton::A));
+    bool start = choosing && fresh && pressed(app::GbButton::Start);
+    bool back = choosing && fresh && pressed(app::GbButton::B);
+
+    const double appear = g_ui.animations ? ease_out(m_modal_t / 0.16) : 1.0;
+    const double gone = choosing ? 0.0 : g_ui.animations ? clamp01(m_pak_t / kFly) : 1.0;
+    const double shown = appear * (1.0 - gone);
+    RectF{0, 0, W, H}.draw(ColorF{t.scrim.r, t.scrim.g, t.scrim.b, t.scrim.a * (m_pak_phase == PakPhase::Loading ? 1.0 : shown)});
+
+    const RectF card{std::round(W / 2 - px(kCardW / 2)), std::round(H / 2 - px(kCardH / 2)), px(kCardW), px(kCardH)};
+    const double x0 = card.x + px(kInset), inner = card.w - px(2 * kInset);
+    const double carts_y = card.y + px(128 + 130);
+    const int n = (int)m_pak.carts().size();
+
+    // Where the carts stand. More than four slide sideways, the focused one always in view.
+    const double pitch = n <= 3 ? 256 : n == 4 ? 224 : 200;
+    const double row_w = n > 0 ? (n - 1) * pitch + kCartW : 0, view_w = kCardW - 2 * kInset;
+    const double most = std::max(0.0, row_w - view_w);
+    if (n > 0 && most > 0) {
+        const double at = m_pak.focused_cart() * pitch;
+        double target = std::clamp(m_pak_scroll, at + kCartW + (m_pak.focused_cart() + 1 < n ? pitch - kCartW + 24 : 0) - view_w,
+                                   std::max(0.0, at - (m_pak.focused_cart() > 0 ? pitch - kCartW + 24 : 0)));
+        target = std::clamp(target, 0.0, most);
+        m_pak_scroll = g_ui.animations && fresh ? Math::Lerp(m_pak_scroll, target, 1 - std::exp(-18 * dt)) : target;
+        if (std::abs(target - m_pak_scroll) < 0.5) m_pak_scroll = target;
+    } else {
+        m_pak_scroll = 0;
+    }
+    const double first = most > 0 ? -m_pak_scroll : (view_w - row_w) / 2;
+    const RectF view{x0 - px(8), card.y + px(128 + 62), inner + px(16), px(300)};
+    // More carts to the side: an arrow that is also a button, over the carts.
+    auto arrow = [&](int side) -> Optional<Circle> {
+        if (!choosing || most <= 0 || (side < 0 ? m_pak_scroll < 1 : m_pak_scroll > most - 1)) return none;
+        return Circle{side < 0 ? card.x + px(22) : card.x + card.w - px(22), carts_y + px(kCartH / 2), px(24)};
+    };
+    const bool over_arrow = (arrow(-1) && arrow(-1)->mouseOver()) || (arrow(1) && arrow(1)->mouseOver());
+    std::vector<RectF> at(n);
+    for (int i = 0; i < n; i++) {
+        double& lift = m_pak_lift[m_pak.carts()[i].save_id];
+        const double want = m_pak.port_of(m_pak.carts()[i].save_id) >= 0 ? 1.0 : 0.0;
+        lift = app::fade_toward(lift, want, dt, g_ui.animations ? kPick : 0.0);
+        at[i] = RectF{x0 + px(first + i * pitch), carts_y - px(20) * ease_out(lift), px(kCartW), px(kCartH)};
+    }
+    // The shelf place of a cart: of its game for the saves that are in no cartridge.
+    auto home = [&](const app::pak::Cart& c) {
+        return c.game < (int)m_shelf_carts.size() && m_shelf_carts[c.game].w > 0 ? m_shelf_carts[c.game] : at[0].movedBy(0, H);
+    };
+
+    const Rect old = Graphics2D::GetScissorRect();
+    if (shown > 0) {
+        const ScopedColorMul2D fade{ColorF{1, shown}};
+        RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+        const String kicker = m_pak_game >= 0 ? fill(tr(Str::PakKicker), u8(m_games[m_pak_game].game.title)) : String();
+        const RectF body = card_with_header(card, kicker, tr(Str::PakTitle), m_pak_game >= 0 ? game_color(m_games[m_pak_game].game.id) : t.accent);
+        text(tr(m_pak.any_ready() ? Str::PakLead : Str::PakNothing), 26, Vec2{x0, body.y + px(22)}, t.ink);
+
+        // Captions, rings and port tags of the carts.
+        {
+            const ScopedRenderStates2D rs{RasterizerState::SolidCullNoneScissor};
+            Graphics2D::SetScissorRect(view.asRect());
+            for (int i = 0; i < n; i++) {
+                const app::pak::Cart& c = m_pak.carts()[i];
+                const app::SaveSummary& s = summary(c.save_id);
+                const bool ready = c.state == CartState::Ready;
+                const String caption = ready                           ? save_line(s, false)
+                                       : c.state == CartState::NoData  ? tr(Str::PakNoData)
+                                       : c.state == CartState::Damaged ? tr(Str::PakDamaged)
+                                                                       : tr(Str::PakInUse);
+                const double size = std::min(18.0, 18.0 * px(180) / std::max(1.0, text_width(caption, 18)));
+                text_center(caption, std::max(13.0, size), Vec2{at[i].center().x, carts_y + px(kCartH + 22)}, ready ? t.ink : t.ink_muted);
+                const bool over = choosing && !over_arrow && view.mouseOver() && at[i].mouseOver();
+                if (over) {
+                    Cursor::RequestStyle(CursorStyle::Hand);
+                    // One that is cut off would slide away under the mouse.
+                    const bool whole = at[i].x >= view.x && at[i].x + at[i].w <= view.x + view.w;
+                    if (whole && !Cursor::Delta().isZero() && m_pak.focused_cart() != i) m_pak.focus_cart(i);
+                    if (fresh && MouseL.down()) {
+                        m_pak.focus_cart(i);
+                        toggle_pak_cart(i);
+                    }
+                }
+            }
+            Graphics2D::SetScissorRect(old);
+        }
+
+        // The focused cart in full.
+        if (const int f = m_pak.focused_cart(); f >= 0) {
+            const app::pak::Cart& c = m_pak.carts()[f];
+            const String where = c.in_cartridge ? fill(tr(Str::PakInCartridge), u8(app::cart_label(m_games[c.game].game.title).name))
+                                                : tr(Str::PakFromSaves);
+            const String what = c.state == CartState::NoData ? tr(Str::PakNoData) : c.state == CartState::Damaged ? tr(Str::PakDamaged) : save_line(summary(c.save_id), true);
+            const String line = what + U" · " + where;
+            const double w = std::min(text_width(line, 22), inner);
+            text_fit(line, 22, 16, Vec2{card.center().x - w / 2, card.y + px(128 + 381)}, inner, t.ink);
+        }
+
+        // The four ports.
+        text(tr(Str::PakPorts), 20, Vec2{x0, card.y + px(128 + 408)}, t.ink_muted);
+        const double sw = (inner - px(3 * 16)) / 4;
+        for (int port = 0; port < app::pak::kPorts; port++) {
+            const RectF r{x0 + port * (sw + px(16)), card.y + px(128 + 444), sw, px(92)};
+            const std::string& id = m_pak.in_port(port);
+            const app::pak::Cart* c = m_pak.cart(id);
+            m_pak_fill[port] = app::fade_toward(m_pak_fill[port], c ? 1.0 : 0.0, dt, g_ui.animations ? kPick : 0.0);
+            const RoundRect rr = r.rounded(px(18));
+            const String label = fill(tr(Str::PakPort), Format(port + 1));
+            if (!c) {
+                rr.drawFrame(px(2), 0, with_alpha(t.ink_muted, 0.28));
+                text(label, 17, Vec2{r.x + px(20), r.y + px(19)}, t.ink_muted);
+                text(tr(Str::PakEmptyPort), 20, Vec2{r.x + px(20), r.y + px(44)}, t.ink_muted);
+                continue;
+            }
+            rr.draw(t.surface_alt);
+            focus_ring(rr);
+            const double pop = 0.6 + 0.4 * ease_out(m_pak_fill[port]);
+            const RectF mini{Arg::center = Vec2{r.x + px(18 + 20), r.center().y}, px(40) * pop, px(46) * pop};
+            mini.rounded(px(6) * pop).draw(t.cart_gb);
+            mini.rounded(px(6) * pop).drawFrame(px(1), 0, hex(0x3A2A3124));
+            mini.stretched(-px(5) * pop, -px(5) * pop, -px(6) * pop, -px(5) * pop).movedBy(0, px(3) * pop).rounded(px(3)).draw(game_color(c->game_id));
+            const double tx = r.x + px(18 + 40 + 14);
+            text(label, 17, Vec2{tx, r.y + px(19)}, t.ink_muted);
+            text_fit(save_name(summary(id)), 20, 14, Vec2{tx, r.y + px(57)}, r.x + r.w - px(12) - tx, t.ink);
+            if (choosing && r.mouseOver()) {
+                Cursor::RequestStyle(CursorStyle::Hand);
+                if (fresh && MouseL.down()) {
+                    m_pak.empty_port(port);
+                    g_ui.play(Sfx::Tick);
+                }
+            }
+        }
+
+        // Button guide and buttons.
+        const double by = card.y + card.h - px(24 + 68);
+        draw_pak_guide(Vec2{x0, by + px(34)}, &choose, &start, &back);
+        const String no = tr(Str::PakNoThanks), go = tr(Str::PakStart);
+        const double gw = std::max(pill_width(go, 24, 40), px(150)), nw = pill_width(no, 24, 36);
+        const RectF gr{card.x + card.w - px(kInset) - gw, by, gw, px(68)};
+        const RectF nr{gr.x - px(16) - nw, by, nw, px(68)};
+        const bool on_buttons = m_pak.row() == Picker::Row::Buttons;
+        if (pill_button(nr, no, ButtonKind::Secondary, on_buttons && m_pak.focused_button() == Picker::kNoThanks) && choosing && fresh) {
+            m_pak.focus_button(Picker::kNoThanks);
+            choose = true;
+        }
+        if (pill_button(gr, go, ButtonKind::Primary, on_buttons && m_pak.focused_button() == Picker::kStart, m_pak.any_picked()) && choosing && fresh) start = true;
+    }
+
+    // The carts themselves, over the dialog: they fly in from the shelf and back to it.
+    const double in = choosing ? (g_ui.animations ? ease_out(m_modal_t / kFly) : 1.0) : 1.0;
+    if (m_pak_phase != PakPhase::Loading || !g_ui.animations) {
+        const bool moving = in < 1.0 || !choosing;
+        const ScopedRenderStates2D rs{moving ? RasterizerState::Default2D : RasterizerState::SolidCullNoneScissor};
+        if (!moving) Graphics2D::SetScissorRect(view.asRect());
+        for (int i = 0; i < n; i++) {
+            const app::pak::Cart& c = m_pak.carts()[i];
+            const bool in_view = at[i].x + at[i].w > view.x && at[i].x < view.x + view.w;
+            if (moving && !in_view) continue;
+            const double k = choosing ? in : 1.0 - ease_out(gone);
+            const RectF r = lerp(home(c), at[i], k);
+            const ScopedColorMul2D fade{ColorF{1, c.in_cartridge ? 1.0 : k}};
+            draw_pak_cart(c, r);
+            if (moving) continue;
+            if (m_pak.row() == Picker::Row::Carts && m_pak.focused_cart() == i) focus_ring(RoundRect{r, px(11)});
+            else if (m_pak.port_of(c.save_id) >= 0) RoundRect{r, px(11)}.drawFrame(0, px(3), with_alpha(t.focus, 0.55));
+            if (const int port = m_pak.port_of(c.save_id); port >= 0) {
+                const String tag = fill(tr(Str::PakPort), Format(port + 1));
+                const double pop = ease_out(m_pak_lift[c.save_id]);
+                const RectF tr2{Arg::center = Vec2{r.center().x, r.y - px(24)}, pill_width(tag, 17, 14) * pop, px(31) * pop};
+                tr2.rounded(tr2.h / 2).draw(t.band);
+                text_center(tag, 17 * pop, tr2.center(), t.band_ink);
+            }
+        }
+        if (!moving) Graphics2D::SetScissorRect(old);
+    }
+    if (in >= 1.0) {
+        for (int side : {-1, 1}) {
+            if (!arrow(side)) continue;
+            const Circle c = *arrow(side);
+            c.draw(t.surface).drawFrame(px(2), 0, with_alpha(t.ink, 0.2));
+            Triangle{c.center.movedBy(side * px(2), 0), px(20), side * 90_deg}.draw(t.ink);
+            if (!c.mouseOver()) continue;
+            Cursor::RequestStyle(CursorStyle::Hand);
+            if (fresh && MouseL.down() && m_pak.move(side, 0)) g_ui.play(Sfx::Tick);
+        }
+    }
+
+    if (m_pak_phase == PakPhase::Loading && g_ui.animations) {
+        std::vector<RectF> from;
+        for (int port = 0; port < app::pak::kPorts; port++)
+            for (int i = 0; i < n; i++)
+                if (m_pak.carts()[i].save_id == m_pak.in_port(port)) from.push_back(at[i]);
+        draw_pak_loading(from, m_pak_t);
+    }
+
+    if (choosing) {
+        if (choose && m_pak.row() == Picker::Row::Carts) toggle_pak_cart(m_pak.focused_cart());
+        else if (choose && m_pak.focused_button() == Picker::kStart) start = true;
+        else if (choose) return leave_transfer_pak(false, true); // No thanks
+        if (start && m_pak.any_picked()) leave_transfer_pak(true, true);
+        else if (start) g_ui.play(Sfx::Error);
+        else if (back) leave_transfer_pak(false, false);
+        return;
+    }
+    const bool skip = m_pak_t > dt && (pad != 0 || MouseL.down() || KeyEnter.down() || KeySpace.down() || KeyEscape.down());
+    if (!g_ui.animations || skip || m_pak_t >= (m_pak_phase == PakPhase::Loading ? kLoaded : kFly)) finish_transfer_pak();
+}
+
+// Every picked cart drops into a Pak, the Pak clicks into its controller, and they slide off.
+void HostApp::draw_pak_loading(const std::vector<RectF>& from, double t) {
+    const double W = Scene::Width(), H = Scene::Height();
+    std::vector<int> ports;
+    for (int port = 0; port < app::pak::kPorts; port++)
+        if (!m_pak.in_port(port).empty()) ports.push_back(port);
+    const double appear = clamp01(t / 0.12);
+    const double drop = ease_out(t / kDropIn), dock = ease_out((t - kDropIn) / (kDock - kDropIn));
+    const double off = clamp01((t - kSlideOff) / (kLoaded - kSlideOff));
+    const int due = t >= kDock ? 2 : t >= kDropIn ? 1 : 0;
+    if (m_pak_clicks < due) {
+        m_pak_clicks = due;
+        g_ui.play(Sfx::Seat);
+    }
+    const double gap = px(340);
+    for (size_t i = 0; i < ports.size() && i < from.size(); i++) {
+        const app::pak::Cart& c = *m_pak.cart(m_pak.in_port(ports[i]));
+        const double cx = W / 2 + ((double)i - (ports.size() - 1) / 2.0) * gap - off * off * (W / 2 + gap * 2.2);
+        const double pak_y = H / 2 - px(70) + px(54) * dock;
+        const RectF pak{Arg::center = Vec2{cx, pak_y}, px(176), px(120)};
+        const RectF seated{Arg::bottomCenter = Vec2{cx, pak.y + px(60)}, px(kCartW * 0.88), px(kCartH * 0.88)};
+        draw_pak_cart(c, lerp(from[i], seated, drop));
+        const ScopedColorMul2D fade{ColorF{1, appear}};
+        draw_pak(pak);
+        draw_controller(Vec2{cx, H / 2 + px(96)}, px(1), ports[i] + 1);
+    }
+}
+
+// What the buttons do, named after the device the player used last. Each entry can be clicked.
+void HostApp::draw_pak_guide(const Vec2& lc, bool* choose, bool* start, bool* back) {
+    const Theme& t = T();
+    struct Entry {
+        String key;
+        Str what;
+        bool* hit;
+    };
+    Array<Entry> entries;
+    if (m_pak_device) {
+        auto name = [&](app::GbButton b) { return pad_label(*m_pak_device, m_cfg.bindings.pad(*m_pak_device)[(int)b]); };
+        entries << Entry{name(app::GbButton::A), Str::GuideChoose, choose} << Entry{name(app::GbButton::Start), Str::GuideStart, start}
+                << Entry{name(app::GbButton::B), Str::GuideBack, back};
+    } else {
+        entries << Entry{tr(Str::KeyEnter), Str::GuideChoose, choose} << Entry{tr(Str::KeyEsc), Str::GuideBack, back};
+    }
+    double x = lc.x;
+    for (const Entry& e : entries) {
+        const double kw = std::max(px(32), pill_width(e.key, 16, 10)), tw = text_width(tr(e.what), 18);
+        const RectF key{x, lc.y - px(16), kw, px(32)};
+        const RectF all{x - px(6), lc.y - px(24), kw + px(8) + tw + px(12), px(48)};
+        const bool over = m_pak_phase == PakPhase::Choose && all.mouseOver();
+        if (over) {
+            all.rounded(px(24)).draw(with_alpha(t.ink, 0.06));
+            Cursor::RequestStyle(CursorStyle::Hand);
+            if (m_modal_t > 0 && MouseL.down()) *e.hit = true;
+        }
+        key.rounded(px(16)).draw(t.band);
+        text_center(e.key, 16, key.center(), t.band_ink);
+        text_left_center(tr(e.what), 18, Vec2{x + kw + px(8), lc.y}, t.ink_muted);
+        x += kw + px(8) + tw + px(20);
+    }
+}
+
+// On the stage: what is in the Paks, beside the console.
+void HostApp::draw_pak_pills(const Handheld& h, const app::TvLayout& l, double offset_y) {
+    if (!h.session || h.session->paks().empty()) return;
+    const Theme& t = T();
+    const double row = std::min(px(46), l.console.h / 2), size = 17 * row / px(46);
+    const int count = (int)h.session->paks().size();
+    const double mid = l.console.y + offset_y + l.console.h / 2;
+    double x = l.console.x + l.console.w + px(28);
+    for (int col = 0; col * 2 < count; col++) {
+        double widest = 0;
+        const int in_col = std::min(2, count - col * 2);
+        for (int i = 0; i < in_col; i++) {
+            const app::PakCart& p = h.session->paks()[(size_t)(col * 2 + i)];
+            const String label = tr(Str::PakPill).replaced(U"{0}", Format(p.port)).replaced(U"{1}", save_name(summary(p.save_id)));
+            const double w = row * 0.86 + text_width(label, size) + row * 0.4;
+            const RectF r{x, mid + (i - in_col / 2.0) * row + row * 0.06, w, row * 0.88};
+            r.rounded(r.h / 2).draw(t.surface);
+            r.rounded(r.h / 2).drawFrame(px(1), 0, with_alpha(t.ink, 0.15));
+            ball_icon(Vec2{r.x + row * 0.46, r.center().y}, row * 0.24, game_color(p.game_id));
+            text_left_center(label, size, Vec2{r.x + row * 0.82, r.center().y}, t.ink);
+            widest = std::max(widest, w);
+        }
+        x += widest + px(12);
+    }
+}
+
+} // namespace pv::ui

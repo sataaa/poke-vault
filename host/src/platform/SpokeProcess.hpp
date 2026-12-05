@@ -31,6 +31,7 @@
 #include <thread>
 #include <vector>
 
+#include "GameEnvironment.hpp"
 #include "PadBits.hpp"
 
 namespace pv::platform {
@@ -39,6 +40,7 @@ struct SpokeLaunch {
     std::string instance_id; // "<gameId>-<n>"
     std::string game_id;
     std::filesystem::path exe, install_dir, rom, save;
+    GameVariables environment; // added to the host's own
 };
 
 enum class SpokeResult {

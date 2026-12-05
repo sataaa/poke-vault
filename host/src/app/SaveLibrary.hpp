@@ -11,11 +11,13 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "Catalogue.hpp"
 #include "Gen1Save.hpp"
+#include "../platform/Fs.hpp"
 #include "Paths.hpp"
 
 namespace pv::app {
@@ -47,6 +49,7 @@ bool has_own_save(const std::string& game_id);
 struct SaveSummary {
     bool has_data = false; // the file holds a save (not empty, blank or never saved)
     bool valid = false;    // it is a Gen 1 or Gen 2 save with a good checksum
+    bool gen1 = false;     // valid, and of Red, Blue or Yellow
     gen1::Info info;
 };
 
@@ -94,9 +97,27 @@ struct SavesMove {
     std::vector<fs::path> left_behind; // originals that were copied but could not be deleted
 };
 
+// One save of a running session and where its working copy is.
+struct SaveUse {
+    std::string save_id;
+    fs::path working;
+    int port = 0; // 1-4: in the Transfer Pak of this port, 0: the save of the game itself
+};
+
+// Result of storing the saves of a session.
+struct CommitResult {
+    bool ok = true;
+    std::string failed_save;                // the save that stopped it
+    std::string error;
+    std::vector<std::string> not_restored;  // saves that kept their new bytes although the whole failed
+};
+
+class Json;
+
 struct SaveLock {
     std::string instance_id;
     std::string working; // UTF-8 path of the session working copy
+    bool storing = false; // it is being stored together with the others of its session
 };
 
 class SaveLibrary {
@@ -166,7 +187,12 @@ public:
     SaveEdit recover_quarantined(const fs::path& dir, std::string* new_id, std::string* err);
 
     bool acquire(const std::string& save_id, const std::string& instance_id, const fs::path& working);
+    // Locks every save or none, with one write of library.json. `refused` gets the save that
+    // is not free, or stays empty when library.json could not be written (see err).
+    bool acquire_all(const std::vector<SaveUse>& uses, const std::string& instance_id, std::string* refused,
+                     std::string* err);
     void release(const std::string& save_id);
+    void release_all(const std::vector<SaveUse>& uses);
     bool is_locked(const std::string& save_id) const;
 
     // Puts a copy of the canonical save at `working`. With no canonical save,
@@ -178,6 +204,11 @@ public:
     // Atomically replaces the canonical save with the working copy, with the
     // clock from its .rtc appended for a Gen 2 save.
     bool commit(const std::string& save_id, const fs::path& working, std::string* err);
+    // The same for every save of a session, all or none: a trade changes two of them. Nothing is
+    // written before every copy was read and checked, and no save keeps new bytes when one fails.
+    // A copy from a Transfer Pak must be there and be a whole Gen 1 save with a good checksum.
+    CommitResult commit_all(const std::vector<SaveUse>& uses,
+                            const platform::ReplaceStep& replace = platform::replace_with_temporary);
     // Moves the working copy aside, under quarantine/; the canonical save is untouched.
     // Returns the new path, or empty if there was nothing to keep.
     fs::path quarantine(const std::string& save_id, const std::string& instance_id, const fs::path& working,
@@ -200,6 +231,8 @@ private:
     bool persist_locked(std::string* err = nullptr);
     fs::path canonical_locked(const SaveRecord& r) const;
     fs::path backups_dir_locked(const std::string& save_id) const;
+    bool read_working_copy(const SaveRecord& r, const SaveUse& use, bool must_exist, std::vector<uint8_t>* data,
+                           std::string* err) const;
     bool check_size(const SaveRecord& r, const fs::path& file, size_t size, std::string* err) const;
     std::string next_id_locked(const std::string& game_id) const;
     bool in_cartridge_locked(const std::string& save_id) const;
@@ -207,6 +240,7 @@ private:
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,
                              std::string* err);
+    std::set<std::string> finish_storing_locked(const Json& locks);
     void fold_old_clocks_locked();
     void touch() { m_revision++; }
     fs::path quarantine_locked(const std::string& save_id, const std::string& instance_id, const fs::path& working,

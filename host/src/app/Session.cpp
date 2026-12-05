@@ -6,6 +6,7 @@
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "../platform/SpokeProcess.hpp"
+#include "TransferPak.hpp"
 
 namespace pv::app {
 
@@ -170,6 +171,10 @@ bool Session::read_ram(bool cart_ram, uint32_t address, uint32_t length, std::ve
     return port && port->read_ram(cart_ram, address, length, out);
 }
 
+int Session::closing_budget_ms() const {
+    return app::closing_budget_ms(has_own_save(game_id()), (int)m_settings.paks.size());
+}
+
 bool Session::shutdown(int budget_ms) {
     if (!m_thread.joinable()) return true;
     request_turn_off(true);
@@ -185,8 +190,9 @@ void Session::worker() {
     const InstalledGame& g = m_settings.game;
     const std::string& save_id = m_settings.save_id;
     SessionOutcome out;
-    fs::path session_dir, working;
-    bool locked = false;
+    out.paks = (int)m_settings.paks.size();
+    fs::path session_dir;
+    std::unique_ptr<SessionSaves> saves;
     std::string err;
 
     LinkBroker* const links = m_settings.links;
@@ -198,28 +204,37 @@ void Session::worker() {
         out.end = end;
         out.problem = problem;
         out.technical = technical;
-        const bool keep =
-            locked && should_quarantine(end, end == SessionEnd::BootFailed &&
-                                                 m_library.differs_from_canonical(save_id, working));
-        if (keep) out.quarantined = m_library.quarantine(save_id, m_instance_id, working, &out.quarantine_error);
+        // The game must not write a copy that is being moved.
+        if (m_impl->proc) m_impl->proc->kill();
+        if (saves && saves->is_open() && should_quarantine(end, end == SessionEnd::BootFailed && saves->changed())) {
+            out.set_aside = saves->set_aside();
+            out.quarantine_error = saves->error();
+        }
         {
             std::unique_ptr<SpokeProcess> dead;
-            if (m_impl->proc) m_impl->proc->kill();
             if (m_impl->port) m_impl->port->close();
             std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
             m_impl->port.reset();
             dead = std::move(m_impl->proc);
             // dead closes here: threads joined, handles closed.
         }
-        if (locked) m_library.release(save_id);
-        // If the copy had to be kept but could not be moved, the session folder
-        // still holds the only copy: leave it in place.
+        if (saves) saves->close();
+        // If a copy had to be kept but could not be moved, the session folder still holds
+        // the only one: it stays, under a name that no later session uses.
         std::error_code ec;
-        if (!session_dir.empty() && !(keep && out.quarantined.empty())) fs::remove_all(session_dir, ec);
-        PV_LOG("[%s] session ended (%d, problem %d), committed=%d%s%s%s%s", m_instance_id.c_str(), (int)end,
+        if (!session_dir.empty() && out.quarantine_error.empty()) {
+            fs::remove_all(session_dir, ec);
+        } else if (!session_dir.empty()) {
+            fs::path kept = session_dir;
+            kept += "-" + platform::timestamp_compact();
+            fs::rename(session_dir, kept, ec);
+            if (!ec) out.quarantine_error += "; kept in " + path_utf8(kept);
+        }
+        for (const SetAside& s : out.set_aside)
+            PV_LOG("[%s] save '%s' set aside at %s", m_instance_id.c_str(), s.save_id.c_str(), path_utf8(s.file).c_str());
+        PV_LOG("[%s] session ended (%d, problem %d), committed=%d%s%s%s", m_instance_id.c_str(), (int)end,
                (int)problem, out.committed ? 1 : 0, technical.empty() ? "" : (": " + technical).c_str(),
                out.commit_error.empty() ? "" : ("; commit: " + out.commit_error).c_str(),
-               out.quarantined.empty() ? "" : ("; set aside at " + path_utf8(out.quarantined)).c_str(),
                out.quarantine_error.empty() ? "" : ("; " + out.quarantine_error).c_str());
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -233,12 +248,15 @@ void Session::worker() {
     launch.game_id = g.game.id;
     launch.exe = g.exe;
     launch.install_dir = g.install_dir;
+    std::vector<SaveUse> uses;
     std::unique_ptr<SpokeProcess> proc;
     for (int n = 1; n <= 4 && !proc; n++) {
         launch.instance_id = g.game.id + "-" + std::to_string(n);
         fs::path dir = m_library.paths().sessions() / platform::path_from_utf8(launch.instance_id);
         launch.rom = dir / platform::path_from_utf8(g.game.rom_file);
         launch.save = dir / platform::path_from_utf8(g.game.id + ".sav");
+        uses = {SaveUse{save_id, launch.save, 0}};
+        launch.environment = pak::load(m_settings.paks, dir, &uses);
         auto p = std::make_unique<SpokeProcess>(launch);
         std::string e;
         if (p->create_ipc(&e)) {
@@ -260,7 +278,6 @@ void Session::worker() {
 
     // 2. Session folder: a copy of the ROM and the save working copy.
     session_dir = launch.save.parent_path();
-    working = launch.save;
     std::error_code ec;
     fs::remove_all(session_dir, ec);
     fs::create_directories(session_dir, ec);
@@ -269,18 +286,14 @@ void Session::worker() {
         out.rom_problem = true;
         return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, path_utf8(rom_src) + " (" + ec.message() + ")");
     }
-    if (!m_library.acquire(save_id, m_instance_id, working))
-        return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, save_id);
-    locked = true;
-    // A backup failure never blocks the game: it is logged and reported in Details.
-    if (!m_library.backup_before_session(save_id, &out.backup_error)) {
-        if (out.backup_error.empty()) out.backup_error = "unknown error";
-        PV_LOG("[%s] backup of save '%s' failed: %s", m_instance_id.c_str(), save_id.c_str(), out.backup_error.c_str());
-    } else {
-        out.backup_error.clear();
-    }
-    if (!m_library.prepare_working_copy(save_id, working, &err))
-        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, err);
+    saves = std::make_unique<SessionSaves>(m_library, m_instance_id, uses);
+    const SessionSaves::Open opened = saves->open();
+    out.backup_error = saves->backup_error(); // reported in Details, the game still starts
+    out.failed_save = saves->problem_save();
+    if (opened == SessionSaves::Open::InUse)
+        return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
+    if (opened != SessionSaves::Open::Ok)
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
 
     SpokeProcess& sp = *m_impl->proc;
     if (m_settings.log_frame_hash_at) sp.watch_frame_hash(m_settings.log_frame_hash_at);
@@ -379,26 +392,22 @@ void Session::worker() {
     // 5. Turn off: cable out, SAVE_FLUSH, commit, EXIT; kill only after a timeout.
     m_phase = SessionPhase::Saving;
     if (links) links->gone(link_id); // a game that waits for the other one could not save
-    bool closing = m_closing;
-    DWORD flush_ms = closing ? 900 : 3000, exit_ms = closing ? 900 : 2000;
+    const OffTimes times = off_times(has_own_save(g.game.id), m_closing);
     bool commit_failed = false;
     auto commit = [&]() {
-        std::string cerr;
-        if (m_library.commit(save_id, working, &cerr)) {
-            out.committed = true;
-            commit_failed = false;
-            out.commit_error.clear();
-        } else {
-            commit_failed = true;
-            out.commit_error = cerr;
-        }
+        const CommitResult r = saves->commit();
+        if (r.ok) out.committed = true;
+        commit_failed = !r.ok;
+        out.commit_error = r.error;
+        out.failed_save = r.failed_save;
+        out.not_restored = r.not_restored;
     };
     if (!m_kill) {
         uint32_t status = 0xFFFFFFFFu;
-        SpokeResult fr = sp.save_flush(1, flush_ms, m_impl->kill_event, &status);
-        if (flush_allows_commit(fr == SpokeResult::Ok, status)) {
-            commit();
-        } else {
+        SpokeResult fr = sp.save_flush(1, (DWORD)times.flush, m_impl->kill_event, &status);
+        const bool flushed = flush_allows_commit(fr == SpokeResult::Ok, status);
+        if (commits_after_flush(flushed, out.paks)) commit();
+        if (!flushed) {
             PV_LOG("[%s] SAVE_FLUSH %s (status %u)", m_instance_id.c_str(),
                    fr == SpokeResult::Ok ? "failed" : fr == SpokeResult::Cancelled ? "abandoned" : "timed out", status);
         }
@@ -409,7 +418,7 @@ void Session::worker() {
         HANDLE hs[1] = {m_impl->kill_event};
         DWORD code = 0;
         bool exited = false;
-        while (!(exited = sp.wait_exit(10, &code)) && steady_ms() - t0 < (int64_t)exit_ms) {
+        while (!(exited = sp.wait_exit(10, &code)) && steady_ms() - t0 < (int64_t)times.exit) {
             if (WaitForMultipleObjects(1, hs, FALSE, 0) == WAIT_OBJECT_0) break;
         }
         const bool clean = exit_allows_commit(exited, code);
@@ -423,6 +432,8 @@ void Session::worker() {
                 out.has_exit_code = true;
                 out.exit_code = code;
             }
+            platform::GameError ge; // such as a save it could not write
+            if (sp.last_error(&ge)) note_error(ge);
         }
         return finish(turn_off_end(clean, commit_failed), clean ? SessionProblem::None : SessionProblem::ExitFailed, "");
     }

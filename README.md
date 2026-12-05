@@ -71,6 +71,9 @@ pvprobe boot pokecrystal --rtc-check --mute
 pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-battle.txt --refs D:\games\poke-vault\build\stadium\refs
 pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-options.txt --refs D:\games\poke-vault\build\stadium\refs
 pvprobe boot pokestadium --mute --crash
+pvprobe boot pokestadium --mute --pak 1=pokered:A.sav --pak 2=pokeblue:B.sav --steps tools\pvprobe\scripts\stadium-pak\trade.txt --expect-save "1=OT BLUE" --expect-save "2=OT RED"
+pvprobe pc pokered --save C.sav --box 2 --withdraw CHARMANDER --mute
+pvprobe sav A.sav B.sav
 pvprobe boot pokered --bad-version
 pvprobe boot pokered --frames 600 --drop-pipe
 pvprobe link pokered pokeblue --mute
@@ -83,6 +86,11 @@ pvprobe link pokered pokeblue --mute --detach-at 4000
 - `--rtc-check` (Gold, Silver, Crystal) starts the game with a cartridge clock at zero, last saved an hour ago, and checks that the clock it writes back is at least an hour on. It fails if the engine loses the clock while booting. Without `--save` it uses a minimal save made on the spot, because the games clear the clock themselves when there is no save.
 - `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
 - For Stadium, `boot` checks the rates instead of frame hashes, because no two runs draw the same pictures: the game must update at 59 to 61 per second, publish every picture it draws, and show it no more than 33 ms after it was drawn. `--steps` plays a script by looking at the screen; the steps are listed under "Nintendo 64 games" in `tools/pvprobe/pvprobe.cpp`. `stadium-battle.txt` goes through the menus into a battle with rental Pokémon. `stadium-options.txt` uses a second controller and the stick and changes an option; `stadium-options-check.txt` with that save shows that the game reads it back. The small reference pictures they compare with show the game, so they are not in this repository; the first lines of `stadium-battle.txt` say how to make them.
+- `--pak PORT=GAME:SAV` (Stadium) puts a copy of a Red, Blue or Yellow save into the Transfer Pak of that port, with that game's installed ROM. At the end every copy must be one complete save, and pvprobe prints what it holds; the file you named is not touched. `--expect-save PORT=TEXT` looks for a text in that.
+- The scripts in `tools/pvprobe/scripts/stadium-pak/` go through the menus with such saves: `check.txt` (Game Pak Check), `lab-party.txt`, `trade.txt`, `store.txt` (a Pokémon to PC box 2), `item.txt` and `battle.txt` (a Free Battle to its end). `trade-off.txt` turns Stadium off while the Lab is saving. They need saves like the reference ones: with the Pokédex, saved in a Pokémon Center.
+- `--kill-during-write saving|writing` (Stadium) ends the game while it saves to a cartridge, or while the file is being written, and checks that each file is one complete version. `--expect-error CODE` is for a save or ROM that must be refused: the game has to report that error for its port, end with code 1 and change nothing.
+- `play SECONDS` in a script plays real battles without a person: it reads the state of the battle from the console's memory (`tools/pvprobe/StadiumPlayer.hpp`) and presses buttons, at the game's normal speed. `battle-now.txt`, `petit-cup.txt` and `castle.txt` use it with rental Pokémon and need no saves; a cup takes 40 minutes or more and can be lost.
+- `pc` checks that Red, Blue or Yellow can use such a save afterwards: it continues, changes the PC box, takes out a Pokémon, saves, turns off and continues once more. `sav` and `sav-diff` print what is in saves and how two of them differ.
 - `--crash` (Stadium) makes the game crash on purpose. It must end at once with the Windows exception as its exit code and the cause in its log, and without a dialog.
 - `link` plays one Cable Club trade between two of Red, Blue and Yellow, over pvprobe's own relay. The player is automatic: it reads the text on the screen and a few RAM values (`PV_MSG_DEBUG_RAM_READ`) before each button press, so it does not depend on frame timing. The probe then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves; pass others with `--saves A.sav B.sav`. They must stand in that Pokémon Center with at least one Pokémon and the Pokédex.
 - `--detach-at F` unplugs the cable when both games have reached frame F; the games must be connected by then and the trade not yet over (with the reference saves about frames 2000 to 5500). Both games must keep running, and the one that drives the clock must go on completing its transfers with 0xFF (no cable), which shows no transfer was left pending. In the middle of a trade, Gen 1 then shows a still "Waiting...!", as on hardware.
@@ -146,7 +154,18 @@ Stadium plays on a TV with a Nintendo 64 below it, and always alone. Starting it
 - **Buttons.** On controllers, the buttons you chose in Settings for A, B, Start, Select and the directions work as A, B, Start, Z and the D-pad. The left stick is the stick. On Xbox-style controllers the right stick is the C buttons, the shoulder buttons are L and R, and either trigger is Z; other controllers have no C buttons, L and R yet. On the keyboard, A, B, Start and the directions are as in Settings. Select or left Shift is Z, W A S D is the stick, I J K L are the C buttons, Q is L and E is R. Keys you chose in Settings go first.
 - **Save.** Stadium has one save of its own, 128 KiB as emulators store it, with the last 10 backups next to it. It does not appear in the **Saves** tab. To go back to a backup, turn Stadium off and copy the one you want from `%LOCALAPPDATA%\PokeVault\gamedata\pokestadium\backups\` over `pokestadium.sav` in the folder above it. A copy set aside after a crash is in `%LOCALAPPDATA%\PokeVault\quarantine\` and goes to the same place.
 
-Stadium has its own volume in Settings. Transfer Paks are not supported yet.
+Stadium has its own volume in Settings.
+
+### Transfer Pak
+
+Before Stadium starts, Poke Vault asks which Red, Blue and Yellow saves go into its Transfer Paks. Up to four can: the first one you pick goes into port 1, the next into port 2, and so on. Each save is read together with the installed ROM of its game, so a game that is not installed offers no saves. Gold, Silver and Crystal do not work with Stadium.
+
+- **Pick.** Click a cartridge, or use the arrow keys and Enter, or a controller's directions and its A. The same again takes it out, and so does clicking its slot. The saves in your cartridges come first, then the other saves of those games. A save without data, or one that can't be read, cannot be picked.
+- **Start** starts Stadium with the cartridges you picked; the controller's Start button does the same. **No thanks** starts it with empty Transfer Paks. Esc, or the controller's B, goes back to the shelf.
+- **While Stadium runs**, the saves in its ports are in use: their cartridges show the port in the top row and cannot be started, swapped, restored or deleted. To change a port, turn Stadium off.
+- **Saving.** Stadium works on copies. When you turn it off, its own save and every save in a port are stored together, or none of them is, because a trade or a move to Stadium's storage changes two saves at once. If you turn it off in the middle of a save, Poke Vault waits a few seconds for the game to finish it; if it does not, nothing is stored and all copies are kept.
+- **When something goes wrong** (a crash, or a copy that can't be stored), your saves stay as they were before the session, and all copies are kept: those of the cartridges under **Set-aside copies** in the **Saves** tab, Stadium's own in the `quarantine` folder (see **Save** above). If you traded or moved Pokémon, recover all of them together, or a Pokémon may exist twice or not at all.
+- In the Pokémon Lab, trading and moving Pokémon need a save with the Pokédex that was made in a Pokémon Center, as on the console.
 
 ### Link cable
 
@@ -199,6 +218,6 @@ Options for testing:
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
-`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
+`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
 
 See [`tools/host-build/README.md`](tools/host-build/README.md) for the build steps and the pins.

@@ -21,6 +21,7 @@
 #include "../app/SaveLibrary.hpp"
 #include "../app/Session.hpp"
 #include "../app/Stage.hpp"
+#include "../app/TransferPak.hpp"
 #include "Widgets.hpp"
 
 namespace pv::ui {
@@ -30,6 +31,7 @@ struct StartupOptions {
     uint64 log_frame_hash_at = 0;                   // --log-frame-hash N: log the host's copy of frame N
     std::vector<std::string> autoplay;              // --play <gameId>[,<gameId>...]: start those carts at start
     std::vector<std::string> autolink;              // --link <gameA>,<gameB>: with --play, join those two
+    std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play pokestadium, its ports (- = empty)
 };
 
 struct DetectedController {
@@ -37,6 +39,9 @@ struct DetectedController {
     int index;
     String name;
 };
+
+// What a controller button is called: "A", "Menu", "Button 3".
+String pad_label(app::ControllerKind kind, int code);
 
 class HostApp {
 public:
@@ -50,7 +55,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, TransferPak };
     enum class Zone { Content, Tabs, Row }; // Row: the top-row cartridges (keyboard)
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -138,6 +143,22 @@ private:
     void draw_stadium_modal(double scale);
     void forward_stadium_input(Handheld& h);
     void update_rumble(const Handheld* h); // null: every motor off
+    void hide_n64_input(); // what is held now is not for the game, until it is released
+    // The Transfer Pak picker (HostTransferPak.cpp)
+    enum class PakPhase { Choose, Leaving, Loading };
+    void open_transfer_pak(int game);
+    void draw_transfer_pak();
+    void draw_pak_cart(const app::pak::Cart& c, const RectF& r);
+    void draw_pak_loading(const std::vector<RectF>& from, double t);
+    void draw_pak_guide(const Vec2& left_center, bool* choose, bool* start, bool* back);
+    void draw_pak_pills(const Handheld& h, const app::TvLayout& l, double offset_y);
+    void leave_transfer_pak(bool with_carts, bool start);
+    void finish_transfer_pak();
+    void toggle_pak_cart(int cart);
+    bool refresh_pak(); // false: a picked save was taken out
+    bool pak_holds(int game) const; // the picker shows this game's cartridge
+    int pak_port(int game) const;   // the port this game's cartridge is in while Stadium runs, 0 = none
+    uint32 dialog_input(); // Game Boy buttons a controller pressed in this frame, for a dialog
     std::vector<MenuEntry> handheld_menu_entries(const Handheld& h) const;
     void open_handheld_menu(Handheld& h, int pad);
     void close_handheld_menu();
@@ -157,6 +178,7 @@ private:
 
     // --- actions
     bool start_game(int index);
+    bool start_session(int index, std::vector<app::PakCart> paks);
     void start_connected(int index);
     void connect_cable(uint64 a, uint64 b);
     void unplug_cable(uint64 cable);
@@ -174,10 +196,11 @@ private:
     void open_error(int game, const app::SessionOutcome& o);
     void open_notice(const String& kicker, const String& title, const String& body);
     void move_saves_to(const std::filesystem::path& target);
+    String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
     String outcome_details(const app::SessionOutcome& o) const;
     void show_toast(const String& s);
     // What a save says about itself, read again only when the library changes.
-    const app::SaveSummary& summary(const std::string& save_id);
+    const app::SaveSummary& summary(const std::string& save_id) const;
     const app::SaveSummary& file_summary(const std::filesystem::path& file);
     String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
     String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"
@@ -234,6 +257,21 @@ private:
     std::vector<int> m_n64_keys_hidden;    // keys held since the game could not see them, until released
     std::map<int, platform::pad::Port> m_n64_pads_hidden; // the same per controller
     int m_confirm_start = -1;              // the game the confirm dialog is about
+    app::pak::DialogPads m_dialog_pads;
+
+    // Transfer Pak picker
+    app::pak::Picker m_pak;
+    int m_pak_game = -1;                   // the game it starts
+    PakPhase m_pak_phase = PakPhase::Choose;
+    double m_pak_t = 0;                    // time in this phase
+    bool m_pak_start = false;              // after Leaving: start without cartridges
+    uint64 m_pak_rev = 0;
+    double m_pak_scroll = 0;               // how far the cart row is slid left, in design pixels
+    int m_pak_clicks = 0;                  // seat clicks played while loading
+    std::array<double, app::pak::kPorts> m_pak_fill{}; // how far each slot's cart has popped in
+    std::map<std::string, double> m_pak_lift;
+    std::optional<app::ControllerKind> m_pak_device;   // the kind used last, none: keyboard or mouse
+    std::vector<RectF> m_shelf_carts;      // per game, as last drawn
 
     // link cables
     std::vector<DrawnCable> m_cables;
@@ -281,6 +319,7 @@ private:
     uint64 m_midsave_serial = 0; // the handheld the mid-save warning is about
     String m_err_title, m_err_body, m_err_details;
     String m_note_kicker, m_note_title, m_note_body;
+    bool m_err_long = false; // the text needs more lines
     bool m_err_expanded = false;
     int m_modal_focus = 0;
     double m_copied_t = -1;
@@ -321,9 +360,9 @@ private:
     double m_sv_open_t = 1;   // time since the open cartridge changed
     double m_sv_scroll = 0;
     std::string m_sv_focus_save; // focus this save's row once it is listed
-    uint64 m_sum_rev = 0;
-    std::map<std::string, app::SaveSummary> m_summaries;
-    std::map<std::filesystem::path, app::SaveSummary> m_file_summaries;
+    mutable uint64 m_sum_rev = 0;
+    mutable std::map<std::string, app::SaveSummary> m_summaries;
+    mutable std::map<std::filesystem::path, app::SaveSummary> m_file_summaries;
     struct SavesCache {
         uint64 rev = 0;
         int cart = -1;
