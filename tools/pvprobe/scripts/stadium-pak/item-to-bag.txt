@@ -1,0 +1,29 @@
+# In the PC menu of the Lab with the cursor on Pokémon: moves one of the first item in the item
+# PC to the bag, saves and quits, and goes back to the map with the cursor on the Stadium.
+hold DOWN 0.15
+wait 0.8
+hold A 0.15                     # Items
+wait 3.5
+hold R 0.15                     # move to the left
+wait 1
+hold A 0.15
+wait 1.2
+hold A 0.15                     # the first item
+wait 1.2
+hold A 0.15                     # one of it
+wait 1.2
+hold A 0.15                     # into the list on the left
+wait 2
+dump moved
+hold B 0.15
+wait 1.5
+hold B 0.15
+wait 2
+dump altered
+hold A 0.15                     # Save and quit
+saved 1 15
+wait 6
+hold B 0.15
+wait 3
+hold B 0.15                     # the Lab
+wait 4

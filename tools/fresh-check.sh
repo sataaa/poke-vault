@@ -40,10 +40,76 @@ win() { wslpath -w "$1"; }
 # Nothing here may disturb a game you are playing.
 refuse_while_running() {
     local list exe
-    list="$(tasklist.exe /fo csv /nh | tr -d '\r')" || die "cannot list the running programs"
+    # tasklist.exe can hang for minutes while a big compile runs; Get-Process answers in seconds.
+    list="$(timeout 300 powershell.exe -NoProfile -NonInteractive -Command '(Get-Process).ProcessName' | tr -d '\r')" \
+        || die "cannot list the running programs"
+    [[ -n "$list" ]] || die "the list of running programs is empty"
     for exe in PokeVault.exe $(python3 -I -c 'import json,sys; print(*(g["exe"] for g in json.load(open(sys.argv[1]))["games"]))' "$REPO/protocol/games.json"); do
-        if grep -qiF "\"$exe\"" <<< "$list"; then die "$exe is running. Close it and start this again."; fi
+        if grep -qixF "${exe%.exe}" <<< "$list"; then die "$exe is running. Close it and start this again."; fi
     done
+}
+
+# --- the trip of one save, and the window
+
+LINK_CHECK="$FRESH/build/link-check/link-check.exe"
+
+journey() { # [SEED]: three journeys in a row, each with an empty data folder
+    local seed="${1:-$(date +%s)}" n data out passed=0
+    [[ -x "$LINK_CHECK" ]] || die "no $LINK_CHECK: run build first"
+    refuse_while_running
+    for n in 1 2 3; do
+        data="$FRESH/journey/data-$n" out="$EVIDENCE/journey-$n"
+        rm -rf "$data" "$out" # this step's own folders from an earlier run
+        mkdir -p "$data"
+        log "journey $n of 3, seed $((seed + n))"
+        if "$LINK_CHECK" journey --install-root "$(win "$FRESH/app")" --data-dir "$(win "$data")" --save-a "$(win "$SAVE_A")" \
+            --save-b "$(win "$SAVE_B")" --out "$(win "$out")" --seed "$((seed + n))" | tr -d '\r'; then
+            passed=$((passed + 1))
+        else
+            log "FAIL: journey $n, see $out"
+            return 1
+        fi
+    done
+    log "PASS: $passed journeys in a row; evidence in $EVIDENCE/journey-{1,2,3}"
+}
+
+window() { # the real PokeVault.exe on a desktop nobody sees, with copies of the last journey's data folder
+    local from="$FRESH/journey/data-3" out="$EVIDENCE/window" name
+    [[ -f "$from/PokeVault/library.json" ]] || die "no data folder of a journey in $from: run journey first"
+    refuse_while_running
+    rm -rf "$FRESH/window" "$out"
+    mkdir -p "$out"
+    check() { # <folder name> <case and options>...
+        name="$1"
+        shift
+        mkdir -p "$FRESH/window/$name"
+        log "window $*"
+        "$LINK_CHECK" window "$@" --app "$(win "$FRESH/app")" --data-dir "$(win "$FRESH/window/$name")" --out "$(win "$out")" \
+            | tr -d '\r' || { log "FAIL: window $*, see $out"; return 1; }
+    }
+    check onboarding onboarding
+    check link link --from "$(win "$from")"
+    check stadium stadium --from "$(win "$from")"
+    # Only Red's and Blue's saves are stored (Stadium did not save): the app is ended between them.
+    check interrupt-carts interrupt --block 3 --save-a "$(win "$SAVE_A")" --save-b "$(win "$SAVE_B")"
+    # Stadium's own save, Red's and Blue's: ended between the first and the second, then between the second and the third.
+    check interrupt-2 interrupt --block 2 --from "$(win "$from")"
+    check interrupt-3 interrupt --block 3 --from "$(win "$from")"
+    log "PASS: window checks; pictures in $out"
+    play_test "$from"
+}
+
+play_test() { # <data folder>: play-test.bat for the checks by hand, with a copy of the test saves
+    rm -rf "$FRESH/play-test-data"
+    mkdir -p "$FRESH/play-test-data"
+    cp -r "$1/PokeVault" "$FRESH/play-test-data/"
+    rm -rf "$FRESH/play-test-data/PokeVault/logs"
+    printf '{"version":1,"profileName":"Tester"}' > "$FRESH/play-test-data/PokeVault/config.json"
+    printf '%s\r\n' '@echo off' \
+        'rem The fresh install with a copy of the test saves. Your own library is not used.' \
+        'set "LOCALAPPDATA=%~dp0play-test-data"' \
+        'start "" "%~dp0app\PokeVault.exe"' > "$FRESH/play-test.bat"
+    log "for the checks by hand: $(win "$FRESH/play-test.bat")"
 }
 
 # --- your own files

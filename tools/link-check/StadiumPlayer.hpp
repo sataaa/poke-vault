@@ -169,10 +169,18 @@ public:
         return false;
     }
 
-    // Plays battles until the series is over (a cup, a gym, a single battle) or the time is up.
-    // Screens between the battles are left with A, which goes on or tries again. Returns false when
-    // the game ended or the time was up.
-    bool play(double limit_seconds, Progress* end) {
+    // This Pokémon of the team is always picked, and fights first.
+    void lead(int dex, int level) {
+        m_lead_dex = dex;
+        m_lead_level = level;
+    }
+    // The own Pokémon that fought first in the last battle.
+    const Mon& first_out() const { return m_first_out; }
+
+    // Plays battles until the series is over (a cup, a gym, a single battle), or only `one`, or the
+    // time is up. Screens between the battles are left with A, which goes on or tries again. Returns
+    // false when the game ended or the time was up.
+    bool play(double limit_seconds, Progress* end, bool one = false) {
         const double until = c.seconds() + limit_seconds;
         bool fighting = false, fought = false;
         Progress p;
@@ -186,6 +194,8 @@ public:
             if (const uint32_t base = fragment(kFragmentBattle)) {
                 if (!fighting) {
                     fighting = fought = true;
+                    m_first_out = {};
+                    m_first_menu = false;
                     m_battles++;
                     m_turn = 0;
                     say("battle %d: mode %d, round %d, number %d, %d continues", m_battles, p.mode, p.round, p.battle, p.continues);
@@ -199,7 +209,7 @@ public:
                 say("battle %d: %s after %d turns; %d won, %d lost so far", m_battles, p.won ? "WON" : "LOST", m_turn, m_won, m_lost);
                 if (!c.wait(3)) return false;
                 c.picture("battle-" + std::to_string(m_battles) + (p.won ? "-won" : "-lost"));
-                if (p.mode == 0 || p.mode >= 9) {
+                if (one || p.mode == 0 || p.mode >= 9) {
                     *end = p;
                     return true;
                 }
@@ -226,6 +236,9 @@ public:
 private:
     Console c;
     Rules r;
+    int m_lead_dex = 0, m_lead_level = 0;
+    Mon m_first_out;
+    bool m_first_menu = false;
     int m_battles = 0, m_won = 0, m_lost = 0, m_turn = 0, m_last_switch = -10;
 
     int m_status_tries = 0, m_status_foe = -1;
@@ -356,6 +369,10 @@ private:
         const bool first = a.controller == kControllers && a.team.controller == kControllers;
         const Side &me = first ? a : b, &foe = first ? b : a;
         if (me.mon.max_hp == 0 || foe.mon.max_hp == 0) return c.wait(0.2);
+        if (m_first_out.dex == 0) {
+            m_first_out = me.mon;
+            say("  first out: #%d L%d", me.mon.dex, me.mon.level);
+        }
         static const uint32_t move_buttons[] = {PV_PAD_C_UP, PV_PAD_C_RIGHT, PV_PAD_C_DOWN, PV_PAD_C_LEFT};
         if (me.mode == 2 && me.step == 2) {
             double value = -2;
@@ -377,6 +394,12 @@ private:
             return c.press(move_buttons[move < 0 ? 0 : move], 0.1) && c.wait(0.8);
         }
         if (me.mode == 0 && me.step == 0) {
+            if (!m_first_menu) { // the first choice of the battle: the first Pokémon is on the field
+                m_first_menu = true;
+                if (!c.wait(6)) return false; // the camera's tour of the stadium ends first
+                c.picture("battle-" + std::to_string(m_battles) + "-first-out");
+                return true;
+            }
             const double now = matchup(r, me.mon, foe.mon);
             double other = -2;
             const int slot = best_slot(me, foe.mon, false, &other);
@@ -398,7 +421,7 @@ private:
         if (state != 0) return c.press(PV_PAD_B, 0.1) && c.wait(0.7);
         // The computer's team is in the other half.
         if (!team(kGame + 4 + 0x21C, &foe)) return c.wait(0.3);
-        const std::vector<int> order = best_three(me, foe);
+        const std::vector<int> order = with_lead(me, best_three(me, foe));
         if (picked >= (int)order.size()) return c.wait(0.3);
         if (picked == 0) {
             std::string text;
@@ -409,6 +432,18 @@ private:
             c.picture("pick-" + std::to_string(m_battles + 1));
         }
         return c.press(buttons[order[(size_t)picked]], 0.1) && c.wait(0.5);
+    }
+
+    std::vector<int> with_lead(const Team& me, std::vector<int> order) {
+        for (int i = 0; m_lead_dex && i < (int)me.mons.size(); i++) {
+            if (me.mons[(size_t)i].dex != m_lead_dex || me.mons[(size_t)i].level != m_lead_level) continue;
+            const auto at = std::find(order.begin(), order.end(), i);
+            if (at != order.end()) order.erase(at);
+            else if (!order.empty()) order.pop_back();
+            order.insert(order.begin(), i);
+            break;
+        }
+        return order;
     }
 
     std::vector<int> best_three(const Team& me, const Team& foe) {

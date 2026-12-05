@@ -1,0 +1,424 @@
+// link-check window: PokeVault.exe itself, on a desktop of its own that nobody sees, with
+// LOCALAPPDATA pointing at a test folder. It takes pictures of the window and closes it
+// with the normal close message, as a click on its close box does.
+//
+//   onboarding   only a config.json that turns the sounds off: the first start
+//   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
+//   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
+//   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
+//                (--from: Stadium's own save, Red's and Blue's are stored), or in an empty library that
+//                imports --save-a into Red and --save-b into Blue as a player does (only the two carts).
+//                While the closing app stores the saves, this program holds one of the files
+//                open without allowing it to be replaced (the app tries again for 200 ms), sees
+//                the file before it replaced, and ends the app. The next start must finish the
+//                storing. Nothing in the app is changed for this.
+//
+// Each case refuses a data folder that is not empty, and stops when PokeVault.exe or a game is
+// running already; it never closes a program it did not start.
+#include "Common.hpp"
+
+#include <cstdarg>
+
+#include "StadiumSteps.hpp"
+#include "app/Json.hpp"
+
+namespace {
+
+struct WindowOptions {
+    std::string what;
+    fs::path app, data, out, from, save_a, save_b;
+    int seconds = 40;
+    int block = 3; // interrupt: the file held open, 2 = port 1, 3 = port 2 (1 is Stadium's own save)
+};
+
+int usage_window(const char* why) {
+    fprintf(stderr,
+            "%s\nusage: link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n",
+            why);
+    return 2;
+}
+
+std::string text_of(const fs::path& p) {
+    const auto b = read_file(p);
+    return std::string(b.begin(), b.end());
+}
+
+// The identity of a file: a replaced file is a new one.
+uint64_t file_id(const fs::path& p) {
+    const HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION info = {};
+    GetFileInformationByHandle(h, &info);
+    CloseHandle(h);
+    return (uint64_t)info.nFileIndexHigh << 32 | info.nFileIndexLow;
+}
+
+class WindowCheck {
+public:
+    explicit WindowCheck(const WindowOptions& o) : o(o) {}
+
+    int run() {
+        fs::create_directories(o.out);
+        m_log.open(o.out / ("window-" + o.what + ".txt"));
+        try {
+            prepare();
+            if (o.what == "interrupt") interrupt();
+            else plain();
+        } catch (const std::exception& e) {
+            say("FAIL window %s: %s", o.what.c_str(), e.what());
+            end_app();
+            say("kept: %s and %s", o.data.string().c_str(), o.out.string().c_str());
+            return 1;
+        }
+        return 0;
+    }
+
+private:
+    const WindowOptions& o;
+    std::ofstream m_log;
+    app::DataPaths paths{{}};
+    HANDLE m_job = NULL, m_process = NULL;
+    DWORD m_pid = 0;
+    HDESK m_desk = NULL;
+    std::string m_red, m_blue, m_stadium; // save ids in the copied library
+
+    void say(const char* format, ...) {
+        char buf[3000];
+        va_list args;
+        va_start(args, format);
+        vsnprintf(buf, sizeof buf, format, args);
+        va_end(args);
+        printf("%s\n", buf);
+        fflush(stdout);
+        m_log << buf << "\n";
+        m_log.flush();
+    }
+
+    void prepare() {
+        paths.root = o.data / "PokeVault";
+        std::error_code ec;
+        require(!fs::exists(o.data) || fs::is_empty(o.data, ec), "the data folder " + o.data.string() + " is not empty");
+        fs::create_directories(paths.root);
+        std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
+        if (o.what == "interrupt" && o.from.empty()) {
+            config = "{\"version\":1,\"profileName\":\"Tester\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
+            const auto text = read_file(o.app / "games.json");
+            std::string err;
+            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed(app::scan_install_root(o.app / "games", catalog).games);
+            require(library.import_save("pokered", o.save_a, &m_red, &err) == app::SaveEdit::Ok, "cannot import " + o.save_a.string());
+            require(library.import_save("pokeblue", o.save_b, &m_blue, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string());
+            m_stadium = library.cartridge_save("pokestadium");
+        } else if (o.what != "onboarding") {
+            require(fs::exists(o.from / "PokeVault" / "library.json"), "--from needs the data folder of a journey");
+            fs::copy(o.from / "PokeVault", paths.root, fs::copy_options::recursive, ec);
+            require(!ec, "cannot copy " + o.from.string() + ": " + ec.message());
+            fs::remove_all(paths.logs(), ec);
+            config = "{\"version\":1,\"profileName\":\"Tester\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
+            app::SaveLibrary library(paths);
+            std::string err;
+            library.load(&err);
+            m_red = library.cartridge_save("pokered");
+            m_blue = library.cartridge_save("pokeblue");
+            m_stadium = library.cartridge_save("pokestadium");
+        }
+        std::ofstream(paths.config(), std::ios::binary) << config;
+    }
+
+    // Starts PokeVault.exe on the hidden desktop and waits for its window.
+    HWND start(const std::wstring& options) {
+        if (!m_desk) m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL);
+        require(m_desk != NULL, "cannot create a desktop");
+        if (!m_job) {
+            m_job = CreateJobObjectW(NULL, NULL);
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
+            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(m_job, JobObjectExtendedLimitInformation, &li, sizeof li);
+        }
+        std::wstring env;
+        wchar_t* all = GetEnvironmentStringsW();
+        for (const wchar_t* p = all; *p; p += wcslen(p) + 1)
+            if (_wcsnicmp(p, L"LOCALAPPDATA=", 13) != 0) env += std::wstring(p) + L'\0';
+        FreeEnvironmentStringsW(all);
+        env += L"LOCALAPPDATA=" + o.data.wstring() + L'\0';
+        env += L'\0';
+        std::wstring cmd = quoted((o.app / "PokeVault.exe").wstring()) + options;
+        std::wstring desk = L"pokevault-check";
+        STARTUPINFOW si = {sizeof si};
+        si.lpDesktop = desk.data();
+        PROCESS_INFORMATION pi = {};
+        require(CreateProcessW(NULL, cmd.data(), NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, env.data(),
+                               o.app.wstring().c_str(), &si, &pi),
+                "cannot start PokeVault.exe");
+        AssignProcessToJobObject(m_job, pi.hProcess);
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread);
+        m_process = pi.hProcess;
+        m_pid = pi.dwProcessId;
+        std::string narrow;
+        for (wchar_t c : options) narrow += (char)c; // ASCII
+        say("started PokeVault.exe%s (pid %lu)", narrow.c_str(), m_pid);
+        const auto at = Clock::now();
+        for (;;) {
+            if (HWND w = window(); w && f_area(w) >= 320L * 240) return w;
+            require(WaitForSingleObject(m_process, 100) == WAIT_TIMEOUT, "PokeVault.exe ended before it showed a window");
+            require(seconds_since(at) < 30, "no window after 30 s");
+        }
+    }
+
+    static long f_area(HWND w) {
+        RECT r;
+        return GetClientRect(w, &r) ? (long)r.right * r.bottom : 0;
+    }
+
+    HWND window() {
+        struct Find {
+            DWORD pid;
+            HWND found = NULL;
+            long area = 0;
+        } f{m_pid};
+        EnumDesktopWindows(
+            m_desk,
+            [](HWND w, LPARAM p) -> BOOL {
+                auto* f = (Find*)p;
+                DWORD pid = 0;
+                GetWindowThreadProcessId(w, &pid);
+                RECT r;
+                if (pid == f->pid && IsWindowVisible(w) && GetWindow(w, GW_OWNER) == NULL && GetClientRect(w, &r) &&
+                    (long)r.right * r.bottom > f->area) { // the biggest: Siv3D has small helper windows too
+                    f->found = w;
+                    f->area = (long)r.right * r.bottom;
+                }
+                return TRUE;
+            },
+            (LPARAM)&f);
+        return f.found;
+    }
+
+    // A picture of the window as it draws itself. False when it is all one colour.
+    bool capture(HWND w, const std::string& name) {
+        RECT r;
+        GetClientRect(w, &r);
+        const int width = r.right, height = r.bottom;
+        require(width > 0 && height > 0, "the window has no size");
+        HDC screen = GetDC(w);
+        HDC mem = CreateCompatibleDC(screen);
+        BITMAPINFO bi = {};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+        void* bits = nullptr;
+        HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        const BOOL ok = PrintWindow(w, mem, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */);
+        GdiFlush();
+        const uint8_t* px = (const uint8_t*)bits;
+        std::vector<uint8_t> bgra(px, px + (size_t)width * height * 4);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(w, screen);
+        for (size_t i = 3; i < bgra.size(); i += 4) bgra[i] = 255;
+        stadium::write_png_bgra(o.out / (name + ".png"), bgra.data(), (uint32_t)width, (uint32_t)height, (uint32_t)width * 4);
+        size_t differ = 0;
+        for (size_t i = 4; i < bgra.size(); i += 4) differ += memcmp(&bgra[i], &bgra[0], 3) != 0;
+        say("picture %s.png %dx%d%s", name.c_str(), width, height, ok ? "" : " (PrintWindow failed)");
+        return ok && differ > bgra.size() / 400;
+    }
+
+    // Closes the window as its close box does and waits until every process of it ended.
+    void close_normally(HWND w, int seconds) {
+        PostMessageW(w, WM_CLOSE, 0, 0);
+        require(WaitForSingleObject(m_process, seconds * 1000) == WAIT_OBJECT_0, "PokeVault.exe did not end after the close message");
+        DWORD code = 1;
+        GetExitCodeProcess(m_process, &code);
+        CloseHandle(m_process);
+        m_process = NULL;
+        require(code == 0, "PokeVault.exe ended with code " + std::to_string(code));
+        const auto at = Clock::now();
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acc = {};
+        do {
+            QueryInformationJobObject(m_job, JobObjectBasicAccountingInformation, &acc, sizeof acc, NULL);
+        } while (acc.ActiveProcesses > 0 && seconds_since(at) < 10 && (Sleep(50), true));
+        require(acc.ActiveProcesses == 0, std::to_string(acc.ActiveProcesses) + " processes of the app are still running");
+    }
+
+    void end_app() {
+        if (m_job) {
+            CloseHandle(m_job); // ends what is left of this program's own app and games
+            m_job = NULL;
+        }
+        if (m_process) CloseHandle(m_process);
+        m_process = NULL;
+    }
+
+    void no_locks_left(bool sessions_too = true) {
+        std::string err;
+        const app::Json j = app::Json::parse(text_of(paths.library()), &err);
+        require(err.empty() && j["locks"].size() == 0, "library.json still has a lock");
+        std::error_code ec;
+        for (const fs::path& dir : {paths.sessions(), paths.quarantine()})
+            if (sessions_too || dir == paths.quarantine())
+                require(!fs::exists(dir) || fs::is_empty(dir, ec), dir.string() + " is not empty");
+    }
+
+    // Every session in host.log ended clean and stored its saves.
+    std::string sessions_in_log(int want) {
+        std::istringstream log(text_of(paths.host_log()));
+        std::string line, found;
+        int n = 0;
+        while (std::getline(log, line)) {
+            if (line.find("session ended") == std::string::npos) continue;
+            n++;
+            found += "\n  " + line.substr(std::min<size_t>(24, line.size()));
+            require(line.find("session ended (1, problem 0), committed=1") != std::string::npos, "a session did not end clean:" + found);
+        }
+        require(n == want, std::to_string(n) + " sessions ended, not " + std::to_string(want) + found);
+        return found;
+    }
+
+    void plain() {
+        std::wstring options;
+        int sessions = 0;
+        if (o.what == "link") options = L" --play pokered,pokeblue --link pokered,pokeblue", sessions = 2;
+        if (o.what == "stadium") options = L" --play pokestadium --pak " + wide(m_red), sessions = 1;
+        const HWND w = start(options);
+        int good = 0;
+        for (int t = 5; t <= o.seconds; t += 5) {
+            Sleep(5000);
+            char name[64];
+            snprintf(name, sizeof name, "%s-%02ds", o.what.c_str(), t);
+            good += capture(w, name);
+        }
+        require(good > 0, "every picture is empty");
+        const std::string log = text_of(paths.host_log());
+        if (o.what == "link") require(log.find("--link") == std::string::npos, "the cable was not plugged in (see host.log)");
+        if (o.what == "stadium") require(log.find("--pak") == std::string::npos, "the Transfer Pak was refused (see host.log)");
+        close_normally(w, 40);
+        const std::string ended = sessions ? sessions_in_log(sessions) : "";
+        no_locks_left();
+        say("PASS window %s: %d pictures with content, closed by its close message, no process left, no lock%s", o.what.c_str(), good,
+            ended.c_str());
+    }
+
+    void interrupt() {
+        require(!m_red.empty() && !m_blue.empty() && !m_stadium.empty(), "the library has no Red, Blue or Stadium save");
+        app::SaveLibrary reader(paths);
+        std::string load_error;
+        reader.load(&load_error);
+        const fs::path files[3] = {reader.canonical_path(m_stadium), reader.canonical_path(m_red), reader.canonical_path(m_blue)};
+        const std::string ids[3] = {m_stadium, m_red, m_blue};
+        require(o.block == 2 || o.block == 3, "--block 2 or 3");
+        const int held = o.block - 1, before = held - 1;
+        require(fs::exists(files[held]), files[held].string() + " is not there");
+        const HWND w = start(L" --play pokestadium --pak " + wide(m_red) + L"," + wide(m_blue));
+        Sleep((DWORD)o.seconds * 1000);
+        capture(w, "interrupt-before");
+        std::vector<uint8_t> old_bytes[3];
+        uint64_t old_id[3];
+        for (int i = 0; i < 3; i++) old_bytes[i] = read_file(files[i]), old_id[i] = file_id(files[i]);
+        // Reading is allowed, replacing and deleting are not.
+        const HANDLE hold = CreateFileW(files[held].c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        require(hold != INVALID_HANDLE_VALUE, "cannot open " + files[held].string());
+        PostMessageW(w, WM_CLOSE, 0, 0);
+        const auto at = Clock::now();
+        bool seen = false;
+        while (!seen && seconds_since(at) < 40 && WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT) {
+            seen = file_id(files[before]) != old_id[before];
+            if (!seen) Sleep(1);
+        }
+        if (seen) TerminateProcess(m_process, 99);
+        WaitForSingleObject(m_process, 10000);
+        const double after = seconds_since(at);
+        CloseHandle(hold);
+        CloseHandle(m_process);
+        m_process = NULL;
+        require(seen, "the file before the held one was never replaced, so the app did not get between two files");
+        say("ended PokeVault.exe %.0f ms after the close message, right after %s was replaced and while %s was held", after * 1000,
+            files[before].filename().string().c_str(), files[held].filename().string().c_str());
+
+        // Half stored: library.json says so, and the working copies are still there.
+        std::string err;
+        const app::Json j = app::Json::parse(text_of(paths.library()), &err);
+        require(err.empty(), "library.json cannot be read: " + err);
+        std::vector<uint8_t> working[3];
+        int storing = 0;
+        for (int i = 0; i < 3; i++) {
+            const app::Json& l = j["locks"][ids[i]];
+            if (!l["storing"].as_bool(false)) continue;
+            storing++;
+            working[i] = read_file(platform::path_from_utf8(l["working"].as_string()));
+            std::ofstream(o.out / ("working-" + ids[i] + ".sav"), std::ios::binary)
+                .write((const char*)working[i].data(), (std::streamsize)working[i].size());
+        }
+        require(storing >= 2, "library.json does not mark the saves of the session as being stored");
+        require(file_id(files[held]) == old_id[held] && read_file(files[held]) == old_bytes[held], "the held file changed");
+        for (int i = 0; i < held; i++)
+            require(working[i].empty() || read_file(files[i]) == working[i], ids[i] + " was replaced, but not with the session's copy");
+        for (int i = 0; i < 3; i++)
+            say("  %s: %s, %s%s", ids[i].c_str(), working[i].empty() ? "not stored by this session" : "being stored",
+                i < held ? "replaced" : "as before", working[i].empty() || working[i] == old_bytes[i] ? "" : ", new bytes");
+
+        // The next start finishes it.
+        const HWND again = start(L"");
+        Sleep(8000);
+        capture(again, "interrupt-next-start");
+        close_normally(again, 30);
+        const std::string log = text_of(paths.host_log());
+        require(log.find("storing the saves of the last session was interrupted: finished now") != std::string::npos,
+                "host.log does not say that the next start finished the storing");
+        std::vector<fs::path> copies;
+        for (int i = 0; i < 3; i++) {
+            if (working[i].empty()) continue;
+            require(read_file(files[i]) == working[i], ids[i] + " is not what the session stored");
+            copies.push_back(platform::path_from_utf8(j["locks"][ids[i]]["working"].as_string()));
+            require(!fs::exists(copies.back()), "the working copy " + copies.back().string() + " is still there");
+        }
+        // The session's folder (its copy of the ROM) stays until that game starts again, as after any end of the app.
+        no_locks_left(false);
+        bool differ = false;
+        for (int i = 0; i < 3; i++) differ |= !working[i].empty() && working[i] != old_bytes[i];
+        say("PASS window interrupt (held file %d of 3): the next start finished the storing, every save is what the session "
+            "stored, no lock%s",
+            o.block, differ ? "" : "; note: no save's bytes differ from before, only the files were replaced");
+    }
+};
+
+} // namespace
+
+int window_main(int argc, char** argv) {
+    WindowOptions o;
+    if (argc < 3) return usage_window("which window check?");
+    o.what = argv[2];
+    if (o.what != "onboarding" && o.what != "link" && o.what != "stadium" && o.what != "interrupt") return usage_window("unknown check");
+    for (int i = 3; i < argc; i++) {
+        const std::string a = argv[i];
+        if (i + 1 >= argc) return usage_window(("missing value or unknown option: " + a).c_str());
+        else if (a == "--app") o.app = argv[++i];
+        else if (a == "--data-dir") o.data = argv[++i];
+        else if (a == "--out") o.out = argv[++i];
+        else if (a == "--from") o.from = argv[++i];
+        else if (a == "--seconds") o.seconds = atoi(argv[++i]);
+        else if (a == "--block") o.block = atoi(argv[++i]);
+        else if (a == "--save-a") o.save_a = argv[++i];
+        else if (a == "--save-b") o.save_b = argv[++i];
+        else return usage_window(("unknown option: " + a).c_str());
+    }
+    if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
+    if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
+    if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))
+        return usage_window("--from, or --save-a and --save-b, are needed");
+    o.data = fs::absolute(o.data);
+    o.out = fs::absolute(o.out);
+    std::error_code ec;
+    if (fs::exists(o.data) && !fs::is_empty(o.data, ec)) {
+        fprintf(stderr, "the data folder %s is not empty\n", o.data.string().c_str());
+        return 2;
+    }
+    if (const std::string running = running_user_programs(o.app); !running.empty()) {
+        fprintf(stderr, "running:%s. Close it and start this again; nothing was closed.\n", running.c_str());
+        return 2;
+    }
+    return WindowCheck(o).run();
+}

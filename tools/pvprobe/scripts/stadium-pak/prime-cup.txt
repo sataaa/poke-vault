@@ -1,0 +1,32 @@
+# From the map with the cursor on the Stadium: Prime Cup, Poké Ball class, with the first
+# Pokémon of the cartridge in port 1 and five rentals; it is sent out first, one battle is
+# played to its end, won or lost. Then back to the title of the round.
+hold A 0.15                     # Stadium
+wait 4
+hold DOWN 0.15                  # Prime Cup
+wait 1.5
+hold A 0.15
+wait 4
+hold A 0.15                     # Poké Ball
+wait 3
+hold A 0.15                     # Battle
+wait 3
+hold A 0.15                     # 1P's cartridge
+wait 3
+dump entry
+hold A 0.15                     # the first Pokémon
+wait 1.5
+hold A 0.15                     # Enter: Yes
+wait 1.5
+hold L 0.15                     # rentals
+wait 2
+enter 65 121 135 34 124         # Alakazam, Starmie, Jolteon, Nidoking, Jynx
+dump team
+hold A 0.15                     # OK
+wait 4
+hold A 0.15
+wait 4
+lead 4 6                        # the Pokémon from the cartridge, a level 6 Charmander
+play 1500 battle
+wait 3
+dump result

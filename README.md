@@ -15,7 +15,7 @@ Early development.
 
 ## Build everything
 
-Poke Vault is built on your own PC, because the games are recompiled from your own ROMs. Nothing ROM-derived is ever committed or distributed. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. You need about 60 GB of free disk space. On a six-core PC, plan three to four hours for the first build. Later ones only redo what changed.
+Poke Vault is built on your own PC, because the games are recompiled from your own ROMs. Nothing ROM-derived is ever committed or distributed. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. You need about 20 GB of free disk space. On a six-core PC, plan two and a half hours for the first build. Later ones only redo what changed.
 
 1. **On Windows**, install
    - WSL 2 with Ubuntu 22.04 or newer;
@@ -195,11 +195,11 @@ pvprobe link pokered pokeblue --mute --detach-at 4000
 - The `--pads` line checks that `PV_MSG_PAD` reaches the game. START pressed on Red's title screen at frame 2000 opens the NEW GAME / OPTION menu, which stays still: frames 2300 and 2400 both hash to `34E380E0`. Without the press, the title keeps animating (2300 `FE739724`, 2400 `F4137DA7`).
 - `--rtc-check` (Gold, Silver, Crystal) starts the game with a cartridge clock at zero, last saved an hour ago, and checks that the clock it writes back is at least an hour on. It fails if the engine loses the clock while booting. Without `--save` it uses a minimal save made on the spot, because the games clear the clock themselves when there is no save.
 - `--drop-pipe` closes the pipe without EXIT. The game must exit by itself with `PV_EXIT_HOST_LOST` (3).
-- For Stadium, `boot` checks the rates instead of frame hashes, because no two runs draw the same pictures: the game must update at 59 to 61 per second, publish every picture it draws, and show it no more than 33 ms after it was drawn. `--steps` plays a script by looking at the screen; the steps are listed under "Nintendo 64 games" in `tools/pvprobe/pvprobe.cpp`. `stadium-battle.txt` goes through the menus into a battle with rental Pokémon. `stadium-options.txt` uses a second controller and the stick and changes an option; `stadium-options-check.txt` with that save shows that the game reads it back. The small reference pictures they compare with show the game, so they are not in this repository; the first lines of `stadium-battle.txt` say how to make them.
+- For Stadium, `boot` checks the rates instead of frame hashes, because no two runs draw the same pictures: the game must update at 59 to 61 per second, publish every picture it draws, and show it no more than 33 ms after it was drawn. `--steps` plays a script by looking at the screen; the steps are listed in `tools/link-check/StadiumSteps.hpp`. `stadium-battle.txt` goes through the menus into a battle with rental Pokémon. `stadium-options.txt` uses a second controller and the stick and changes an option; `stadium-options-check.txt` with that save shows that the game reads it back. The small reference pictures they compare with show the game, so they are not in this repository; the first lines of `stadium-battle.txt` say how to make them.
 - `--pak PORT=GAME:SAV` (Stadium) puts a copy of a Red, Blue or Yellow save into the Transfer Pak of that port, with that game's installed ROM. At the end every copy must be one complete save, and pvprobe prints what it holds; the file you named is not touched. `--expect-save PORT=TEXT` looks for a text in that.
 - The scripts in `tools/pvprobe/scripts/stadium-pak/` go through the menus with such saves: `check.txt` (Game Pak Check), `lab-party.txt`, `trade.txt`, `store.txt` (a Pokémon to PC box 2), `item.txt` and `battle.txt` (a Free Battle to its end). `trade-off.txt` turns Stadium off while the Lab is saving. They need saves like the reference ones: with the Pokédex, saved in a Pokémon Center.
 - `--kill-during-write saving|writing` (Stadium) ends the game while it saves to a cartridge, or while the file is being written, and checks that each file is one complete version. `--expect-error CODE` is for a save or ROM that must be refused: the game has to report that error for its port, end with code 1 and change nothing.
-- `play SECONDS` in a script plays real battles without a person: it reads the state of the battle from the console's memory (`tools/pvprobe/StadiumPlayer.hpp`) and presses buttons, at the game's normal speed. `battle-now.txt`, `petit-cup.txt` and `castle.txt` use it with rental Pokémon and need no saves; a cup takes 40 minutes or more and can be lost.
+- `play SECONDS` in a script plays real battles without a person: it reads the state of the battle from the console's memory (`tools/link-check/StadiumPlayer.hpp`) and presses buttons, at the game's normal speed. `battle-now.txt`, `petit-cup.txt` and `castle.txt` use it with rental Pokémon and need no saves; a cup takes 40 minutes or more and can be lost.
 - `pc` checks that Red, Blue or Yellow can use such a save afterwards: it continues, changes the PC box, takes out a Pokémon, saves, turns off and continues once more. `sav` and `sav-diff` print what is in saves and how two of them differ.
 - `--crash` (Stadium) makes the game crash on purpose. It must end at once with the Windows exception as its exit code and the cause in its log, and without a dialog.
 - `link` plays one Cable Club trade between two of Red, Blue and Yellow, over pvprobe's own relay. The player is automatic: it reads the text on the screen and a few RAM values (`PV_MSG_DEBUG_RAM_READ`) before each button press, so it does not depend on frame timing. The probe then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves; pass others with `--saves A.sav B.sav`. They must stand in that Pokémon Center with at least one Pokémon and the Pokédex.
@@ -227,5 +227,28 @@ link-check fault  pokered,pokeblue --runs 5 --jobs 3 %DIRS%
 - The cartridges fall out of step in a link battle when the first of the ten random numbers one game sends is 0 (once in 253 battles), with a real cable too: the other game takes it for filler and starts one number later. `link-check` compares both lists before the first turn. Such a battle is printed as `VOID` and played again with another seed.
 - The seed decides which game the cable starts from, who talks first and by how many frames (0 to 16). Repeat one run with `--seed N`. `--load-every N` makes every Nth run while all processor cores are busy; these runs come last, and their frame rate is not checked. At most 4 pairs run at once.
 - Every run also checks the relay and the engine's own counters (`[LINK] stats:` in the game's log): no overlapping, dropped or given-up transfer. Runs without extra load also fail below 58 fps in any 10 seconds, so close heavy programs first. A failed run prints both screens and keeps its folder with every relayed packet (`packets.txt`) and both games' RAM (`.ram`: C000-DFFF, then FF80-FFFE).
+
+### One save through the whole trip
+
+`link-check journey` takes save A (Red) and save B (Blue) through everything, with the host's own code and one save library from start to end. It refuses a data folder that is not empty and stops when `PokeVault.exe` or a game is running.
+
+```bat
+link-check journey --install-root D:\games\poke-vault\app --data-dir D:\games\poke-vault\build\journey\data ^
+  --save-a red.sav --save-b blue.sav --out D:\games\poke-vault\build\journey\out --seed 1
+```
+
+1. An empty library imports A into Red's cartridge and B into Blue's.
+2. Red and Blue start, the cable goes in, both connect at the receptionist; at least 58 pictures a second while linked.
+3. One Pokémon each way. Each game must hold exactly what the other sent: 44 bytes, OT name and nickname.
+4. In the same sessions both start again with A+B+START+SELECT (in Red and Blue nobody walks out of a Cable Club room), connect again and battle in the Colosseum. The results must be opposite.
+5. Both are turned off. Each save holds the other's former Pokémon with species, moves, OT, experience, stat experience, DVs, level and nickname unchanged, and has a backup of its state from before.
+6. Stadium, with A in the Transfer Pak of port 1 (`journey-stadium.txt`): the Lab shows the party, the Potion goes from the PC to the bag, the game saves; then one battle of the Prime Cup, Poké Ball class, with the traded level 6 Charmander sent out first and five rentals to choose from. A lost battle counts. Stadium may change only bank 0, box banks 2 and 3, the items, the flag that the boxes were set up (bit 7 of the current box) and the checksum of A.
+7. Red with A: CONTINUE, the party and the bag are read from memory and pictured, the game is saved and turned off.
+
+At the end `library.json` has no lock and `sessions\` and `quarantine\` are empty. A save must stand in the Viridian Pokémon Center with one Charmander and the Pokédex, A with a Potion in the item PC, as the reference saves do. One line per stop, then `JOURNEY PASSED`; a failure names its stop and keeps the data folder, the pictures and the logs.
+
+`link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
+
+`tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; `journey` runs three journeys in a row; `window` runs the window checks with the last journey's data; `verify-untouched` shows that your own app, saves and ROMs did not change.
 
 Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.

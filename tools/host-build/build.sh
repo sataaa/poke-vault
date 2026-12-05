@@ -116,6 +116,8 @@ grep -q "HOST_BUILD_EXIT=0" "$BUILD/build.log" || { echo "host build failed, see
 if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
     mkdir -p "$BUILD/../link-check"
     cp "$PROJ/link-check/link-check.exe" "$REPO/protocol/games.json" "$BUILD/../link-check/"
+    rm -rf "$BUILD/../link-check/scripts"
+    cp -r "$REPO/tools/pvprobe/scripts/stadium-pak" "$BUILD/../link-check/scripts"
 fi
 
 # Install.
