@@ -239,7 +239,7 @@ link-check journey --install-root D:\games\poke-vault\app --data-dir D:\games\po
 ```
 
 1. An empty library imports A into Red's cartridge and B into Blue's.
-2. Red and Blue start, the cable goes in, both connect at the receptionist; at least 58 pictures a second while linked.
+2. Red and Blue start, the cable goes in, both connect at the receptionist; on average at least 58 pictures a second while linked.
 3. One Pokémon each way. Each game must hold exactly what the other sent: 44 bytes, OT name and nickname.
 4. In the same sessions both start again with A+B+START+SELECT (in Red and Blue nobody walks out of a Cable Club room), connect again and battle in the Colosseum. The results must be opposite.
 5. Both are turned off. Each save holds the other's former Pokémon with species, moves, OT, experience, stat experience, DVs, level and nickname unchanged, and has a backup of its state from before.
