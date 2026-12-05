@@ -306,14 +306,17 @@ struct Table {
 // --- child processes
 
 // Names of programs of the user's that must not run during a check.
+// When they cannot be listed, that is said too: the check never passes by default.
 inline std::string running_user_programs(const fs::path& install) {
     std::vector<std::wstring> names = {L"PokeVault.exe"};
     const auto text = read_file(install / "games.json");
     std::string err;
-    for (const auto& g : app::parse_games_json(std::string(text.begin(), text.end()), &err))
-        names.push_back(fs::path(g.exe).filename().wstring());
+    const auto games = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+    if (games.empty()) return " (no list of games in " + (install / "games.json").string() + ")";
+    for (const auto& g : games) names.push_back(fs::path(g.exe).filename().wstring());
     std::string found;
     const HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (list == INVALID_HANDLE_VALUE) return " (the running programs cannot be listed)";
     PROCESSENTRY32W e = {sizeof e};
     for (BOOL ok = Process32FirstW(list, &e); ok; ok = Process32NextW(list, &e))
         for (const auto& n : names)
@@ -329,7 +332,10 @@ inline std::wstring quoted(std::wstring s) {
 }
 inline std::wstring wide(const std::string& s) /* ASCII */ { return std::wstring(s.begin(), s.end()); }
 
-inline int run_child(const std::wstring& command, const fs::path& data, std::string* output, HANDLE job) {
+// With `limit_seconds`, a child still running after that long is ended with everything in `job`,
+// and the result is -2. With `echo`, its output is also shown while it runs.
+inline int run_child(const std::wstring& command, const fs::path& data, std::string* output, HANDLE job, double limit_seconds = 0,
+                     bool echo = false) {
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE rd = NULL, wr = NULL;
     if (!CreatePipe(&rd, &wr, &sa, 0)) return -1;
@@ -362,15 +368,39 @@ inline int run_child(const std::wstring& command, const fs::path& data, std::str
         CloseHandle(rd);
         return -1;
     }
-    AssignProcessToJobObject(job, pi.hProcess); // ends with this program, games included
+    if (!job || !AssignProcessToJobObject(job, pi.hProcess)) { // it must end with this program, games included
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CloseHandle(rd);
+        return -1;
+    }
     ResumeThread(pi.hThread);
+    std::atomic<bool> too_long{false};
+    std::thread limit;
+    const HANDLE stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (limit_seconds > 0)
+        limit = std::thread([&] {
+            const HANDLE either[2] = {pi.hProcess, stop};
+            if (WaitForMultipleObjects(2, either, FALSE, (DWORD)(limit_seconds * 1000)) == WAIT_TIMEOUT) {
+                too_long = true;
+                TerminateJobObject(job, 1);
+            }
+        });
     char buf[4096];
     DWORD n = 0;
-    while (ReadFile(rd, buf, sizeof buf, &n, NULL) && n > 0) output->append(buf, n);
+    while (ReadFile(rd, buf, sizeof buf, &n, NULL) && n > 0) {
+        output->append(buf, n);
+        if (echo) fwrite(buf, 1, n, stdout), fflush(stdout);
+    }
     CloseHandle(rd);
     WaitForSingleObject(pi.hProcess, INFINITE);
+    SetEvent(stop);
+    if (limit.joinable()) limit.join();
+    CloseHandle(stop);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
+    if (too_long) code = (DWORD)-2;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return (int)code;

@@ -989,8 +989,17 @@ static bool parse_options(int argc, char** argv, int first, const OptionSpec& sp
     return true;
 }
 
-// This program is built into <root>\build\pvprobe, beside what it works with.
-static const fs::path kRoot = exe_dir().parent_path().parent_path();
+// The folder for everything: build.sh writes it into root.txt beside the exe, wherever that is.
+static fs::path root_folder() {
+    std::ifstream f(exe_dir() / "root.txt");
+    std::string line;
+    if (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) return fs::path(widen(line));
+    }
+    return exe_dir().parent_path().parent_path(); // <root>\build\pvprobe
+}
+static const fs::path kRoot = root_folder();
 static const fs::path kDefaultAppRoot = kRoot / "app" / "games";
 static const fs::path kDefaultRomRoot = kRoot / "build" / "gb" / "roms";
 static const fs::path kDefaultN64RomRoot = kRoot / "build" / "stadium" / "roms";

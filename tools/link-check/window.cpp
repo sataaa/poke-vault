@@ -153,7 +153,12 @@ private:
         require(CreateProcessW(NULL, cmd.data(), NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, env.data(),
                                o.app.wstring().c_str(), &si, &pi),
                 "cannot start PokeVault.exe");
-        AssignProcessToJobObject(m_job, pi.hProcess);
+        if (!m_job || !AssignProcessToJobObject(m_job, pi.hProcess)) {
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            throw Failure("cannot keep PokeVault.exe in a job, so its games could outlive this check");
+        }
         ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
         m_process = pi.hProcess;
@@ -210,6 +215,12 @@ private:
         bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
         void* bits = nullptr;
         HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        if (!bmp || !bits) {
+            if (bmp) DeleteObject(bmp);
+            DeleteDC(mem);
+            ReleaseDC(w, screen);
+            throw Failure("cannot make a picture of the window");
+        }
         HGDIOBJ old = SelectObject(mem, bmp);
         const BOOL ok = PrintWindow(w, mem, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */);
         GdiFlush();
@@ -283,6 +294,13 @@ private:
         int sessions = 0;
         if (o.what == "link") options = L" --play pokered,pokeblue --link pokered,pokeblue", sessions = 2;
         if (o.what == "stadium") options = L" --play pokestadium --pak " + wide(m_red), sessions = 1;
+        std::vector<uint8_t> red_before;
+        app::SaveLibrary reader(paths);
+        std::string load_error;
+        if (o.what == "stadium") {
+            reader.load(&load_error);
+            red_before = read_file(reader.canonical_path(m_red));
+        }
         const HWND w = start(options);
         int good = 0;
         for (int t = 5; t <= o.seconds; t += 5) {
@@ -293,9 +311,16 @@ private:
         }
         require(good > 0, "every picture is empty");
         const std::string log = text_of(paths.host_log());
-        if (o.what == "link") require(log.find("--link") == std::string::npos, "the cable was not plugged in (see host.log)");
+        if (o.what == "link")
+            require(log.find("--link") == std::string::npos && log.find("link cable 1 plugged in") != std::string::npos &&
+                        log.find("could not be connected") == std::string::npos,
+                    "the cable was not plugged in (see host.log)");
         if (o.what == "stadium") require(log.find("--pak") == std::string::npos, "the Transfer Pak was refused (see host.log)");
         close_normally(w, 40);
+        // Stadium checks the Game Pak in port 1 and writes to it, so the stored save has new bytes.
+        if (o.what == "stadium")
+            require(!red_before.empty() && read_file(reader.canonical_path(m_red)) != red_before,
+                    "Red's save has no new bytes: Stadium did not use the cartridge in port 1");
         const std::string ended = sessions ? sessions_in_log(sessions) : "";
         no_locks_left();
         say("PASS window %s: %d pictures with content, closed by its close message, no process left, no lock%s", o.what.c_str(), good,
@@ -331,6 +356,13 @@ private:
         if (seen) TerminateProcess(m_process, 99);
         WaitForSingleObject(m_process, 10000);
         const double after = seconds_since(at);
+        // The game ends when its host is gone; the next start must not meet it.
+        const auto ended_at = Clock::now();
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acc = {};
+        do {
+            QueryInformationJobObject(m_job, JobObjectBasicAccountingInformation, &acc, sizeof acc, NULL);
+        } while (acc.ActiveProcesses > 0 && seconds_since(ended_at) < 15 && (Sleep(50), true));
+        require(acc.ActiveProcesses == 0, "Stadium kept running after its host was ended");
         CloseHandle(hold);
         CloseHandle(m_process);
         m_process = NULL;
@@ -353,6 +385,9 @@ private:
                 .write((const char*)working[i].data(), (std::streamsize)working[i].size());
         }
         require(storing >= 2, "library.json does not mark the saves of the session as being stored");
+        // Both cartridges were in the Transfer Paks: Stadium wrote to them, so they are stored with new bytes.
+        for (int i = 1; i < 3; i++)
+            require(!working[i].empty() && working[i] != old_bytes[i], ids[i] + " is not being stored with new bytes");
         require(file_id(files[held]) == old_id[held] && read_file(files[held]) == old_bytes[held], "the held file changed");
         for (int i = 0; i < held; i++)
             require(working[i].empty() || read_file(files[i]) == working[i], ids[i] + " was replaced, but not with the session's copy");
@@ -377,11 +412,9 @@ private:
         }
         // The session's folder (its copy of the ROM) stays until that game starts again, as after any end of the app.
         no_locks_left(false);
-        bool differ = false;
-        for (int i = 0; i < 3; i++) differ |= !working[i].empty() && working[i] != old_bytes[i];
         say("PASS window interrupt (held file %d of 3): the next start finished the storing, every save is what the session "
-            "stored, no lock%s",
-            o.block, differ ? "" : "; note: no save's bytes differ from before, only the files were replaced");
+            "stored, both cartridges with new bytes, no lock",
+            o.block);
     }
 };
 
@@ -406,6 +439,7 @@ int window_main(int argc, char** argv) {
         else return usage_window(("unknown option: " + a).c_str());
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
+    if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
     if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
     if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))
         return usage_window("--from, or --save-a and --save-b, are needed");

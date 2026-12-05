@@ -35,6 +35,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -138,9 +139,19 @@ inline bool write_png_bgra(const fs::path& path, const uint8_t* bgra, uint32_t w
 
 constexpr uint32_t kThumbWidth = 64, kThumbHeight = 48;
 
+// A name from a step script (UTF-8) as a path, whatever the code page.
+inline fs::path utf8_path(const std::string& s) {
+#if defined(__cpp_char8_t)
+    return fs::path(std::u8string(s.begin(), s.end()));
+#else
+    return fs::u8path(s);
+#endif
+}
+
 // The picture in 64x48, so that a comparison does not depend on fine detail.
 inline std::vector<uint8_t> thumbnail(const uint8_t* bgra, uint32_t w, uint32_t h, uint32_t stride) {
     std::vector<uint8_t> out;
+    if (w < kThumbWidth || h < kThumbHeight) return out;
     for (uint32_t ty = 0; ty < kThumbHeight; ty++) {
         for (uint32_t tx = 0; tx < kThumbWidth; tx++) {
             const uint32_t x0 = tx * w / kThumbWidth, x1 = (tx + 1) * w / kThumbWidth;
@@ -277,10 +288,10 @@ public:
             check(false, "no picture to dump as %s", name.c_str());
             return;
         }
-        const fs::path png = out_dir / (name + ".png");
+        const fs::path png = out_dir / utf8_path(name + ".png");
         write_png_bgra(png, p.bgra.data(), p.width, p.height, p.stride);
         const std::vector<uint8_t> thumb = thumbnail(p.bgra.data(), p.width, p.height, p.stride);
-        std::ofstream(out_dir / (name + ".thumb"), std::ios::binary).write((const char*)thumb.data(), (std::streamsize)thumb.size());
+        std::ofstream(out_dir / utf8_path(name + ".thumb"), std::ios::binary).write((const char*)thumb.data(), (std::streamsize)thumb.size());
         g.log("picture -> " + png.string());
     }
 
@@ -411,7 +422,7 @@ public:
         } else if (verb == "saved" || verb == "saving") {
             const bool whole = verb == "saved";
             uint32_t cart = 0, buttons = 0;
-            ok = words >> cart >> seconds && paks_before.count((int)cart);
+            ok = words >> cart >> seconds && paks_before.count((int)cart) && paks_before[(int)cart].size() == 0x8000;
             if (words >> a) ok = ok && n64_buttons(a, &buttons);
             if (ok) {
                 const std::vector<uint8_t> start = paks_before[(int)cart];
@@ -470,6 +481,7 @@ public:
         } else if (verb == "play") {
             ok = (bool)(words >> seconds);
             if (!(words >> a)) a = "won";
+            ok = ok && (a == "won" || a == "over" || a == "battle");
             if (ok) {
                 Progress end;
                 const double t0 = now();
@@ -481,7 +493,7 @@ public:
             }
         } else if (verb == "run") {
             ok = (bool)(words >> a);
-            if (ok) return run_file(folder / a);
+            if (ok) return run_file(folder / utf8_path(a));
         } else {
             bool go_on = true;
             if (!g.other(verb, words, &ok, &go_on)) ok = false;
@@ -517,7 +529,7 @@ private:
     void send_pad() { g.send(m_pads[m_port]); }
 
     bool compare(const std::string& name, double tolerance, double seconds, const ThumbPart& part) {
-        const std::vector<uint8_t> want = read_file(refs / (name + ".thumb"));
+        const std::vector<uint8_t> want = read_file(refs / utf8_path(name + ".thumb"));
         double best = 255.0;
         const double t0 = now();
         do {

@@ -15,6 +15,7 @@ pv_on_windows_drive "$OUT" || pv_refuse "The build folder $OUT is not on a Windo
 mkdir -p "$OUT/src"
 cp "$HERE/pvprobe.cpp" "$HERE/../link-check/"{Gen1Player,StadiumPlayer,StadiumSteps}.hpp "$REPO/protocol/pvproto.h" "$HERE/build.bat" "$OUT/src/"
 cp "$REPO/protocol/games.json" "$OUT/"
+wslpath -w "$PV_ROOT" > "$OUT/root.txt" # where the games, ROMs and saves are, wherever the exe is
 rm -rf "$OUT/scripts" # older versions had recorded input there
 cd "$OUT"
 cmd.exe /c "$(wslpath -w "$OUT/src/build.bat")" "$(wslpath -w "$OUT")" "${MSVC_TOOLSET:-14.44}" 2>&1 | tee "$OUT/build.log" | grep -E "error|warning|PROBE_BUILD_EXIT" || true

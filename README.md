@@ -41,13 +41,14 @@ Poke Vault is built on your own PC, because the games are recompiled from your o
 
    ```bash
    export PV_ROOT=/mnt/c/poke-vault   # C:\poke-vault; not needed for D:\games\poke-vault
+   echo 'export PV_ROOT=/mnt/c/poke-vault' >> ~/.bashrc   # so that every new shell has it
    ```
 5. **Put your ROM zips** into its `roms` folder. Zips are matched by hash, so their names do not matter. These dumps are accepted (the hashes are in [`protocol/games.json`](protocol/games.json)):
    - Pokémon Red, Blue, Yellow, Gold and Silver (USA, Europe)
    - Pokémon Crystal (USA, Europe) (**Rev A**)
    - Pokémon Stadium (USA), the first version, not Rev A or Rev B
 
-   The next step needs all seven. To build fewer Game Boy games, give the first command a list such as `--games "pokered pokeblue"`; leave the second one out if you have no Stadium.
+   The next step, as written, needs all seven. To build fewer Game Boy games, give the first command a list such as `--games "pokered pokeblue"`; leave the second one out if you have no Stadium.
 6. **Build**, from the folder of the repository:
 
    ```sh
@@ -245,9 +246,9 @@ link-check journey --install-root D:\games\poke-vault\app --data-dir D:\games\po
 6. Stadium, with A in the Transfer Pak of port 1 (`journey-stadium.txt`): the Lab shows the party, the Potion goes from the PC to the bag, the game saves; then one battle of the Prime Cup, Poké Ball class, with the traded level 6 Charmander sent out first and five rentals to choose from. A lost battle counts. Stadium may change only bank 0, box banks 2 and 3, the items, the flag that the boxes were set up (bit 7 of the current box) and the checksum of A.
 7. Red with A: CONTINUE, the party and the bag are read from memory and pictured, the game is saved and turned off.
 
-At the end `library.json` has no lock and `sessions\` and `quarantine\` are empty. A save must stand in the Viridian Pokémon Center with one Charmander and the Pokédex, A with a Potion in the item PC, as the reference saves do. One line per stop, then `JOURNEY PASSED`; a failure names its stop and keeps the data folder, the pictures and the logs.
+At the end `library.json` has no lock and `sessions\` and `quarantine\` are empty. A save must stand in the Viridian Pokémon Center with the Pokédex and exactly one Pokémon, a Charmander; B's must be level 6 (the Prime Cup steps send it out first, `lead 4 6`); A's bag must be empty and its item PC must hold exactly one Potion, as the reference saves do. Stop 1 checks this and names what does not fit. One line per stop, then `JOURNEY PASSED`; a failure names its stop and keeps the data folder, the pictures and the logs.
 
-`link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
+`link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
 
 `tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; `journey` runs three journeys in a row; `window` runs the window checks with the last journey's data; `verify-untouched` shows that your own app, saves and ROMs did not change.
 

@@ -441,8 +441,9 @@ private:
             if (at != order.end()) order.erase(at);
             else if (!order.empty()) order.pop_back();
             order.insert(order.begin(), i);
-            break;
+            return order;
         }
+        if (m_lead_dex) say("no #%d L%d in the team to lead with", m_lead_dex, m_lead_level);
         return order;
     }
 

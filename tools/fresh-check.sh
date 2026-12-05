@@ -10,11 +10,12 @@
 #   tools/fresh-check.sh verify-untouched   your own app, saves and ROMs are as they were before `build`
 #
 # Environment (all optional):
-#   PV_FRESH        folder of the fresh install   (default /mnt/d/games/poke-vault/build/fresh)
-#   PV_USER_ROOT    your own PV_ROOT, only read   (default /mnt/d/games/poke-vault)
+#   PV_FRESH        folder of the fresh install   (default $PV_USER_ROOT/build/fresh)
+#   PV_USER_ROOT    your own PV_ROOT, only read   (default $PV_ROOT, else /mnt/d/games/poke-vault)
 #   PV_REPO_URL, PV_REPO_BRANCH   what to clone   (default this repository on GitHub, its current branch)
 #   PV_SAVE_A, PV_SAVE_B   a Red and a Blue save that stand in the Viridian Pokémon Center with the
-#                   Pokédex and one Pokémon, Red's with a Potion in the item PC
+#                   Pokédex and one Charmander, Blue's at level 6, Red's bag empty and one Potion
+#                   in its item PC
 #                   (default $PV_USER_ROOT/build/reference/saves/{red,blue}_viridian_pc_pokedex.sav)
 #
 # `build` runs in a shell with an empty home folder and only the programs of a bare Ubuntu and
@@ -24,7 +25,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$(cd "$HERE/.." && pwd -P)"
-USER_ROOT="$(realpath -m "${PV_USER_ROOT:-/mnt/d/games/poke-vault}")"
+USER_ROOT="$(realpath -m "${PV_USER_ROOT:-${PV_ROOT:-/mnt/d/games/poke-vault}}")"
 FRESH="$(realpath -m "${PV_FRESH:-$USER_ROOT/build/fresh}")"
 EVIDENCE="$FRESH/evidence"
 FRESH_HOME="$FRESH/home"
@@ -55,6 +56,7 @@ LINK_CHECK="$FRESH/build/link-check/link-check.exe"
 
 journey() { # [SEED]: three journeys in a row, each with an empty data folder
     local seed="${1:-$(date +%s)}" n data out passed=0
+    [[ $seed =~ ^[0-9]+$ ]] || die "SEED must be a number"
     [[ -x "$LINK_CHECK" ]] || die "no $LINK_CHECK: run build first"
     refuse_while_running
     for n in 1 2 3; do
@@ -195,6 +197,10 @@ build() {
     refuse_while_running
     url="${PV_REPO_URL:-$(git -C "$REPO" remote get-url origin)}"
     branch="${PV_REPO_BRANCH:-$(git -C "$REPO" branch --show-current)}"
+    [[ -n "$branch" ]] || die "no branch is checked out here; set PV_REPO_BRANCH"
+    if [[ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" || -n "$(git -C "$REPO" log --oneline '@{u}..HEAD' 2>/dev/null)" ]]; then
+        log "note: this folder has changes that are not pushed; the fresh build uses what is on $url"
+    fi
     mkdir -p "$EVIDENCE"
     if [[ ! -f "$EVIDENCE/user-files-before.txt" ]]; then
         log "listing your own files"
@@ -213,6 +219,7 @@ build() {
         git clone -q --branch "$branch" "$url" "$CLONE"
         log "copying your ROM zips"
         mkdir -p "$FRESH/roms"
+        compgen -G "$USER_ROOT/roms/*.zip" >/dev/null || die "no ROM zips in $USER_ROOT/roms"
         cp "$USER_ROOT"/roms/*.zip "$FRESH/roms/"
     fi
     log "commit $(git -C "$CLONE" log -1 --format='%H %s')"

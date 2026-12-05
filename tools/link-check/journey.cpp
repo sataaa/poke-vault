@@ -20,6 +20,7 @@
 #include <random>
 
 #include "StadiumSteps.hpp"
+#include "app/Json.hpp"
 #include "app/TransferPak.hpp"
 
 namespace {
@@ -90,7 +91,8 @@ public:
         m_log.open(o.out / "journey.txt");
         int stop = 0;
         try {
-            if (paths.root.parent_path() != fs::absolute(o.data)) throw Failure("LOCALAPPDATA is not the data folder");
+            std::error_code same_ec;
+            if (!fs::equivalent(paths.root.parent_path(), o.data, same_ec)) throw Failure("LOCALAPPDATA is not the data folder");
             fs::create_directories(paths.logs());
             platform::log_open(paths.host_log());
             stop = 1, stop_1_import();
@@ -124,6 +126,7 @@ private:
     std::ofstream m_log;
     std::unique_ptr<app::SaveLibrary> library;
     std::vector<app::InstalledGame> games;
+    PacketWatch m_watch; // declared before the broker and the sessions, so it outlives both
     app::LinkBroker links;
     Side side[2];
     std::string id[2];                 // save ids of A and B
@@ -146,9 +149,15 @@ private:
     }
     void pass(int stop, const std::string& what) { say("PASS stop %d: %s", stop, what.c_str()); }
 
+    // After a failure: the games are turned off; what does not end in time is closed with its job.
     void end_sessions() {
         for (Side& s : side)
             if (s.player) s.player->stop();
+        for (Side& s : side)
+            if (s.session && !s.session->finished()) s.session->request_turn_off(true);
+        const auto at = Clock::now();
+        for (Side& s : side)
+            while (s.session && !s.session->finished() && seconds_since(at) < 10) Sleep(20);
         for (Side& s : side) s.session.reset();
     }
 
@@ -194,25 +203,36 @@ private:
         std::string err;
         library = std::make_unique<app::SaveLibrary>(paths);
         library->load(&err);
+        require(err.empty(), "the library cannot be read: " + err);
         const auto text = read_file(o.install / "games.json");
         const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+        require(!catalog.empty(), "no list of games in " + (o.install / "games.json").string() + " " + err);
         games = app::scan_install_root(o.install / "games", catalog).games;
         library->set_installed(games);
         const char* game[2] = {"pokered", "pokeblue"};
         for (int i = 0; i < 2; i++) {
             side[i].game = installed(game[i]);
             imported[i] = read_file(o.save[i]);
+            require(imported[i].size() == 0x8000, o.save[i].string() + " is not a 32 KiB Red or Blue save");
             require(library->import_save(game[i], o.save[i], &id[i], &err) == app::SaveEdit::Ok,
                     "cannot import " + o.save[i].string() + ": " + err);
             require(library->cartridge_save(game[i]) == id[i], id[i] + " is not in the cartridge of " + game[i]);
             side[i].save_id = id[i];
             require(stored(id[i]) == imported[i], id[i] + ": the stored bytes differ from the file");
+            // What the stops expect of the saves (see the README).
+            require(imported[i][kPartySave] == 1, o.save[i].string() + ": the party must hold exactly one Pokémon");
         }
+        const Mon b = Mon::at(imported[1].data() + kPartySave, 0);
+        require(b.dex_species() == 0xB0 && b.level() == 6, o.save[1].string() + ": B's Pokémon must be a level 6 Charmander, "
+                                                            "which the Prime Cup steps send out first");
+        const uint8_t* pc = imported[0].data() + kPcItemsSave;
+        require(imported[0][kBagSave] == 0 && pc[0] == 1 && pc[1] == kPotion && pc[2] == 1,
+                o.save[0].string() + ": A's bag must be empty and its item PC must hold exactly one Potion");
         pass(1, "A is " + id[0] + " in Red's cartridge, B is " + id[1] + " in Blue's, bytes equal to the files");
     }
 
     void stop_2_to_4_link() {
-        PacketWatch watch;
+        PacketWatch& watch = m_watch; // the relay may call it as long as the games run
         linkplay::Meeting meeting;
         std::mt19937 rng(o.seed * 2654435761u + 17u);
         const int late = (int)(rng() & 1);
@@ -242,6 +262,7 @@ private:
                 table.trade(i);
                 // What this side holds now: the other's Pokémon as the last one of its party.
                 const auto block = p.bytes(p.ram.party, linkplay::kPartyBytes);
+                require(block[0] >= 1 && block[0] <= 6, "the party count is " + std::to_string(block[0]));
                 sent[i] = Mon::at(s.first_party.data(), 0);
                 const auto theirs = meeting.meet(i, s.first_party, 60, "the check of the trade");
                 const Mon got = Mon::at(block.data(), block[0] - 1), want = Mon::at(theirs.data(), 0);
@@ -310,7 +331,11 @@ private:
             say("  %s sent #%02X L%d OT ID %04X: %s %s %s", side[i].game.game.id.c_str(), sent[i].dex_species(), sent[i].level(), sent[i].ot_id(),
                 hex(sent[i].data).c_str(), hex(sent[i].ot).c_str(), hex(sent[i].nick).c_str());
         }
-        require(sent[0].level() == 8 && sent[1].level() == 6, "the Pokémon that were sent are not A's L8 and B's L6 Charmander");
+        for (int i = 0; i < 2; i++) {
+            const Mon was = Mon::at(imported[i].data() + kPartySave, 0);
+            require(sent[i].data == was.data && sent[i].ot == was.ot && sent[i].nick == was.nick,
+                    side[i].game.game.id + " did not send the Pokémon of its save");
+        }
         pass(3, "each side holds what the other sent: 44 bytes, OT name and nickname, read from both games' memory");
 
         require(side[0].result == -side[1].result && side[0].result != 2, "the battle results do not match");
@@ -369,6 +394,15 @@ private:
         set.volume = 0;
         set.muted = true;
         app::Session session(*library, set);
+        struct TurnOffOnFailure { // the game is turned off before the session closes it
+            app::Session& s;
+            ~TurnOffOnFailure() {
+                if (s.finished()) return;
+                s.request_turn_off(true);
+                const auto at = Clock::now();
+                while (!s.finished() && seconds_since(at) < 10) Sleep(20);
+            }
+        } turn_off_on_failure{session};
         session.start();
         running(session, "Stadium");
 
@@ -466,7 +500,7 @@ private:
         const std::string fixed = fixed_differences(was, now, &changing);
         require(fixed.empty(), "the Charmander changed:" + fixed);
         if (!changing.empty()) say("  changed between stops 5 and 7:%s", changing.c_str());
-        require(now.ot_id() == 0x95FD && now.level() == 6, "Red's Pokémon is not B's former L6 Charmander (OT ID 95FD)");
+        require(now.data == sent[1].data && now.ot == sent[1].ot && now.nick == sent[1].nick, "Red's Pokémon is not B's former one");
         const auto bag = p.bytes(kBagRam, 3);
         require(bag[0] == 1 && bag[1] == kPotion && bag[2] == 1, "Red's bag does not hold one Potion");
         p.start_menu("POK#MON", "Choose a POK#MON");
@@ -485,16 +519,14 @@ private:
         const Mon kept = Mon::at(last.data() + kPartySave, 0);
         require(kept.data == now.data && kept.ot == now.ot && kept.nick == now.nick, "the stored Pokémon is not the one in the game");
         require(last[kBagSave] == 1 && last[kBagSave + 1] == kPotion, "the stored bag has no Potion");
-        pass(7, "CONTINUE: Charmander L6 OT BLUE (ID 95FD) and the Potion in the bag (RAM, pictures stop7-party and stop7-bag); saved in the game, stored, checksum valid");
+        pass(7, "CONTINUE: B's former Charmander L6 and the Potion in the bag (RAM, pictures stop7-party and stop7-bag); saved in the game, stored, checksum valid");
     }
 
     void final_state() {
         const auto text = read_file(paths.library());
-        const std::string json(text.begin(), text.end());
-        const size_t at = json.find("\"locks\"");
-        require(at != std::string::npos, "library.json has no locks entry");
-        const size_t open = json.find('{', at), close = json.find('}', open);
-        require(json.substr(open + 1, close - open - 1).find_first_not_of(" \r\n\t") == std::string::npos, "library.json still has a lock");
+        std::string err;
+        const app::Json j = app::Json::parse(std::string(text.begin(), text.end()), &err);
+        require(err.empty() && j["locks"].is_object() && j["locks"].size() == 0, "library.json still has a lock " + err);
         for (const fs::path& dir : {paths.sessions(), paths.quarantine()}) {
             std::error_code ec;
             require(!fs::exists(dir) || fs::is_empty(dir, ec), dir.string() + " is not empty");
@@ -561,13 +593,18 @@ int journey_main(int argc, char** argv) {
                            quoted(o.save[1].wstring()) + L" --out " + quoted(out.wstring()) + L" --steps " + quoted(o.steps.wstring()) +
                            L" --seed " + std::to_wstring(seed);
         std::string output;
-        code = run_child(cmd, o.data, &output, job);
-        fputs(output.c_str(), stdout);
-        fflush(stdout);
+        // A whole journey takes about 10 minutes; the longest step, the Stadium battle, gives up after 25.
+        code = run_child(cmd, o.data, &output, job, 90 * 60, true);
+        if (code == -2) printf("FAIL: the journey did not end within 90 minutes; its games were ended\n");
         if (code != kVoidExit) break;
         // The cartridges could not play this battle: the run is made again from the start.
         const fs::path aside = o.out / ("void-data-" + std::to_string(seed));
         fs::rename(o.data, aside, ec);
+        if (ec) {
+            printf("VOID, and the data folder cannot be moved to %s (%s): stopped\n", aside.string().c_str(), ec.message().c_str());
+            code = 1;
+            break;
+        }
         printf("VOID: data folder moved to %s, again with another seed\n", aside.string().c_str());
     }
     CloseHandle(job);
