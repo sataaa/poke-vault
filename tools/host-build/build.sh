@@ -4,8 +4,9 @@
 #   tools/host-build/build.sh
 #
 # Environment (all optional):
-#   PV_BUILD_DIR   staging/build folder   (default /mnt/d/games/poke-vault/build/host)
-#   PV_APP_DIR     install folder         (default /mnt/d/games/poke-vault/app)
+#   PV_ROOT        folder for everything  (default /mnt/d/games/poke-vault)
+#   PV_BUILD_DIR   staging/build folder   (default $PV_ROOT/build/host)
+#   PV_APP_DIR     install folder         (default $PV_ROOT/app)
 #   MSVC_TOOLSET   dev override of the pinned MSVC toolset
 #   PV_SKIP_TESTS  set to 1 to skip the host unit tests and link-check.exe
 #   PV_REFERENCE_SAVES  folder of real Gen 1 .sav files the tests also read
@@ -24,8 +25,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=pins.env
 source "$HERE/pins.env"
-BUILD="${PV_BUILD_DIR:-/mnt/d/games/poke-vault/build/host}"
-APP="${PV_APP_DIR:-/mnt/d/games/poke-vault/app}"
+# shellcheck source=../pv-root.sh
+source "$HERE/../pv-root.sh"
+BUILD="$(realpath -m "${PV_BUILD_DIR:-$PV_ROOT/build/host}")"
+APP="$(realpath -m "${PV_APP_DIR:-$PV_ROOT/app}")"
+pv_on_windows_drive "$BUILD" || pv_refuse "The build folder $BUILD is not on a Windows drive that exists."
 DL="$BUILD/downloads"
 mkdir -p "$DL"
 

@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # build.sh -- build pvprobe.exe with MSVC (from WSL, through cmd.exe).
-#   tools/pvprobe/build.sh [out_dir]      (default /mnt/d/games/poke-vault/build/pvprobe)
+#   tools/pvprobe/build.sh [out_dir]      (default $PV_ROOT/build/pvprobe)
 #   MSVC_TOOLSET=<ver> tools/pvprobe/build.sh   dev override of the 14.44 pin
 # Copies the probe source, the automated player it shares with tools/link-check,
 # protocol/pvproto.h and protocol/games.json next to the exe, then compiles there.
+#   PV_ROOT is the folder for everything (default /mnt/d/games/poke-vault)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-OUT="${1:-/mnt/d/games/poke-vault/build/pvprobe}"
+# shellcheck source=../pv-root.sh
+source "$HERE/../pv-root.sh"
+OUT="$(realpath -m "${1:-$PV_ROOT/build/pvprobe}")"
+pv_on_windows_drive "$OUT" || pv_refuse "The build folder $OUT is not on a Windows drive that exists."
 mkdir -p "$OUT/src"
 cp "$HERE/pvprobe.cpp" "$HERE/StadiumPlayer.hpp" "$HERE/../link-check/Gen1Player.hpp" "$REPO/protocol/pvproto.h" "$HERE/build.bat" "$OUT/src/"
 cp "$REPO/protocol/games.json" "$OUT/"

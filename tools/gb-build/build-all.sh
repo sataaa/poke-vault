@@ -6,9 +6,9 @@
 #
 #   tools/gb-build/build-all.sh [options]
 #
-#   --roms DIR          folder with the ROM zips      (default /mnt/d/games/poke-vault/roms)
-#   --build-root DIR    work dir, ROM-derived output  (default /mnt/d/games/poke-vault/build/gb)
-#   --install-root DIR  spoke install root            (default /mnt/d/games/poke-vault/app/games)
+#   --roms DIR          folder with the ROM zips      (default $PV_ROOT/roms)
+#   --build-root DIR    work dir, ROM-derived output  (default $PV_ROOT/build/gb)
+#   --install-root DIR  spoke install root            (default $PV_ROOT/app/games)
 #   --vcpkg-root DIR    vcpkg checkout to use/create  (default <build-root>/vcpkg-win)
 #   --games "LIST"      subset of: pokered pokeblue pokeyellow pokegold pokesilver
 #                       pokecrystal (default all six)
@@ -18,6 +18,8 @@
 #   --msvc-jobs N       parallel MSVC compiles (default 3: more can run cl out of
 #                       heap on the large generated Gold/Silver/Crystal sources)
 #   --msvc-toolset VER  override the MSVC 14.44 pin (local testing only; warns)
+#
+# PV_ROOT is the folder for everything (default /mnt/d/games/poke-vault).
 #
 # Steps: fetch pins -> extract + verify ROMs -> build pret .sym files ->
 # build gbrecomp -> generate -> assemble projects (generated source list,
@@ -30,10 +32,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$(cd "$HERE/../.." && pwd -P)"
 # shellcheck source=pins.env
 source "$HERE/pins.env"
+# shellcheck source=../pv-root.sh
+source "$HERE/../pv-root.sh"
 
-ROMS_DIR=/mnt/d/games/poke-vault/roms
-BUILD_ROOT=/mnt/d/games/poke-vault/build/gb
-INSTALL_ROOT=/mnt/d/games/poke-vault/app/games
+ROMS_DIR="$PV_ROOT/roms"
+BUILD_ROOT="$PV_ROOT/build/gb"
+INSTALL_ROOT="$PV_ROOT/app/games"
 VCPKG_DIR=""
 GAMES="pokered pokeblue pokeyellow pokegold pokesilver pokecrystal"
 JOBS="$(nproc)"
@@ -75,8 +79,8 @@ for tool in git python3 cmake ninja make gcc curl tar xz sha256sum sha1sum cmp c
 done
 case "$(realpath -m "$BUILD_ROOT")/" in "$REPO"/*) die "--build-root must be outside the repo" ;; esac
 # The MSVC side reaches these through their Windows paths: they must be on a Windows drive.
-case "$(realpath -m "$BUILD_ROOT")/" in /mnt/[a-z]/*) ;; *) die "--build-root must be under /mnt/<drive>/ (a Windows drive)" ;; esac
-case "$(realpath -m "${VCPKG_DIR}")/" in /mnt/[a-z]/*) ;; *) die "--vcpkg-root must be under /mnt/<drive>/ (a Windows drive)" ;; esac
+pv_on_windows_drive "$(realpath -m "$BUILD_ROOT")" || pv_refuse "The build folder $BUILD_ROOT is not on a Windows drive that exists."
+pv_on_windows_drive "$(realpath -m "$VCPKG_DIR")" || pv_refuse "The vcpkg folder $VCPKG_DIR is not on a Windows drive that exists."
 case "$(realpath -m "$INSTALL_ROOT")/" in "$REPO"/*) die "--install-root must be outside the repo" ;; esac
 for g in $GAMES; do
     case "$g" in pokered|pokeblue|pokeyellow|pokegold|pokesilver|pokecrystal) ;; *) die "unsupported game: $g" ;; esac
