@@ -18,12 +18,15 @@
 #endif
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -76,11 +79,21 @@ public:
     SpokeResult connect(DWORD timeout_ms, HANDLE cancel, std::string* err);
     // Reads the game's HELLO, checks it and answers with ours.
     SpokeResult handshake(DWORD timeout_ms, HANDLE cancel, std::string* err);
+    // Called on the reader thread for each link packet the game sends. Set it
+    // before start_threads().
+    using LinkCallback = std::function<void(const std::array<uint8_t, 8>&)>;
+    void on_link_packet(LinkCallback callback) { m_link_callback = std::move(callback); }
     // Starts the pipe reader and the frame copier.
     void start_threads();
 
     bool send_pad(uint32_t buttons, int8_t axis_x, int8_t axis_y);
     bool send_volume(int percent, bool muted);
+    // The link cable: plugged in (role 0 = A, 1 = B), pulled, one packet from the other game.
+    bool send_link_attach(int role);
+    bool send_link_detach();
+    bool send_link_packet(const std::array<uint8_t, 8>& packet);
+    // Reads game memory (checks only): `cart_ram` false = WRAM/HRAM address, true = save RAM offset.
+    bool read_ram(bool cart_ram, uint32_t address, uint32_t length, DWORD timeout_ms, std::vector<uint8_t>* out);
     // Sends SAVE_FLUSH and waits for its ack. Returns Ok and sets *status.
     SpokeResult save_flush(uint32_t request_id, DWORD timeout_ms, HANDLE cancel, uint32_t* status);
     bool send_exit();
@@ -133,6 +146,9 @@ private:
     mutable std::mutex m_state_mutex;
     std::condition_variable m_ack_cv;
     std::map<uint32_t, uint32_t> m_flush_acks;
+    std::map<uint32_t, std::optional<std::vector<uint8_t>>> m_ram_data; // open request -> its answer (empty bytes: refused)
+    uint32_t m_next_ram_request = 1;
+    LinkCallback m_link_callback;
     bool m_has_fatal = false, m_has_error = false;
     GameError m_fatal, m_last;
 

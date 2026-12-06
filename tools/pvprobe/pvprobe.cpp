@@ -13,14 +13,16 @@
 //                [--pads F:BUTTONS:DUR,...] [--script FILE] [--save SAV] [--rom ROM]
 //                [--install DIR] [--out DIR] [--volume 0-100] [--bad-version] [--drop-pipe]
 //                [--rtc-check]
-//   pvprobe link <gameA> <gameB> [--script t6] [--saves SAV_A SAV_B] [--frames N]
-//                [--detach-at F] [--install-root DIR] [--out DIR] [--volume 0-100]
+//   pvprobe link <gameA> <gameB> [--saves SAV_A SAV_B] [--detach-at F]
+//                [--install-root DIR] [--out DIR] [--volume 0-100|--mute]
+//   (plays one trade; --detach-at pulls the cable when both games reached frame F)
 //
 // Buttons use the --input letters: U D L R A B S(tart) T(select).
 // Exit code 0 when every check passed.
 //
 // Build: tools/pvprobe/build.sh (MSVC, C++17, links iphlpapi). Single file on
-// purpose: it is the seed of the host's platform/ layer.
+// purpose: it is the seed of the host's platform/ layer. Only the automated
+// player for `link` is shared, with tools/link-check.
 
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00 /* Windows 10: CancelIoEx etc. */
@@ -54,6 +56,7 @@
 #include <thread>
 #include <vector>
 
+#include "Gen1Player.hpp"
 #include "pvproto.h"
 
 namespace fs = std::filesystem;
@@ -554,6 +557,7 @@ static int network_endpoints(DWORD pid, std::string* detail) {
 // ---------------------------------------------------------------------------
 
 static const DWORD kWriteTimeoutMs = 2000;
+static std::mutex g_relay_mutex; // held while the cable is plugged in or pulled, and for each relayed packet
 
 struct Instance {
     std::string id, game;
@@ -807,6 +811,7 @@ struct Instance {
             case PV_MSG_LINK_PACKET: {
                 // forward exactly as received, in order, no pacing.
                 link_in++;
+                std::lock_guard<std::mutex> lock(g_relay_mutex);
                 Instance* other = peer.load();
                 if (other && other->send(PV_MSG_LINK_PACKET, p.data(), p.size())) other->link_out++;
                 break;
@@ -937,7 +942,7 @@ static const OptionSpec kBootOptions = {
      "--out", "--volume", "--catalog"}};
 static const OptionSpec kLinkOptions = {
     {"--mute"},
-    {"--script", "--frames", "--detach-at", "--install-root", "--out", "--volume", "--catalog", "--scripts-dir"}};
+    {"--detach-at", "--install-root", "--out", "--volume", "--catalog"}};
 
 // Unknown options and missing values are usage errors (no silent fallbacks).
 static bool parse_options(int argc, char** argv, int first, const OptionSpec& spec, Options* o, std::string* err) {
@@ -1252,17 +1257,6 @@ static int cmd_boot(const Options& o) {
 // link
 // ---------------------------------------------------------------------------
 
-// HRAM serial variables of pret pokered/pokeblue (same addresses in both builds).
-struct Gen1SerialSyms {
-    uint32_t status;  // hSerialConnectionStatus: 1 = external clock, 2 = internal clock
-    uint32_t receive; // hSerialReceiveData
-};
-static const Gen1SerialSyms kRedBlueSerial = {0xFFAA, 0xFFAD};
-static const Gen1SerialSyms* gen1_serial_syms(const std::string& game) {
-    if (game == "pokered" || game == "pokeblue") return &kRedBlueSerial;
-    return nullptr;
-}
-
 static std::string ref_save_name(const std::string& game) {
     if (game == "pokered") return "red_viridian_pc_pokedex.sav";
     if (game == "pokeblue") return "blue_viridian_pc_pokedex.sav";
@@ -1270,34 +1264,36 @@ static std::string ref_save_name(const std::string& game) {
     return "";
 }
 
+// An instance as the automated player sees it.
+struct InstanceGame : linkplay::Game {
+    Instance& in;
+    std::atomic<uint32_t> next_request{100};
+    explicit InstanceGame(Instance& i) : in(i) {}
+    bool read(uint32_t address, uint32_t length, std::vector<uint8_t>* out) override {
+        return in.ram_read(next_request++, PV_MEM_BUS, address, length, out);
+    }
+    void hold(uint32_t buttons) override {
+        PvPad pad = {};
+        pad.buttons = buttons;
+        in.send(PV_MSG_PAD, &pad, sizeof pad);
+    }
+    uint64_t frame() override { return in.current_sequence(); }
+};
+
+// One trade, played by the same player code as tools/link-check, over this
+// program's own relay instead of the host's.
 static int cmd_link(const Options& o) {
     if (o.positional.size() != 2) {
         say("usage: pvprobe link <gameA> <gameB> [options]");
         return 2;
     }
-    std::string ga = o.positional[0], gb = o.positional[1];
-    std::string script_name = o.get("--script", "");
-    fs::path scripts = o.has("--scripts-dir") ? fs::u8path(o.get("--scripts-dir")) : exe_dir() / "scripts";
-    uint64_t frames = strtoull(o.get("--frames", "0").c_str(), NULL, 10);
-    std::string script_a, script_b;
-    std::vector<uint64_t> dumps;
-    if (!script_name.empty()) {
-        fs::path dir = scripts / fs::u8path(script_name);
-        script_a = read_text(dir / fs::u8path(ga + ".input"));
-        script_b = read_text(dir / fs::u8path(gb + ".input"));
-        if (script_a.empty() || script_b.empty()) {
-            say("script '%s' has no %s.input / %s.input in %ls", script_name.c_str(), ga.c_str(), gb.c_str(),
-                dir.c_str());
-            return 2;
-        }
-        dumps = parse_frame_list(read_text(dir / "dumps.txt"));
-        if (frames == 0) frames = strtoull(trim(read_text(dir / "frames.txt")).c_str(), NULL, 10);
+    const std::string ga = o.positional[0], gb = o.positional[1];
+    if (ref_save_name(ga).empty() || ref_save_name(gb).empty()) {
+        say("link plays pokered, pokeblue and pokeyellow only");
+        return 2;
     }
-    if (frames == 0) frames = 3000;
-    uint64_t detach_at = strtoull(o.get("--detach-at", "0").c_str(), NULL, 10);
-    fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out"))
-                                      : kDefaultOutRoot / fs::u8path("link-" + ga + "-" + gb +
-                                                                     (script_name.empty() ? "" : "-" + script_name));
+    const uint64_t detach_at = strtoull(o.get("--detach-at", "0").c_str(), NULL, 10);
+    fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("link-" + ga + "-" + gb);
     std::error_code ec;
     fs::create_directories(out_dir, ec);
     std::string save_a = o.get("--save-a", (kRefSaves / ref_save_name(ga)).u8string());
@@ -1311,142 +1307,167 @@ static int cmd_link(const Options& o) {
         party_text(before_b).c_str());
 
     Instance a, b;
-    // On every exit path: unlink the peers and join both readers before either
-    // Instance is destroyed, so no reader relays into a dead peer.
+    if (!prepare_instance(a, ga, 1, o, save_a, install_root)) return 2;
+    if (!prepare_instance(b, gb, ga == gb ? 2 : 1, o, save_b, install_root)) return 2;
+    Snapshot snap_a = snapshot_dir(a.install_dir), snap_b = snapshot_dir(b.install_dir);
+    InstanceGame game_a(a), game_b(b);
+    linkplay::Player player_a(game_a, ga, 1), player_b(game_b, gb, 2);
+    linkplay::Player* players[2] = {&player_a, &player_b};
+    linkplay::Meeting meeting;
+    std::string errors[2];
+    std::atomic<int> finished{0};
+    std::atomic<bool> detached{false}, failed{false};
+    std::thread threads[2];
+    // On every exit path: stop the players, unlink the peers and join both readers
+    // before either Instance is destroyed, so no thread uses a dead one.
     struct LinkGuard {
         Instance &a, &b;
+        linkplay::Player** players;
+        linkplay::Meeting& meeting;
+        std::thread* threads;
+        void stop_players() {
+            players[0]->stop();
+            players[1]->stop();
+            meeting.cancel();
+            for (int i = 0; i < 2; i++)
+                if (threads[i].joinable()) threads[i].join();
+        }
         ~LinkGuard() {
+            stop_players();
             a.peer = nullptr;
             b.peer = nullptr;
             a.stop_reader();
             b.stop_reader();
         }
-    } guard{a, b};
-    if (!prepare_instance(a, ga, 1, o, save_a, install_root)) return 2;
-    if (!prepare_instance(b, gb, ga == gb ? 2 : 1, o, save_b, install_root)) return 2;
-    Snapshot snap_a = snapshot_dir(a.install_dir), snap_b = snapshot_dir(b.install_dir);
+    } guard{a, b, players, meeting, threads};
     double t_start = now_ms();
     if (!start_instance(a, false, o) || !start_instance(b, false, o)) return 1;
 
-    // Link roles are a runtime decision of the host.
-    a.peer = &b;
-    b.peer = &a;
-    PvLinkAttach ra = {PV_LINK_ROLE_A, {0, 0, 0}}, rb = {PV_LINK_ROLE_B, {0, 0, 0}};
-    a.send(PV_MSG_LINK_ATTACH, &ra, sizeof ra);
-    b.send(PV_MSG_LINK_ATTACH, &rb, sizeof rb);
-    if (!script_a.empty()) {
-        send_script(a, script_a);
-        send_script(b, script_b);
+    // Both games are attached before any packet is relayed.
+    {
+        std::lock_guard<std::mutex> lock(g_relay_mutex);
+        a.peer = &b;
+        b.peer = &a;
+        PvLinkAttach ra = {PV_LINK_ROLE_A, {0, 0, 0}}, rb = {PV_LINK_ROLE_B, {0, 0, 0}};
+        a.send(PV_MSG_LINK_ATTACH, &ra, sizeof ra);
+        b.send(PV_MSG_LINK_ATTACH, &rb, sizeof rb);
+    }
+    for (int i = 0; i < 2; i++) {
+        threads[i] = std::thread([&, i] {
+            linkplay::Player& p = *players[i];
+            try {
+                p.boot();
+                p.walk_to_counter();
+                meeting.meet(i, {}, 120, "the counter");
+                // The cartridge cannot connect when both receptionists call at the very same
+                // moment; then both players are sent away and one waits a little longer.
+                std::string said;
+                for (int tries = 1; !p.talk_at_counter(&said); tries++) {
+                    if (tries == 3) throw std::runtime_error("the receptionist did not connect the games (" + said + ")");
+                    meeting.meet(i, {}, 120, "the counter");
+                    if (i == 1) p.wait_frames(30);
+                }
+                p.choose_room(false);
+                p.sit_down();
+                p.wait_for_trade_screen();
+                p.trade();
+            } catch (const linkplay::Interrupted&) {
+            } catch (const std::exception& e) {
+                if (!detached) {
+                    errors[i] = std::string(e.what()) + "\n" + p.last_screen();
+                    failed = true;
+                    meeting.cancel();
+                }
+            }
+            finished++;
+        });
     }
 
-    uint64_t sa = 0, sb = 0, last_logged = 0;
-    std::vector<bool> da(dumps.size(), false), db(dumps.size(), false);
-    bool detached = false, checked_runtime = false;
-    uint64_t detach_seq = 0;
-    // After LINK_DETACH a game stuck on SC bit 7 still publishes frames, but
-    // they stop changing; count distinct frames to tell the two apart.
-    std::map<uint32_t, int> seen_a, seen_b;
-    auto track = [&](Instance& in, uint64_t seq, std::map<uint32_t, int>& seen) {
-        if (detached && seq > detach_seq + 60) {
-            const PvFrameHeader* h = in.header();
-            seen[frame_hash(in.frame_buf.data(), h->width, h->height)]++;
+    bool checked_runtime = false;
+    uint64_t last_logged = 0;
+    while (finished < 2) {
+        Sleep(5);
+        const uint64_t sa = a.current_sequence(), sb = b.current_sequence(), both = std::min(sa, sb);
+        if (a.process_exited() || b.process_exited()) {
+            check(false, "a game ended by itself");
+            return 1;
         }
-    };
-    while (sa < frames || sb < frames) {
-        if (sa < frames) {
-            uint64_t s = a.wait_frame(sa + 1, 5000);
-            if (!s) {
-                check(false, "[%s] frames stopped at %llu", a.id.c_str(), (unsigned long long)sa);
-                return 1;
-            }
-            sa = s;
-            track(a, sa, seen_a);
-            for (size_t i = 0; i < dumps.size(); i++)
-                if (!da[i] && sa >= dumps[i]) {
-                    dump_frame(a, out_dir, sa, {});
-                    da[i] = true;
-                }
-        }
-        if (sb < frames) {
-            uint64_t s = b.wait_frame(sb + 1, 5000);
-            if (!s) {
-                check(false, "[%s] frames stopped at %llu", b.id.c_str(), (unsigned long long)sb);
-                return 1;
-            }
-            sb = s;
-            track(b, sb, seen_b);
-            for (size_t i = 0; i < dumps.size(); i++)
-                if (!db[i] && sb >= dumps[i]) {
-                    dump_frame(b, out_dir, sb, {});
-                    db[i] = true;
-                }
-        }
-        if (!checked_runtime && sa >= 240 && sb >= 240) {
+        if (!checked_runtime && both >= 240) {
             runtime_checks(a, snap_a);
             runtime_checks(b, snap_b);
             checked_runtime = true;
         }
-        if (detach_at && !detached && std::min(sa, sb) >= detach_at) {
+        if (both - last_logged >= 600) {
+            say("frames A %llu B %llu, link packets A->B %llu, B->A %llu", (unsigned long long)sa,
+                (unsigned long long)sb, (unsigned long long)a.link_in.load(), (unsigned long long)b.link_in.load());
+            last_logged = both;
+        }
+        if (failed || (detach_at && both >= detach_at)) break;
+    }
+    if (detach_at && finished < 2 && !failed) {
+        // The game that drives the clock must go on completing its transfers, with
+        // 0xFF (no cable). It makes the next one when the cartridge gets there.
+        std::vector<uint8_t> status[2], received;
+        check(game_a.read(linkplay::kSerialStatus, 1, &status[0]) && game_b.read(linkplay::kSerialStatus, 1, &status[1]),
+              "debug RAM read of the serial state");
+        check(!status[0].empty() && !status[1].empty() && (status[0][0] == 2) != (status[1][0] == 2),
+              "the games were connected and exactly one drove the clock");
+        detached = true;
+        guard.stop_players();
+        const uint64_t fa = a.current_sequence(), fb = b.current_sequence();
+        {
+            std::lock_guard<std::mutex> lock(g_relay_mutex);
             a.peer = nullptr;
             b.peer = nullptr;
             a.send(PV_MSG_LINK_DETACH, NULL, 0);
             b.send(PV_MSG_LINK_DETACH, NULL, 0);
-            detached = true;
-            detach_seq = std::min(sa, sb);
-            say("LINK_DETACH sent to both at frame %llu", (unsigned long long)detach_seq);
         }
-        if (std::min(sa, sb) - last_logged >= 600) {
-            say("frames A %llu B %llu, link packets A->B %llu, B->A %llu", (unsigned long long)sa,
-                (unsigned long long)sb, (unsigned long long)a.link_in.load(), (unsigned long long)b.link_in.load());
-            last_logged = std::min(sa, sb);
+        const double t0 = now_ms();
+        say("LINK_DETACH sent to both at frames %llu / %llu, serial status %02X / %02X", (unsigned long long)fa,
+            (unsigned long long)fb, status[0].empty() ? 0 : status[0][0], status[1].empty() ? 0 : status[1][0]);
+        linkplay::Player again_a(game_a, ga, 3), again_b(game_b, gb, 4);
+        players[0] = &again_a;
+        players[1] = &again_b;
+        for (int i = 0; i < 2; i++)
+            threads[i] = std::thread([&, i] {
+                try {
+                    players[i]->keep_trying();
+                } catch (const std::exception&) {
+                }
+            });
+        for (int i = 0; i < 2; i++) {
+            if (status[i].empty() || status[i][0] != 2) continue;
+            InstanceGame& g = i == 0 ? game_a : game_b;
+            bool seen = false;
+            while (!seen && now_ms() - t0 < 120000) {
+                Sleep(20);
+                std::vector<uint8_t> st;
+                if (!g.read(linkplay::kSerialStatus, 1, &st) || !g.read(linkplay::kSerialReceived, 1, &received)) break;
+                seen = st[0] != 2 || received[0] == 0xFF;
+            }
+            check(seen, "[%s] the game that drives the clock saw that the cable is out, after %.1f s", g.in.id.c_str(),
+                  (now_ms() - t0) / 1000);
         }
+        while (now_ms() - t0 < 3000) Sleep(20);
+        guard.stop_players();
+        const double s = (now_ms() - t0) / 1000;
+        const double ra = (a.current_sequence() - fa) / s, rb = (b.current_sequence() - fb) / s;
+        check(ra > 50 && rb > 50, "both games kept running after LINK_DETACH (%.1f and %.1f fps)", ra, rb);
+        players[0] = &player_a;
+        players[1] = &player_b;
+    } else {
+        guard.stop_players(); // both have ended, or one has failed
+        for (int i = 0; i < 2; i++)
+            check(errors[i].empty(), "[%s] played the trade%s%s", (i == 0 ? a : b).id.c_str(), errors[i].empty() ? "" : ": ",
+                  errors[i].c_str());
+        if (detach_at) check(false, "the trade was over before frame %llu, the cable was never pulled", (unsigned long long)detach_at);
     }
+    for (Instance* in : {&a, &b})
+        if (in->wait_frame(1, 1000)) dump_frame(*in, out_dir, in->current_sequence(), {});
     say("link packets relayed: A->B %llu (delivered %llu), B->A %llu (delivered %llu)",
         (unsigned long long)a.link_in.load(), (unsigned long long)b.link_out.load(),
         (unsigned long long)b.link_in.load(), (unsigned long long)a.link_out.load());
     check(a.link_in > 0 && b.link_in > 0, "link traffic flowed both ways over the pipes");
-    if (detached) {
-        check(sa > detach_seq + 120 && sb > detach_seq + 120,
-              "both games kept running after LINK_DETACH (A %llu, B %llu frames, detached at %llu)",
-              (unsigned long long)sa, (unsigned long long)sb, (unsigned long long)detach_seq);
-        say("distinct frames after frame %llu: A %zu, B %zu (Gen 1 shows a still \"Waiting...!\" when the cable "
-            "goes mid-trade, as on hardware)",
-            (unsigned long long)(detach_seq + 60), seen_a.size(), seen_b.size());
-        // A frozen screen is the game's own behaviour, so look at the serial state
-        // instead. The internal-clock (master) side must keep completing transfers
-        // with 0xFF (no cable); a transfer left pending by the runtime would never
-        // complete. The external-clock side legitimately waits for a clock forever.
-        const Gen1SerialSyms* sy = gen1_serial_syms(a.game);
-        if (sy && gen1_serial_syms(b.game) == sy) {
-            int masters = 0;
-            for (Instance* in : {&a, &b}) {
-                std::vector<uint8_t> r1, r2;
-                bool ok1 = in->ram_read(100, PV_MEM_BUS, sy->status, 1, &r1) &&
-                           in->ram_read(101, PV_MEM_BUS, sy->receive, 1, &r2);
-                if (!ok1) {
-                    check(false, "[%s] debug RAM read of the serial state after LINK_DETACH", in->id.c_str());
-                    continue;
-                }
-                say("[%s] after LINK_DETACH: hSerialConnectionStatus %02X, hSerialReceiveData %02X", in->id.c_str(),
-                    r1[0], r2[0]);
-                if (r1[0] == 0x02) {
-                    masters++;
-                    check(r2[0] == 0xFF,
-                          "[%s] internal-clock side completes its transfers after LINK_DETACH (received 0xFF = no "
-                          "cable, so no transfer is stuck pending)",
-                          in->id.c_str());
-                }
-            }
-            check(masters == 1, "exactly one game drove the clock after LINK_DETACH (%d)", masters);
-        } else {
-            say("no Gen 1 serial symbols for %s/%s: serial state after LINK_DETACH not checked", a.game.c_str(),
-                b.game.c_str());
-        }
-        a.wait_frame(sa, 1000);
-        b.wait_frame(sb, 1000);
-        dump_frame(a, out_dir, a.current_sequence(), {});
-        dump_frame(b, out_dir, b.current_sequence(), {});
-    }
 
     uint32_t st_a = 0xFFFFFFFF, st_b = 0xFFFFFFFF;
     bool ack_a = a.save_flush(1, 5000, &st_a), ack_b = b.save_flush(1, 5000, &st_b);
@@ -1462,7 +1483,7 @@ static int cmd_link(const Options& o) {
     say("[B] after: player %s, party %s", after_b.player.c_str(), party_text(after_b).c_str());
     check(after_a.valid_size && after_a.checksum_ok, "[%s] session save: Gen 1 main checksum OK", a.id.c_str());
     check(after_b.valid_size && after_b.checksum_ok, "[%s] session save: Gen 1 main checksum OK", b.id.c_str());
-    if (!script_name.empty() && !detached) {
+    if (!detach_at) {
         auto has_ot = [](const Gen1Save& s, const std::string& ot) {
             for (auto& m : s.party)
                 if (m.ot == ot) return true;
@@ -1487,8 +1508,8 @@ int main(int argc, char** argv) {
                "               [--pads F:BUTTONS:DUR,..] [--script FILE] [--save SAV] [--rom ROM]\n"
                "               [--install DIR] [--out DIR] [--volume 0-100|--mute] [--bad-version] [--drop-pipe]\n"
                "               [--rtc-check]\n"
-               "  pvprobe link <gameA> <gameB> [--script t6] [--saves SAV_A SAV_B] [--frames N]\n"
-               "               [--detach-at F] [--install-root DIR] [--out DIR] [--volume 0-100|--mute]\n",
+               "  pvprobe link <gameA> <gameB> [--saves SAV_A SAV_B] [--detach-at F]\n"
+               "               [--install-root DIR] [--out DIR] [--volume 0-100|--mute]\n",
                PV_PROTOCOL_VERSION);
         return 2;
     }

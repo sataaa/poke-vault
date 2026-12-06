@@ -15,10 +15,12 @@
 
 #include "../app/Config.hpp"
 #include "../app/DexPictures.hpp"
+#include "../app/LinkBroker.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
 #include "../app/SaveLibrary.hpp"
 #include "../app/Session.hpp"
+#include "../app/Stage.hpp"
 #include "Widgets.hpp"
 
 namespace pv::ui {
@@ -27,6 +29,7 @@ struct StartupOptions {
     std::optional<std::filesystem::path> data_dir; // --data-dir: use another data root
     uint64 log_frame_hash_at = 0;                   // --log-frame-hash N: log the host's copy of frame N
     std::vector<std::string> autoplay;              // --play <gameId>[,<gameId>...]: start those carts at start
+    std::vector<std::string> autolink;              // --link <gameA>,<gameB>: with --play, join those two
 };
 
 struct DetectedController {
@@ -41,6 +44,7 @@ public:
     ~HostApp();
 
     void init();
+    void autostart();
     void frame();    // one UI frame: input, then drawing
     void shutdown(); // the window is closing: turn every game off within a bounded time
 
@@ -73,6 +77,30 @@ private:
         bool live() const;          // booting or running, not powering off
     };
 
+    // One drawn link cable. The broker says which cables exist; this follows it
+    // and outlives it by the unplug animation.
+    struct DrawnCable {
+        uint64 id = 0, a = 0, b = 0; // broker id, handheld serials
+        double in_t = -1;            // plug-in clock; -1: the new handheld is still rising
+        double out_t = -1;           // unplug clock; -1: still connected
+        int clicks = 0;              // plug clicks played
+        bool plugged = false;        // both games have been told
+        String names;                // "Red ⇄ Blue"
+        Vec2 from{0, 0}, to{0, 0};   // its ports, as last seen
+        double scale = 1;            // line width relative to 3x at 1080p
+        bool placed = false;
+        std::vector<Vec2> points;    // the line as last drawn
+        std::vector<bool> visible;   // per segment: not behind a handheld in between
+    };
+
+    enum class MenuItem { TurnOff, Controller, ControllerChoice, Unplug, Connect, CablePartner };
+    struct MenuEntry {
+        MenuItem kind;
+        int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
+        uint64 target = 0; // CablePartner: handheld serial; Unplug: cable id
+        String label;
+    };
+
     // --- setup and services
     void load_games();
     void apply_theme_and_sound_prefs();
@@ -81,6 +109,7 @@ private:
     int game_index(const std::string& id) const;
 
     // --- frame parts
+    void run_frame();
     void update_layout();
     void handle_global_keys();
     void update_handhelds();
@@ -97,6 +126,11 @@ private:
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, double scale, bool powered, double open, bool audible);
     void draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_left);
+    std::vector<MenuEntry> handheld_menu_entries(const Handheld& h) const;
+    void open_handheld_menu(Handheld& h, int pad);
+    void close_handheld_menu();
+    void hide_held_input(int pad);
+    void handle_pad_menu();
     void draw_cart_menu();
     double stage_reveal() const;
     void draw_saves();
@@ -110,7 +144,18 @@ private:
     void draw_toast();
 
     // --- actions
-    void start_game(int index);
+    bool start_game(int index);
+    void start_connected(int index);
+    void connect_cable(uint64 a, uint64 b);
+    void unplug_cable(uint64 cable);
+    void update_cables();
+    void layout_cables(const std::vector<RectF>& shells);
+    void draw_cables();
+    void draw_cable_menu();
+    DrawnCable* cable_under(const Vec2& pos);
+    std::vector<app::LinkGame> link_games() const;
+    String handheld_name(uint64 serial) const; // "Red"
+    void show_link_toast(const String& message, const String& games);
     void request_turn_off(Handheld& h);
     void set_focus(int index);
     void open_cart_menu(int game);
@@ -146,12 +191,15 @@ private:
     RectF content_area() const;
     std::vector<DetectedController> detect_controllers() const;
     uint32 read_controller(app::ControllerKind kind, int index) const;
+    bool controller_button(app::ControllerKind kind, int index, int code) const;
+    app::InputRouting routing() const; // who plays what, without the buttons
     String gentle_bind_message(app::BindResult r, app::GbButton other) const;
 
     StartupOptions m_opts;
     app::DataPaths m_paths;
     app::Config m_cfg;
     std::unique_ptr<app::SaveLibrary> m_library;
+    app::LinkBroker m_links; // the sessions use it: it outlives them
     std::vector<app::InstalledGame> m_games;
 
     // stage: handhelds left to right in start order
@@ -163,6 +211,14 @@ private:
     std::vector<RectF> m_row_carts; // top-row cart rects, per game, as last drawn
     std::deque<std::pair<int, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close
     double m_fps_t = 0;
+    double m_slow_frame = 0, m_slow_work = 0; // slowest UI frame since the last frame-rate line (s)
+    double m_frame_stamp = -1;
+
+    // link cables
+    std::vector<DrawnCable> m_cables;
+    uint64 m_cable_menu = 0; // cable whose one-item menu is open, 0 = none
+    Vec2 m_cable_menu_at{0, 0};
+    double m_cable_menu_t = 0;
 
     // navigation
     bool m_onboarding = false;
@@ -180,12 +236,21 @@ private:
     bool m_menu_open = false;
     uint64 m_menu_serial = 0;
     bool m_menu_controllers = false;
+    bool m_menu_partners = false; // the list of games to connect to is open
     int m_menu_item = 1;
+    int m_menu_pad = -1;          // the controller that opened it, -1: mouse or keyboard
+    uint32 m_menu_pad_held = 0;   // what that controller held in the last frame
+    int m_menu_nav = 0;           // this frame's controller step: -1 up, 1 down
+    bool m_menu_confirm = false;  // this frame: the controller's A
+    std::map<int, bool> m_pad_stick;     // per controller: its menu button is down
+    std::map<int, uint32> m_pad_hidden;  // per controller: buttons still held from a menu
+    uint32 m_keys_hidden = 0;            // the same for the keyboard
     double m_menu_t = 0;
 
     // top-row cart menu (and keyboard focus in the top row)
     int m_cart_menu = -1; // game index, -1 = closed
     double m_cart_menu_t = 0;
+    int m_cart_item = 0; // 0 on its own, 1 connected
     int m_row_focus = 0;
 
     // modal
@@ -200,6 +265,7 @@ private:
 
     // toast
     String m_toast;
+    String m_toast_games; // not empty: a link cable toast
     double m_toast_t = -1;
 
     // onboarding
