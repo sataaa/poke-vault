@@ -115,7 +115,7 @@ bool HostApp::start_game(int index) {
     case app::StartAction::ReplaceStadium:
     case app::StartAction::StartWhenEmpty: turn_off_and_start(index); return false;
     }
-    if (n64) {
+    if (app::pak::offers_carts(g.game)) {
         open_transfer_pak(index); // it starts the game
         return false;
     }
@@ -982,8 +982,9 @@ void HostApp::draw_cart_menu() {
     const Theme& t = T();
     const auto& g = m_games[m_cart_menu];
     const bool gb = g.game.platform == "gb";
-    // Stadium runs alone, and one start waits at a time.
-    const bool replace = gb && stadium() != nullptr;
+    // A Nintendo 64 game runs alone, and one start waits at a time.
+    const Handheld* n64_running = stadium();
+    const bool replace = n64_running != nullptr;
     const bool can_start = !m_pending.waiting() && (!gb || replace || !at_cap());
     // Red, Blue and Yellow can also start joined to the focused game.
     const bool link = app::has_link_cable(g.game.id) && !replace;
@@ -998,8 +999,8 @@ void HostApp::draw_cart_menu() {
     const String focus_name = fh ? handheld_name(fh->serial) : String();
     String note;
     if (m_pending.waiting()) note = tr(Str::StartWaiting);
-    else if (!gb) note = tr(Str::StadiumRunsAlone);
     else if (replace) note.clear();
+    else if (!gb) note = fill(tr(Str::StadiumRunsAlone), u8(app::cart_label(g.game.title).name));
     else if (at_cap()) note = tr(Str::CapReached);
     else if (refusal == app::LinkRefusal::FocusHasCable) note = fill(tr(Str::FocusHasCable), focus_name);
     else if (refusal == app::LinkRefusal::FocusNotLinkable && app::has_link_cable(focused.id)) note = fill(tr(Str::FocusTurningOff), focus_name);
@@ -1035,7 +1036,8 @@ void HostApp::draw_cart_menu() {
         y += px(34 + 28);
     }
     y += px(18);
-    const String start = tr(replace ? Str::ReplaceStadium : gb ? Str::StartOnItsOwn : Str::StartStadium);
+    const String start = replace ? fill(tr(Str::ReplaceStadium), u8(app::cart_label(m_games[n64_running->game].game.title).name))
+                                 : tr(gb ? Str::StartOnItsOwn : Str::StartStadium);
     const RectF sr{menu.x + pad, y, menu.w - pad * 2, px(60)};
     if (!can_connect) m_cart_item = 0;
     else if (KeyDown.down()) m_cart_item = 1;

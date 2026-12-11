@@ -34,9 +34,10 @@ struct SaveRecord {
 };
 
 // The save formats the library reads. Told from the bytes of a save, not its name.
-// Stadium: the 1 Mbit FlashRAM of the Nintendo 64 cartridge. It is only known by its game.
+// Stadium: the 1 Mbit FlashRAM of a Nintendo 64 cartridge (Pokémon Stadium and Stadium 2).
+// It is only known by its game.
 enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium };
-constexpr size_t kStadiumSaveSize = 0x20000;
+constexpr size_t kStadiumSaveSize = kN64SaveSize;
 // The format of a whole Game Boy save file, with or without a clock block.
 SaveFormat detect_format(const std::vector<uint8_t>& file);
 // The format a game reads and writes; Unknown for games without a Game Boy save.

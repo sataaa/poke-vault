@@ -280,8 +280,9 @@ void HostApp::draw_stadium_modal(double scale) {
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const bool known = m_confirm_start >= 0 && m_confirm_start < (int)m_games.size();
-    const RectF body = card_with_header(card, known ? u8(m_games[m_confirm_start].game.title) : String(),
-                                        tr(Str::StadiumTitle), known ? game_color(m_games[m_confirm_start].game.id) : t.accent);
+    const String title = known ? u8(m_games[m_confirm_start].game.title) : String();
+    const RectF body = card_with_header(card, title, tr(Str::StadiumTitle).replaced(U"{}", title),
+                                        known ? game_color(m_games[m_confirm_start].game.id) : t.accent);
     Array<String> names;
     for (const auto& h : m_hh)
         if (h->off_t < 0) names << u8(app::cart_label(m_games[h->game].game.title).name);

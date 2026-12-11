@@ -5,6 +5,7 @@
 //   onboarding   only a config.json that turns the sounds off: the first start
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
+//   stadium2     an empty library, --play pokestadium2: the stage with Stadium 2, turned off by the close message
 //   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
 //                (--from: Stadium's own save, Red's and Blue's are stored), or in an empty library that
 //                imports --save-a into Red and --save-b into Blue as a player does (only the two carts).
@@ -33,7 +34,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|link|stadium|stadium2|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n",
             why);
     return 2;
@@ -101,7 +102,9 @@ private:
         require(!fs::exists(o.data) || fs::is_empty(o.data, ec), "the data folder " + o.data.string() + " is not empty");
         fs::create_directories(paths.root);
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "interrupt" && o.from.empty()) {
+        if (o.what == "stadium2") {
+            config = "{\"version\":1,\"profileName\":\"Tester\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
+        } else if (o.what == "interrupt" && o.from.empty()) {
             config = "{\"version\":1,\"profileName\":\"Tester\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
             const auto text = read_file(o.app / "games.json");
             std::string err;
@@ -294,6 +297,7 @@ private:
         int sessions = 0;
         if (o.what == "link") options = L" --play pokered,pokeblue --link pokered,pokeblue", sessions = 2;
         if (o.what == "stadium") options = L" --play pokestadium --pak " + wide(m_red), sessions = 1;
+        if (o.what == "stadium2") options = L" --play pokestadium2", sessions = 1;
         std::vector<uint8_t> red_before;
         app::SaveLibrary reader(paths);
         std::string load_error;
@@ -316,6 +320,9 @@ private:
                         log.find("could not be connected") == std::string::npos,
                     "the cable was not plugged in (see host.log)");
         if (o.what == "stadium") require(log.find("--pak") == std::string::npos, "the Transfer Pak was refused (see host.log)");
+        if (o.what == "stadium2")
+            require(log.find("Play: pokestadium2") != std::string::npos && log.find("Transfer Pak:") == std::string::npos,
+                    "Stadium 2 did not start without the picker (see host.log)");
         close_normally(w, 40);
         // Stadium checks the Game Pak in port 1 and writes to it, so the stored save has new bytes.
         if (o.what == "stadium")
@@ -424,7 +431,8 @@ int window_main(int argc, char** argv) {
     WindowOptions o;
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
-    if (o.what != "onboarding" && o.what != "link" && o.what != "stadium" && o.what != "interrupt") return usage_window("unknown check");
+    if (o.what != "onboarding" && o.what != "link" && o.what != "stadium" && o.what != "stadium2" && o.what != "interrupt")
+        return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
         if (i + 1 >= argc) return usage_window(("missing value or unknown option: " + a).c_str());

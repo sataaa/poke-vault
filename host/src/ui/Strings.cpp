@@ -52,8 +52,8 @@ constexpr const char32_t* kEnglish[] = {
     U"▶ Start on its own",
     U"Keep playing",
     U"▶ Start",
-    U"Stadium runs on its own: the Game Boys are turned off first.",
-    U"Turn off Stadium and start",
+    U"{} runs on its own: the Game Boys are turned off first.",
+    U"Turn off {} and start",
     U"Another game is about to start.",
     U"Up to 4 games at once. Turn one off first.",
     U"Controller {}",
@@ -74,7 +74,7 @@ constexpr const char32_t* kEnglish[] = {
     U"The game is still writing its save. If you turn it off now, the save in progress may be lost.",
     U"Keep waiting",
     U"Turn off anyway",
-    U"Start Pokémon Stadium?",
+    U"Start {}?",
     U"Your Game Boy will be turned off.",
     U"Both Game Boys will be turned off.",
     U"All Game Boys will be turned off.",
@@ -294,7 +294,7 @@ constexpr const char32_t* kEnglish[] = {
     // Transfer Pak
     U"{} · Transfer Pak",
     U"Put a cartridge in the Transfer Pak?",
-    U"Pick the cartridges Stadium can use, then press Start.",
+    U"Pick the cartridges {} can use, then press Start.",
     U"Transfer Pak ports",
     U"Port {}",
     U"Empty",
@@ -313,7 +313,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Back",
     U"Transfer Pak · Port {0} · {1}",
     U"PORT {}",
-    U"Stadium couldn't read a ROM: its own, or that of a cartridge in the Transfer Pak. The details below "
+    U"{} couldn't read a ROM: its own, or that of a cartridge in the Transfer Pak. The details below "
     U"say which. Build and install that game again, then try again.",
     U"The game stopped on its own, so nothing from this session was stored. Your saves are as they were "
     U"before. What the session did to {} was set aside: you can keep it from the Saves tab. Recover them "

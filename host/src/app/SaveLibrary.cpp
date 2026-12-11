@@ -68,7 +68,7 @@ SaveFormat format_for_game(const std::string& game_id) {
     if (game_id == "pokered" || game_id == "pokeblue" || game_id == "pokeyellow") return SaveFormat::Gen1;
     if (game_id == "pokegold" || game_id == "pokesilver") return SaveFormat::GoldSilver;
     if (game_id == "pokecrystal") return SaveFormat::Crystal;
-    if (game_id == "pokestadium") return SaveFormat::Stadium;
+    if (game_id == "pokestadium" || game_id == "pokestadium2") return SaveFormat::Stadium;
     return SaveFormat::Unknown;
 }
 

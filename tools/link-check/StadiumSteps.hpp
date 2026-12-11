@@ -15,6 +15,10 @@
 //                                  wait until the picture is like NAME.thumb in the folder of references:
 //                                  average difference of a colour value (0-255), of the whole
 //                                  picture or of a part of it, counted in points of the 64x48 thumb
+//   until NAME TOLERANCE SECONDS [X Y W H] press BUTTONS,BUTTONS... EVERY [GAP]
+//                                  like compare, and meanwhile presses the buttons one after another, GAP
+//                                  seconds apart (0.5), every EVERY seconds: plays a battle without reading
+//                                  memory
 //   peek ADDRESS LENGTH            prints console memory (0x80000000 and up)
 //   cart PORT OFFSET LENGTH        prints the RAM of the cartridge in a Transfer Pak
 //   expect ADDRESS HEX [SECONDS]   waits until console memory holds these bytes
@@ -384,6 +388,57 @@ public:
             if (words >> part.x) ok = ok && words >> part.y >> part.w >> part.h && part.valid();
             else part = {};
             if (ok) return compare(a, tolerance, seconds, part);
+        } else if (verb == "until") {
+            double tolerance = 0, every = 0;
+            ok = (bool)(words >> a >> tolerance >> seconds);
+            ThumbPart part;
+            std::string w;
+            ok = ok && (bool)(words >> w);
+            if (ok && w != "press") {
+                part.x = atoi(w.c_str());
+                ok = words >> part.y >> part.w >> part.h >> w && w == "press" && part.valid();
+            }
+            std::string list;
+            double gap = 0.5;
+            ok = ok && words >> list >> every && every >= 1;
+            if (ok && words >> gap) ok = gap >= 0.1 && gap < every;
+            std::vector<uint32_t> presses;
+            for (size_t at = 0; ok && at <= list.size();) {
+                const size_t comma = std::min(list.find(',', at), list.size());
+                uint32_t buttons = 0;
+                ok = n64_buttons(list.substr(at, comma - at), &buttons);
+                presses.push_back(buttons);
+                at = comma + 1;
+            }
+            if (ok) {
+                const std::vector<uint8_t> want = read_file(refs / utf8_path(a + ".thumb"));
+                double best = 255.0, pressed = -every;
+                const double t0 = now();
+                // Waits up to `wait` seconds for the picture; false when it is there.
+                const auto watch = [&](double wait) {
+                    const double w0 = now();
+                    do {
+                        Picture p;
+                        if (g.picture(&p)) best = thumbnail_difference(want, thumbnail(p.bgra.data(), p.width, p.height, p.stride), part);
+                        if (best <= tolerance) return false;
+                    } while (now() - w0 < wait && sleep(0.05));
+                    return now() - w0 >= wait;
+                };
+                size_t next = 0;
+                while (now() - t0 < seconds && watch(next ? gap : std::max(0.05, pressed + every - now()))) {
+                    if (next == 0) pressed = now();
+                    pad.buttons |= presses[next];
+                    send_pad();
+                    if (!sleep(0.15)) return false;
+                    pad.buttons &= ~presses[next];
+                    send_pad();
+                    next = (next + 1) % presses.size();
+                }
+                check(best <= tolerance, "picture like %s while pressing %s: difference %.1f (limit %.1f), %.1f s%s", a.c_str(),
+                      list.c_str(), best, tolerance, now() - t0, want.empty() ? ", no such reference" : "");
+                if (best > tolerance) dump(a + "-failed");
+                return best <= tolerance;
+            }
         } else if (verb == "peek" || verb == "cart") {
             std::string at, len;
             uint32_t cart = 0;

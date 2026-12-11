@@ -31,7 +31,7 @@ struct StartupOptions {
     uint64 log_frame_hash_at = 0;                   // --log-frame-hash N: log the host's copy of frame N
     std::vector<std::string> autoplay;              // --play <gameId>[,<gameId>...]: start those carts at start
     std::vector<std::string> autolink;              // --link <gameA>,<gameB>: with --play, join those two
-    std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play pokestadium, its ports (- = empty)
+    std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play of a Nintendo 64 game, its ports (- = empty)
 };
 
 struct DetectedController {

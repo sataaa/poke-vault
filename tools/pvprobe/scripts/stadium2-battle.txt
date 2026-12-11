@@ -1,0 +1,60 @@
+# Pokémon Stadium 2: title, menus and a Battle Now! against the computer (Easy) with
+# rental Pokémon, played to its result with the first move each turn, for
+#
+#   pvprobe boot pokestadium2 --mute --steps stadium2-battle.txt --refs FOLDER
+#
+# The reference pictures (.thumb, 64x48 points) are of the game, so they are not in the
+# repository. Make them as for Pokémon Stadium (see stadium-battle.txt): a "compare X"
+# without its reference writes X-failed.png and X-failed.thumb to the output folder and
+# ends the run; when the PNG shows the right screen, copy the .thumb to FOLDER\X.thumb.
+
+wait 10
+measure title
+# The intro and the title.
+compare title 10 60
+end
+
+hold START 0.15
+compare pak-check 6 20
+wait 2                          # the screen takes buttons once it stands still
+hold A 0.15
+compare main-menu 6 20
+wait 2
+hold LEFT 0.15
+wait 1.5
+hold A 0.15                     # Battle Now!
+compare who-battles 6 10
+wait 1
+hold A 0.15                     # 1P Battle
+compare com-level 6 10
+wait 1
+hold LEFT 0.15
+wait 1
+hold A 0.15                     # Easy
+compare vs 20 20
+dump vs
+wait 1
+hold A 0.15
+compare select-three 10 20
+wait 1
+hold A 0.15
+wait 1.5
+hold B 0.15
+wait 1.5
+hold CL 0.15
+wait 2
+dump three-selected
+hold A 0.15                     # Is this OK? Yes
+
+# The first turn: the bar "A BATTLE  B POKéMON  S RUN" stands still.
+compare command-bar 12 60 19 3 36 3
+dump battle
+measure battle 29.5
+wait 5
+end
+# BATTLE, then the move on C-Up, every turn, until the result is shown.
+until result RESULT_TOL 900 press A,CU 4
+dump result
+wait 3
+dump end
+flush

@@ -31,7 +31,7 @@ exit /b 2
 :recompiler
 call :configure "%R%\src\n64recomp" "%R%\win-recompiler"
 if errorlevel 1 (echo BUILD_EXIT=1 & exit /b 1)
-cmake --build "%R%\win-recompiler" --target N64RecompCLI --parallel %JOBS%
+cmake --build "%R%\win-recompiler" --target N64RecompCLI RSPRecomp --parallel %JOBS%
 goto done
 
 :generate

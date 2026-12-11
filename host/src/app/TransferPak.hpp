@@ -1,4 +1,4 @@
-// The rules of the Transfer Pak picker: which saves Stadium can use, which controller
+// The rules of the Transfer Pak picker: which saves a Nintendo 64 game can use, which controller
 // port each picked one goes to, how the focus moves, and what a controller's buttons
 // mean in a dialog. Plain rules, no drawing.
 #pragma once
@@ -33,9 +33,15 @@ struct Cart {
     CartState state = CartState::Ready;
 };
 
-// The save in each Red, Blue and Yellow cartridge in shelf order, then the other saves of
-// those games, oldest first. Decided by the game a save belongs to, never by its bytes.
-std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games);
+// A Nintendo 64 game whose Transfer Pak takes cartridges: it starts with the picker,
+// and --pak is accepted for it. One with an empty transferPakGames starts without.
+bool offers_carts(const CatalogGame& game);
+
+// The save in the cartridge of each game in `takes` (the Nintendo 64 game's
+// transferPakGames) in shelf order, then the other saves of those games, oldest first.
+// Decided by the game a save belongs to, never by its bytes. Nothing when `takes` is empty.
+std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games,
+                          const std::vector<std::string>& takes);
 
 enum class Pick { Picked, Unpicked, Full, Unusable };
 
@@ -80,9 +86,9 @@ private:
 };
 
 // Ports as given on the command line: save ids, "" or "-" for an empty port. False with the
-// reason when one of them is not a usable save; more than four are refused.
+// reason when one of them is not a usable save of a game in `takes`; more than four are refused.
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,
-               std::vector<PakCart>* out, std::string* why);
+               const std::vector<std::string>& takes, std::vector<PakCart>* out, std::string* why);
 
 // What Stadium is told about its Transfer Paks: for each cart the ROM and the session's copy of
 // the save, which is added to `uses`.

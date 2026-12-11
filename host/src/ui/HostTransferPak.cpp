@@ -72,7 +72,7 @@ void HostApp::open_transfer_pak(int game) {
     if (m_tab != Tab::Library) switch_tab(Tab::Library);
     m_pak_game = game;
     m_pak_rev = m_library->revision();
-    m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games));
+    m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games, m_games[game].game.transfer_pak_games));
     m_pak_phase = PakPhase::Choose;
     m_pak_t = 0;
     m_pak_scroll = 0;
@@ -95,7 +95,8 @@ bool HostApp::pak_holds(int game) const {
 int HostApp::pak_port(int game) const {
     const Handheld* h = stadium();
     if (!h || !h->session || h->off_t >= 0 || game < 0 || game >= (int)m_games.size()) return 0;
-    if (app::format_for_game(m_games[game].game.id) != app::SaveFormat::Gen1) return 0;
+    const auto& takes = m_games[h->game].game.transfer_pak_games;
+    if (std::find(takes.begin(), takes.end(), m_games[game].game.id) == takes.end()) return 0;
     const std::string save = m_library->cartridge_save(m_games[game].game.id);
     for (const app::PakCart& p : h->session->paks())
         if (p.save_id == save) return p.port;
@@ -106,7 +107,8 @@ int HostApp::pak_port(int game) const {
 bool HostApp::refresh_pak() {
     m_pak_rev = m_library->revision();
     const app::pak::Picker before = m_pak;
-    const std::vector<std::string> out = m_pak.refresh(app::pak::offered(*m_library, m_games));
+    const std::vector<std::string> out =
+        m_pak.refresh(app::pak::offered(*m_library, m_games, m_games[m_pak_game].game.transfer_pak_games));
     if (out.empty()) return true;
     for (const std::string& id : out) PV_LOG("Transfer Pak: save '%s' can no longer be used", id.c_str());
     // The player's name can't be read from a damaged or deleted save; its cartridge's can.
@@ -255,7 +257,8 @@ void HostApp::draw_transfer_pak() {
         RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
         const String kicker = m_pak_game >= 0 ? fill(tr(Str::PakKicker), u8(m_games[m_pak_game].game.title)) : String();
         const RectF body = card_with_header(card, kicker, tr(Str::PakTitle), m_pak_game >= 0 ? game_color(m_games[m_pak_game].game.id) : t.accent);
-        text(tr(m_pak.any_ready() ? Str::PakLead : Str::PakNothing), 26, Vec2{x0, body.y + px(22)}, t.ink);
+        const String lead = m_pak_game >= 0 ? fill(tr(Str::PakLead), u8(app::cart_label(m_games[m_pak_game].game.title).name)) : String();
+        text(m_pak.any_ready() ? lead : tr(Str::PakNothing), 26, Vec2{x0, body.y + px(22)}, t.ink);
 
         // Captions, rings and port tags of the carts.
         {

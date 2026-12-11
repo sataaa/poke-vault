@@ -13,7 +13,7 @@
 //                [--pads F:BUTTONS:DUR,...] [--script FILE] [--save SAV] [--rom ROM]
 //                [--install DIR] [--out DIR] [--volume 0-100] [--bad-version] [--drop-pipe]
 //                [--rtc-check]
-//   pvprobe boot pokestadium [--steps FILE|-] [--refs DIR] [--crash]
+//   pvprobe boot pokestadium|pokestadium2 [--steps FILE|-] [--refs DIR] [--crash]
 //                [--save SAV] [--rom ROM] [--install DIR] [--out DIR] [--volume 0-100|--mute]
 //                [--bad-version] [--drop-pipe] [--pak PORT=GAME:SAV] [--kill-during-write saving|writing]
 //                [--expect-error CODE] [--expect-save PORT=TEXT]
@@ -52,6 +52,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <atomic>
@@ -472,6 +473,23 @@ static BOOL CALLBACK count_windows(HWND hwnd, LPARAM lp) {
         if (IsWindowVisible(hwnd)) wc->visible++;
     }
     return TRUE;
+}
+
+// Whether the process has loaded a module of this file name (case ignored).
+static bool has_module(DWORD pid, const wchar_t* name) {
+    HANDLE snap = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 10 && snap == INVALID_HANDLE_VALUE; i++) {
+        snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+        if (snap == INVALID_HANDLE_VALUE && GetLastError() == ERROR_BAD_LENGTH) Sleep(10); // the list changed meanwhile
+        else break;
+    }
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W m = {};
+    m.dwSize = sizeof m;
+    bool found = false;
+    for (BOOL ok = Module32FirstW(snap, &m); ok && !found; ok = Module32NextW(snap, &m)) found = _wcsicmp(m.szModule, name) == 0;
+    CloseHandle(snap);
+    return found;
 }
 
 static int visible_windows(DWORD pid) {
@@ -1002,7 +1020,6 @@ static fs::path root_folder() {
 static const fs::path kRoot = root_folder();
 static const fs::path kDefaultAppRoot = kRoot / "app" / "games";
 static const fs::path kDefaultRomRoot = kRoot / "build" / "gb" / "roms";
-static const fs::path kDefaultN64RomRoot = kRoot / "build" / "stadium" / "roms";
 static const fs::path kDefaultRefs = kRoot / "build" / "stadium" / "refs";
 static const fs::path kDefaultOutRoot = kRoot / "build" / "pvprobe" / "out";
 static const fs::path kRefSaves = kRoot / "build" / "reference" / "saves";
@@ -1032,7 +1049,9 @@ static bool prepare_instance(Instance& in, const std::string& game, int n, const
     std::error_code ec;
     fs::remove_all(session, ec);
     fs::create_directories(session, ec);
-    fs::path rom_src = o.has("--rom") ? fs::u8path(o.get("--rom")) : (in.n64 ? kDefaultN64RomRoot : kDefaultRomRoot) / fs::u8path(ce.rom_file);
+    // A Nintendo 64 game's install folder holds the player's ROM; the Game Boy games' are built in one folder.
+    fs::path rom_src = o.has("--rom") ? fs::u8path(o.get("--rom"))
+                                      : (in.n64 ? in.install_dir : kDefaultRomRoot) / fs::u8path(ce.rom_file);
     in.rom = session / fs::u8path(ce.rom_file);
     if (!fs::copy_file(rom_src, in.rom, fs::copy_options::overwrite_existing, ec)) {
         say("cannot copy ROM %ls: %s", rom_src.c_str(), ec.message().c_str());
@@ -1090,6 +1109,8 @@ static void runtime_checks(Instance& in, const Snapshot& before_install) {
           eps, detail.c_str());
     int wins = visible_windows(in.pi.dwProcessId);
     check(wins == 0, "[%s] visible windows: %d", in.id.c_str(), wins);
+    // Functions the static build missed run in the interpreter: TinyCC is never loaded.
+    check(!has_module(in.pi.dwProcessId, L"libtcc.dll"), "[%s] libtcc.dll is not loaded", in.id.c_str());
     (void)before_install;
 }
 
@@ -1143,6 +1164,9 @@ static void check_drop_pipe(Instance& in, DWORD timeout_ms = 5000) {
 // ---------------------------------------------------------------------------
 // Nintendo 64 games
 // ---------------------------------------------------------------------------
+//
+// The ROM is the one installed beside the game unless --rom names another, and at
+// the end the save is copied to <out>/<gameId>.sav.
 //
 // They publish a picture only when it changed, so a run is timed in seconds and
 // not in frames. --steps names a text file (- reads the steps from stdin while
@@ -1573,7 +1597,7 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
     check(!saved || fs::file_size(in.save, ec) == kN64SaveBytes, "[%s] save: %s", in.id.c_str(),
           saved ? (std::to_string(fs::file_size(in.save, ec)) + " bytes").c_str() : "none, the game did not save");
     say("[%s] rumble messages: %d", in.id.c_str(), in.rumbles.load());
-    if (saved) fs::copy_file(in.save, out_dir / "pokestadium.sav", fs::copy_options::overwrite_existing, ec);
+    if (saved) fs::copy_file(in.save, out_dir / fs::u8path(game + ".sav"), fs::copy_options::overwrite_existing, ec);
     for (auto& [port, save] : in.paks) {
         const Gen1Save now = gen1_read(save);
         const fs::path copy = out_dir / ("port" + std::to_string(port) + ".sav");
@@ -2214,7 +2238,7 @@ int main(int argc, char** argv) {
                "               [--pads F:BUTTONS:DUR,..] [--script FILE] [--save SAV] [--rom ROM]\n"
                "               [--install DIR] [--out DIR] [--volume 0-100|--mute] [--bad-version] [--drop-pipe]\n"
                "               [--rtc-check]\n"
-               "  pvprobe boot pokestadium [--steps FILE|-] [--refs DIR] [--crash] [--save SAV] [--rom ROM]\n"
+               "  pvprobe boot pokestadium|pokestadium2 [--steps FILE|-] [--refs DIR] [--crash] [--save SAV] [--rom ROM]\n"
                "               [--install DIR] [--out DIR] [--volume 0-100|--mute] [--bad-version] [--drop-pipe]\n"
                "               [--pak PORT=GAME:SAV]... [--kill-during-write saving|writing] [--expect-error CODE]\n"
                "               [--expect-save PORT=TEXT]...\n"

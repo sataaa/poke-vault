@@ -17,15 +17,19 @@
 # PV_ROOT is the folder for everything (default /mnt/d/games/poke-vault).
 #
 # Steps: fetch pins -> extract + verify the ROM -> build pret's .elf -> build
-# N64Recomp -> generate C -> clang-cl build (PV_SPOKE=ON) -> install to
-# <install-root>/pokestadium/. Every ROM-derived file stays under --build-root
+# N64Recomp and RSPRecomp -> generate C (game and RSP microcode) -> clang-cl build
+# (PV_SPOKE=ON) -> install to <install-root>/pokestadium/. The recompiler, runtime
+# and RT64 pins are shared with Pokémon Stadium 2 (tools/n64-libs/pins.env). Every ROM-derived file stays under --build-root
 # and --install-root; nothing is written into this repository.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$(cd "$HERE/../.." && pwd -P)"
+GAME_PINS="$HERE/pins.env"
 # shellcheck source=pins.env
-source "$HERE/pins.env"
+source "$GAME_PINS"
+# shellcheck source=../n64-libs/pins.env
+source "$HERE/../n64-libs/pins.env"
 # shellcheck source=../pv-root.sh
 source "$HERE/../pv-root.sh"
 
@@ -58,6 +62,9 @@ done
 
 log() { printf '\n[stadium-build] %s\n' "$*"; }
 die() { printf '[stadium-build] ERROR: %s\n' "$*" >&2; exit 1; }
+# shellcheck source=../n64-libs/n64-libs.sh
+source "$HERE/../n64-libs/n64-libs.sh"
+n64_check_pins
 
 # --- 0. sanity ---------------------------------------------------------------
 for tool in git python3 make gcc curl unzip rsync sha256sum md5sum cmp mips-linux-gnu-ld cmd.exe wslpath; do
@@ -119,7 +126,6 @@ submodules() { # <dir> [--recursive] [paths...]
     retry git -C "$dir" submodule update -q --init --depth 1 "$@" \
         || retry git -C "$dir" submodule update -q --init "$@" || die "cannot fetch the submodules of $dir"
 }
-ENGINE_SUBMODULES=(lib/ELFIO lib/fmt lib/rabbitizer lib/sljit lib/tomlplusplus)
 
 rom_field() { python3 -I -c 'import json,sys; g=next(g for g in json.load(open(sys.argv[1]))["games"] if g["id"]==sys.argv[2]); print(g.get(sys.argv[3]) or g["accepted"][0][sys.argv[3]])' "$REPO/protocol/games.json" "$GAME" "$1"; }
 ROM_FILE="$(rom_field romFile)"
@@ -129,45 +135,21 @@ log "1/7 fetching pinned sources"
 fetch_pin "$STADIUM_REPO" "$STADIUM_COMMIT" "$SRC"
 cmp -s "$SRC/include/pvproto.h" "$REPO/protocol/pvproto.h" \
     || die "the fork's vendored include/pvproto.h differs from protocol/pvproto.h: re-vendor and re-pin"
-if [[ ! -d "$SRC/n64recomp/.git" ]] || ! stamped n64recomp "$N64RECOMP_COMMIT"; then
-    rm -rf "$SRC/n64recomp"
-    fetch_pin "$N64RECOMP_REPO" "$N64RECOMP_COMMIT" "$SRC/n64recomp"
-    submodules "$SRC/n64recomp" "${ENGINE_SUBMODULES[@]}"
-    stamp n64recomp "$N64RECOMP_COMMIT"
-fi
-# A library is its pin plus the fork's numbered patches. It is put together again
-# when either changed, beside the old one, and only what differs is copied over: the
-# other files keep their times, so a changed patch does not compile everything again.
-for lib in N64ModernRuntime rt64 concurrentqueue SlotMap; do
+# The shared libraries are fetched at their pins as they are: their fixes are commits.
+[[ ! -d "$SRC/patches/N64ModernRuntime" && ! -d "$SRC/patches/rt64" ]] \
+    || die "the fork still carries patches/ for the shared libraries; they belong in the library forks"
+n64_fetch_libs
+# Header-only libraries of the game itself.
+for lib in concurrentqueue SlotMap; do
     repo_var="LIB_REPO_$lib"; commit_var="LIB_COMMIT_$lib"
-    patches=()
-    if [[ -d "$SRC/patches/$lib" ]]; then mapfile -t patches < <(find "$SRC/patches/$lib" -name '*.patch' | sort); fi
-    want="${!commit_var} engine=$N64RECOMP_COMMIT"
-    if (( ${#patches[@]} )); then want+=" $(cat "${patches[@]}" | sha256sum | cut -c1-64)"; fi
-    if [[ -d "$SRC/lib/$lib/.git" ]] && stamped "lib-$lib" "$want"; then
+    if [[ -d "$SRC/lib/$lib/.git" ]] && stamped "lib-$lib" "${!commit_var}"; then
         echo "  $lib is up to date"
         continue
     fi
     rm -f "$STAMPS/lib-$lib"
-    new="$BUILD_ROOT/lib.new/$lib"
-    rm -rf "$new"
-    fetch_pin "${!repo_var}" "${!commit_var}" "$new"
-    case "$lib" in
-        rt64) submodules "$new" --recursive ;;
-        N64ModernRuntime)
-            submodules "$new" thirdparty/miniz thirdparty/o1heap thirdparty/xxHash
-            # Its own engine pin is an unpublished commit, and the generated code needs ours.
-            rm -rf "$new/N64Recomp"
-            fetch_pin "$N64RECOMP_REPO" "$N64RECOMP_COMMIT" "$new/N64Recomp"
-            submodules "$new/N64Recomp" "${ENGINE_SUBMODULES[@]}" ;;
-    esac
-    for patch in "${patches[@]}"; do
-        git -C "$new" apply --whitespace=nowarn "$patch" || die "$(basename "$patch") does not apply to $lib"
-    done
-    mkdir -p "$SRC/lib/$lib"
-    rsync -rlc --delete "$new/" "$SRC/lib/$lib/" || die "cannot copy $lib into place"
-    rm -rf "$BUILD_ROOT/lib.new"
-    stamp "lib-$lib" "$want"
+    rm -rf "$SRC/lib/$lib"
+    fetch_pin "${!repo_var}" "${!commit_var}" "$SRC/lib/$lib"
+    stamp "lib-$lib" "${!commit_var}"
 done
 if [[ ! -d "$BUILD_ROOT/sdl2" ]] || ! stamped sdl2 "$SDL2_SHA256"; then
     mkdir -p "$BUILD_ROOT/dl"
@@ -231,7 +213,7 @@ win_step() { # <step> <log name>
 }
 
 # --- 4. recompiler ---------------------------------------------------------------
-log "4/7 building N64Recomp"
+log "4/7 building N64Recomp and RSPRecomp"
 win_step recompiler recompiler-build
 
 # --- 5. generate -----------------------------------------------------------------
@@ -247,6 +229,21 @@ else
     cp "$ROM" "$SRC/baserom.z64"
     win_step generate generate
     stamp generated "$GEN_STAMP"
+fi
+# The RSP microcode (audio, JPEG, the GB Tower's Game Boy video) is recompiled from
+# the ROM too. The audio microcode is first laid out as it lies in the RSP's memory.
+RSP_TOMLS=(aspMain.us.1.0.toml rsp/gbTowerMain.us.rev1.toml rsp/gbTowerColorMain.us.rev1.toml rsp/njpgdspMain.us.toml)
+RSP_STAMP="$(cd "$SRC" && sha256sum "$BUILD_ROOT/win-recompiler/RSPRecomp.exe" "$ROM" tools/build_aspmain_combined.py "${RSP_TOMLS[@]}" | cut -c1-64)"
+if ls "$SRC"/rsp/*.cpp >/dev/null 2>&1 && stamped rsp "$RSP_STAMP"; then
+    log "5/7 RSP microcode C is up to date"
+else
+    log "5/7 recompiling the RSP microcode from the ROM"
+    rm -f "$STAMPS/rsp" "$SRC"/rsp/*.cpp
+    cp "$ROM" "$SRC/baserom.z64"
+    python3 -I "$SRC/tools/build_aspmain_combined.py" --rom "$SRC/baserom.z64" --out "$SRC/aspmain_combined.bin" > "$LOGS/rsp.log" \
+        || die "the audio microcode could not be laid out, see $LOGS/rsp.log"
+    n64_gen_rsp "${RSP_TOMLS[@]}"
+    stamp rsp "$RSP_STAMP"
 fi
 
 # --- 6. game ---------------------------------------------------------------------
@@ -276,8 +273,9 @@ cp "$ROM" "$dst/"
 {
     echo "gameId=$GAME"
     echo "game=$STADIUM_REPO@$(git -C "$SRC" rev-parse HEAD)"
-    for lib in N64ModernRuntime rt64 concurrentqueue SlotMap; do v="LIB_COMMIT_$lib"; echo "$lib=${!v}"; done
-    echo "n64recomp=$N64RECOMP_COMMIT pret=$PRET_COMMIT sdl2=$SDL2_VERSION"
+    n64_build_info
+    for lib in concurrentqueue SlotMap; do v="LIB_COMMIT_$lib"; echo "$lib=${!v}"; done
+    echo "pret=$PRET_COMMIT sdl2=$SDL2_VERSION"
     echo "clang=$CLANG_VERSION msvc=$MSVC_VCVARS_VER spoke=ON"
     echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$dst/BUILD-INFO.txt"

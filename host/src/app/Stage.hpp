@@ -58,7 +58,7 @@ struct StageSlot {
 // than leave the window.
 std::vector<StageSlot> stage_layout(int count, int focus, double window_w, int window_h);
 
-// --- Pokémon Stadium: the Nintendo 64 runs alone
+// --- Pokémon Stadium and Stadium 2: the Nintendo 64 runs alone, one game at a time
 
 // What picking a cartridge does.
 enum class StartAction {
@@ -66,13 +66,13 @@ enum class StartAction {
     StartWhenEmpty, // a game of the other console is off, but has not left the stage yet
     Focus,          // it is already running
     Full,           // four handhelds run
-    ConfirmStadium, // Stadium while Game Boys run: ask before turning them off
-    ReplaceStadium, // a Game Boy game while Stadium runs: offer to turn Stadium off
+    ConfirmStadium, // a Nintendo 64 game while Game Boys run: ask before turning them off
+    ReplaceStadium, // any other game while a Nintendo 64 game runs: offer to turn that one off
     Wait,           // another start is waiting for games that are turning off
 };
 struct RunningGames {
     int handhelds = 0;
-    bool stadium = false;
+    bool stadium = false;       // a Nintendo 64 game runs
     bool this_one = false;      // the picked cartridge is one of them
     bool start_pending = false; // see PendingStart
     bool leaving = false;       // a game of the other console is off and leaving the stage

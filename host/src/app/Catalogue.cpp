@@ -31,6 +31,7 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
         if (err) *err = "games.json: no \"games\" array";
         return out;
     }
+    std::string refused;
     for (const Json& g : games.items()) {
         CatalogGame c;
         c.id = g["id"].as_string();
@@ -39,9 +40,19 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
         c.exe = g["exe"].as_string();
         c.rom_file = g["romFile"].as_string();
         if (c.id.empty() || c.exe.empty() || c.rom_file.empty()) continue;
+        if (c.platform == "n64") {
+            const double size = g["saveSize"].as_number(0);
+            if (size != (double)kN64SaveSize) {
+                refused += (refused.empty() ? "" : "; ") + c.id + ": saveSize is not " + std::to_string(kN64SaveSize);
+                continue;
+            }
+            c.save_size = kN64SaveSize;
+            for (const Json& t : g["transferPakGames"].items())
+                if (!t.as_string().empty()) c.transfer_pak_games.push_back(t.as_string());
+        }
         out.push_back(std::move(c));
     }
-    if (err) err->clear();
+    if (err) *err = refused.empty() ? std::string() : "games.json: " + refused;
     return out;
 }
 

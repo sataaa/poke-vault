@@ -6,7 +6,8 @@
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
 // --link           with --play: join those two with a link cable once both run
-// --pak            with --play pokestadium: the saves in ports 1-4 of its Transfer Pak (- = empty port)
+// --pak            with --play of a Nintendo 64 game whose Transfer Pak takes cartridges: the saves
+//                  in ports 1-4 of its Transfer Pak (- = empty port)
 // --log-frame-hash write the hash of the host's own copy of frame N to host.log
 #include <Siv3D.hpp>
 

@@ -94,8 +94,8 @@ static void test_games_json() {
     std::string err;
     auto games = app::parse_games_json(platform::read_text(games_json_path), &err);
     CHECK(err.empty());
-    CHECK(games.size() == 7);
-    if (games.size() == 7) {
+    CHECK(games.size() == 8);
+    if (games.size() == 8) {
         CHECK(games[0].id == "pokered");
         CHECK(games[0].exe == "pokered.exe");
         CHECK(games[0].rom_file == "pokered.gb");
@@ -110,11 +110,36 @@ static void test_games_json() {
         CHECK(games[5].platform == "gb");
         CHECK(games[6].id == "pokestadium");
         CHECK(games[6].platform == "n64");
+        CHECK(games[6].save_size == app::kN64SaveSize);
+        CHECK((games[6].transfer_pak_games == std::vector<std::string>{"pokered", "pokeblue", "pokeyellow"}));
+        CHECK(games[7].id == "pokestadium2");
+        CHECK(games[7].title == "Pok\xC3\xA9mon Stadium 2");
+        CHECK(games[7].platform == "n64");
+        CHECK(games[7].exe == "PokemonStadium2Recomp.exe");
+        CHECK(games[7].rom_file == "pokestadium2.us.z64");
+        CHECK(games[7].save_size == app::kN64SaveSize);
+        CHECK(games[7].transfer_pak_games.empty());
+        CHECK(games[0].save_size == 0 && games[0].transfer_pak_games.empty()); // Game Boy games have neither
     }
     app::parse_games_json("{ not json", &err);
     CHECK(!err.empty());
     auto none = app::parse_games_json("{\"games\": [{\"id\": \"x\"}]}", &err);
     CHECK(none.empty()); // no exe / romFile: dropped
+    // A Nintendo 64 entry needs the FlashRAM's size: any other, or none, is refused by name.
+    const auto n64 = [&](const std::string& extra) {
+        return app::parse_games_json("{\"games\": [{\"id\": \"n\", \"platform\": \"n64\", \"exe\": \"n.exe\", "
+                                     "\"romFile\": \"n.z64\"" + extra + "}, "
+                                     "{\"id\": \"g\", \"exe\": \"g.exe\", \"romFile\": \"g.gb\"}]}",
+                                     &err);
+    };
+    for (const char* bad : {"", ", \"saveSize\": 32768", ", \"saveSize\": \"131072\"", ", \"saveSize\": 131073"}) {
+        const auto g = n64(bad);
+        CHECK(g.size() == 1 && g[0].id == "g");
+        CHECK(err.find("n: saveSize is not 131072") != std::string::npos);
+    }
+    const auto ok = n64(", \"saveSize\": 131072, \"transferPakGames\": [\"pokered\"]");
+    CHECK(err.empty() && ok.size() == 2);
+    if (ok.size() == 2) CHECK((ok[0].transfer_pak_games == std::vector<std::string>{"pokered"}));
 }
 
 static void test_build_info() {
@@ -188,6 +213,8 @@ static void test_cart_label() {
     l = app::cart_label("Pok\xC3\xA9mon Red Version");
     CHECK(l.name == "Red");
     CHECK(app::cart_label("Pok\xC3\xA9mon Stadium").name == "Stadium");
+    // The short name the dialogs use for the Nintendo 64 games: "Turn off Stadium 2 and start".
+    CHECK(app::cart_label("Pok\xC3\xA9mon Stadium 2").name == "Stadium 2");
     CHECK(app::cart_label("Pok\xC3\xA9mon Gold Version").name == "Gold");
     CHECK(app::cart_label("Pok\xC3\xA9mon Crystal Version").name == "Crystal");
 }
@@ -614,6 +641,8 @@ static void test_gen2_formats() {
     CHECK(app::format_for_game("pokesilver") == SaveFormat::GoldSilver);
     CHECK(app::format_for_game("pokecrystal") == SaveFormat::Crystal);
     CHECK(app::format_for_game("pokestadium") == SaveFormat::Stadium);
+    CHECK(app::format_for_game("pokestadium2") == SaveFormat::Stadium);
+    CHECK(app::has_own_save("pokestadium2"));
     CHECK(app::format_for_game("other") == SaveFormat::Unknown);
     CHECK(app::has_own_save("pokestadium") && !app::has_own_save("pokered"));
 }
@@ -2850,17 +2879,17 @@ static void test_stage_cable_shape() {
 
 // --- Nintendo 64 ------------------------------------------------------------
 
-static void test_stadium_save() {
-    app::DataPaths paths{fresh_dir("lib-stadium")};
+static void test_n64_own_save(const std::string& game) {
+    app::DataPaths paths{fresh_dir(("lib-" + game).c_str())};
     app::SaveLibrary lib(paths);
     std::string err;
     lib.load(&err);
-    lib.set_installed({fake_game("pokered"), fake_game("pokestadium")});
-    const std::string sid = lib.cartridge_save("pokestadium");
-    CHECK(sid == "pokestadium");
-    const fs::path canonical = paths.root / "gamedata" / "pokestadium" / "pokestadium.sav";
+    lib.set_installed({fake_game("pokered"), fake_game("pokestadium"), fake_game("pokestadium2")});
+    const std::string sid = lib.cartridge_save(game);
+    CHECK(sid == game);
+    const fs::path canonical = paths.root / "gamedata" / game / (game + ".sav");
     CHECK(lib.canonical_path(sid) == canonical);
-    const fs::path working = paths.sessions() / "pokestadium-1" / "pokestadium.sav";
+    const fs::path working = paths.sessions() / (game + "-1") / (game + ".sav");
 
     // First play: no file yet, so the game starts with blank memory. It may never save.
     write_file(working, "stale");
@@ -2871,8 +2900,8 @@ static void test_stadium_save() {
     CHECK(!fs::exists(canonical));
 
     // One lock; the saved bytes land in gamedata.
-    CHECK(lib.acquire(sid, "pokestadium-1", working));
-    CHECK(!lib.acquire(sid, "pokestadium-2", working));
+    CHECK(lib.acquire(sid, (game + "-1"), working));
+    CHECK(!lib.acquire(sid, (game + "-2"), working));
     const std::string first(app::kStadiumSaveSize, '\x11');
     write_file(working, first);
     CHECK(lib.commit(sid, working, &err));
@@ -2889,7 +2918,7 @@ static void test_stadium_save() {
     }
     const auto backups = lib.list_backups(sid);
     CHECK((int)backups.size() == app::SaveLibrary::kBackupsKept);
-    CHECK(lib.backups_dir(sid) == paths.root / "gamedata" / "pokestadium" / "backups");
+    CHECK(lib.backups_dir(sid) == paths.root / "gamedata" / game / "backups");
     if (!backups.empty())
         CHECK(platform::read_text(backups.front().path) == std::string(app::kStadiumSaveSize, 'a' + 10));
 
@@ -2905,7 +2934,7 @@ static void test_stadium_save() {
         write_file(canonical, std::string(size, 'x'));
         err.clear();
         CHECK(!lib.prepare_working_copy(sid, working, &err));
-        CHECK(err.find("pokestadium.sav") != std::string::npos);
+        CHECK(err.find(game + ".sav") != std::string::npos);
         CHECK(!lib.backup_before_session(sid, &err));
         CHECK(lib.list_backups(sid).size() == backups.size());
         write_file(canonical, good);
@@ -2913,20 +2942,20 @@ static void test_stadium_save() {
 
     // A crash: the session copy is set aside and the library's save stays.
     write_file(working, "HALF-WRITTEN");
-    const fs::path q = lib.quarantine(sid, "pokestadium-1", working, &err);
+    const fs::path q = lib.quarantine(sid, (game + "-1"), working, &err);
     CHECK(platform::read_text(q) == "HALF-WRITTEN");
     CHECK(platform::read_text(canonical) == good);
 
     // It is no Game Boy save: not listed, not made, not imported, not counted in the Pokédex.
-    CHECK(lib.saves_for_game("pokestadium").empty());
+    CHECK(lib.saves_for_game(game).empty());
     std::string id;
-    CHECK(lib.create_save("pokestadium", &id, &err) == app::SaveEdit::WrongGame);
+    CHECK(lib.create_save(game, &id, &err) == app::SaveEdit::WrongGame);
     write_bytes(paths.root / "red.sav", make_sram(kRed, 0, 1, 1, 1));
-    CHECK(lib.import_save("pokestadium", paths.root / "red.sav", &id, &err) != app::SaveEdit::Ok);
+    CHECK(lib.import_save(game, paths.root / "red.sav", &id, &err) != app::SaveEdit::Ok);
     write_file(paths.root / "big.sav", good);
     CHECK(lib.import_save("pokered", paths.root / "big.sav", &id, &err) == app::SaveEdit::WrongSize);
     CHECK(!lib.summarize(sid).valid);
-    CHECK(lib.cartridge_save("pokestadium") == sid);
+    CHECK(lib.cartridge_save(game) == sid);
 
     // Moving the saves folder leaves it where it is.
     write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 1, 1));
@@ -2935,14 +2964,27 @@ static void test_stadium_save() {
     CHECK(lib.move_saves(to, [] { return true; }, &move, &err));
     CHECK(move.moved == 1);
     CHECK(fs::exists(to / "pokered.sav"));
-    CHECK(!fs::exists(to / "pokestadium.sav"));
+    CHECK(!fs::exists(to / (game + ".sav")));
     CHECK(lib.canonical_path(sid) == canonical);
     CHECK(platform::read_text(canonical) == good);
     CHECK(lib.list_backups(sid).size() == backups.size());
     // Its lock still refuses the move, as every lock does.
-    CHECK(lib.acquire(sid, "pokestadium-1", working));
+    CHECK(lib.acquire(sid, (game + "-1"), working));
     CHECK(!lib.move_saves(paths.root / "again", [] { return true; }, &move, &err));
     CHECK(move.busy);
+}
+
+static void test_stadium_save() {
+    test_n64_own_save("pokestadium");
+    test_n64_own_save("pokestadium2");
+    // Each one has its own folder and its own file.
+    app::DataPaths paths{fresh_dir("lib-two-n64")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokestadium"), fake_game("pokestadium2")});
+    CHECK(lib.canonical_path("pokestadium") != lib.canonical_path("pokestadium2"));
+    CHECK(lib.backups_dir("pokestadium") != lib.backups_dir("pokestadium2"));
 }
 
 static void test_n64_input() {
@@ -3198,11 +3240,13 @@ static void test_start_decisions() {
     auto act = [](bool n64, int handhelds, bool stadium, bool this_one = false, bool pending = false) {
         return app::start_action(n64, app::RunningGames{handhelds, stadium, this_one, pending});
     };
-    // Stadium never runs beside a Game Boy, and only once.
+    // A Nintendo 64 game never runs beside a Game Boy, nor beside the other one, and only once.
     CHECK(act(true, 0, false) == StartAction::Start);
     for (int n = 1; n <= 4; n++) CHECK(act(true, n, false) == StartAction::ConfirmStadium);
     CHECK(act(true, 0, true, true) == StartAction::Focus);
     CHECK(act(false, 0, true) == StartAction::ReplaceStadium);
+    CHECK(act(true, 0, true) == StartAction::ReplaceStadium); // Stadium 2 while Stadium runs, or the other way round
+    CHECK(act(true, 0, true, false, true) == StartAction::Wait);
     // Game Boy games as before.
     CHECK(act(false, 0, false) == StartAction::Start);
     CHECK(act(false, 3, false) == StartAction::Start);
@@ -3646,7 +3690,8 @@ static void test_pak_offered() {
     damaged[0x2600] ^= 1;
     write_bytes(lib.canonical_path("pokeblue"), damaged);
 
-    auto carts = app::pak::offered(lib, games);
+    const std::vector<std::string> gen1 = {"pokered", "pokeblue", "pokeyellow"};
+    auto carts = app::pak::offered(lib, games, gen1);
     CHECK(carts.size() == 4);
     if (carts.size() == 4) {
         // Shelf order first, then the save that is in no cartridge.
@@ -3656,23 +3701,39 @@ static void test_pak_offered() {
         CHECK(carts[3].save_id == "pokered" && !carts[3].in_cartridge && carts[3].state == CartState::Ready);
     }
     CHECK(lib.acquire("pokered", "pokered-1", paths.sessions() / "r.sav"));
-    CHECK(app::pak::offered(lib, games)[3].state == CartState::InUse);
+    CHECK(app::pak::offered(lib, games, gen1)[3].state == CartState::InUse);
+    // Only the games the Nintendo 64 game names: none for Stadium 2, only Yellow for a list of one.
+    CHECK(app::pak::offered(lib, games, {}).empty());
+    CHECK(app::pak::offered(lib, games, {"pokeyellow"}).size() == 1);
+    CHECK(app::pak::offered(lib, games, {"pokegold"}).size() == 1); // by the list, not by the bytes
     lib.release("pokered");
     // A game that is not installed offers nothing; neither do deleted saves.
     games.erase(games.begin() + 3);
-    CHECK(app::pak::offered(lib, games).size() == 3);
+    CHECK(app::pak::offered(lib, games, gen1).size() == 3);
     CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Ok);
-    CHECK(app::pak::offered(lib, games).size() == 2);
+    CHECK(app::pak::offered(lib, games, gen1).size() == 2);
 
     // --pak
     std::vector<app::PakCart> paks;
-    CHECK(app::pak::carts_for({"-", red2}, lib, games, &paks, &err));
+    CHECK(app::pak::carts_for({"-", red2}, lib, games, gen1, &paks, &err));
     CHECK(paks.size() == 1);
     if (paks.size() == 1) CHECK(paks[0].port == 2 && paks[0].save_id == red2 && paks[0].game_id == "pokered" && paks[0].rom == fs::path("roms") / "pokered.gb");
-    CHECK(app::pak::carts_for({}, lib, games, &paks, &err) && paks.empty());
+    CHECK(app::pak::carts_for({}, lib, games, gen1, &paks, &err) && paks.empty());
     for (const std::vector<std::string>& bad :
          {std::vector<std::string>{red2, red2}, {"pokegold"}, {"pokeyellow"}, {"pokestadium"}, {"nope"}, {"", "", "", "", red2}})
-        CHECK(!app::pak::carts_for(bad, lib, games, &paks, &err));
+        CHECK(!app::pak::carts_for(bad, lib, games, gen1, &paks, &err));
+    // A game whose Transfer Pak takes nothing takes no save at all.
+    CHECK(!app::pak::carts_for({red2}, lib, games, {}, &paks, &err));
+
+    // Which Nintendo 64 games open the picker and accept --pak.
+    app::CatalogGame stadium, stadium2, red;
+    stadium.platform = stadium2.platform = "n64";
+    stadium.transfer_pak_games = gen1;
+    red.platform = "gb";
+    red.transfer_pak_games = gen1; // only a Nintendo 64 game has a Transfer Pak
+    CHECK(app::pak::offers_carts(stadium));
+    CHECK(!app::pak::offers_carts(stadium2));
+    CHECK(!app::pak::offers_carts(red));
 }
 
 // Each port gets the ROM and the copy of its own save, and the copy is what gets stored.

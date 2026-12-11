@@ -1,0 +1,24 @@
+# Python packages of the pret/pokestadiumgs build, at the versions it was checked with
+# (Python 3.10). The disassembly's own requirements.txt leaves most of them open.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorama==0.4.6
+crunch64==0.6.2
+decomp_settings==0.0.10
+idna==3.21
+intervaltree==3.2.1
+ipl3checksum==1.3.1
+libyaz0==0.5
+mapfile_parser==2.13.2
+n64img==0.3.3
+pygfxd==1.0.5
+pylibyaml==0.1.0
+pypng==0.20220715.0
+PyYAML==6.0.4
+rabbitizer==1.16.2
+requests==2.34.2
+sortedcontainers==2.4.0
+spimdisasm @ git+https://github.com/Decompollaborate/spimdisasm.git@fe1338434c99240eb4adca0b7860edc12b847565
+splat64==0.25.0
+tqdm==4.70.1
+urllib3==2.8.0

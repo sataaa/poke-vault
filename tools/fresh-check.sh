@@ -5,8 +5,8 @@
 #   tools/fresh-check.sh build              clone, then run the "Build everything" commands of the clone's README
 #   tools/fresh-check.sh build --update     the same in the clone that is there, after git pull
 #   tools/fresh-check.sh journey [SEED]     link-check journey three times in a row, with the fresh install
-#   tools/fresh-check.sh window             PokeVault.exe itself: first start, two linked games, Stadium, an end
-#                                           in the middle of storing
+#   tools/fresh-check.sh window             PokeVault.exe itself: first start, two linked games, Stadium,
+#                                           Stadium 2, an end in the middle of storing
 #   tools/fresh-check.sh verify-untouched   your own app, saves and ROMs are as they were before `build`
 #
 # Environment (all optional):
@@ -92,6 +92,7 @@ window() { # the real PokeVault.exe on a desktop nobody sees, with copies of the
     check onboarding onboarding
     check link link --from "$(win "$from")"
     check stadium stadium --from "$(win "$from")"
+    check stadium2 stadium2
     # Only Red's and Blue's saves are stored (Stadium did not save): the app is ended between them.
     check interrupt-carts interrupt --block 3 --save-a "$(win "$SAVE_A")" --save-b "$(win "$SAVE_B")"
     # Stadium's own save, Red's and Blue's: ended between the first and the second, then between the second and the third.
@@ -239,10 +240,20 @@ build() {
     # What the README promises: the app and every game, from the pinned commits.
     [[ -f "$FRESH/app/PokeVault.exe" ]] || { log "FAIL: no PokeVault.exe"; return 1; }
     for g in $(python3 -I -c 'import json,sys; print(*(g["id"] for g in json.load(open(sys.argv[1]))["games"]))' "$CLONE/protocol/games.json"); do
-        if [[ "$g" == pokestadium ]]; then want="$(. "$CLONE/tools/stadium-build/pins.env" && echo "game=$STADIUM_REPO@$STADIUM_COMMIT")"
-        else want="$(. "$CLONE/tools/gb-build/pins.env" && echo "engine=$GB_ENGINE_REPO@$GB_ENGINE_COMMIT")"; fi
-        grep -qxF "$want" "$FRESH/app/games/$g/BUILD-INFO.txt" || { log "FAIL: $g is not installed from $want"; return 1; }
-        echo "  $g: $want"
+        case "$g" in
+            pokestadium) want="$(. "$CLONE/tools/stadium-build/pins.env" && echo "game=$STADIUM_REPO@$STADIUM_COMMIT")" ;;
+            pokestadium2) want="$(. "$CLONE/tools/stadium2-build/pins.env" && echo "game=$STADIUM2_REPO@$STADIUM2_COMMIT")" ;;
+            *) want="$(. "$CLONE/tools/gb-build/pins.env" && echo "engine=$GB_ENGINE_REPO@$GB_ENGINE_COMMIT")" ;;
+        esac
+        # A Nintendo 64 game is also built from the shared recompiler, runtime and RT64 pins.
+        if [[ "$g" == pokestadium || "$g" == pokestadium2 ]]; then
+            want+=$'\n'"$(. "$CLONE/tools/n64-libs/pins.env" && printf '%s\n' "n64recomp=$N64RECOMP_REPO@$N64RECOMP_COMMIT" \
+                "N64ModernRuntime=$LIB_REPO_N64ModernRuntime@$LIB_COMMIT_N64ModernRuntime" "rt64=$LIB_REPO_rt64@$LIB_COMMIT_rt64")"
+        fi
+        while read -r line; do
+            grep -qxF "$line" "$FRESH/app/games/$g/BUILD-INFO.txt" || { log "FAIL: $g is not installed from $line"; return 1; }
+            echo "  $g: $line"
+        done <<< "$want"
     done
     log "PASS: built and installed from $(git -C "$CLONE" rev-parse HEAD); $(du -sh "$FRESH" | cut -f1) in $FRESH"
 }

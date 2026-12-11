@@ -3,6 +3,7 @@
 // each with its exe, the player's ROM and a BUILD-INFO.txt).
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -12,11 +13,17 @@ namespace pv::app {
 
 namespace fs = std::filesystem;
 
+// The size of a Nintendo 64 game's own save: the 1 Mbit FlashRAM of the cartridge.
+constexpr uint32_t kN64SaveSize = 0x20000;
+
 struct CatalogGame {
     std::string id, title, platform, exe, rom_file;
+    uint32_t save_size = 0;                     // a Nintendo 64 game's own save, in bytes
+    std::vector<std::string> transfer_pak_games; // a Nintendo 64 game: the games whose cartridges its Transfer Pak takes
 };
 
-// Parses protocol/games.json. Entries missing id/exe/romFile are dropped.
+// Parses protocol/games.json. Entries missing id/exe/romFile are dropped, and so is
+// a Nintendo 64 entry whose saveSize is not kN64SaveSize (named in *err).
 std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* err);
 
 // Parses BUILD-INFO.txt: one key=value per line; a line may hold several

@@ -62,16 +62,21 @@ void HostApp::init() {
 
 // --play and --link.
 void HostApp::autostart() {
-    if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || m_opts.autoplay[0] != "pokestadium"))
-        PV_LOG("--pak needs --play pokestadium");
+    if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || !is_n64(game_index(m_opts.autoplay[0]))))
+        PV_LOG("--pak needs --play with a Nintendo 64 game");
     for (const std::string& id : m_opts.autoplay) {
         int i = game_index(id);
         if (i < 0) {
             PV_LOG("--play %s: no such installed game", id.c_str());
         } else if (is_n64(i) && m_hh.empty()) { // without the picker
+            if (!m_opts.pak.empty() && !app::pak::offers_carts(m_games[i].game)) {
+                PV_LOG("--pak: %s takes no Transfer Pak cartridges, so it is not started", id.c_str());
+                continue;
+            }
             std::vector<app::PakCart> paks;
             std::string why;
-            if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why)) start_session(i, std::move(paks));
+            if (app::pak::carts_for(m_opts.pak, *m_library, m_games, m_games[i].game.transfer_pak_games, &paks, &why))
+                start_session(i, std::move(paks));
             else PV_LOG("--pak: %s", why.c_str());
         } else {
             start_game(i);
@@ -384,7 +389,11 @@ void HostApp::open_error(int game_index, const app::SessionOutcome& o) {
     case app::SessionEnd::BootFailed:
         m_err_title = fill(tr(Str::BootFailedTitle), game);
         m_err_body = o.rom_problem
-                         ? tr(o.paks > 0 ? Str::PakRomBody : Str::RomMissingBody)
+                         ? (o.paks > 0 ? fill(tr(Str::PakRomBody),
+                                              game_index >= 0 && game_index < (int)m_games.size()
+                                                  ? u8(app::cart_label(m_games[game_index].game.title).name)
+                                                  : tr(Str::TheGame))
+                                       : tr(Str::RomMissingBody))
                          : tr(Str::BootFailedBody);
         break;
     case app::SessionEnd::Crashed:

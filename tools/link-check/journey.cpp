@@ -385,7 +385,8 @@ private:
         canonical_before = after_link[0];
         std::vector<app::PakCart> carts;
         std::string why;
-        require(app::pak::carts_for({id[0]}, *library, games, &carts, &why), "port 1: " + why);
+        require(app::pak::carts_for({id[0]}, *library, games, installed("pokestadium").game.transfer_pak_games, &carts, &why),
+                "port 1: " + why);
         require(carts.size() == 1 && carts[0].port == 1, "A is not in port 1");
         app::SessionSettings set;
         set.game = installed("pokestadium");

@@ -98,8 +98,8 @@ std::vector<StageSlot> stage_layout(int count, int focus, double window_w, int w
 StartAction start_action(bool is_n64, const RunningGames& r) {
     if (r.this_one) return StartAction::Focus;
     if (r.start_pending) return StartAction::Wait;
+    if (r.stadium) return StartAction::ReplaceStadium; // a game of either console replaces it
     if (is_n64 && r.handhelds > 0) return StartAction::ConfirmStadium;
-    if (!is_n64 && r.stadium) return StartAction::ReplaceStadium;
     if (r.leaving) return StartAction::StartWhenEmpty;
     return is_n64 || can_start_another(r.handhelds) ? StartAction::Start : StartAction::Full;
 }

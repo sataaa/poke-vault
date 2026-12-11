@@ -18,12 +18,15 @@ CartState state_of(const SaveLibrary& library, const std::string& save_id) {
 
 } // namespace
 
-std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games) {
+bool offers_carts(const CatalogGame& game) { return game.platform == "n64" && !game.transfer_pak_games.empty(); }
+
+std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games,
+                          const std::vector<std::string>& takes) {
     std::vector<Cart> carts, others;
     std::map<std::string, std::string> created;
     for (int i = 0; i < (int)games.size(); i++) {
         const std::string& game = games[(size_t)i].game.id;
-        if (format_for_game(game) != SaveFormat::Gen1) continue;
+        if (std::find(takes.begin(), takes.end(), game) == takes.end()) continue;
         const std::string here = library.cartridge_save(game);
         for (const SaveRecord& r : library.saves_for_game(game)) {
             Cart c{r.id, game, i, r.id == here, state_of(library, r.id)};
@@ -145,20 +148,20 @@ std::vector<PakCart> Picker::session_carts(const std::vector<InstalledGame>& gam
 }
 
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,
-               std::vector<PakCart>* out, std::string* why) {
+               const std::vector<std::string>& takes, std::vector<PakCart>* out, std::string* why) {
     out->clear();
     if (ports.size() > (size_t)kPorts) {
         *why = "there are only four ports";
         return false;
     }
-    const std::vector<Cart> carts = offered(library, games);
+    const std::vector<Cart> carts = offered(library, games, takes);
     for (size_t i = 0; i < ports.size(); i++) {
         const std::string& id = ports[i];
         if (id.empty() || id == "-") continue;
         const auto it = std::find_if(carts.begin(), carts.end(), [&](const Cart& c) { return c.save_id == id; });
         const bool twice = std::any_of(out->begin(), out->end(), [&](const PakCart& p) { return p.save_id == id; });
         if (it == carts.end() || it->state != CartState::Ready || twice) {
-            *why = "save '" + id + "' " + (twice ? "is given twice" : it == carts.end() ? "is no Red, Blue or Yellow save here" : "cannot be used now");
+            *why = "save '" + id + "' " + (twice ? "is given twice" : it == carts.end() ? "is no save this game's Transfer Pak takes" : "cannot be used now");
             return false;
         }
         out->push_back(PakCart{(int)i + 1, id, it->game_id, games[(size_t)it->game].rom});

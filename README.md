@@ -1,6 +1,6 @@
 # Poke Vault
 
-A Windows desktop app that hosts native recompilations of the Gen 1/2 Pokémon games and Pokémon Stadium. It runs several games at once in one window, with managed saves, Transfer Pak boots and link cables between instances.
+A Windows desktop app that hosts native recompilations of the Gen 1/2 Pokémon games, Pokémon Stadium and Pokémon Stadium 2. It runs several games at once in one window, with managed saves, Transfer Pak boots and link cables between instances.
 
 **No ROMs or game content are included or distributed.** You supply your own dumps.
 
@@ -11,11 +11,11 @@ Early development.
 ## Built on
 
 - [gb-recompiled](https://github.com/GB-Recomp/gb-recompiled) (MIT): Game Boy static recompiler
-- [PokemonStadiumRecomp](https://github.com/bearfeet0511/PokemonStadiumRecomp) (GPL-3.0), via [N64Recomp](https://github.com/N64Recomp/N64Recomp), [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) and [RT64](https://github.com/rt64/rt64)
+- [PokemonStadiumRecomp](https://github.com/bearfeet0511/PokemonStadiumRecomp) (GPL-3.0) and [PokemonStadium2Recomp](https://github.com/michiiik/PokemonStadium2Recomp) (GPL-3.0, with fixes from [leonzordhue's Stadium 2 port](https://github.com/leonzordhue/N64-3DS-Ports)), both via [N64Recomp](https://github.com/N64Recomp/N64Recomp), [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) and [RT64](https://github.com/rt64/rt64)
 
 ## Build everything
 
-Poke Vault is built on your own PC, because the games are recompiled from your own ROMs. Nothing ROM-derived is ever committed or distributed. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. You need about 20 GB of free disk space. On a six-core PC, plan two and a half hours for the first build. Later ones only redo what changed.
+Poke Vault is built on your own PC, because the games are recompiled from your own ROMs. Nothing ROM-derived is ever committed or distributed. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. You need about 20 GB of free disk space, and about 15 GB more for Pokémon Stadium 2. On a six-core PC, plan two and a half hours for the first build, and more than another hour for Stadium 2. Later ones only redo what changed.
 
 1. **On Windows**, install
    - WSL 2 with Ubuntu 22.04 or newer;
@@ -47,22 +47,24 @@ Poke Vault is built on your own PC, because the games are recompiled from your o
    - Pokémon Red, Blue, Yellow, Gold and Silver (USA, Europe)
    - Pokémon Crystal (USA, Europe) (**Rev A**)
    - Pokémon Stadium (USA), the first version, not Rev A or Rev B
+   - Pokémon Stadium 2 (USA)
 
-   The next step, as written, needs all seven. To build fewer Game Boy games, give the first command a list such as `--games "pokered pokeblue"`; leave the second one out if you have no Stadium.
+   The next step, as written, needs all eight. To build fewer Game Boy games, give the first command a list such as `--games "pokered pokeblue"`; leave the second or the third one out if you have no Stadium or no Stadium 2.
 6. **Build**, from the folder of the repository:
 
    ```sh
    tools/gb-build/build-all.sh
    tools/stadium-build/build-all.sh
+   tools/stadium2-build/build-all.sh
    tools/host-build/build.sh
    ```
 
-   The first command builds the Game Boy games, the second one Pokémon Stadium and the third one the app itself. Each stops with a message when something is missing, and can simply be started again. The app's shelf shows every game that is installed.
+   The first command builds the Game Boy games, the second one Pokémon Stadium, the third one Pokémon Stadium 2 and the last one the app itself. Each stops with a message when something is missing, and can simply be started again. The app's shelf shows every game that is installed.
 7. **Start** `app\PokeVault.exe` in that folder, by default `D:\games\poke-vault\app\PokeVault.exe`.
 
 After `git pull`, run the commands of step 6 again. The app and the games must speak the same protocol version; a game of another version does not start and says so.
 
-The steps, options and pinned versions of each build are in [`tools/gb-build/README.md`](tools/gb-build/README.md), [`tools/stadium-build/README.md`](tools/stadium-build/README.md) and [`tools/host-build/README.md`](tools/host-build/README.md).
+The steps, options and pinned versions of each build are in [`tools/gb-build/README.md`](tools/gb-build/README.md), [`tools/stadium-build/README.md`](tools/stadium-build/README.md), [`tools/stadium2-build/README.md`](tools/stadium2-build/README.md) and [`tools/host-build/README.md`](tools/host-build/README.md). The two Stadiums share the recompiler, the runtime and RT64, pinned once in [`tools/n64-libs/pins.env`](tools/n64-libs/pins.env).
 
 ## Using Poke Vault
 
@@ -90,6 +92,10 @@ Stadium plays on a TV with a Nintendo 64 below it, and always alone. Starting it
 
 Stadium has its own volume in Settings.
 
+### Pokémon Stadium 2
+
+Stadium 2 plays on the same TV, with the same ports, buttons and Turn off, and also always alone: starting it while Stadium or Game Boys run asks first, and turns them off. It starts at once, with empty Transfer Paks; no cartridge can go into them yet. Its own save is `%LOCALAPPDATA%\PokeVault\gamedata\pokestadium2\pokestadium2.sav`, with its last 10 backups in `backups\` beside it, and works as Stadium's does (see **Save** above). The Stadium volume in Settings is its volume too.
+
 ### Transfer Pak
 
 Before Stadium starts, Poke Vault asks which Red, Blue and Yellow saves go into its Transfer Paks. Up to four can: the first one you pick goes into port 1, the next into port 2, and so on. Each save is read together with the installed ROM of its game, so a game that is not installed offers no saves. Gold, Silver and Crystal do not work with Stadium.
@@ -114,7 +120,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `config.json` holds your settings.
 - `library.json` lists the installed games, every save, which save each cartridge holds, and the saves a running game is using.
 - `saves\` holds the saves, one file per save, as emulators store them: the raw 32 KiB of cartridge RAM and, for Gold, Silver and Crystal once their clock exists, the 48-byte clock block that BGB, VBA-M and mGBA append (32,816 bytes in all). A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good. Backups and exports are copies of the same file, so they carry the clock too. Restoring an older backup that has no clock keeps the save's current one. A `<saveId>.rtc` clock file from an earlier version is moved into its save when Poke Vault starts.
-- `gamedata\pokestadium\` holds Stadium's own save, `pokestadium.sav`, and its `backups\`. They stay there when you move the saves folder.
+- `gamedata\pokestadium\` holds Stadium's own save, `pokestadium.sav`, and its `backups\`; `gamedata\pokestadium2\` the same for Stadium 2. They stay there when you move the saves folder.
 - `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. If only the clock has moved on, the newest backup is updated instead. The last 10 per save are kept.
 - `sessions\` holds the working copy a running game writes to: a 32 KiB `.sav` and, for Gold, Silver and Crystal, the game engine's `.rtc` clock file, which becomes the clock block of the save. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
@@ -156,7 +162,7 @@ None of this is needed to play.
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
-`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
+`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks, and `--play pokestadium2` Stadium 2; `--pak <saveId>,<saveId>` with Stadium puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
 
 ### Testing a spoke with pvprobe
 
@@ -182,6 +188,8 @@ pvprobe boot pokecrystal --rtc-check --mute
 pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-battle.txt --refs D:\games\poke-vault\build\stadium\refs
 pvprobe boot pokestadium --mute --steps tools\pvprobe\scripts\stadium-options.txt --refs D:\games\poke-vault\build\stadium\refs
 pvprobe boot pokestadium --mute --crash
+pvprobe boot pokestadium2 --mute --steps tools\pvprobe\scripts\stadium2-battle.txt --refs D:\games\poke-vault\build\stadium2\refs
+pvprobe boot pokestadium2 --mute --steps tools\pvprobe\scripts\stadium2-save.txt --refs D:\games\poke-vault\build\stadium2\refs
 pvprobe boot pokestadium --mute --pak 1=pokered:A.sav --pak 2=pokeblue:B.sav --steps tools\pvprobe\scripts\stadium-pak\trade.txt --expect-save "1=OT BLUE" --expect-save "2=OT RED"
 pvprobe pc pokered --save C.sav --box 2 --withdraw CHARMANDER --mute
 pvprobe sav A.sav B.sav
@@ -202,6 +210,7 @@ pvprobe link pokered pokeblue --mute --detach-at 4000
 - `--kill-during-write saving|writing` (Stadium) ends the game while it saves to a cartridge, or while the file is being written, and checks that each file is one complete version. `--expect-error CODE` is for a save or ROM that must be refused: the game has to report that error for its port, end with code 1 and change nothing.
 - `play SECONDS` in a script plays real battles without a person: it reads the state of the battle from the console's memory (`tools/link-check/StadiumPlayer.hpp`) and presses buttons, at the game's normal speed. `battle-now.txt`, `petit-cup.txt` and `castle.txt` use it with rental Pokémon and need no saves; a cup takes 40 minutes or more and can be lost.
 - `pc` checks that Red, Blue or Yellow can use such a save afterwards: it continues, changes the PC box, takes out a Pokémon, saves, turns off and continues once more. `sav` and `sav-diff` print what is in saves and how two of them differ.
+- The Nintendo 64 games boot the ROM installed beside them unless `--rom` names another, keep a copy of their save as `<gameId>.sav` in the output folder, and must not load `libtcc.dll`. `stadium2-battle.txt` plays a rental battle of Stadium 2 to its result, pressing A for the first move each turn; `stadium2-save.txt` changes an option and saves, and `stadium2-save-check.txt` with that save shows that the game reads it back. Their reference pictures are made as for Stadium.
 - `--crash` (Stadium) makes the game crash on purpose. It must end at once with the Windows exception as its exit code and the cause in its log, and without a dialog.
 - `link` plays one Cable Club trade between two of Red, Blue and Yellow, over pvprobe's own relay. The player is automatic: it reads the text on the screen and a few RAM values (`PV_MSG_DEBUG_RAM_READ`) before each button press, so it does not depend on frame timing. The probe then checks both session saves (Gen 1 checksum, traded Pokémon). By default it uses the reference Viridian Pokémon Center saves; pass others with `--saves A.sav B.sav`. They must stand in that Pokémon Center with at least one Pokémon and the Pokédex.
 - `--detach-at F` unplugs the cable when both games have reached frame F; the games must be connected by then and the trade not yet over (with the reference saves about frames 2000 to 5500). Both games must keep running, and the one that drives the clock must go on completing its transfers with 0xFF (no cable), which shows no transfer was left pending. In the middle of a trade, Gen 1 then shows a still "Waiting...!", as on hardware.
@@ -248,7 +257,7 @@ link-check journey --install-root D:\games\poke-vault\app --data-dir D:\games\po
 
 At the end `library.json` has no lock and `sessions\` and `quarantine\` are empty. A save must stand in the Viridian Pokémon Center with the Pokédex and exactly one Pokémon, a Charmander; B's must be level 6 (the Prime Cup steps send it out first, `lead 4 6`); A's bag must be empty and its item PC must hold exactly one Potion, as the reference saves do. Stop 1 checks this and names what does not fit. One line per stop, then `JOURNEY PASSED`; a failure names its stop and keeps the data folder, the pictures and the logs.
 
-`link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
+`link-check window onboarding|link|stadium|stadium2|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, Red and Blue linked, Stadium with Red's save in port 1, Stadium 2 started from an empty library, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
 
 `tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; `journey` runs three journeys in a row; `window` runs the window checks with the last journey's data; `verify-untouched` shows that your own app, saves and ROMs did not change.
 
