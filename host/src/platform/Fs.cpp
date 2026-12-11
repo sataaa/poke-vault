@@ -35,11 +35,18 @@ std::vector<uint8_t> read_bytes(const fs::path& p, bool* ok) {
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
-bool write_file_atomic(const fs::path& target, const void* data, size_t size, std::string* err) {
-    std::error_code ec;
-    fs::create_directories(target.parent_path(), ec);
+namespace {
+fs::path temporary_of(const fs::path& target) {
     fs::path tmp = target;
     tmp += ".tmp";
+    return tmp;
+}
+} // namespace
+
+bool write_temporary(const fs::path& target, const void* data, size_t size, std::string* err) {
+    std::error_code ec;
+    fs::create_directories(target.parent_path(), ec);
+    const fs::path tmp = temporary_of(target);
 #ifdef _WIN32
     HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
@@ -58,41 +65,101 @@ bool write_file_atomic(const fs::path& target, const void* data, size_t size, st
         done += wrote;
     }
     ok = ok && FlushFileBuffers(h);
+    const DWORD code = ok ? 0 : GetLastError();
     CloseHandle(h);
     if (!ok) {
-        if (err) *err = "cannot write " + path_utf8(tmp) + " (error " + std::to_string(GetLastError()) + ")";
+        if (err) *err = "cannot write " + path_utf8(tmp) + " (error " + std::to_string(code) + ")";
         DeleteFileW(tmp.c_str());
         return false;
     }
-    if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        if (err) *err = "cannot replace " + path_utf8(target) + " (error " + std::to_string(GetLastError()) + ")";
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    return true;
 #else
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            if (err) *err = "cannot create " + tmp.string();
-            return false;
-        }
-        f.write((const char*)data, (std::streamsize)size);
-        f.flush();
-        if (!f) {
-            if (err) *err = "cannot write " + tmp.string();
-            fs::remove(tmp, ec);
-            return false;
-        }
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    if (!f) {
+        if (err) *err = "cannot create " + tmp.string();
+        return false;
     }
-    fs::rename(tmp, target, ec);
-    if (ec) {
-        if (err) *err = "cannot replace " + target.string() + ": " + ec.message();
+    f.write((const char*)data, (std::streamsize)size);
+    f.flush();
+    if (!f) {
+        if (err) *err = "cannot write " + tmp.string();
+        f.close();
         fs::remove(tmp, ec);
         return false;
     }
-    return true;
 #endif
+    return true;
+}
+
+bool replace_with_temporary(const fs::path& target, std::string* err) {
+    const fs::path tmp = temporary_of(target);
+#ifdef _WIN32
+    DWORD code = 0;
+    for (int attempt = 0; attempt < 10; attempt++) { // a virus scanner or a backup program may hold it for a moment
+        if (attempt) Sleep(20);
+        if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        code = GetLastError();
+        if (code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION) break;
+    }
+    if (err) *err = "cannot replace " + path_utf8(target) + " (error " + std::to_string(code) + ")";
+    return false;
+#else
+    std::error_code ec;
+    fs::rename(tmp, target, ec);
+    if (ec && err) *err = "cannot replace " + target.string() + ": " + ec.message();
+    return !ec;
+#endif
+}
+
+void remove_temporary(const fs::path& target) {
+    std::error_code ec;
+    fs::remove(temporary_of(target), ec);
+}
+
+bool write_file_atomic(const fs::path& target, const void* data, size_t size, std::string* err) {
+    if (!write_temporary(target, data, size, err)) return false;
+    if (replace_with_temporary(target, err)) return true;
+    remove_temporary(target);
+    return false;
+}
+
+FilesWritten write_files_together(const std::vector<FileChange>& changes, const ReplaceStep& replace) {
+    FilesWritten out;
+    struct Previous {
+        bool there = false;
+        std::vector<uint8_t> data;
+    };
+    std::vector<Previous> previous(changes.size());
+    auto give_up = [&](size_t at) {
+        out.failed = (int)at;
+        for (const FileChange& c : changes) remove_temporary(c.target);
+        return out;
+    };
+    for (size_t i = 0; i < changes.size() && changes.size() > 1; i++) { // one alone never has to be put back
+        std::error_code ec;
+        previous[i].there = fs::exists(changes[i].target, ec);
+        bool ok = !ec;
+        if (ok && previous[i].there) previous[i].data = read_bytes(changes[i].target, &ok);
+        if (!ok) {
+            out.error = "cannot read " + path_utf8(changes[i].target);
+            return give_up(i);
+        }
+    }
+    for (size_t i = 0; i < changes.size(); i++)
+        if (!write_temporary(changes[i].target, changes[i].data.data(), changes[i].data.size(), &out.error)) return give_up(i);
+    for (size_t i = 0; i < changes.size(); i++) {
+        if (replace(changes[i].target, &out.error)) continue;
+        for (size_t k = i; k-- > 0;) {
+            const fs::path& target = changes[k].target;
+            std::error_code ec;
+            const bool back = previous[k].there ? write_temporary(target, previous[k].data.data(), previous[k].data.size()) &&
+                                                      replace(target, nullptr)
+                                                : (fs::remove(target, ec), !ec);
+            if (!back) out.not_restored.push_back((int)k);
+        }
+        return give_up(i);
+    }
+    out.ok = true;
+    return out;
 }
 
 bool write_text_atomic(const fs::path& target, const std::string& text, std::string* err) {

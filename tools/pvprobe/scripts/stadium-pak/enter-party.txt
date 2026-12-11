@@ -1,0 +1,12 @@
+# The entry screens of a Free Battle: one player takes the first Pokémon of the cartridge in port 1.
+hold A 0.15                     # 1P's cartridge
+wait 3
+dump entry
+hold A 0.15                     # the first Pokémon
+wait 1.5
+hold A 0.15                     # Enter: Yes
+wait 2
+hold START 0.15
+wait 1.5
+hold A 0.15                     # OK
+wait 3.5

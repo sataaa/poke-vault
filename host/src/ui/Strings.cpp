@@ -32,7 +32,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Not played yet",
     U"Manage save",
     U"▶ Play",
-    U"Stadium arrives in a later version.",
     U"Library",
     U"No cartridges yet",
     U"Poke Vault plays games that you build from your own ROMs. Build a game first, and its cartridge will be "
@@ -51,6 +50,11 @@ constexpr const char32_t* kEnglish[] = {
     U"Use another controller",
     U"Keyboard only",
     U"▶ Start on its own",
+    U"Keep playing",
+    U"▶ Start",
+    U"Stadium runs on its own: the Game Boys are turned off first.",
+    U"Turn off Stadium and start",
+    U"Another game is about to start.",
     U"Up to 4 games at once. Turn one off first.",
     U"Controller {}",
     U"None · follows focus",
@@ -70,6 +74,14 @@ constexpr const char32_t* kEnglish[] = {
     U"The game is still writing its save. If you turn it off now, the save in progress may be lost.",
     U"Keep waiting",
     U"Turn off anyway",
+    U"Start Pokémon Stadium?",
+    U"Your Game Boy will be turned off.",
+    U"Both Game Boys will be turned off.",
+    U"All Game Boys will be turned off.",
+    U"Anything you have not saved inside {0} will be lost.",
+    U"Anything you have not saved inside {0} or {1} will be lost.",
+    U"Anything you have not saved inside them will be lost.",
+    U"Turn off and continue",
     U"Something went wrong",
     U"{} couldn't start",
     U"The game didn't get going this time. Your save is safe. You can try again, and the details below may help.",
@@ -95,7 +107,8 @@ constexpr const char32_t* kEnglish[] = {
     U"Ultra Ball",
     U"UI sounds",
     U"Animations",
-    U"Game volume",
+    U"Game Boy volume",
+    U"Stadium volume",
     U"UI volume",
     U"Saves folder",
     U"Controller",
@@ -278,6 +291,45 @@ constexpr const char32_t* kEnglish[] = {
     U"No.{}",
     U"No Pokémon yet. Catch one and save in the game, then turn the game off: it will be waiting here!",
     U"Nothing is missing. You own every Pokémon here!",
+    // Transfer Pak
+    U"{} · Transfer Pak",
+    U"Put a cartridge in the Transfer Pak?",
+    U"Pick the cartridges Stadium can use, then press Start.",
+    U"Transfer Pak ports",
+    U"Port {}",
+    U"Empty",
+    U"No thanks",
+    U"Start",
+    U"No save data yet",
+    U"This save can't be read",
+    U"In a running game",
+    U"No Red, Blue or Yellow save to use yet.",
+    U"All four ports are full. Take one out first.",
+    U"In the {} cartridge",
+    U"From your saves",
+    U"{} can't be used any more, so it was taken out.",
+    U"Choose",
+    U"Start",
+    U"Back",
+    U"Transfer Pak · Port {0} · {1}",
+    U"PORT {}",
+    U"Stadium couldn't read a ROM: its own, or that of a cartridge in the Transfer Pak. The details below "
+    U"say which. Build and install that game again, then try again.",
+    U"The game stopped on its own, so nothing from this session was stored. Your saves are as they were "
+    U"before. What the session did to {} was set aside: you can keep it from the Saves tab. Recover them "
+    U"together if you traded.",
+    U"The game didn't finish saving and close, so nothing from this session was stored. Your saves are as they were "
+    U"before. What the session did to {} was set aside: you can keep it from the Saves tab. Recover them "
+    U"together if you traded.",
+    U"Poke Vault couldn't store {0}, so it stored none of the saves. They are as they were before. What "
+    U"the session did to {1} was set aside: you can keep it from the Saves tab. Recover them together if "
+    U"you traded.",
+    U"Poke Vault couldn't store {0}, and {1} could not be put back as before. Its backup in the Saves tab "
+    U"is from before this session. What the session did to {2} was set aside.",
+    U"Save '{0}' kept the bytes of this session. The save from before it is the newest backup in {1}.",
+    U"Save '{0}' was set aside at {1}.",
+    U"{0} and {1}",
+    U"{0}, {1}",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

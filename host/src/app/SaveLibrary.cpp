@@ -68,8 +68,11 @@ SaveFormat format_for_game(const std::string& game_id) {
     if (game_id == "pokered" || game_id == "pokeblue" || game_id == "pokeyellow") return SaveFormat::Gen1;
     if (game_id == "pokegold" || game_id == "pokesilver") return SaveFormat::GoldSilver;
     if (game_id == "pokecrystal") return SaveFormat::Crystal;
+    if (game_id == "pokestadium") return SaveFormat::Stadium;
     return SaveFormat::Unknown;
 }
+
+bool has_own_save(const std::string& game_id) { return format_for_game(game_id) == SaveFormat::Stadium; }
 
 std::vector<fs::path> SaveLibrary::load(std::string* err) {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -114,8 +117,10 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         if (g["id"].is_string()) m_installed.push_back(g["id"].as_string());
     }
     // Stale locks: the previous host ended while a game held these saves.
+    const std::set<std::string> stored = finish_storing_locked(j["locks"]);
     for (const auto& kv : j["locks"].members()) {
         std::string save_id = kv.first;
+        if (stored.count(save_id)) continue;
         std::string instance = kv.second["instanceId"].as_string();
         fs::path working = path_from_utf8(kv.second["working"].as_string());
         std::string qerr;
@@ -128,6 +133,34 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
     fold_old_clocks_locked();
     touch();
     return quarantined;
+}
+
+// The host ended while it replaced the saves of one session, so some may be new and some old. Every
+// copy had passed its checks by then: stores them all again.
+std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
+    std::vector<platform::FileChange> changes;
+    std::set<std::string> ids;
+    for (const auto& [save_id, l] : locks.members()) {
+        auto it = m_saves.find(save_id);
+        if (!l["storing"].as_bool(false) || it == m_saves.end()) continue;
+        bool ok = false;
+        changes.push_back({canonical_locked(it->second), platform::read_bytes(path_from_utf8(l["working"].as_string()), &ok)});
+        ids.insert(save_id);
+        if (!ok || changes.back().data.empty()) {
+            PV_LOG("storing the saves of the last session was interrupted, and the copy of '%s' is gone", save_id.c_str());
+            return {};
+        }
+    }
+    if (changes.empty()) return ids;
+    const platform::FilesWritten w = platform::write_files_together(changes);
+    PV_LOG("storing the saves of the last session was interrupted: %s", w.ok ? "finished now" : w.error.c_str());
+    if (!w.ok) return {};
+    std::error_code ec;
+    for (const std::string& id : ids) {
+        m_saves[id].last_played = platform::timestamp_human();
+        fs::remove(path_from_utf8(locks[id]["working"].as_string()), ec);
+    }
+    return ids;
 }
 
 // The library used to keep a Gen 2 save's clock as <save stem>.rtc beside it.
@@ -217,7 +250,19 @@ fs::path SaveLibrary::canonical_path(const std::string& save_id) const {
     return canonical_locked(it->second);
 }
 
-fs::path SaveLibrary::canonical_locked(const SaveRecord& r) const { return m_paths.saves() / path_from_utf8(r.file); }
+fs::path SaveLibrary::canonical_locked(const SaveRecord& r) const {
+    return (has_own_save(r.game_id) ? m_paths.gamedata(r.game_id) : m_paths.saves()) / path_from_utf8(r.file);
+}
+
+// A save of another size is never given to a Nintendo 64 game and never kept: it
+// would read it as garbage or lose the part that is missing.
+bool SaveLibrary::check_size(const SaveRecord& r, const fs::path& file, size_t size, std::string* err) const {
+    if (!has_own_save(r.game_id) || size == kStadiumSaveSize) return true;
+    if (err)
+        *err = path_utf8(file) + " has " + std::to_string(size) + " bytes, a save of this game has " +
+               std::to_string(kStadiumSaveSize);
+    return false;
+}
 
 bool SaveLibrary::has_save_data(const std::string& save_id) const {
     fs::path p = canonical_path(save_id);
@@ -232,6 +277,31 @@ bool SaveLibrary::acquire(const std::string& save_id, const std::string& instanc
     m_locks[save_id] = SaveLock{instance_id, path_utf8(working)};
     persist_locked();
     return true;
+}
+
+bool SaveLibrary::acquire_all(const std::vector<SaveUse>& uses, const std::string& instance_id, std::string* refused,
+                              std::string* err) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::set<std::string> ids;
+    for (const SaveUse& u : uses) {
+        auto it = m_saves.find(u.save_id);
+        if (it != m_saves.end() && !it->second.deleted && !m_locks.count(u.save_id) && ids.insert(u.save_id).second) continue;
+        if (refused) *refused = u.save_id;
+        if (err) *err = "save '" + u.save_id + "' is not free";
+        return false;
+    }
+    for (const SaveUse& u : uses) m_locks[u.save_id] = SaveLock{instance_id, path_utf8(u.working)};
+    // Without the locks on disk, a host that ends early would not find the copies again.
+    if (persist_locked(err)) return true;
+    for (const SaveUse& u : uses) m_locks.erase(u.save_id);
+    return false;
+}
+
+void SaveLibrary::release_all(const std::vector<SaveUse>& uses) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    size_t released = 0;
+    for (const SaveUse& u : uses) released += m_locks.erase(u.save_id);
+    if (released) persist_locked();
 }
 
 void SaveLibrary::release(const std::string& save_id) {
@@ -262,6 +332,7 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
         if (err) *err = "cannot read " + path_utf8(canonical);
         return false;
     }
+    if (!check_size(*rec, canonical, data.size(), err)) return false;
     // Carts with a clock (Gold, Silver, Crystal): the engine reads it from its own file.
     std::vector<uint8_t> sram, block, rtc;
     if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
@@ -285,31 +356,89 @@ bool SaveLibrary::differs_from_canonical(const std::string& save_id, const fs::p
 }
 
 bool SaveLibrary::commit(const std::string& save_id, const fs::path& working, std::string* err) {
-    const std::optional<SaveRecord> rec = record(save_id);
-    if (!rec) {
-        if (err) *err = "no save record '" + save_id + "'";
-        return false;
-    }
-    const fs::path canonical = canonical_path(save_id);
+    const CommitResult r = commit_all({SaveUse{save_id, working, 0}});
+    if (!r.ok && err) *err = r.error;
+    return r.ok;
+}
+
+// What the library would store for one save of a session. `data` stays empty when the game never
+// wrote one, which is an error only where a copy has to be.
+bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, bool must_exist, std::vector<uint8_t>* data,
+                                    std::string* err) const {
     std::error_code ec;
-    if (!fs::is_regular_file(working, ec)) {
-        // The game never wrote a save in this session: nothing to commit.
-        return true;
+    if (!fs::is_regular_file(use.working, ec)) {
+        if (!must_exist) return true;
+        *err = "the working copy " + path_utf8(use.working) + " is missing";
+        return false;
     }
     bool ok = false;
-    std::vector<uint8_t> data = platform::read_bytes(working, &ok);
-    if (!ok || data.empty()) {
-        if (err) *err = "cannot read the working copy " + path_utf8(working);
+    *data = platform::read_bytes(use.working, &ok);
+    if (!ok) {
+        *err = "cannot read the working copy " + path_utf8(use.working);
         return false;
     }
-    if (!append_clock(rec->game_id, working, &data, err)) return false;
-    if (!platform::write_file_atomic(canonical, data.data(), data.size(), err)) return false;
+    if (!check_size(r, use.working, data->size(), err)) return false;
+    if (use.port > 0 && (data->size() != gen1::kSramSize || gen1::check(*data) != gen1::Check::Ok)) {
+        *err = path_utf8(use.working) + (data->size() != gen1::kSramSize
+                                             ? " has " + std::to_string(data->size()) + " bytes instead of " + std::to_string(gen1::kSramSize)
+                                             : std::string(" is no whole save: its checksum is wrong"));
+        return false;
+    }
+    if (data->empty()) {
+        *err = "the working copy " + path_utf8(use.working) + " is empty";
+        return false;
+    }
+    return append_clock(r.game_id, use.working, data, err);
+}
+
+CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const platform::ReplaceStep& replace) {
+    CommitResult out;
+    auto fail = [&](const std::string& save_id, const std::string& why) {
+        out.ok = false;
+        out.failed_save = save_id;
+        out.error = why;
+        return out;
+    };
+    std::vector<platform::FileChange> changes;
+    std::vector<std::string> ids;
+    for (const SaveUse& u : uses) {
+        const std::optional<SaveRecord> rec = record(u.save_id);
+        if (!rec) return fail(u.save_id, "no save record '" + u.save_id + "'");
+        const fs::path canonical = canonical_path(u.save_id);
+        std::error_code ec;
+        const bool must_exist = u.port > 0 || (uses.size() > 1 && fs::exists(canonical, ec));
+        platform::FileChange c{canonical, {}};
+        std::string why;
+        if (!read_working_copy(*rec, u, must_exist, &c.data, &why)) return fail(u.save_id, why);
+        if (c.data.empty()) continue; // the game never saved in this session
+        changes.push_back(std::move(c));
+        ids.push_back(u.save_id);
+    }
+    if (changes.empty()) return out;
+    // Several files cannot be replaced in one step. Until all are, library.json says so, see finish_storing_locked().
+    auto mark = [&](bool storing) {
+        if (ids.size() < 2) return;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const std::string& id : ids)
+            if (auto it = m_locks.find(id); it != m_locks.end()) it->second.storing = storing;
+        persist_locked();
+    };
+    mark(true);
+    const platform::FilesWritten w = platform::write_files_together(changes, replace);
+    if (!w.ok) {
+        mark(false);
+        for (int i : w.not_restored) out.not_restored.push_back(ids[(size_t)i]);
+        if (!w.not_restored.empty()) touch();
+        return fail(ids[(size_t)w.failed], w.error);
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_saves.find(save_id);
-    if (it != m_saves.end()) it->second.last_played = platform::timestamp_human();
+    for (const std::string& id : ids)
+        if (auto it = m_saves.find(id); it != m_saves.end()) it->second.last_played = platform::timestamp_human();
+    for (const std::string& id : ids)
+        if (auto it = m_locks.find(id); it != m_locks.end()) it->second.storing = false;
     persist_locked();
     touch();
-    return true;
+    return out;
 }
 
 fs::path SaveLibrary::saves_folder() const {
@@ -342,7 +471,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
 
     std::set<std::string> names; // every save file name the library knows
     for (const auto& [id, rec] : m_saves)
-        if (!rec.file.empty()) names.insert(rec.file);
+        if (!rec.file.empty() && !has_own_save(rec.game_id)) names.insert(rec.file);
 
     struct Item {
         fs::path src, dst, staged, backup;
@@ -627,7 +756,7 @@ SaveSummary summarize_file(const fs::path& p) {
     s.has_data = true;
     switch (format) {
     case SaveFormat::Unknown: break;
-    case SaveFormat::Gen1: s.valid = block.empty() && gen1::parse(sram, &s.info); break; // always 32 KiB
+    case SaveFormat::Gen1: s.valid = s.gen1 = block.empty() && gen1::parse(sram, &s.info); break; // always 32 KiB
     case SaveFormat::GoldSilver:
     case SaveFormat::Crystal: s.valid = gen2::parse(sram, &s.info); break;
     }
@@ -635,6 +764,7 @@ SaveSummary summarize_file(const fs::path& p) {
 }
 
 std::vector<SaveRecord> SaveLibrary::saves_for_game(const std::string& game_id) const {
+    if (has_own_save(game_id)) return {};
     std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<SaveRecord> out;
     for (const auto& [id, r] : m_saves)
@@ -658,6 +788,8 @@ fs::path SaveLibrary::backups_dir(const std::string& save_id) const {
 }
 
 fs::path SaveLibrary::backups_dir_locked(const std::string& save_id) const {
+    auto it = m_saves.find(save_id);
+    if (it != m_saves.end() && has_own_save(it->second.game_id)) return m_paths.gamedata(it->second.game_id) / "backups";
     return m_paths.saves() / "backups" / path_from_utf8(save_id);
 }
 
@@ -682,6 +814,10 @@ bool SaveLibrary::in_cartridge_locked(const std::string& save_id) const {
 SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                                       const std::string& imported_from, bool into_cartridge, std::string* new_id,
                                       std::string* err) {
+    if (has_own_save(game_id)) {
+        if (err) *err = game_id + " has one save of its own";
+        return SaveEdit::WrongGame;
+    }
     if (into_cartridge) {
         auto cur = m_cartridges.find(game_id);
         if (cur != m_cartridges.end() && m_locks.count(cur->second)) return SaveEdit::Locked;
@@ -886,6 +1022,7 @@ bool SaveLibrary::backup_before_session(const std::string& save_id, std::string*
         if (err) *err = "cannot read " + path_utf8(p);
         return false;
     }
+    if (!check_size(it->second, p, data.size(), err)) return false; // it would push out a good one
     if (data.empty()) return true;
     return backup_bytes_locked(save_id, data, err);
 }
@@ -1048,6 +1185,7 @@ bool SaveLibrary::persist_locked(std::string* err) {
         Json l = Json::object();
         l.set("instanceId", kv.second.instance_id);
         l.set("working", kv.second.working);
+        if (kv.second.storing) l.set("storing", true);
         locks.set(kv.first, l);
     }
     j.set("locks", locks);

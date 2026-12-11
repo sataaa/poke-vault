@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,28 @@ std::vector<uint8_t> read_bytes(const fs::path& p, bool* ok = nullptr);
 // `target` in one step, so readers see either the old or the new file.
 bool write_file_atomic(const fs::path& target, const void* data, size_t size, std::string* err = nullptr);
 bool write_text_atomic(const fs::path& target, const std::string& text, std::string* err = nullptr);
+
+// Its two halves: the new file beside the target, then its rename over the target.
+bool write_temporary(const fs::path& target, const void* data, size_t size, std::string* err = nullptr);
+bool replace_with_temporary(const fs::path& target, std::string* err = nullptr);
+void remove_temporary(const fs::path& target);
+
+// Replaces several files, all or none. Every new file is written and flushed first; only
+// then is the first target replaced. When one cannot be replaced, the ones before it get
+// their previous bytes back (or are removed, if there was no file).
+struct FileChange {
+    fs::path target;
+    std::vector<uint8_t> data;
+};
+struct FilesWritten {
+    bool ok = false;
+    int failed = -1; // index of the change that failed
+    std::string error;
+    std::vector<int> not_restored; // changes that stayed although the whole failed
+};
+using ReplaceStep = std::function<bool(const fs::path& target, std::string* err)>;
+FilesWritten write_files_together(const std::vector<FileChange>& changes,
+                                  const ReplaceStep& replace = replace_with_temporary);
 
 // %LOCALAPPDATA% (Windows) or $HOME/.local/share elsewhere.
 fs::path local_app_data();

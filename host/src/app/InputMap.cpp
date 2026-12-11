@@ -1,7 +1,9 @@
 #include "InputMap.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "../platform/PadBits.hpp"
 
@@ -112,6 +114,87 @@ uint32_t direction_mask(double x, double y, double dz) {
     if (y > dz) m |= pad::Down;
     if (y < -dz) m |= pad::Up;
     return m;
+}
+
+namespace {
+
+// The Game Boy buttons of the player as N64 buttons.
+uint32_t n64_bits(uint32_t gb_mask) {
+    uint32_t m = gb_mask & ~pad::Select;
+    if (gb_mask & pad::Select) m |= pad::Z;
+    return m;
+}
+
+// Stick position from -1..1 (up positive): nothing inside the dead zone, then evenly
+// up to the full reach, never further than a circle.
+void set_stick(pad::Port& p, double x, double y) {
+    const double length = std::hypot(x, y);
+    if (length <= kN64StickDeadZone) return;
+    const double reach = kN64StickReach * std::min(1.0, (length - kN64StickDeadZone) / (1.0 - kN64StickDeadZone));
+    p.x = (int8_t)std::lround(x / length * reach);
+    p.y = (int8_t)std::lround(y / length * reach);
+}
+
+} // namespace
+
+pad::Port n64_keyboard(const Bindings& b, const std::vector<int>& held) {
+    pad::Port p;
+    p.plugged = true;
+    p.buttons = n64_bits(keyboard_mask(b, held));
+    auto down = [&](int code) {
+        return std::find(held.begin(), held.end(), code) != held.end() &&
+               std::find(b.key.begin(), b.key.end(), code) == b.key.end();
+    };
+    constexpr std::pair<int, uint32_t> keys[] = {{'Q', pad::L},     {'E', pad::R},      {'I', pad::CUp},
+                                                 {'K', pad::CDown}, {'J', pad::CLeft},  {'L', pad::CRight},
+                                                 {vk::LeftShift, pad::Z}};
+    for (const auto& [code, bit] : keys) {
+        // Settings may hold Shift without a side.
+        if (code == vk::LeftShift && std::find(b.key.begin(), b.key.end(), vk::Shift) != b.key.end()) continue;
+        if (down(code)) p.buttons |= bit;
+    }
+    set_stick(p, (down('D') ? 1 : 0) - (down('A') ? 1 : 0), (down('W') ? 1 : 0) - (down('S') ? 1 : 0));
+    return p;
+}
+
+pad::Port n64_controller(const Bindings& b, ControllerKind kind, const ControllerState& c) {
+    pad::Port p;
+    p.plugged = true;
+    p.buttons = n64_bits(pad_mask(b, kind, c.held) | c.hat);
+    set_stick(p, c.left_x, -c.left_y);
+    if (kind != ControllerKind::XInput) return p;
+    const auto& bound = b.pad(kind);
+    auto down = [&](int code) {
+        return std::find(c.held.begin(), c.held.end(), code) != c.held.end() &&
+               std::find(bound.begin(), bound.end(), code) == bound.end();
+    };
+    if (down(xi::LShoulder)) p.buttons |= pad::L;
+    if (down(xi::RShoulder)) p.buttons |= pad::R;
+    if (c.left_trigger > 0.3 || c.right_trigger > 0.3) p.buttons |= pad::Z;
+    if (c.right_x > 0.5) p.buttons |= pad::CRight;
+    if (c.right_x < -0.5) p.buttons |= pad::CLeft;
+    if (c.right_y > 0.5) p.buttons |= pad::CDown;
+    if (c.right_y < -0.5) p.buttons |= pad::CUp;
+    return p;
+}
+
+pad::Port n64_merge(const pad::Port& a, const pad::Port& b) {
+    pad::Port p = a;
+    p.plugged = a.plugged || b.plugged;
+    p.buttons |= b.buttons;
+    if (a.x == 0 && a.y == 0) {
+        p.x = b.x;
+        p.y = b.y;
+    }
+    return p;
+}
+
+pad::Port n64_without_hidden(pad::Port& hidden, pad::Port held) {
+    hidden.buttons &= held.buttons;
+    if (held.x == 0 && held.y == 0) hidden.x = hidden.y = 0;
+    held.buttons &= ~hidden.buttons;
+    if (hidden.x != 0 || hidden.y != 0) held.x = held.y = 0;
+    return held;
 }
 
 std::string key_name(int c) {

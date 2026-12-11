@@ -1,0 +1,30 @@
+# The first gym of the Gym Leader Castle with rental Pokémon. Works with empty Transfer Paks.
+# With --save and the result, "map" shows the next tower open; the cursor starts at the first.
+run to-map.txt
+hold LEFT 0.15
+wait 1.5
+hold UP 0.15                    # Gym Leader Castle
+wait 1.5
+hold A 0.15
+wait 5
+hold A 0.15                     # Battle
+wait 4
+dump map
+hold A 0.15                     # the gym
+wait 4
+hold A 0.15                     # its trainers
+wait 4
+hold A 0.15                     # Rental Only
+wait 3
+enter 34 65 101 121 124 135     # Nidoking, Alakazam, Electrode, Starmie, Jynx, Jolteon
+dump team
+hold A 0.15                     # OK
+wait 4
+play 7200 won
+dump cleared
+wait 5
+dump opened
+hold A 0.15
+wait 5
+dump map-after                  # the next gym is open
+flush

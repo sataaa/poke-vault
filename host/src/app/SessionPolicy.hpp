@@ -17,6 +17,20 @@ enum class SessionEnd {
 // The game's SAVE_FLUSH reply allows a commit only when it arrived and reported success (status 0).
 bool flush_allows_commit(bool acked, uint32_t status);
 
+// Saves that depend on each other (a Transfer Pak session's) are not stored after the flush, but
+// once, when the game is gone and has written all of them.
+bool commits_after_flush(bool flush_ok, int paks);
+
+// How long a game gets to save and to exit, in milliseconds.
+struct OffTimes {
+    int flush, exit;
+};
+OffTimes off_times(bool has_own_save, bool closing);
+// Stadium waits this long itself for the end of a save that is being made.
+constexpr OffTimes kStadiumWaits{2500, 1000};
+// What closing the app allows for the whole turn off, with the time to store the saves.
+int closing_budget_ms(bool has_own_save, int paks);
+
 // After EXIT, the game's final save is committed only if it exited by itself with code 0.
 bool exit_allows_commit(bool exited, uint32_t exit_code);
 

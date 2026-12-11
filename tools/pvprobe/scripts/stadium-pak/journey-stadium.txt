@@ -1,0 +1,13 @@
+# Stadium's part of link-check journey, with Red's save in port 1: the Lab shows the party,
+# the Potion goes from the PC to the bag, then one battle of the Prime Cup.
+run to-lab.txt
+wait 2
+hold A 0.15                     # PC
+wait 3
+hold A 0.15                     # Pokémon
+wait 4
+dump lab-party
+hold B 0.15
+wait 2
+run item-to-bag.txt
+run prime-cup.txt

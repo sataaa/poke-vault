@@ -4,6 +4,18 @@ namespace pv::app {
 
 bool flush_allows_commit(bool acked, uint32_t status) { return acked && status == 0; }
 
+bool commits_after_flush(bool flush_ok, int paks) { return flush_ok && paks == 0; }
+
+OffTimes off_times(bool has_own_save, bool closing) {
+    if (!closing) return {3000, 2000};
+    return has_own_save ? OffTimes{3000, 1500} : OffTimes{900, 900};
+}
+
+int closing_budget_ms(bool has_own_save, int paks) {
+    const OffTimes t = off_times(has_own_save, true);
+    return t.flush + t.exit + (paks > 0 ? 500 : 0);
+}
+
 bool exit_allows_commit(bool exited, uint32_t exit_code) { return exited && exit_code == 0; }
 
 SessionEnd turn_off_end(bool exited_cleanly, bool commit_failed) {

@@ -1,5 +1,7 @@
 #include "Win32Util.hpp"
 
+#include <vector>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -53,6 +55,27 @@ void SingleInstance::activate_existing(const wchar_t* window_title) {
         ShowWindow(w, SW_RESTORE);
         SetForegroundWindow(w);
     }
+}
+
+std::set<uint32_t> xinput_devices() {
+    std::set<uint32_t> out;
+    UINT count = 0;
+    if (GetRawInputDeviceList(nullptr, &count, sizeof(RAWINPUTDEVICELIST)) != 0 || count == 0) return out;
+    std::vector<RAWINPUTDEVICELIST> devices(count);
+    const UINT got = GetRawInputDeviceList(devices.data(), &count, sizeof(RAWINPUTDEVICELIST));
+    if (got == (UINT)-1) return out;
+    for (UINT i = 0; i < got; i++) {
+        if (devices[i].dwType != RIM_TYPEHID) continue;
+        wchar_t name[512] = L"";
+        UINT size = 512;
+        if ((int)GetRawInputDeviceInfoW(devices[i].hDevice, RIDI_DEVICENAME, name, &size) <= 0) continue;
+        if (!wcsstr(name, L"IG_") && !wcsstr(name, L"ig_")) continue; // Windows marks XInput devices this way
+        RID_DEVICE_INFO info = {};
+        info.cbSize = size = sizeof info;
+        if ((int)GetRawInputDeviceInfoW(devices[i].hDevice, RIDI_DEVICEINFO, &info, &size) <= 0) continue;
+        out.insert(info.hid.dwVendorId << 16 | info.hid.dwProductId);
+    }
+    return out;
 }
 
 void set_quiet_error_mode() { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX); }

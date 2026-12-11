@@ -1,0 +1,26 @@
+# The trade of trade.txt, ended while the Lab writes both cartridges.
+# Check the result with --expect-save "1=OT <trainer of port 2>" --expect-save "2=OT <trainer of port 1>".
+run to-lab.txt
+hold RIGHT 0.15                 # the trade machine
+wait 1
+hold A 0.15
+wait 4
+hold A 0.15                     # 1P
+wait 1.5
+hold A 0.15                     # with 2P
+wait 1.5
+hold A 0.15                     # Are these OK? Yes
+wait 4
+dump parties
+hold A 0.15                     # the first Pokémon of 1P
+wait 1.5
+hold A 0.15                     # Trade this one? Yes
+wait 2.5
+hold A 0.15                     # the first Pokémon of 2P
+wait 1.5
+hold A 0.15                     # Yes
+wait 2.5
+dump trade
+hold A 0.15                     # Trade? Yes
+# The trade is shown and waits for A a few times, then the menu asks: Save and quit.
+saving 1 90 A

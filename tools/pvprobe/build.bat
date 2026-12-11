@@ -10,7 +10,7 @@ rem VsDevCmd does not fail when the -vcvars_ver toolset is only partly installed
 where cl >nul 2>&1 || (echo MSVC toolset %VCVARS% is not installed: add "MSVC v143 - VS 2022 C++ x64/x86 build tools (v%VCVARS%)" in the VS installer & echo PROBE_BUILD_EXIT=1 & exit /b 1)
 echo %VCToolsVersion%| findstr /b /c:"%VCVARS%." >nul || (echo MSVC toolset is %VCToolsVersion%, not the requested %VCVARS% & echo PROBE_BUILD_EXIT=1 & exit /b 1)
 cd /d "%OUT%"
-cl /nologo /std:c++17 /EHsc /O2 /W3 /utf-8 /DUNICODE /D_UNICODE src\pvprobe.cpp /Fo:src\ /Fe:pvprobe.exe /link iphlpapi.lib ws2_32.lib user32.lib
+cl /nologo /std:c++17 /EHsc /O2 /W3 /utf-8 /DUNICODE /D_UNICODE src\pvprobe.cpp /Fo:src\ /Fe:pvprobe.exe /link iphlpapi.lib ws2_32.lib user32.lib advapi32.lib
 set RC=%ERRORLEVEL%
 echo PROBE_BUILD_EXIT=%RC%
 exit /b %RC%

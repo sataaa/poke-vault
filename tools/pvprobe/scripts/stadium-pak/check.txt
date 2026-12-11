@@ -1,0 +1,3 @@
+# Game Pak Check: the names and trainer IDs of the saves in the Transfer Paks.
+run to-map.txt
+dump map
