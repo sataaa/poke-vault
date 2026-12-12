@@ -9,6 +9,13 @@
 //   firewall     a profile and a pretended firewall (--firewall-stub: no prompt, no rule is changed):
 //                the firewall setup step as it opens, after the prompt was declined, refused and
 //                accepted, and the Game runtime page with the rule missing, set and stale (1280x720)
+//   motion       a profile, the UI clock in fixed steps and stopped at set times (--ui-step, --ui-freeze):
+//                a tab change pictured before, halfway and after, and the new tab opened directly;
+//                halfway must blend the two pages, after must equal the direct picture, and with
+//                Animations off the change must be a cut. With --games (Red and Blue in <app>\games):
+//                Red and Blue started and joined by a cable, pictured at set times of the start;
+//                with --reference-app the same pictures of that app must match (the cart seat,
+//                power on, shelf collapse and cable plug kept), but for the selected cart's lift
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
 //   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
@@ -32,16 +39,17 @@ namespace {
 
 struct WindowOptions {
     std::string what;
-    fs::path app, data, out, from, save_a, save_b, runtime;
+    fs::path app, data, out, from, save_a, save_b, runtime, reference_app;
+    bool games = false;
     int seconds = 40;
     int block = 3; // interrupt: the file held open, 2 = port 1, 3 = port 2 (1 is Stadium's own save)
 };
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
-            "                  [--runtime-dir DIR]\n",
+            "                  [--runtime-dir DIR] [--games [--reference-app DIR]]\n",
             why);
     return 2;
 }
@@ -73,6 +81,7 @@ public:
             if (o.what == "interrupt") interrupt();
             else if (o.what == "runtime") runtime();
             else if (o.what == "firewall") firewall();
+            else if (o.what == "motion") motion();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -91,6 +100,8 @@ private:
     DWORD m_pid = 0;
     HDESK m_desk = NULL;
     std::string m_red, m_blue, m_stadium; // save ids in the copied library
+    std::vector<uint8_t> m_last;          // the last picture, BGRA
+    int m_last_w = 0, m_last_h = 0;
 
     void say(const char* format, ...) {
         char buf[3000];
@@ -112,7 +123,7 @@ private:
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "runtime" || o.what == "firewall") {
+        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -142,7 +153,8 @@ private:
     }
 
     // Starts PokeVault.exe on the hidden desktop and waits for its window.
-    HWND start(const std::wstring& options) {
+    HWND start(const std::wstring& options, const fs::path& app_dir = {}) {
+        const fs::path app = app_dir.empty() ? o.app : app_dir;
         if (!m_desk) m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL);
         require(m_desk != NULL, "cannot create a desktop");
         if (!m_job) {
@@ -158,13 +170,13 @@ private:
         FreeEnvironmentStringsW(all);
         env += L"LOCALAPPDATA=" + o.data.wstring() + L'\0';
         env += L'\0';
-        std::wstring cmd = quoted((o.app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
+        std::wstring cmd = quoted((app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
         std::wstring desk = L"pokevault-check";
         STARTUPINFOW si = {sizeof si};
         si.lpDesktop = desk.data();
         PROCESS_INFORMATION pi = {};
         require(CreateProcessW(NULL, cmd.data(), NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, env.data(),
-                               o.app.wstring().c_str(), &si, &pi),
+                               app.wstring().c_str(), &si, &pi),
                 "cannot start PokeVault.exe");
         if (!m_job || !AssignProcessToJobObject(m_job, pi.hProcess)) {
             TerminateProcess(pi.hProcess, 1);
@@ -244,6 +256,9 @@ private:
         DeleteDC(mem);
         ReleaseDC(w, screen);
         for (size_t i = 3; i < bgra.size(); i += 4) bgra[i] = 255;
+        m_last = bgra;
+        m_last_w = width;
+        m_last_h = height;
         stadium::write_png_bgra(o.out / (name + ".png"), bgra.data(), (uint32_t)width, (uint32_t)height, (uint32_t)width * 4);
         size_t differ = 0;
         for (size_t i = 4; i < bgra.size(); i += 4) differ += memcmp(&bgra[i], &bgra[0], 3) != 0;
@@ -383,6 +398,116 @@ private:
         say("PASS window firewall: the step (start, declined, refused, done) and the page (missing, set, stale) pictured, stubbed");
     }
 
+    // A fresh profile for the next start (Animations on or off).
+    void fresh_profile(bool animations) {
+        std::error_code ec;
+        fs::remove_all(paths.root, ec);
+        fs::create_directories(paths.root);
+        std::ofstream(paths.config(), std::ios::binary)
+            << "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,"
+               "\"gameVolume\":0,\"stadiumVolume\":0,\"animations\":"
+            << (animations ? "true" : "false") << "}";
+    }
+
+    // One start with the UI clock stopped at `freeze` seconds; its picture.
+    std::vector<uint8_t> frozen(const std::wstring& options, double freeze, const std::string& name, bool animations = true,
+                                const fs::path& app = {}) {
+        fresh_profile(animations);
+        wchar_t clock[64];
+        swprintf(clock, 64, L" --ui-step 0.01 --ui-freeze %.2f", freeze);
+        const HWND w = start(clock + options, app);
+        // Taken before a game screen with no picture yet starts pulsing "Booting..." (after 2 s, on the wall clock).
+        Sleep(1800);
+        require(capture(w, name), "the picture " + name + " is empty");
+        close_normally(w, 40);
+        return m_last;
+    }
+
+    // Pixels (of 3 channels) that differ by more than `tolerance` in any channel.
+    static size_t differing(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int tolerance = 2) {
+        if (a.size() != b.size()) return SIZE_MAX;
+        size_t n = 0;
+        for (size_t i = 0; i < a.size(); i += 4)
+            for (int c = 0; c < 3; c++)
+                if (std::abs((int)a[i + c] - (int)b[i + c]) > tolerance) {
+                    n++;
+                    break;
+                }
+        return n;
+    }
+
+    // The size of the box around the differing pixels.
+    std::pair<int, int> differing_box(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int tolerance) const {
+        int x0 = m_last_w, y0 = m_last_h, x1 = -1, y1 = -1;
+        for (int y = 0; y < m_last_h; y++)
+            for (int x = 0; x < m_last_w; x++) {
+                const size_t i = ((size_t)y * m_last_w + x) * 4;
+                for (int c = 0; c < 3; c++)
+                    if (std::abs((int)a[i + c] - (int)b[i + c]) > tolerance) {
+                        x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+                        break;
+                    }
+            }
+        return x1 < 0 ? std::pair{0, 0} : std::pair{x1 - x0 + 1, y1 - y0 + 1};
+    }
+
+    void motion() {
+        const std::wstring change = L" --then-open saves@0.5";
+        const auto old_page = frozen(change, 0.45, "tab-old");
+        const auto mid = frozen(change, 0.58, "tab-mid");
+        const auto after = frozen(change, 0.70, "tab-after");
+        const auto direct = frozen(L" --open saves", 0.70, "tab-direct");
+        const size_t all = old_page.size() / 4;
+        const size_t pages = differing(old_page, direct), mid_old = differing(mid, old_page), mid_new = differing(mid, direct);
+        const size_t after_new = differing(after, direct);
+        // Where the two pages differ, a blended picture lies between them.
+        size_t between = 0, changed = 0;
+        for (size_t i = 0; i < old_page.size(); i += 4) {
+            int a = 0, b = 0, m = 0;
+            for (int c = 0; c < 3; c++) a += old_page[i + c], b += direct[i + c], m += mid[i + c];
+            if (std::abs(a - b) < 60) continue;
+            changed++;
+            between += m > std::min(a, b) + 6 && m < std::max(a, b) - 6;
+        }
+        say("tab change: the pages differ in %zu of %zu pixels; halfway differs from the old page in %zu and from the new in %zu; "
+            "%zu of %zu changed pixels lie between the pages; after the change %zu differ from the direct picture",
+            pages, all, mid_old, mid_new, between, changed, after_new);
+        require(pages > all / 50, "the two pages look the same: nothing to see");
+        require(mid_old > pages / 4 && mid_new > pages / 4, "halfway shows one page, not both");
+        require(between > changed / 2, "halfway is not a blend of the two pages");
+        require(after_new <= all / 1000, "after 160 ms the picture is not the new page alone");
+        const auto off_mid = frozen(change, 0.52, "tab-off-mid", false);
+        const auto off_direct = frozen(L" --open saves", 0.52, "tab-off-direct", false);
+        const size_t off = differing(off_mid, off_direct);
+        say("Animations off: 20 ms after the change %zu pixels differ from the new page", off);
+        require(off <= all / 1000, "with Animations off the tab change is not a cut");
+        std::string games;
+        if (o.games) {
+            const std::wstring play = L" --play pokered,pokeblue --link pokered,pokeblue";
+            int compared = 0;
+            for (const double t : {0.05, 0.10, 0.13, 0.20, 0.29, 0.43, 0.50}) {
+                char name[32];
+                snprintf(name, sizeof name, "games-%03d", (int)std::lround(t * 1000));
+                const auto now = frozen(play, t, name);
+                if (o.reference_app.empty()) continue;
+                const auto ref = frozen(play, t, std::string(name) + "-reference", true, o.reference_app);
+                // The selected cart on the collapsing shelf now rises on a spring instead of a straight
+                // ramp: the only change allowed, inside one cart-sized box. Everything else must match.
+                const size_t d = differing(now, ref, 8);
+                const auto [bw, bh] = differing_box(now, ref, 8);
+                say("  %s: %zu of %zu pixels differ from the reference app, within a %dx%d box", name, d, all, bw, bh);
+                require(d <= all / 50 && bw <= m_last_w / 5 && bh <= m_last_h / 3,
+                        std::string(name) + " does not match the reference app beyond the selected cart's lift");
+                compared++;
+            }
+            games = compared ? "; the start of two linked games matches the reference app at " + std::to_string(compared) + " moments"
+                             : "; the start of two linked games pictured";
+        }
+        say("PASS window motion: the tab change blends both pages halfway and shows the new page alone after 160 ms; "
+            "a cut with Animations off%s",
+            games.c_str());
+    }
+
     void plain() {
         std::wstring options;
         int sessions = 0;
@@ -518,10 +643,15 @@ int window_main(int argc, char** argv) {
     WindowOptions o;
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
-    if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "link" && o.what != "stadium" && o.what != "interrupt")
+    if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
+        o.what != "stadium" && o.what != "interrupt")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
+        if (a == "--games") {
+            o.games = true;
+            continue;
+        }
         if (i + 1 >= argc) return usage_window(("missing value or unknown option: " + a).c_str());
         else if (a == "--app") o.app = argv[++i];
         else if (a == "--data-dir") o.data = argv[++i];
@@ -532,6 +662,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--save-a") o.save_a = argv[++i];
         else if (a == "--save-b") o.save_b = argv[++i];
         else if (a == "--runtime-dir") o.runtime = argv[++i];
+        else if (a == "--reference-app") o.reference_app = argv[++i];
         else return usage_window(("unknown option: " + a).c_str());
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");

@@ -80,7 +80,7 @@ void HostApp::poll_firewall() {
     if (!m_fw) return;
     const app::FirewallStatus before = m_fws;
     m_fws = m_fw->status();
-    if (m_fw_copied_t >= 0) m_fw_copied_t += Scene::DeltaTime();
+    if (m_fw_copied_t >= 0) m_fw_copied_t += g_ui.dt;
     if (!m_fws.reading && !m_fws.working && (before.reading || before.working || before.state != m_fws.state))
         PV_LOG("firewall: rule %s for %s (%d rules seen)",
                m_fws.state == FwState::Ok ? "ok" : m_fws.state == FwState::Missing ? "missing" : m_fws.state == FwState::Stale ? "stale" : "unknown",

@@ -16,19 +16,20 @@ namespace pv::ui {
 
 namespace {
 
-constexpr double kSeat = 0.18;      // cart slides into the slot / handheld rises
-constexpr double kPowerOn = 0.22;   // bright line opens to the full screen
-constexpr double kCollapse = 0.24;  // shelf shrinks into the top row
-constexpr double kPowerOff = 0.20;  // screen shrinks to a line
+constexpr double kSeat = motion::kCartSeat;         // cart slides into the slot / handheld rises
+constexpr double kPowerOn = motion::kPowerOnLine;   // bright line opens to the full screen
+constexpr double kCollapse = motion::kShelfCollapse; // shelf shrinks into the top row
+constexpr double kPowerOff = motion::kPowerOffLine; // screen shrinks to a line
 constexpr double kDrop = 0.18;      // handheld leaves, cart flies back
 constexpr double kSlide = 0.18;     // handhelds slide to their new places
 constexpr double kAudioFade = 0.08; // focus change: audio crossfade
 constexpr double kGlowFade = 0.12;  // focus change: glow fades in
 constexpr double kQuickFade = 0.08; // state fades when animations are off
-constexpr double kPlugIn = 0.26;    // the cable runs from one port to the other
-constexpr double kPlugOut = 0.22;   // it springs back
+constexpr double kPlugIn = motion::kCablePlug;    // the cable runs from one port to the other
+constexpr double kPlugOut = motion::kCableUnplug; // it springs back
 constexpr double kFpsLogEvery = 10.0;
-constexpr int kCableParts = 96;     // straight pieces a cable is drawn with
+constexpr int kCableParts = 96;
+constexpr uint64 kCableKey = 0xCAB1ull << 48; // press keys of the cables (not rectangles)     // straight pieces a cable is drawn with
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
@@ -195,7 +196,7 @@ void HostApp::update_handhelds() {
             if (const int next = m_pending.take(0); next >= 0) start_game(next);
         if (m_hh.empty()) return;
     }
-    m_stage_t += Scene::DeltaTime();
+    m_stage_t += g_ui.dt;
     for (size_t i = 0; i < m_hh.size(); i++) update_handheld(*m_hh[i], (int)i);
 
     // A handheld whose power-off animation is over leaves the stage; its dialog
@@ -224,7 +225,7 @@ void HostApp::update_handhelds() {
 }
 
 void HostApp::update_handheld(Handheld& h, int index) {
-    const double dt = Scene::DeltaTime();
+    const double dt = g_ui.dt;
     h.play_t += dt;
     if (!h.seat_played && h.play_t >= g_ui.dur(kSeat)) {
         g_ui.play(Sfx::Seat);
@@ -234,7 +235,8 @@ void HostApp::update_handheld(Handheld& h, int index) {
         g_ui.play(Sfx::PowerOn);
         h.power_played = true;
     }
-    if (h.session && h.session->take_frame(h.frame, h.frame_seq)) {
+    // With a fixed UI step (pictures of the motion), the screens stay as before the first picture.
+    if (h.session && m_opts.ui_step <= 0 && h.session->take_frame(h.frame, h.frame_seq)) {
         if (h.img.width() != (int32)h.frame.width || h.img.height() != (int32)h.frame.height) {
             h.img = Image{(size_t)h.frame.width, (size_t)h.frame.height};
             std::memcpy(h.img.data(), h.frame.rgba.data(), h.frame.rgba.size());
@@ -278,7 +280,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
 
 // Every 10 s while two or more games run: each game's frame rate, from its frame numbers.
 void HostApp::log_frame_rates() {
-    m_fps_t += Scene::DeltaTime();
+    m_fps_t += g_ui.dt;
     if (m_fps_t < kFpsLogEvery) return;
     m_fps_t = 0;
     const double now = Scene::Time();
@@ -327,7 +329,7 @@ void HostApp::draw_stage() {
         return;
     }
     const double W = Scene::Width(), H = Scene::Height();
-    const double dt = Scene::DeltaTime();
+    const double dt = g_ui.dt;
     const double top = px(124);
     const int n = (int)m_hh.size();
     const auto slots = app::stage_layout(n, m_focus, W, (int)H);
@@ -418,8 +420,7 @@ void HostApp::draw_stage() {
             break;
         }
     }
-    if (!g_ui.mouse_consumed && !cart_menu_click && hover >= 0 && MouseL.down())
-        click_running_game(hover, kSeat + kPowerOn);
+    if (!cart_menu_click && hover >= 0 && feel(shells[hover]).fired) click_running_game(hover, kSeat + kPowerOn);
     if (hover >= 0 && !g_ui.mouse_consumed) Cursor::RequestStyle(CursorStyle::Hand);
 }
 
@@ -656,9 +657,11 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         Circle{ic, px(10)}.drawArc(35_deg, 290_deg, px(1.3), px(1.3), t.danger);
         Line{ic + Vec2{0, -px(13)}, ic + Vec2{0, -px(3)}}.draw(LineStyle::RoundCap, px(2.6), t.danger);
         text_left_center(items[0].label, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
+        const Feel f = feel(off_r);
+        draw_feel(rr, f, false);
         if (m_menu_item == 0) focus_ring(rr);
-        if (hovered(off_r)) Cursor::RequestStyle(CursorStyle::Hand);
-        if (clicked(off_r)) activate = 0;
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.fired) activate = 0;
     }
     y += off_h + gap;
     auto is_own = [&](const DetectedController& c) {
@@ -668,12 +671,14 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const MenuEntry& e = items[i];
         const RectF ir{menu.x + pad, y, menu.w - pad * 2, item_h};
         RoundRect rr = ir.rounded(item_h / 2);
+        const Feel f = feel(ir);
         if (m_menu_item == i) {
             rr.draw(t.surface_alt);
             focus_ring(rr);
-        } else if (hovered(ir)) {
-            rr.draw(with_alpha(t.surface_alt, 0.7));
+        } else if (f.hover > 0) {
+            rr.draw(with_alpha(t.surface_alt, 0.7 * f.hover));
         }
+        draw_pressed(rr, f);
         double tx = ir.x + px(12);
         if (e.kind == MenuItem::KeepPlaying) {
             const Vec2 c{tx + px(17), ir.center().y};
@@ -693,8 +698,8 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         }
         tx += px(46);
         text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink);
-        if (hovered(ir)) Cursor::RequestStyle(CursorStyle::Hand);
-        if (clicked(ir)) activate = i;
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.fired) activate = i;
         y += item_h + gap;
     }
     if (activate >= 0) {
@@ -804,7 +809,7 @@ void HostApp::unplug_cable(uint64 cable) { m_links.unplug(cable); }
 // springs back when it is gone, whoever took it out.
 void HostApp::update_cables() {
     if (m_cables.empty()) return;
-    const double dt = Scene::DeltaTime();
+    const double dt = g_ui.dt;
     const std::vector<app::Cable> live = m_links.cables();
     for (DrawnCable& c : m_cables) {
         const auto it = std::find_if(live.begin(), live.end(), [&](const app::Cable& l) { return l.id == c.id; });
@@ -821,7 +826,9 @@ void HostApp::update_cables() {
             }
             continue;
         }
-        if (!it->plugged) continue;
+        // With a fixed UI step a cable plugs in no earlier than 0.3 s of UI clock, so pictures of the
+        // plug show the same moment every time.
+        if (!it->plugged || (m_opts.ui_step > 0 && g_ui.clock < 0.3)) continue;
         c.plugged = true;
         c.in_t = c.in_t < 0 ? 0 : c.in_t + dt;
         if (c.clicks == 0) {
@@ -905,7 +912,7 @@ void HostApp::draw_cables() {
     }
     if (!hover) return;
     Cursor::RequestStyle(CursorStyle::Hand);
-    if (MouseL.down()) {
+    if (feel(kCableKey | (uint64)hover->id, true).fired) {
         m_zone = Zone::Content;
         m_cable_menu = hover->id;
         m_cable_menu_at = Cursor::PosF();
@@ -930,6 +937,7 @@ void HostApp::draw_cable_menu() {
     const RectF item = menu.stretched(-pad);
     const RoundRect rr = item.rounded(item.h / 2);
     rr.draw(t.surface_alt);
+    draw_pressed(rr, feel(item));
     focus_ring(rr);
     cable_icon(Vec2{item.x + px(12 + 17), item.center().y}, px(1), t.link_cable);
     text_left_center(label, 20, Vec2{item.x + px(12 + 46), item.center().y}, t.ink);
