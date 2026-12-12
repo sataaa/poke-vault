@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace pv::ui::motion {
 
@@ -146,14 +147,335 @@ public:
         if (over && m_p.up && !m_fired) r.fired = m_fired = true;
         return r;
     }
+    // A drag or a catch takes the press: nothing fires on its release and no clickable shows it held.
+    void cancel() {
+        if (!m_p.held && !m_p.down) return;
+        m_owner = kTaken;
+        m_open = false;
+    }
+    bool taken() const { return m_owner == kTaken && !m_ending; }
     // Some clickable holds the press (others show no hover meanwhile).
     bool busy() const { return m_owner != 0 && !m_ending; }
     uint64_t owner() const { return m_owner; }
 
 private:
+    static constexpr uint64_t kTaken = ~uint64_t(0);
     Pointer m_p;
     uint64_t m_owner = 0;
     bool m_open = false, m_fired = false, m_ending = false;
 };
 
 } // namespace pv::ui::ix
+
+namespace pv::ui::scroll {
+
+// The one scroller of every list and row: drag with a threshold, 1:1 follow, an inertial glide
+// after the release, rubber-band ends, catch, an eased and accumulating wheel, keys and a thumb.
+// Units are the caller's (the host uses reference pixels); the offset is how far the content is
+// moved back (0 shows its start, max() its end).
+inline constexpr double kDragThreshold = 6;    // px of pointer travel before a press becomes a drag
+inline constexpr double kGlideDecay = 4.0;     // 1/s: the glide speed falls by e every 250 ms
+inline constexpr double kGlideStop = 20;       // px/s: slower is still
+inline constexpr double kMinFlick = 50;        // px/s: a slower release adds no travel
+inline constexpr double kRubber = 0.35;        // content movement per pointer movement past an end
+inline constexpr double kReturn = 0.240;       // s: back to the end after a release past it
+inline constexpr double kOverDecay = 30;       // 1/s: a glide that runs past an end stops quickly
+inline constexpr double kWheelEase = 0.160;    // s: one wheel step (a cart pitch, a row)
+inline constexpr double kVelocityWindow = 0.08; // s of pointer history for the release speed
+inline constexpr double kLeanMax = 3;          // degrees a cart leans against fast motion
+inline constexpr double kLeanSpeed = 2000;     // px/s at which the lean is full
+inline constexpr double kDetentRate = 12;      // ticks per second at most
+inline constexpr double kDetentVolume = 0.5;   // of the UI volume
+
+enum class Phase { Rest, Pressed, Dragging, Glide, Return, Ease };
+
+// What a frame's pointer did to the scroller.
+struct PointerResult {
+    bool caught = false;       // the press stopped moving content: it is not a click
+    bool drag_started = false; // the press became a drag this frame: it is not a click
+};
+
+class Scroller {
+public:
+    double offset() const { return m_x; }
+    double max() const { return m_max; }
+    Phase phase() const { return m_phase; }
+    bool held() const { return m_phase == Phase::Pressed || m_phase == Phase::Dragging; }
+    bool dragging() const { return m_phase == Phase::Dragging; }
+    bool moving() const { return m_phase == Phase::Glide || m_phase == Phase::Return || m_phase == Phase::Ease; }
+    // Where the content is heading (the end of an ease or a return; the offset otherwise).
+    double settled() const {
+        if (m_phase == Phase::Ease || m_phase == Phase::Return) return m_to;
+        return std::clamp(m_x, 0.0, m_max);
+    }
+    // The content's speed in px/s (positive: the offset grows), for the lean.
+    double velocity() const { return m_phase == Phase::Glide ? m_v : m_phase == Phase::Dragging ? m_drag_v : 0.0; }
+
+    // The scrollable length (content minus view, at least 0). The offset stays inside it
+    // unless the content is held or runs past an end.
+    void set_max(double max) {
+        m_max = std::max(0.0, max);
+        if (m_phase == Phase::Rest) m_x = std::clamp(m_x, 0.0, m_max);
+        if (m_phase == Phase::Ease) m_to = std::clamp(m_to, 0.0, m_max);
+    }
+
+    // Advances the clock and the motion by dt seconds.
+    void frame(double dt, bool animations) {
+        m_t += std::max(0.0, dt);
+        if (!animations && moving()) {
+            m_x = m_phase == Phase::Glide ? std::clamp(m_x, 0.0, m_max) : m_to;
+            stop();
+            return;
+        }
+        switch (m_phase) {
+        case Phase::Glide: glide(dt); break;
+        case Phase::Return:
+        case Phase::Ease: {
+            m_ease_t += dt;
+            const double k = m_ease_t / m_ease_len;
+            if (k >= 1) {
+                m_x = m_to;
+                stop();
+            } else {
+                m_x = m_from + (m_to - m_from) * motion::ease_out(k);
+            }
+            break;
+        }
+        default: break;
+        }
+    }
+
+    // The left button and the pointer along the scroll axis. `inside`: the press may start here
+    // (the pointer is on the scroll area and nothing above it took the press). `threshold`:
+    // pointer travel that turns a press into a drag. The press machine, when given, loses the
+    // press to a drag or a catch, so the clickable under the pointer does not fire.
+    PointerResult pointer(const ix::Pointer& p, double pos, bool inside, double threshold, bool animations,
+                          ix::PressMachine* pm = nullptr) {
+        PointerResult r;
+        if (p.down && inside) {
+            r.caught = moving();
+            m_phase = Phase::Pressed;
+            m_v = 0;
+            m_press_pos = pos;
+            m_raw0 = unband(m_x);
+            m_samples.clear();
+            sample(pos);
+            if (r.caught && pm) pm->cancel();
+        }
+        if (!held()) return r;
+        if (p.held || p.down) {
+            if (m_phase == Phase::Pressed && std::abs(pos - m_press_pos) >= threshold) {
+                m_phase = Phase::Dragging;
+                r.drag_started = true; // from here the content follows the whole way from the press
+                if (pm) pm->cancel();
+            }
+            sample(pos);
+            if (m_phase == Phase::Dragging) {
+                m_x = band(m_raw0 - (pos - m_press_pos));
+                m_drag_v = -pointer_speed();
+            }
+        }
+        if (p.up || (!p.held && !p.down)) release(animations);
+        return r;
+    }
+
+    // The press went to something else that drags on its own (a slider): no drag, no motion.
+    void disarm() {
+        if (held()) {
+            m_x = std::clamp(m_x, 0.0, m_max);
+            stop();
+        }
+    }
+
+    // Wheel: `steps` notches (positive: towards the end), one `step` each, eased; notches
+    // that come while the last ones still ease add up. Instant with Animations off.
+    void wheel(double steps, double step, bool animations) {
+        if (steps == 0 || held()) return;
+        const double base = m_phase == Phase::Ease ? m_to : std::clamp(m_x, 0.0, m_max);
+        ease_to(base + steps * step, animations);
+    }
+    // Touchpad: the content moves by `delta` at once (1:1).
+    void nudge(double delta) {
+        if (delta == 0 || held()) return;
+        m_x = std::clamp((m_phase == Phase::Ease ? m_to : m_x) + delta, 0.0, m_max);
+        stop();
+    }
+    // Keys: eases to an offset (clamped).
+    void scroll_to(double target, bool animations) {
+        if (held()) return;
+        ease_to(target, animations);
+    }
+    // Keys: makes [lo, hi] fully visible in a view of `view`, with `margin` around it.
+    void bring_into_view(double lo, double hi, double view, double margin, bool animations) {
+        if (held()) return;
+        const double at = settled();
+        double to = at;
+        if (hi + margin > to + view) to = hi + margin - view;
+        if (lo - margin < to) to = lo - margin;
+        to = std::clamp(to, 0.0, m_max);
+        if (std::abs(to - at) > 0.01) ease_to(to, animations);
+    }
+    // The thumb or a reset: straight to an offset.
+    void jump(double target) {
+        m_x = std::clamp(target, 0.0, m_max);
+        if (!held()) stop();
+    }
+
+private:
+    Phase m_phase = Phase::Rest;
+    double m_x = 0, m_max = 0, m_v = 0, m_drag_v = 0, m_t = 0;
+    double m_from = 0, m_to = 0, m_ease_t = 0, m_ease_len = kWheelEase;
+    double m_press_pos = 0, m_raw0 = 0;
+    struct Sample {
+        double t, pos;
+    };
+    std::vector<Sample> m_samples;
+
+    void stop() {
+        m_phase = Phase::Rest;
+        m_v = 0;
+        m_drag_v = 0;
+    }
+    // An ease-out of fixed length: never past its target. A return is the same motion, 240 ms.
+    void ease_to(double target, bool animations, Phase phase = Phase::Ease) {
+        m_to = std::clamp(target, 0.0, m_max);
+        if (!animations) {
+            m_x = m_to;
+            stop();
+            return;
+        }
+        m_from = m_x;
+        m_ease_t = 0;
+        m_ease_len = phase == Phase::Return ? kReturn : kWheelEase;
+        m_phase = phase;
+        m_v = 0;
+    }
+    // Past an end the content moves at kRubber times the pointer.
+    double band(double raw) const {
+        if (raw < 0) return raw * kRubber;
+        if (raw > m_max) return m_max + (raw - m_max) * kRubber;
+        return raw;
+    }
+    double unband(double x) const {
+        if (x < 0) return x / kRubber;
+        if (x > m_max) return m_max + (x - m_max) / kRubber;
+        return x;
+    }
+    void sample(double pos) {
+        m_samples.push_back({m_t, pos});
+        while (m_samples.size() > 2 && m_samples[1].t <= m_t - kVelocityWindow) m_samples.erase(m_samples.begin());
+    }
+    // The pointer's speed over the last kVelocityWindow (0 when it stood still meanwhile).
+    double pointer_speed() const {
+        if (m_samples.size() < 2) return 0;
+        const Sample& last = m_samples.back();
+        const Sample* first = &m_samples.front();
+        for (const Sample& s : m_samples)
+            if (s.t >= last.t - kVelocityWindow) {
+                first = &s;
+                break;
+            }
+        if (first->t < last.t - kVelocityWindow) return 0;
+        const double span = last.t - first->t;
+        return span > 1e-4 ? (last.pos - first->pos) / span : 0.0;
+    }
+    void release(bool animations) {
+        const bool dragged = m_phase == Phase::Dragging;
+        const double v = dragged ? -pointer_speed() : 0.0;
+        m_samples.clear();
+        stop();
+        const bool out = m_x < 0 || m_x > m_max;
+        if (!animations) {
+            m_x = std::clamp(m_x, 0.0, m_max);
+            return;
+        }
+        if (out) return ease_to(std::clamp(m_x, 0.0, m_max), true, Phase::Return);
+        if (std::abs(v) >= kMinFlick) {
+            m_phase = Phase::Glide;
+            m_v = v;
+        }
+    }
+    // Exponential decay in closed form, so the travel does not depend on the frame rate.
+    void glide(double dt) {
+        const bool out = m_x < 0 || m_x > m_max;
+        const double k = out ? kOverDecay : kGlideDecay, e = std::exp(-k * dt);
+        double x = m_x + m_v / k * (1 - e);
+        m_v *= e;
+        // Crossing an end in this step: the rest of the step decays fast.
+        if (!out && (x < 0 || x > m_max)) {
+            const double edge = x < 0 ? 0.0 : m_max;
+            const double past = x - edge;
+            x = edge + past * (kGlideDecay / kOverDecay);
+            m_v *= kGlideDecay / kOverDecay;
+        }
+        m_x = x;
+        if (std::abs(m_v) < kGlideStop) {
+            m_v = 0;
+            if (m_x < 0 || m_x > m_max) ease_to(std::clamp(m_x, 0.0, m_max), true, Phase::Return);
+            else stop();
+        }
+    }
+};
+
+// A scrollbar thumb in a track of length `track` for a view of `view` and a scrollable length
+// `max`: its start and length; and the offset for a thumb start.
+struct Thumb {
+    double pos = 0, len = 0;
+};
+inline Thumb thumb(double track, double view, double max, double offset, double min_len = 32) {
+    Thumb t;
+    if (max <= 0 || track <= 0) return {0, track};
+    t.len = std::clamp(track * view / (view + max), std::min(min_len, track), track);
+    t.pos = (track - t.len) * std::clamp(offset / max, 0.0, 1.0);
+    return t;
+}
+inline double offset_for_thumb(double pos, double track, double view, double max, double min_len = 32) {
+    const Thumb t = thumb(track, view, max, 0, min_len);
+    const double free = track - t.len;
+    return free > 0 ? std::clamp(pos / free, 0.0, 1.0) * max : 0.0;
+}
+
+// The row of items (widths, a gap) starting `lead` into the scrolled content: the offset that
+// shows item `sel` and its neighbours whole, `edge` away from the view's sides, moving as little
+// as possible from `at` and going back to the start by the second item.
+inline double row_follow(double at, const std::vector<double>& widths, double gap, double lead, double edge,
+                         double view, int sel) {
+    const int n = (int)widths.size();
+    if (n == 0) return 0;
+    const int s = std::clamp(sel, 0, n - 1);
+    double row_w = -gap, sel_x = 0;
+    for (int i = 0; i < n; i++) {
+        if (i == s) sel_x = row_w + gap;
+        row_w += gap + widths[i];
+    }
+    const double left = sel_x - (s > 0 ? widths[s - 1] + gap : 0);
+    const double right = sel_x + widths[s] + (s + 1 < n ? gap + widths[s + 1] : 0);
+    double to = std::max(at, lead + right - (view - edge));
+    to = std::min(to, s <= 1 ? 0.0 : lead + left - edge);
+    return std::clamp(to, 0.0, std::max(0.0, lead + row_w - (view - edge)));
+}
+
+// The detent tick: once per item passing the centre while dragging, at most kDetentRate a second.
+class Detent {
+public:
+    // `index`: the item at the centre now; `clock`: seconds. True: play the tick.
+    bool update(int index, double clock, bool dragging) {
+        const bool changed = m_known && index != m_index;
+        m_index = index;
+        m_known = true;
+        if (!dragging || !changed) return false;
+        if (clock - m_last < 1.0 / kDetentRate) return false;
+        m_last = clock;
+        return true;
+    }
+
+private:
+    int m_index = 0;
+    bool m_known = false;
+    double m_last = -1e9;
+};
+
+// The lean of a cart (degrees, clockwise) for a content speed: against the motion, at most kLeanMax.
+inline double lean_for(double velocity) { return kLeanMax * std::clamp(velocity / kLeanSpeed, -1.0, 1.0); }
+
+} // namespace pv::ui::scroll
