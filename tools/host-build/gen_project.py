@@ -9,7 +9,7 @@
   App/icon.ico        an original Poké Ball-style icon
   pvcore.vcxproj      src/app and src/platform as one static library, compiled once for
                       the tests and the tools
-  host_tests.vcxproj, link-check.vcxproj
+  host_tests.vcxproj, pv-firewall.vcxproj, firewall-check.vcxproj, link-check.vcxproj
                       console programs on top of pvcore
   all.proj            builds the projects named in $(Projects) (joined by +) in parallel
 
@@ -172,10 +172,16 @@ def gen_plain_projects(proj: pathlib.Path) -> None:
     write_if_changed(proj / "pvcore.vcxproj", plain_vcxproj("pvcore", "StaticLibrary", core))
     write_if_changed(proj / "host_tests.vcxproj",
                      plain_vcxproj("host_tests", "Application", ["tests\\test_main.cpp"], refs=["pvcore"]))
-    if (proj / "link-check").is_dir():
-        write_if_changed(proj / "link-check.vcxproj",
-                         plain_vcxproj("link-check", "Application", rel_sources(proj, "link-check"), refs=["pvcore"]))
-    names = ["PokeVault", "pvcore", "host_tests"] + (["link-check"] if (proj / "link-check").is_dir() else [])
+    # The firewall helper: started by the app through Windows' permission prompt.
+    write_if_changed(proj / "pv-firewall.vcxproj",
+                     plain_vcxproj("pv-firewall", "Application", rel_sources(proj, "helper"), refs=["pvcore"]))
+    # The by-hand firewall check; it plays the games with link-check's Gen 1 player.
+    write_if_changed(proj / "firewall-check.vcxproj",
+                     plain_vcxproj("firewall-check", "Application", rel_sources(proj, "firewall-check"),
+                                   includes=["link-check"], refs=["pvcore"]))
+    write_if_changed(proj / "link-check.vcxproj",
+                     plain_vcxproj("link-check", "Application", rel_sources(proj, "link-check"), refs=["pvcore"]))
+    names = ["PokeVault", "pvcore", "host_tests", "pv-firewall", "firewall-check", "link-check"]
     write_if_changed(proj / "all.proj", all_proj(names))
 
 

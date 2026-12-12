@@ -97,7 +97,9 @@ PROJ="$BUILD/proj"
 mkdir -p "$PROJ/App" "$PROJ/protocol"
 sync "$REPO/host/src/" "$PROJ/src/"
 sync "$REPO/host/tests/" "$PROJ/tests/"
-if [[ "${PV_LINK_CHECK:-0}" == 1 ]]; then sync "$REPO/tools/link-check/" "$PROJ/link-check/"; else rm -rf "$PROJ/link-check"; fi
+sync "$REPO/host/helper/" "$PROJ/helper/"
+sync "$REPO/tools/link-check/" "$PROJ/link-check/"
+sync "$REPO/tools/firewall-check/" "$PROJ/firewall-check/"
 sync "$REPO/protocol/pvproto.h" "$REPO/protocol/games.json" "$REPO/protocol/runtime.json" "$PROJ/protocol/"
 sync "$TPL/stdafx.h" "$TPL/stdafx.cpp" "$PROJ/"
 sync "$TPL/App/engine/" "$PROJ/App/engine/"
@@ -127,9 +129,9 @@ cp "$HERE/THIRD-PARTY-NOTICES.txt" "$STAGE/"
 
 stage_done prepare
 
-# Build on Windows: the app, and the tests (and link-check) on one static library of
-# src/app and src/platform.
-PROJECTS=PokeVault
+# Build on Windows: the app and its firewall helper, the tests and the firewall check (and
+# link-check) on one static library of src/app and src/platform.
+PROJECTS=PokeVault+pv-firewall+firewall-check
 if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then PROJECTS+="+host_tests"; fi
 if [[ "${PV_LINK_CHECK:-0}" == 1 ]]; then PROJECTS+="+link-check"; fi
 cd "$PROJ"
@@ -184,6 +186,11 @@ if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
     stage_done tests
 fi
 
+# The by-hand firewall check stays in the build folder, with a copy of the helper and the pins.
+mkdir -p "$BUILD/../firewall-check"
+cp "$PROJ/out/firewall-check/firewall-check.exe" "$PROJ/out/pv-firewall/pv-firewall.exe" "$REPO/protocol/runtime.json" "$BUILD/../firewall-check/"
+sed "s/\r\?$/\r/" "$REPO/tools/firewall-check/firewall-check.bat" > "$BUILD/../firewall-check/firewall-check.bat"
+
 # link-check stays in the build folder: it is not part of the app.
 if [[ "${PV_LINK_CHECK:-0}" == 1 ]]; then
     mkdir -p "$BUILD/../link-check"
@@ -196,6 +203,7 @@ fi
 EXE="$PROJ/Intermediate/PokeVault/Release/PokeVault.exe"
 mkdir -p "$APP"
 cp "$EXE" "$APP/PokeVault.exe"
+cp "$PROJ/out/pv-firewall/pv-firewall.exe" "$APP/pv-firewall.exe"
 cp "$REPO/protocol/games.json" "$APP/games.json"
 cp "$REPO/protocol/runtime.json" "$APP/runtime.json"
 rm -rf "$APP/assets"

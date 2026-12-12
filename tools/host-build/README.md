@@ -20,16 +20,16 @@ tools/host-build/build.sh
 ## Steps
 
 1. **Fetch and verify.** The OpenSiv3D SDK zip, the OpenSiv3D Visual Studio template zip, Kosugi Maru with its licence (google/fonts at a fixed commit), and Kenney's Interface Sounds (CC0). Each one is checked against the SHA-256 in `pins.env`. A mismatch stops the build. Verified files are cached in `downloads/`.
-2. **Stage.** `host/src`, `host/tests`, `protocol/pvproto.h`, `protocol/games.json`, `protocol/runtime.json`, the template's `stdafx.*` and its `App/engine` resources (and `tools/link-check` with `PV_LINK_CHECK=1`) are copied to `proj/` with `rsync`: only files that changed, keeping their times, so the next step compiles only what changed.
+2. **Stage.** `host/src`, `host/tests`, `host/helper`, `tools/firewall-check`, `tools/link-check`, `protocol/pvproto.h`, `protocol/games.json`, `protocol/runtime.json`, the template's `stdafx.*` and its `App/engine` resources are copied to `proj/` with `rsync`: only files that changed, keeping their times, so the next step compiles only what changed.
 3. **Generate.** `gen_project.py` turns the template's `.vcxproj` into `PokeVault.vcxproj`:
    - it removes the sample items and the post-build copy;
    - it adds `/utf-8` and the source include paths;
    - it compiles `platform/` and `app/` without the Siv3D precompiled header.
 
-   It also writes `App/Resource.rc` without the optional engine fonts and soundfont, draws an original ball icon, and writes `pvcore.vcxproj` (`src/app` and `src/platform` as one static library), `host_tests.vcxproj` and `link-check.vcxproj` on top of it, and `all.proj`, which builds a list of them. A file is only rewritten when its content changes.
+   It also writes `App/Resource.rc` without the optional engine fonts and soundfont, draws an original ball icon, and writes `pvcore.vcxproj` (`src/app` and `src/platform` as one static library), `host_tests.vcxproj`, `pv-firewall.vcxproj` (the firewall helper), `firewall-check.vcxproj` (the by-hand firewall check) and `link-check.vcxproj` on top of it, and `all.proj`, which builds a list of them. A file is only rewritten when its content changes.
 4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset, then runs `msbuild all.proj /m` with `SIV3D_0_6_16` set to the unpacked SDK: the projects side by side, each one compiling on every core (`/MP`), only what changed.
 5. **Test.** `build.sh` runs `host_tests.exe`. When the tests, the files they read and the folders they are given are the same as when they last passed, they are not run again.
-6. **Install.** `PokeVault.exe`, `games.json`, `runtime.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. With `PV_LINK_CHECK=1`, `link-check.exe` goes to `link-check\` beside the build folder, with the Stadium steps of `tools/pvprobe/scripts/stadium-pak` in `link-check\scripts` (see "Checking the link cable" and "One save through the whole trip" in the [main README](../../README.md)); it is not part of the app.
+6. **Install.** `PokeVault.exe`, `pv-firewall.exe`, `games.json`, `runtime.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `firewall-check.exe`, `firewall-check.bat`, a copy of `pv-firewall.exe` and `runtime.json` go to `firewall-check\` beside the build folder (see "Checking the firewall rule by hand" in the main README). With `PV_LINK_CHECK=1`, `link-check.exe` goes to `link-check\` beside the build folder, with the Stadium steps of `tools/pvprobe/scripts/stadium-pak` in `link-check\scripts` (see "Checking the link cable" and "One save through the whole trip" in the [main README](../../README.md)); it is not part of the app.
 
 The build log is `build.log` in the build folder. A successful build has `HOST_BUILD_EXIT=0` and ends with the time of each stage (prepare, toolchain, compile, tests, install).
 
