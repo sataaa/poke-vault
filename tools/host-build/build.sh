@@ -11,6 +11,9 @@
 #   PV_SKIP_TESTS  set to 1 to skip the host unit tests and link-check.exe
 #   PV_REFERENCE_SAVES  folder of real Gen 1 .sav files the tests also read
 #                  (default <build dir>/../reference/saves, used when it exists)
+#   PV_RUNTIME_ARCHIVES folder holding RetroArch.7z and RetroArch_cores.7z: the tests then
+#                  install the pinned game runtime from it into <build dir>/runtime-test
+#                  (no network; about 600 MB written there)
 #
 # The tests also decode the Pokédex pictures of the games in the install
 # folder's games/, when it exists.
@@ -73,7 +76,7 @@ rm -rf "$PROJ/src" "$PROJ/tests" "$PROJ/link-check"
 cp -r "$REPO/host/src" "$PROJ/src"
 cp -r "$REPO/host/tests" "$PROJ/tests"
 cp -r "$REPO/tools/link-check" "$PROJ/link-check"
-cp "$REPO/protocol/pvproto.h" "$REPO/protocol/games.json" "$PROJ/protocol/"
+cp "$REPO/protocol/pvproto.h" "$REPO/protocol/games.json" "$REPO/protocol/runtime.json" "$PROJ/protocol/"
 cp "$TPL/stdafx.h" "$TPL/stdafx.cpp" "$PROJ/"
 rm -rf "$PROJ/App/engine"
 cp -r "$TPL/App/engine" "$PROJ/App/engine"
@@ -106,9 +109,15 @@ REF_SAVES_WIN=""
 if [[ -d "$REF_SAVES" ]]; then REF_SAVES_WIN="$(wslpath -w "$REF_SAVES")"; fi
 GAMES_WIN=""
 if [[ -d "$APP/games" ]]; then GAMES_WIN="$(wslpath -w "$APP/games")"; fi
+RT_ARCHIVES_WIN="" RT_WORK_WIN=""
+if [[ -n "${PV_RUNTIME_ARCHIVES:-}" ]]; then
+    RT_ARCHIVES_WIN="$(wslpath -w "$PV_RUNTIME_ARCHIVES")"
+    mkdir -p "$BUILD/runtime-test"
+    RT_WORK_WIN="$(wslpath -w "$BUILD/runtime-test")"
+fi
 cd "$PROJ"
 cmd.exe /c "$(wslpath -w "$PROJ/build.bat")" "$(wslpath -w "$PROJ")" "$(wslpath -w "$SDK/OpenSiv3D_SDK_$SIV3D_VERSION")" \
-    "${MSVC_TOOLSET:-$MSVC_VCVARS_VER}" "${PV_SKIP_TESTS:-0}" "$REF_SAVES_WIN" "$GAMES_WIN" 2>&1 | tr -d '\r' | tee "$BUILD/build.log" \
+    "${MSVC_TOOLSET:-$MSVC_VCVARS_VER}" "${PV_SKIP_TESTS:-0}" "$REF_SAVES_WIN" "$GAMES_WIN" "$RT_ARCHIVES_WIN" "$RT_WORK_WIN" 2>&1 | tr -d '\r' | tee "$BUILD/build.log" \
     | grep -E "error|warning C|HOST_TESTS_EXIT|HOST_BUILD_EXIT|FAILED" || true
 grep -q "HOST_BUILD_EXIT=0" "$BUILD/build.log" || { echo "host build failed, see $BUILD/build.log" >&2; exit 1; }
 
@@ -125,6 +134,7 @@ EXE="$PROJ/Intermediate/PokeVault/Release/PokeVault.exe"
 mkdir -p "$APP"
 cp "$EXE" "$APP/PokeVault.exe"
 cp "$REPO/protocol/games.json" "$APP/games.json"
+cp "$REPO/protocol/runtime.json" "$APP/runtime.json"
 rm -rf "$APP/assets"
 cp -r "$STAGE/assets" "$APP/assets"
 cp "$STAGE/THIRD-PARTY-NOTICES.txt" "$APP/"

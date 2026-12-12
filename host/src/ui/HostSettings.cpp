@@ -19,8 +19,9 @@ String fill_first(const String& pattern, const String& arg) {
 }
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowGameVol = 4, kRowStadiumVol = 5,
-              kRowUiVol = 6, kRowSaves = 7, kRowController = 8, kRowMapFirst = 9, kRowReset = 9 + app::kGbButtonCount,
-              kRowCount = kRowReset + 1;
+              kRowUiVol = 6, kRowSaves = 7, kRowRuntime = 8, kRowController = 9, kRowMapFirst = 10,
+              kRowReset = 10 + app::kGbButtonCount, kRowCount = kRowReset + 1;
+static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
 
 const String& button_name(int i) {
     static constexpr Str names[app::kGbButtonCount] = {Str::BtnA,     Str::BtnB,    Str::BtnSelect, Str::BtnStart,
@@ -409,10 +410,32 @@ void HostApp::draw_settings() {
             else begin_edit(Edit::SavesFolder);
         }
         y += row_h + gap;
-        text(tr(Str::EditHint), 17, Vec2{x0 + px(8), y}, t.ink_muted);
-        // OpenSiv3D and the libraries it bundles: their licences open in the browser.
+    }
+    // Game runtime: its status, and the page that manages it
+    {
+        const RectF r = row(y, tr(Str::SetGameRuntime));
+        const String open = tr(Str::SetOpen);
+        const RectF ob{r.x + r.w - px(24) - pill_width(open, 20, 26), r.center().y - px(26), pill_width(open, 20, 26), px(52)};
+        String state;
+        bool ok = false;
+        if (m_rt.state == app::RuntimeState::Busy || m_rt.state == app::RuntimeState::Paused)
+            state = U"{} %"_fmt(app::runtime_percent(m_rt));
+        else if (runtime_ready()) state = U"✓ " + u8(m_runtime->pins().version), ok = true;
+        else if (m_rt.installed_set > 0) state = tr(Str::RtPillDamaged);
+        else state = tr(Str::RtPillMissing);
+        const double sw = pill_width(state, 18, 18);
+        const RectF sp{ob.x - px(16) - sw, r.center().y - px(20), sw, px(40)};
+        sp.rounded(sp.h / 2).draw(with_alpha(ok ? t.success : t.warning, ok ? 0.14 : 0.16));
+        text_center(state, 18, sp.center(), ok ? t.success_text : t.warning_text);
+        if (pill_button(ob, open, ButtonKind::Secondary, focus(kRowRuntime), true, 20) || activate == kRowRuntime) {
+            g_ui.play(Sfx::Tick);
+            open_runtime_page();
+        }
+        y += row_h + gap;
+        // The edit hint, and the licences of OpenSiv3D and the libraries it bundles (they open in the browser).
         const String lic = tr(Str::Licences);
-        const RectF lb{x0, y + px(40), pill_width(lic, 20, 28), px(52)};
+        const RectF lb{x0 + col_w - pill_width(lic, 20, 28), y, pill_width(lic, 20, 28), px(52)};
+        text_fit(tr(Str::EditHint), 17, 13, Vec2{x0 + px(8), lb.center().y}, lb.x - x0 - px(24), t.ink_muted);
         if (pill_button(lb, lic, ButtonKind::Secondary, false, true, 20)) LicenseManager::ShowInBrowser();
     }
 

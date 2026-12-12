@@ -13,6 +13,7 @@ tools/host-build/build.sh
 | `PV_APP_DIR` | `$PV_ROOT/app` | Install folder |
 | `MSVC_TOOLSET` | `14.44` (from `pins.env`) | Override the pinned toolset, for development only |
 | `PV_SKIP_TESTS` | `0` | `1` skips the host unit tests and `link-check.exe` |
+| `PV_RUNTIME_ARCHIVES` | (none) | A folder holding `RetroArch.7z` and `RetroArch_cores.7z`: the tests then install the pinned game runtime from it into `runtime-test\` in the build folder, without the network |
 
 ## Steps
 
@@ -25,7 +26,7 @@ tools/host-build/build.sh
 
    It also writes `App/Resource.rc` without the optional engine fonts and soundfont, and draws an original ball icon.
 4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset. It compiles and runs `host_tests.exe` with `cl`, compiles `link-check.exe` (see "Checking the link cable" and "One save through the whole trip" in the [main README](../../README.md)), then runs `msbuild` with `SIV3D_0_6_16` set to the unpacked SDK.
-5. **Install.** `PokeVault.exe`, `games.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `link-check.exe` goes to `link-check\` beside the build folder, with the Stadium steps of `tools/pvprobe/scripts/stadium-pak` in `link-check\scripts`; it is not part of the app.
+5. **Install.** `PokeVault.exe`, `games.json`, `runtime.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `link-check.exe` goes to `link-check\` beside the build folder, with the Stadium steps of `tools/pvprobe/scripts/stadium-pak` in `link-check\scripts`; it is not part of the app.
 
 The build log is `build.log` in the build folder. A successful build ends with `HOST_BUILD_EXIT=0`.
 
@@ -40,6 +41,16 @@ The build log is `build.log` in the build folder. A successful build ends with `
 | `prompt.ogg` (dialogs) | `question_001` |
 | `chime.ogg` (welcome) | `confirmation_001` |
 | `error.ogg` (rejected input in Settings) | `error_006` |
+
+## The game runtime pins
+
+`protocol/runtime.json` lists what the app's setup downloads: `RetroArch.7z` and `RetroArch_cores.7z` of RetroArch 1.22.2 (stable), each with its size and SHA-256, and the SHA-256 of every program inside that the app installs (every `.exe` and `.dll` of RetroArch, and the Gambatte and Mupen64Plus-Next cores). To pin another set, download both archives, unpack each with `tar.exe -xf` on Windows, and run
+
+```sh
+tools/runtime-pins.py --set-version N --retroarch RetroArch.7z RETROARCH_TREE --cores RetroArch_cores.7z CORES_TREE > protocol/runtime.json
+```
+
+with `N` one higher than before, so installed apps offer **Update**.
 
 ## Updating a pin
 

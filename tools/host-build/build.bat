@@ -1,5 +1,5 @@
 @echo off
-rem build.bat <proj_dir> <siv3d_sdk_dir> [vcvars_ver] [skip_tests] [reference_saves_dir] [installed_games_dir]
+rem build.bat <proj_dir> <siv3d_sdk_dir> [vcvars_ver] [skip_tests] [reference_saves_dir] [installed_games_dir] [runtime_archives_dir] [runtime_work_dir]
 rem Builds the host tests, link-check.exe and PokeVault.exe (Release x64) with the pinned MSVC toolset.
 setlocal
 set PROJ=%~1
@@ -8,6 +8,8 @@ set VCVARS=%~3
 set SKIP_TESTS=%~4
 set REF_SAVES=%~5
 set GAMES=%~6
+set RT_ARCHIVES=%~7
+set RT_WORK=%~8
 if "%VCVARS%"=="" set VCVARS=14.44
 if "%VSDEVCMD%"=="" set VSDEVCMD=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat
 call "%VSDEVCMD%" -arch=x64 -host_arch=x64 -vcvars_ver=%VCVARS% >nul
@@ -20,10 +22,11 @@ if "%SKIP_TESTS%"=="1" goto build
 if not exist tests\obj mkdir tests\obj
 cl /nologo /std:c++20 /EHsc /O2 /W3 /utf-8 /DUNICODE /D_UNICODE /Isrc /Iprotocol ^
   tests\test_main.cpp src\app\Json.cpp src\app\Catalogue.cpp src\app\Config.cpp src\app\InputMap.cpp ^
-  src\app\SaveLibrary.cpp src\app\SessionSaves.cpp src\app\TransferPak.cpp src\app\Gen1Save.cpp src\app\Gen2Save.cpp src\app\SessionPolicy.cpp src\app\Paths.cpp src\app\Stage.cpp src\app\LinkBroker.cpp src\app\Pokedex.cpp src\app\DexPictures.cpp src\platform\Fs.cpp src\platform\Log.cpp ^
-  /Fo:tests\obj\ /Fe:tests\host_tests.exe
+  src\app\SaveLibrary.cpp src\app\SessionSaves.cpp src\app\TransferPak.cpp src\app\Gen1Save.cpp src\app\Gen2Save.cpp src\app\SessionPolicy.cpp src\app\Paths.cpp src\app\Stage.cpp src\app\LinkBroker.cpp src\app\Pokedex.cpp src\app\DexPictures.cpp src\app\RuntimePins.cpp src\app\RuntimeInstall.cpp ^
+  src\platform\Fs.cpp src\platform\Log.cpp src\platform\Sha256.cpp src\platform\Http.cpp src\platform\Unpack.cpp src\platform\Win32Util.cpp ^
+  /Fo:tests\obj\ /Fe:tests\host_tests.exe /link user32.lib
 if errorlevel 1 (echo HOST_TESTS_EXIT=1 & echo HOST_BUILD_EXIT=1 & exit /b 1)
-tests\host_tests.exe protocol\games.json "%REF_SAVES%" "%GAMES%"
+tests\host_tests.exe protocol\games.json "%REF_SAVES%" "%GAMES%" "%RT_ARCHIVES%" "%RT_WORK%"
 if errorlevel 1 (echo HOST_BUILD_EXIT=1 & exit /b 1)
 
 rem The unattended trade and battle player: everything of the host but its window.

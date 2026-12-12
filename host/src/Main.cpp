@@ -1,13 +1,16 @@
 // Poke Vault host entry point.
 //
 //   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--link <gameA>,<gameB>]
-//                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N]
+//                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N] [--runtime-dir DIR]
+//                 [--open setup-runtime|game-runtime|settings]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
 // --link           with --play: join those two with a link cable once both run
 // --pak            with --play pokestadium: the saves in ports 1-4 of its Transfer Pak (- = empty port)
 // --log-frame-hash write the hash of the host's own copy of frame N to host.log
+// --runtime-dir    keep the game runtime in DIR instead of <exe dir>\..\retroarch
+// --open           start on the game runtime setup step, on Settings -> Game runtime, or on Settings
 #include <Siv3D.hpp>
 
 #include "app/Paths.hpp"
@@ -41,6 +44,8 @@ ui::StartupOptions parse_args() {
             for (const String& id : args[++i].split(U',')) o.pak.push_back(id.trimmed().toUTF8());
         }
         else if (a == U"--log-frame-hash" && has_value) o.log_frame_hash_at = ParseOr<uint64>(args[++i], 0);
+        else if (a == U"--runtime-dir" && has_value) o.runtime_dir = platform::path_from_utf8(args[++i].toUTF8());
+        else if (a == U"--open" && has_value) o.open = args[++i].toUTF8();
     }
     return o;
 }

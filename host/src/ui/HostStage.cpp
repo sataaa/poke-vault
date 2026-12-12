@@ -69,6 +69,12 @@ void HostApp::set_focus(int index) {
 
 bool HostApp::start_game(int index) {
     if (index < 0 || index >= (int)m_games.size()) return false;
+    if (!m_autostarting && !runtime_ready()) {
+        show_toast(play_block_reason());
+        g_ui.play(Sfx::Error);
+        PV_LOG("Play: %s refused, the game runtime is not ready", m_games[index].game.id.c_str());
+        return false;
+    }
     const app::InstalledGame& g = m_games[index];
     const bool n64 = is_n64(index);
     app::RunningGames running_games;

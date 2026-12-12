@@ -4,9 +4,11 @@
 // loading, input mapping, the running-games stage rules, the Nintendo 64
 // rules (its save, input, ports, TV and starts), the Transfer Pak (its saves stored all or
 // none, the picker, controllers in a dialog), the link cables, pixel conversion, and the
-// Pokédex (owned species across saves, decoding pictures from a ROM).
+// Pokédex (owned species across saves, decoding pictures from a ROM), and the game runtime
+// setup (pins, SHA-256, download, resume, check, repair, update; see runtime_tests.hpp).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
+//              [folder holding the pinned runtime archives] [work folder for installing them]
 //
 // The first optional folder adds checks against real saves (every *.sav in it must
 // be a valid Gen 1 save). The second one, the app's games folder, checks that the
@@ -14,7 +16,7 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures}.cpp host/src/platform/{Fs,Log}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RuntimePins,RuntimeInstall}.cpp host/src/platform/{Fs,Log,Sha256,Http,Unpack}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +24,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1751,6 +1754,8 @@ static void test_json() {
     app::Json::parse("[1,]", &err);
     CHECK(!err.empty());
 }
+
+#include "runtime_tests.hpp"
 
 static void test_stage_focus() {
     using namespace app;
@@ -3794,6 +3799,8 @@ int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
     installed_games_dir = argc > 3 ? argv[3] : "";
+    runtime_archives_dir = argc > 4 ? argv[4] : "";
+    runtime_work_dir = argc > 5 ? argv[5] : "";
     g_tmp_root = fs::temp_directory_path() / "pokevault-host-tests";
     std::error_code ec;
     fs::remove_all(g_tmp_root, ec);
@@ -3888,6 +3895,24 @@ int main(int argc, char** argv) {
         {"dex_installed_games", test_dex_installed_games},
         {"bgra_to_rgba", test_bgra_to_rgba},
         {"json", test_json},
+        {"sha256", test_sha256},
+        {"runtime_pins", test_runtime_pins},
+        {"runtime_happy_path", test_runtime_happy_path},
+        {"runtime_tampered", test_runtime_tampered},
+        {"runtime_file_gone_and_offline", test_runtime_file_gone_and_offline},
+        {"runtime_resume", test_runtime_resume},
+        {"runtime_no_range", test_runtime_no_range},
+        {"runtime_damaged_repair", test_runtime_damaged_repair},
+        {"runtime_disk_full", test_runtime_disk_full},
+        {"runtime_update", test_runtime_update},
+        {"runtime_folder", test_runtime_folder},
+        {"runtime_unpack_failure_and_swap", test_runtime_unpack_failure_and_swap},
+#ifdef _WIN32
+        {"runtime_http_loopback", test_runtime_http_loopback},
+        {"runtime_tar_unpack", test_runtime_tar_unpack},
+#endif
+        {"runtime_real_folder", test_runtime_real_folder},
+        {"runtime_real_download", test_runtime_real_download},
     };
     for (auto& t : tests) {
         g_test = t.name;
