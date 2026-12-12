@@ -24,7 +24,7 @@ String fill(const String& pattern, const String& arg) { return pattern.replaced(
 
 double approach(double v, double target, double rate) {
     const double d = target - v;
-    const double step = rate * Scene::DeltaTime();
+    const double step = rate * g_ui.dt;
     if (std::abs(d) <= step) return target;
     return v + (d > 0 ? step : -step);
 }
@@ -66,6 +66,7 @@ void HostApp::init() {
     } else {
         if (m_opts.open == "game-runtime") open_runtime_page();
         else if (m_opts.open == "settings") switch_tab(Tab::Settings);
+        else if (m_opts.open == "saves") switch_tab(Tab::Saves);
         autostart();
     }
 }
@@ -203,7 +204,10 @@ void HostApp::frame() {
 }
 
 void HostApp::run_frame() {
-    const double dt = Scene::DeltaTime();
+    double dt = Scene::DeltaTime();
+    if (m_opts.ui_step > 0) dt = m_opts.ui_freeze >= 0 && g_ui.clock + 1e-6 >= m_opts.ui_freeze ? 0.0 : m_opts.ui_step;
+    g_ui.dt = dt;
+    g_ui.clock += dt;
     g_ui.mouse_consumed = false;
     update_layout();
     m_tab_t += dt;
@@ -249,6 +253,13 @@ void HostApp::run_frame() {
     update_handhelds();
     update_cables();
     handle_global_keys();
+    if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
+        const std::string tab = std::exchange(m_opts.then_open, {});
+        if (tab == "library") switch_tab(Tab::Library);
+        else if (tab == "saves") switch_tab(Tab::Saves);
+        else if (tab == "settings") switch_tab(Tab::Settings);
+        else PV_LOG("--then-open %s: no such tab", tab.c_str());
+    }
     handle_pad_menu();
     forward_input();
 
@@ -950,7 +961,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         m_shelf_target = std::min(m_shelf_target, s <= 1 ? 0.0 : row_x + left - kEdge); // back home by the second cart
         m_shelf_target = std::clamp(m_shelf_target, 0.0, std::max(0.0, row_x + row_w - (view_w - kEdge)));
     }
-    m_shelf_scroll = g_ui.animations && !m_shelf_snap ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * Scene::DeltaTime()))
+    m_shelf_scroll = g_ui.animations && !m_shelf_snap ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * g_ui.dt))
                                      : m_shelf_target;
     if (std::abs(m_shelf_target - m_shelf_scroll) < 0.5) m_shelf_scroll = m_shelf_target;
     m_shelf_snap = false;

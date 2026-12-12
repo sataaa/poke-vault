@@ -37,6 +37,10 @@ struct StartupOptions {
     std::optional<std::filesystem::path> runtime_dir; // --runtime-dir: the game runtime folder (default <exe dir>\..\retroarch)
     std::string open;                               // --open setup-runtime | setup-firewall[-continue] | game-runtime | settings
     std::string firewall_stub; // --firewall-stub <rule>,<answer>: no real prompt or rule (rule ok|missing|stale, answer accept|decline|refuse)
+    double ui_step = 0;    // --ui-step S: each frame moves the UI clock by S seconds; no game pictures are shown
+    double ui_freeze = -1; // --ui-freeze T: with --ui-step, the UI clock stops at T seconds
+    std::string then_open; // --then-open <tab>@T: change to that tab (library|saves|settings) at T seconds of UI clock
+    double then_open_at = 0;
 };
 
 struct DetectedController {

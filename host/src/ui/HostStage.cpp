@@ -195,7 +195,7 @@ void HostApp::update_handhelds() {
             if (const int next = m_pending.take(0); next >= 0) start_game(next);
         if (m_hh.empty()) return;
     }
-    m_stage_t += Scene::DeltaTime();
+    m_stage_t += g_ui.dt;
     for (size_t i = 0; i < m_hh.size(); i++) update_handheld(*m_hh[i], (int)i);
 
     // A handheld whose power-off animation is over leaves the stage; its dialog
@@ -224,7 +224,7 @@ void HostApp::update_handhelds() {
 }
 
 void HostApp::update_handheld(Handheld& h, int index) {
-    const double dt = Scene::DeltaTime();
+    const double dt = g_ui.dt;
     h.play_t += dt;
     if (!h.seat_played && h.play_t >= g_ui.dur(kSeat)) {
         g_ui.play(Sfx::Seat);
@@ -234,7 +234,8 @@ void HostApp::update_handheld(Handheld& h, int index) {
         g_ui.play(Sfx::PowerOn);
         h.power_played = true;
     }
-    if (h.session && h.session->take_frame(h.frame, h.frame_seq)) {
+    // With a fixed UI step (pictures of the motion), the screens stay as before the first picture.
+    if (h.session && m_opts.ui_step <= 0 && h.session->take_frame(h.frame, h.frame_seq)) {
         if (h.img.width() != (int32)h.frame.width || h.img.height() != (int32)h.frame.height) {
             h.img = Image{(size_t)h.frame.width, (size_t)h.frame.height};
             std::memcpy(h.img.data(), h.frame.rgba.data(), h.frame.rgba.size());
@@ -278,7 +279,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
 
 // Every 10 s while two or more games run: each game's frame rate, from its frame numbers.
 void HostApp::log_frame_rates() {
-    m_fps_t += Scene::DeltaTime();
+    m_fps_t += g_ui.dt;
     if (m_fps_t < kFpsLogEvery) return;
     m_fps_t = 0;
     const double now = Scene::Time();
@@ -327,7 +328,7 @@ void HostApp::draw_stage() {
         return;
     }
     const double W = Scene::Width(), H = Scene::Height();
-    const double dt = Scene::DeltaTime();
+    const double dt = g_ui.dt;
     const double top = px(124);
     const int n = (int)m_hh.size();
     const auto slots = app::stage_layout(n, m_focus, W, (int)H);
@@ -804,7 +805,7 @@ void HostApp::unplug_cable(uint64 cable) { m_links.unplug(cable); }
 // springs back when it is gone, whoever took it out.
 void HostApp::update_cables() {
     if (m_cables.empty()) return;
-    const double dt = Scene::DeltaTime();
+    const double dt = g_ui.dt;
     const std::vector<app::Cable> live = m_links.cables();
     for (DrawnCable& c : m_cables) {
         const auto it = std::find_if(live.begin(), live.end(), [&](const app::Cable& l) { return l.id == c.id; });

@@ -116,7 +116,7 @@ void HostApp::draw_saves() {
     const Theme& t = T();
     const RectF area = content_area();
     const double W = Scene::Width();
-    m_sv_open_t += Scene::DeltaTime();
+    m_sv_open_t += g_ui.dt;
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
 
     // The cartridges that hold Gen 1 saves (Game Boy only; Stadium has none).

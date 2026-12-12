@@ -25,7 +25,7 @@ void HostApp::finish_onboarding() {
 
 void HostApp::draw_onboarding() {
     const Theme& t = T();
-    const double dt = Scene::DeltaTime();
+    const double dt = g_ui.dt;
     m_onboard_t += dt;
     m_step_t += dt;
     const double W = Scene::Width(), H = Scene::Height();

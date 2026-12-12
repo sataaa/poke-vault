@@ -185,7 +185,7 @@ void HostApp::draw_transfer_pak() {
     using app::pak::CartState;
     using app::pak::Picker;
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height(), dt = Scene::DeltaTime();
+    const double W = Scene::Width(), H = Scene::Height(), dt = g_ui.dt;
     m_pak_t += dt;
     const bool choosing = m_pak_phase == PakPhase::Choose;
 

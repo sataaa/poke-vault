@@ -26,6 +26,10 @@ struct Ui {
     double ui_volume = 0.6;
     Array<Audio> sfx;
     bool mouse_consumed = false; // a modal or menu ate this frame's click
+    // The UI clock: every animation advances by `dt` in a frame. It is the frame's time, or a
+    // fixed step for pictures of the motion (the --ui-step test option).
+    double dt = 0;
+    double clock = 0; // the sum of every dt so far
 
     double px(double v) const { return v * u; }
     // Animation length: the given seconds, or an instant cut when animations are off.
