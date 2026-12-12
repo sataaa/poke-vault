@@ -7,7 +7,8 @@
 // Pokédex (owned species across saves, decoding pictures from a ROM), and the game runtime
 // setup (pins, SHA-256, download, resume, check, repair, update; see runtime_tests.hpp), and the
 // firewall rule (what the rules mean, the helper's arguments, the step with a pretended prompt;
-// firewall_tests.hpp, which never changes a rule).
+// firewall_tests.hpp, which never changes a rule), and the interaction layer (activate on release,
+// motion tokens, Animations off, spring, fades, page cross-fade; interaction_tests.hpp).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
 //              [folder holding the pinned runtime archives] [work folder for installing them]
@@ -1759,6 +1760,7 @@ static void test_json() {
 
 #include "runtime_tests.hpp"
 #include "firewall_tests.hpp"
+#include "interaction_tests.hpp"
 
 static void test_stage_focus() {
     using namespace app;
@@ -3916,6 +3918,11 @@ int main(int argc, char** argv) {
 #endif
         {"runtime_real_folder", test_runtime_real_folder},
         {"runtime_real_download", test_runtime_real_download},
+        {"press_release", interaction_tests::test_press_release},
+        {"motion_tokens", interaction_tests::test_motion_tokens},
+        {"animations_off", interaction_tests::test_animations_off},
+        {"spring_and_fade", interaction_tests::test_spring_and_fade},
+        {"page_blend", interaction_tests::test_page_blend},
         {"firewall_evaluate", firewall_tests::test_firewall_evaluate},
         {"firewall_helper_args", firewall_tests::test_firewall_helper_args},
         {"firewall_setup_flow", firewall_tests::test_firewall_setup_flow},

@@ -31,6 +31,9 @@ private:
 // of a loader or error-report dialog on the desktop.
 void set_quiet_error_mode();
 
+// Where the mouse pointer is on the screen, whatever the windows do (false when unknown).
+bool cursor_on_screen(long* x, long* y);
+
 // Vendor (high 16 bits) and product of every connected controller that XInput handles.
 // Other interfaces list these controllers too.
 std::set<uint32_t> xinput_devices();

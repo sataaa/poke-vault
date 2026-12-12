@@ -1,6 +1,9 @@
 #include "Widgets.hpp"
 
+#include "../platform/Win32Util.hpp"
 #include "Strings.hpp"
+
+#include <unordered_map>
 
 namespace pv::ui {
 
@@ -12,11 +15,6 @@ void Ui::play(Sfx s) const {
     sfx[i].playOneShot(ui_volume);
 }
 
-double clamp01(double t) { return t < 0 ? 0 : (t > 1 ? 1 : t); }
-double ease_out(double t) {
-    t = clamp01(t);
-    return 1 - (1 - t) * (1 - t) * (1 - t);
-}
 ColorF with_alpha(const ColorF& c, double a) { return ColorF{c.r, c.g, c.b, c.a * a}; }
 
 // Kosugi Maru follows the Japanese font convention of drawing U+005C as a yen
@@ -112,13 +110,18 @@ void draw_background(const RectF& area) {
     draw_texture_pattern(area, T().texture);
 }
 
-void focus_ring(const RoundRect& r) {
+void selection_ring(const RoundRect& r) {
     RoundRect ring{r.rect.stretched(px(3)), r.r + px(3)};
     r.drawFrame(0, px(3), T().focus);
     ring.drawFrame(0, px(1), T().focus_edge);
 }
 
+void focus_ring(const RoundRect& r) {
+    if (g_ui.focus_visible) selection_ring(r);
+}
+
 void focus_ring_circle(const Circle& c) {
+    if (!g_ui.focus_visible) return;
     c.drawFrame(0, px(3), T().focus);
     Circle{c.center, c.r + px(3)}.drawFrame(0, px(1), T().focus_edge);
 }
@@ -128,7 +131,86 @@ void soft_shadow(const RoundRect& r, double blur, double offset_y, const ColorF&
 }
 
 bool hovered(const RectF& r) { return !g_ui.mouse_consumed && r.mouseOver(); }
-bool clicked(const RectF& r) { return !g_ui.mouse_consumed && r.leftClicked(); }
+
+namespace {
+
+struct FeelState {
+    motion::Fade hover, press;
+    uint64 frame = 0;
+};
+std::unordered_map<uint64, FeelState> g_feel; // per clickable, while it is drawn
+
+} // namespace
+
+void begin_frame_input() {
+    g_ui.press.begin_frame(ix::Pointer{MouseL.down(), MouseL.pressed(), MouseL.up()});
+    const bool keys = KeyUp.down() || KeyDown.down() || KeyLeft.down() || KeyRight.down() || KeyTab.down() ||
+                      KeyEnter.down() || KeySpace.down() || KeyEscape.down() || KeyPageUp.down() ||
+                      KeyPageDown.down() || KeyHome.down() || KeyEnd.down();
+    // The pointer moved on the screen (a window that moves or resizes under a still mouse is no move).
+    static long last_x = 0, last_y = 0;
+    static bool known = false;
+    long x = 0, y = 0;
+    const bool now_known = platform::cursor_on_screen(&x, &y);
+    const bool moved = known && now_known && (x != last_x || y != last_y);
+    known = now_known;
+    last_x = x, last_y = y;
+    if (keys) g_ui.focus_visible = true;
+    else if (MouseL.down() || MouseR.down() || moved) g_ui.focus_visible = false;
+    // Forget the clickables that were not drawn lately.
+    const uint64 now = Scene::FrameCount();
+    std::erase_if(g_feel, [&](const auto& kv) { return kv.second.frame + 2 < now; });
+}
+
+uint64 key_of(const RectF& r) {
+    // Clickables keep their place while pressed; whole pixels tell them apart.
+    auto q = [](double v) { return (uint64)(uint16)(int)std::lround(v); };
+    const uint64 k = q(r.x) | q(r.y) << 16 | q(r.w) << 32 | q(r.h) << 48;
+    return k ? k : 1;
+}
+
+Feel feel(uint64 key, bool over, bool enabled) {
+    const bool may = enabled && !g_ui.mouse_consumed && over;
+    const ix::PressResult pr = g_ui.press.query(key, may);
+    Feel f;
+    f.over = may && (!g_ui.press.busy() || g_ui.press.owner() == key);
+    f.held = pr.held;
+    f.fired = pr.fired;
+    FeelState& st = g_feel[key];
+    const uint64 now = Scene::FrameCount();
+    if (st.frame != now) { // asked twice in a frame: eased once
+        st.frame = now;
+        st.hover.step(f.over, g_ui.dt, motion::fade_time(motion::kHoverIn, g_ui.animations),
+                      motion::fade_time(motion::kHoverOut, g_ui.animations));
+        st.press.step(f.held, g_ui.dt, motion::move_time(motion::kPress, g_ui.animations),
+                      motion::move_time(motion::kPress, g_ui.animations));
+    }
+    f.hover = st.hover.eased();
+    f.press = st.press.eased();
+    return f;
+}
+
+Feel feel(const RectF& r, bool enabled) { return feel(key_of(r), r.mouseOver(), enabled); }
+bool clicked(const RectF& r) { return feel(r).fired; }
+bool held_now(const RectF& r) {
+    return g_ui.press.busy() && g_ui.press.owner() == key_of(r) && MouseL.pressed() && r.mouseOver();
+}
+
+void draw_hover(const RoundRect& rr, const Feel& f, bool filled) {
+    if (f.hover <= 0) return;
+    const Theme& t = T();
+    rr.draw(t.dark || filled ? ColorF{1, 0.10 * f.hover} : with_alpha(t.ink, 0.05 * f.hover));
+}
+
+void draw_pressed(const RoundRect& rr, const Feel& f) {
+    if (f.press <= 0) return;
+    const Theme& t = T();
+    rr.draw(t.dark ? ColorF{0, motion::kPressDarkenDark * f.press} : with_alpha(t.ink, motion::kPressDarken * f.press));
+}
+
+Mat3x2 press_squeeze(const Feel& f, const Vec2& center) {
+    return Mat3x2::Scale(1.0 - (1.0 - motion::kPressScale) * f.press, center);
+}
 
 double pill_width(const String& label, double font_size, double padding_x) {
     return text_width(label, font_size) + px(padding_x) * 2;
@@ -137,8 +219,9 @@ double pill_width(const String& label, double font_size, double padding_x) {
 bool pill_button(const RectF& r, const String& label, ButtonKind kind, bool focused, bool enabled, double font_size) {
     const Theme& t = T();
     RoundRect rr = r.rounded(r.h / 2);
-    bool hover = enabled && hovered(r);
-    if (hover) Cursor::RequestStyle(CursorStyle::Hand);
+    const Feel f = feel(r, enabled);
+    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+    const Transformer2D squeeze{press_squeeze(f, r.center())};
     double a = enabled ? 1.0 : 0.45;
     ColorF fg;
     switch (kind) {
@@ -160,12 +243,10 @@ bool pill_button(const RectF& r, const String& label, ButtonKind kind, bool focu
         fg = t.danger_ink;
         break;
     }
-    if (hover) rr.draw(t.dark || kind == ButtonKind::Primary || kind == ButtonKind::DangerFilled
-                           ? ColorF{1, 0.10}
-                           : with_alpha(t.ink, 0.05));
+    draw_feel(rr, f, kind == ButtonKind::Primary || kind == ButtonKind::DangerFilled);
     text_center(label, font_size, r.center(), with_alpha(fg, a));
     if (focused) focus_ring(rr);
-    return enabled && clicked(r);
+    return f.fired;
 }
 
 void ball_icon(const Vec2& c, double r, const ColorF& top) {
@@ -267,13 +348,16 @@ void draw_cartridge(const RectF& r, const CartArt& art, bool small) {
 bool toggle_switch(const RectF& r, bool on, bool focused) {
     const Theme& t = T();
     RoundRect rr = r.rounded(r.h / 2);
+    const Feel f = feel(r);
+    const Transformer2D squeeze{press_squeeze(f, r.center())};
     rr.draw(on ? t.accent : with_alpha(t.ink, 0.22));
+    draw_feel(rr, f, true);
     const double kr = r.h / 2 - px(4);
     const double kx = on ? r.x + r.w - r.h / 2 : r.x + r.h / 2;
     Circle{kx, r.center().y, kr}.draw(on ? t.accent_ink : t.surface);
     if (focused) focus_ring(rr);
-    if (hovered(r)) Cursor::RequestStyle(CursorStyle::Hand);
-    return clicked(r);
+    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+    return f.fired;
 }
 
 bool slider(const RectF& r, int& value, bool focused, bool& dragging) {
@@ -303,11 +387,14 @@ bool slider(const RectF& r, int& value, bool focused, bool& dragging) {
 bool chip(const RectF& r, const String& label, bool active, bool focused) {
     const Theme& t = T();
     RoundRect rr = r.rounded(r.h / 2);
+    const Feel f = feel(r);
+    const Transformer2D squeeze{press_squeeze(f, r.center())};
     rr.draw(active ? t.band : t.surface_alt);
+    draw_feel(rr, f, active);
     text_center(label, 20, r.center(), active ? t.band_ink : t.ink);
     if (focused) focus_ring(rr);
-    if (hovered(r)) Cursor::RequestStyle(CursorStyle::Hand);
-    return clicked(r);
+    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+    return f.fired;
 }
 
 RectF pokedex_dock_rect() {
@@ -320,6 +407,7 @@ void pokedex_dock(int owned, int total, bool focused) {
     const RectF r = pokedex_dock_rect();
     r.drawShadow(Vec2{-px(6), px(8)}, px(22), 0, hex(0x5A1E3240));
     r.rounded(px(26), 0, 0, px(26)).draw(t.dex_body);
+    if (held_now(r)) r.rounded(px(26), 0, 0, px(26)).draw(ColorF{0, motion::kPressDarkenDark});
     const Vec2 lc{r.x + px(12 + 18), r.y + px(14 + 18)};
     Circle{lc, px(18 + 5)}.draw(ball::white);
     Circle{lc, px(18)}.draw(t.dex_lens);

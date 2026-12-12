@@ -469,11 +469,14 @@ void HostApp::draw_settings() {
             const RectF c{chx, r.center().y - px(22), each, px(44)};
             RoundRect cr = c.rounded(c.h / 2);
             const bool on = (int)i == current;
+            const Feel f = feel(c);
+            const Transformer2D squeeze{press_squeeze(f, c.center())};
             cr.draw(on ? t.band : t.surface_alt);
+            draw_feel(cr, f, on);
             text_fit(choices[i].label, 18, 12, Vec2{c.x + px(16), c.center().y}, c.w - px(32), on ? t.band_ink : t.ink);
             if (focus(kRowController) && on) focus_ring(cr);
-            if (hovered(c)) Cursor::RequestStyle(CursorStyle::Hand);
-            if (clicked(c)) pick = (int)i;
+            if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+            if (f.fired) pick = (int)i;
             chx += each + px(8);
         }
         if (focus(kRowController) && (adjust != 0 || activate == kRowController))
@@ -506,7 +509,9 @@ void HostApp::draw_settings() {
                 const RectF cell{col == 0 ? c2 : c3, r.y + px(5), cell_w, mrow_h - px(10)};
                 RoundRect cr = cell.rounded(cell.h / 2);
                 const bool cap = m_capture_row == i && m_capture_col == col;
+                const Feel f = feel(cell);
                 cr.draw(cap ? with_alpha(t.accent, 0.12) : t.surface_alt);
+                draw_feel(cr, f, false);
                 String label;
                 if (cap) label = col == 0 ? tr(Str::SetPressKey) : tr(Str::SetPressButton);
                 else if (col == 0) label = key_label(m_cfg.bindings.key[i]);
@@ -516,8 +521,8 @@ void HostApp::draw_settings() {
                 text_fit(label, 20, 13, Vec2{cell.x + px(18), cell.center().y}, cell.w - px(36),
                          cap ? t.accent_text : t.ink);
                 if (cap || (focus(id) && m_set_col == col)) focus_ring(cr);
-                if (hovered(cell)) Cursor::RequestStyle(CursorStyle::Hand);
-                if (clicked(cell)) start_capture(i, col);
+                if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+                if (f.fired) start_capture(i, col);
             }
             if (focus(id)) {
                 if (adjust != 0) m_set_col = adjust < 0 ? 0 : 1;

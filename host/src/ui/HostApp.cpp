@@ -22,13 +22,6 @@ String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 // Fills the single "{}" of a string-table pattern.
 String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
 
-double approach(double v, double target, double rate) {
-    const double d = target - v;
-    const double step = rate * Scene::DeltaTime();
-    if (std::abs(d) <= step) return target;
-    return v + (d > 0 ? step : -step);
-}
-
 } // namespace
 
 HostApp::HostApp(StartupOptions opts) : m_opts(std::move(opts)) {
@@ -66,6 +59,7 @@ void HostApp::init() {
     } else {
         if (m_opts.open == "game-runtime") open_runtime_page();
         else if (m_opts.open == "settings") switch_tab(Tab::Settings);
+        else if (m_opts.open == "saves") switch_tab(Tab::Saves);
         autostart();
     }
 }
@@ -123,7 +117,8 @@ void HostApp::load_games() {
     m_games = std::move(scan.games);
     PV_LOG("%zu installed game(s) under %s", m_games.size(), path_utf8(install_root()).c_str());
     m_library->set_installed(m_games);
-    m_lift.assign(m_games.size(), 0.0);
+    m_lift.assign(m_games.size(), motion::Spring{});
+    m_row_lift.assign(m_games.size(), motion::Spring{});
     m_selected = std::clamp(m_selected, 0, std::max(0, (int)m_games.size() - 1));
 }
 
@@ -159,6 +154,7 @@ void HostApp::show_link_toast(const String& message, const String& games) {
 
 void HostApp::switch_tab(Tab t) {
     if (m_tab != t) {
+        begin_page_change((int)t > (int)m_tab ? 1 : -1);
         m_tab = t;
         m_tab_t = 0;
         g_ui.play(Sfx::Tick);
@@ -203,8 +199,12 @@ void HostApp::frame() {
 }
 
 void HostApp::run_frame() {
-    const double dt = Scene::DeltaTime();
+    double dt = Scene::DeltaTime();
+    if (m_opts.ui_step > 0) dt = m_opts.ui_freeze >= 0 && g_ui.clock + 1e-6 >= m_opts.ui_freeze ? 0.0 : m_opts.ui_step;
+    g_ui.dt = dt;
+    g_ui.clock += dt;
     g_ui.mouse_consumed = false;
+    begin_frame_input();
     update_layout();
     m_tab_t += dt;
     m_modal_t += dt;
@@ -249,6 +249,13 @@ void HostApp::run_frame() {
     update_handhelds();
     update_cables();
     handle_global_keys();
+    if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
+        const std::string tab = std::exchange(m_opts.then_open, {});
+        if (tab == "library") switch_tab(Tab::Library);
+        else if (tab == "saves") switch_tab(Tab::Saves);
+        else if (tab == "settings") switch_tab(Tab::Settings);
+        else PV_LOG("--then-open %s: no such tab", tab.c_str());
+    }
     handle_pad_menu();
     forward_input();
 
@@ -259,23 +266,12 @@ void HostApp::run_frame() {
     } else if (pokedex_dock_rect().mouseOver()) {
         // The dock lies above the page, so it takes the click first.
         Cursor::RequestStyle(CursorStyle::Hand);
-        if (MouseL.down()) open_dex();
+        if (clicked(pokedex_dock_rect())) open_dex();
         g_ui.mouse_consumed = true;
     }
 
     const bool stage = running();
-    if (!stage || m_tab != Tab::Library) {
-        switch (m_tab) {
-        case Tab::Library: draw_library(); break;
-        case Tab::Saves: draw_saves(); break;
-        case Tab::Settings:
-            if (m_rt_page) draw_runtime_page();
-            else draw_settings();
-            break;
-        }
-    } else {
-        draw_stage();
-    }
+    draw_page_layer(stage);
     if (stage) {
         // The top row slides in while the shelf collapses, and back out when the last game is off.
         const double reveal = m_tab != Tab::Library ? 1.0 : stage_reveal();
@@ -299,6 +295,60 @@ void HostApp::run_frame() {
         m_endings.pop_front();
         open_error(game, outcome);
     }
+}
+
+void HostApp::draw_current_page(bool stage) {
+    if (stage && m_tab == Tab::Library) return draw_stage();
+    switch (m_tab) {
+    case Tab::Library: draw_library(); break;
+    case Tab::Saves: draw_saves(); break;
+    case Tab::Settings:
+        if (m_rt_page) draw_runtime_page();
+        else draw_settings();
+        break;
+    }
+}
+
+void HostApp::draw_page_layer(bool stage) {
+    if (!g_ui.animations) { // instant cuts: no layer
+        m_page_t = -1;
+        m_page_last = m_page_snap = -1;
+        draw_current_page(stage);
+        return;
+    }
+    const Size size = Scene::Size();
+    if (m_page_rt[0].size() != size) {
+        for (auto& rt : m_page_rt) rt = MSRenderTexture{size};
+        m_page_last = m_page_snap = -1;
+        m_page_t = -1;
+    }
+    if (m_page_t >= 0) m_page_t += g_ui.dt;
+    const motion::PageBlend b = motion::page_blend(m_page_snap >= 0 ? m_page_t : -1, m_page_dir, true);
+    const int into = b.active ? 1 - m_page_snap : std::max(0, m_page_last);
+    {
+        // The page with the background under it: an opaque picture, drawn as the window would be.
+        const ScopedRenderTarget2D target{m_page_rt[into].clear(T().bg)};
+        draw_background(Scene::Rect());
+        draw_current_page(stage);
+    }
+    Graphics2D::Flush();
+    m_page_rt[into].resolve();
+    m_page_last = into;
+    if (b.active) {
+        m_page_rt[m_page_snap].draw(0, 0);
+        m_page_rt[into].draw(px(b.new_dx), 0, ColorF{1, b.new_alpha});
+    } else {
+        m_page_t = -1;
+        m_page_snap = -1;
+        m_page_rt[into].draw(0, 0);
+    }
+}
+
+void HostApp::begin_page_change(int dir) {
+    if (!g_ui.animations || m_page_last < 0) return; // nothing drawn yet: no old page
+    m_page_snap = m_page_last;
+    m_page_t = 0;
+    m_page_dir = dir;
 }
 
 void HostApp::shutdown() {
@@ -707,6 +757,7 @@ void HostApp::handle_pad_menu() {
             if (now & app::gb_button_bit(app::GbButton::Up)) m_menu_nav = -1;
             if (now & app::gb_button_bit(app::GbButton::Down)) m_menu_nav = 1;
             m_menu_confirm = (now & app::gb_button_bit(app::GbButton::A)) != 0;
+            if (m_menu_nav != 0 || m_menu_confirm) g_ui.focus_visible = true; // pad steps show the ring as keys do
             continue;
         }
         if (!pressed || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
@@ -770,6 +821,8 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
         const RectF r{x, lc.y - h / 2, w, h};
         const bool on = (int)m_tab == i;
         RoundRect rr = r.rounded(h / 2);
+        const Feel f = feel(r);
+        const Transformer2D squeeze{press_squeeze(f, r.center())};
         if (on) {
             rr.draw(t.tab_on_bg);
             if (t.tab_underline.a > 0) {
@@ -779,13 +832,14 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
                 rr.draw(t.tab_underline);
                 Graphics2D::SetScissorRect(old);
             }
-        } else if (hovered(r)) {
-            rr.draw(ColorF{1, 0.06});
+        } else if (f.hover > 0) {
+            rr.draw(ColorF{1, 0.06 * f.hover});
         }
+        draw_pressed(rr, f);
         text_center(label, 20, r.center(), on ? t.tab_on_ink : t.band_muted);
         if (m_zone == Zone::Tabs && m_tab_focus == i && page_has_keys()) focus_ring(rr);
-        if (hovered(r)) Cursor::RequestStyle(CursorStyle::Hand);
-        if (clicked(r)) {
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.fired) {
             switch_tab((Tab)i);
             if (running() && (Tab)i == Tab::Library) m_zone = Zone::Content;
         }
@@ -839,7 +893,12 @@ void HostApp::draw_top_row(double reveal) {
     for (size_t i = 0; i < m_games.size(); i++) {
         const auto& g = m_games[i];
         const bool n64 = g.game.platform != "gb";
-        const RectF cr = n64 ? RectF{x, y0 + px(9), px(119), px(99)} : RectF{x, y0 + px(2), px(92), px(106)};
+        const RectF base = n64 ? RectF{x, y0 + px(9), px(119), px(99)} : RectF{x, y0 + px(2), px(92), px(106)};
+        const Feel f = feel(base);
+        if (m_row_lift.size() != m_games.size()) m_row_lift.assign(m_games.size(), motion::Spring{});
+        m_row_lift[i].step((f.over ? motion::kCartHoverLift : 0.0) - (f.held ? motion::kCartPressDip : 0.0), g_ui.dt,
+                           g_ui.animations);
+        const RectF cr = base.movedBy(0, -px(m_row_lift[i].x));
         m_row_carts[i] = cr;
         const auto label = app::cart_label(g.game.title);
         CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", n64};
@@ -852,10 +911,11 @@ void HostApp::draw_top_row(double reveal) {
         if (playing || port > 0)
             text_center(playing ? tr(Str::Playing) : fill(tr(Str::PakTag), Format(port)), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
         const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && page_has_keys();
-        if (kb || m_cart_menu == (int)i) focus_ring(RoundRect{cr, px(6)});
+        if (m_cart_menu == (int)i) selection_ring(RoundRect{cr, px(6)});
+        else if (kb) focus_ring(RoundRect{cr, px(6)});
         // A playing cart focuses its handheld; any other opens its menu.
-        if (clicked(cr)) open_cart_menu((int)i);
-        if (hovered(cr)) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.fired) open_cart_menu((int)i);
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
         x += cr.w + px(22);
     }
 
@@ -950,7 +1010,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         m_shelf_target = std::min(m_shelf_target, s <= 1 ? 0.0 : row_x + left - kEdge); // back home by the second cart
         m_shelf_target = std::clamp(m_shelf_target, 0.0, std::max(0.0, row_x + row_w - (view_w - kEdge)));
     }
-    m_shelf_scroll = g_ui.animations && !m_shelf_snap ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * Scene::DeltaTime()))
+    m_shelf_scroll = g_ui.animations && !m_shelf_snap ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * g_ui.dt))
                                      : m_shelf_target;
     if (std::abs(m_shelf_target - m_shelf_scroll) < 0.5) m_shelf_scroll = m_shelf_target;
     m_shelf_snap = false;
@@ -962,9 +1022,13 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         const auto& g = m_games[i];
         const bool n64 = g.game.platform != "gb";
         const double w = px(cart_w(i)), h = px(n64 ? 300 : 320);
-        m_lift[i] = approach(m_lift[i], i == m_selected ? 20.0 : 0.0, g_ui.animations ? 20.0 / 0.12 : 1e9);
         const RectF base{x, cy + px(320) - h, w, h};
-        const RectF cr = base.movedBy(0, -px(m_lift[i]));
+        // The selected cart stands 20 px up, a hovered one rises 6 px; a pressed one dips 2 px.
+        const Feel feel_i = feel(base.stretched(px(20), 0, 0, 0));
+        const double lift = (i == m_selected ? motion::kCartLift : feel_i.over ? motion::kCartHoverLift : 0.0) -
+                            (feel_i.held ? motion::kCartPressDip : 0.0);
+        m_lift[i].step(lift, g_ui.dt, g_ui.animations);
+        const RectF cr = base.movedBy(0, -px(m_lift[i].x));
         const auto label = app::cart_label(g.game.title);
         const std::string sid = m_library->cartridge_save(g.game.id);
         String last;
@@ -975,12 +1039,14 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                     n64 ? String() : last, n64};
         if (i == m_selected) {
             RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
+        } else if (feel_i.hover > 0) { // a larger shadow, never the glow
+            RoundRect{cr, px(18)}.drawShadow(Vec2{0, px(16)}, px(30), 0, with_alpha(t.shadow, feel_i.hover));
         }
         m_shelf_carts[i] = cr;
         if (!pak_holds(i) && pak_port(i) == 0) draw_cartridge(cr, art, false); // else it has left the shelf
-        if (i == m_selected) focus_ring(RoundRect{cr, px(18)});
-        if (hovered(base.stretched(0, px(10), 0, 0))) Cursor::RequestStyle(CursorStyle::Hand);
-        if (clicked(base.stretched(px(20), 0, 0, 0))) {
+        if (i == m_selected) selection_ring(RoundRect{cr, px(18)});
+        if (feel_i.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (feel_i.fired) {
             if (m_selected != i) g_ui.play(Sfx::Tick);
             m_selected = i;
             m_detail_focus = -1;

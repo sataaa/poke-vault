@@ -2,8 +2,8 @@
 //
 //   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--link <gameA>,<gameB>]
 //                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N] [--runtime-dir DIR]
-//                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings]
-//                 [--firewall-stub ok|missing|stale,accept|decline|refuse]
+//                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
+//                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
@@ -12,9 +12,15 @@
 // --log-frame-hash write the hash of the host's own copy of frame N to host.log
 // --runtime-dir    keep the game runtime in DIR instead of <exe dir>\..\retroarch
 // --open           start on the game runtime setup step, the firewall setup step (-continue: and press
-//                  Continue once), on Settings -> Game runtime, or on Settings
+//                  Continue once), on Settings -> Game runtime, on Settings, or on Saves
 // --firewall-stub  test option: the firewall rules and Windows' prompt are pretended (the rule there
 //                  at start, and the prompt's answer); nothing is elevated and no rule changes
+// --ui-step        test option: every frame moves the animations by S seconds, whatever the frame took,
+//                  and the game screens show no pictures, so a picture of the window shows the same
+//                  moment every time
+// --ui-freeze      with --ui-step: the animations stop at T seconds
+// --then-open      test option: <tab>@T changes to that tab (library, saves, settings) when the UI clock
+//                  reaches T seconds, as a click on the tab does
 #include <Siv3D.hpp>
 
 #include "app/Paths.hpp"
@@ -51,6 +57,13 @@ ui::StartupOptions parse_args() {
         else if (a == U"--runtime-dir" && has_value) o.runtime_dir = platform::path_from_utf8(args[++i].toUTF8());
         else if (a == U"--open" && has_value) o.open = args[++i].toUTF8();
         else if (a == U"--firewall-stub" && has_value) o.firewall_stub = args[++i].toUTF8();
+        else if (a == U"--ui-step" && has_value) o.ui_step = std::max(0.0, ParseOr<double>(args[++i], 0.0));
+        else if (a == U"--ui-freeze" && has_value) o.ui_freeze = ParseOr<double>(args[++i], -1.0);
+        else if (a == U"--then-open" && has_value) {
+            const Array<String> parts = args[++i].split(U'@');
+            o.then_open = parts[0].toUTF8();
+            o.then_open_at = parts.size() > 1 ? ParseOr<double>(parts[1], 0.0) : 0.0;
+        }
     }
     return o;
 }

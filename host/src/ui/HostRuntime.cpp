@@ -96,6 +96,7 @@ void HostApp::runtime_pick_folder() {
 
 void HostApp::open_runtime_page() {
     if (m_tab != Tab::Settings) switch_tab(Tab::Settings);
+    else if (!m_rt_page) begin_page_change(1);
     m_rt_page = true;
     m_rt_focus = 0;
     m_rt_check_done = false;
@@ -105,6 +106,7 @@ void HostApp::open_runtime_page() {
 }
 
 void HostApp::close_runtime_page() {
+    begin_page_change(-1);
     m_rt_page = false;
     m_tab_t = 0;
     m_set_focus = kSettingsRuntimeRow;
@@ -466,12 +468,14 @@ double HostApp::draw_runtime_top_pill(double right) {
     const String label = fill(tr(Str::RtTopPill), phase_name(m_rt) + U" " + fill(tr(Str::RtNumbersPercent), Format(app::runtime_percent(m_rt))));
     const double w = pill_width(label, 17, 18) + px(8);
     const RectF r{right - w, px(36) - px(22), w, px(44)};
+    const Feel f = feel(r);
     r.rounded(r.h / 2).draw(ColorF{1, 0.10});
+    draw_feel(r.rounded(r.h / 2), f, true);
     const double k = m_rt.total ? std::clamp((double)m_rt.done / (double)m_rt.total, 0.0, 1.0) : 0.0;
     RectF{r.x + px(14), r.y + r.h - px(9), (r.w - px(28)) * k, px(3)}.draw(t.band_ink);
     text_center(label, 17, r.center() - Vec2{0, px(2)}, t.band_ink);
-    if (hovered(r)) Cursor::RequestStyle(CursorStyle::Hand);
-    if (clicked(r)) open_runtime_page();
+    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+    if (f.fired) open_runtime_page();
     return r.x;
 }
 

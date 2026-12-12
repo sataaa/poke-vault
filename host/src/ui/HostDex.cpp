@@ -152,7 +152,7 @@ void HostApp::handle_dex_keys() {
         // One row per press; holding the key keeps going.
         auto move = [](const Input& key) {
             if (key.down()) return kRow;
-            return key.pressedDuration() > 0.35s ? kRow * 8 * Scene::DeltaTime() : 0.0;
+            return key.pressedDuration() > 0.35s ? kRow * 8 * g_ui.dt : 0.0;
         };
         m_dex_scroll += move(KeyDown) - move(KeyUp);
         break;
@@ -171,7 +171,7 @@ void HostApp::handle_dex_keys() {
 // ---------------------------------------------------------------------------
 
 void HostApp::draw_dock() {
-    m_dex_k = g_ui.animations ? std::clamp(m_dex_k + (m_dex_open ? 1 : -1) * Scene::DeltaTime() / kGrow, 0.0, 1.0)
+    m_dex_k = g_ui.animations ? std::clamp(m_dex_k + (m_dex_open ? 1 : -1) * g_ui.dt / kGrow, 0.0, 1.0)
                               : (m_dex_open ? 1.0 : 0.0);
     if (m_dex_k > 0) return; // the dock has become the device
     pokedex_dock(m_dex_owned, m_dex_size, m_zone == Zone::Tabs && m_tab_focus == 3 && page_has_keys());
