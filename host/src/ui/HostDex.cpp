@@ -51,6 +51,8 @@ void HostApp::load_dex_pictures() {
     for (const std::string& p : set.problems) PV_LOG("Pokedex: no pictures from %s", p.c_str());
     if (set.pictures.empty()) return;
     PV_LOG("Pokedex: %zu pictures from %s", set.pictures.size(), set.game_id.c_str());
+    m_dex_source = set.game_id;
+    m_dex_backgrounds.clear();
     const int rows = ((int)set.pictures.size() + kAtlasColumns - 1) / kAtlasColumns;
     Image atlas{Size{kAtlasColumns * kAtlasCell, rows * kAtlasCell}, Color{0, 0}};
     for (size_t i = 0; i < set.pictures.size(); i++) {

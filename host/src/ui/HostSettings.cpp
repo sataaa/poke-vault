@@ -19,8 +19,8 @@ String fill_first(const String& pattern, const String& arg) {
 }
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowGameVol = 4, kRowStadiumVol = 5,
-              kRowUiVol = 6, kRowSaves = 7, kRowRuntime = 8, kRowController = 9, kRowMapFirst = 10,
-              kRowReset = 10 + app::kGbButtonCount, kRowCount = kRowReset + 1;
+              kRowUiVol = 6, kRowSaves = 7, kRowRoms = 8, kRowRuntime = 9, kRowController = 10, kRowMapFirst = 11,
+              kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
 static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
 
 const String& button_name(int i) {
@@ -342,6 +342,10 @@ void HostApp::draw_settings() {
     auto row = [&](double yy, const String& label, int id) {
         const RectF r{x0, yy, col_w, row_h};
         mark(id, r);
+        if (m_opts.settings_walk && id >= 0 && id < kRowCount && !m_set_named[(size_t)id]) { // for the window check
+            m_set_named[(size_t)id] = true;
+            PV_LOG("settings row %d: %s", id, label.toUTF8().c_str());
+        }
         RoundRect rr = r.rounded(px(18));
         rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
         rr.draw(t.surface);
@@ -436,6 +440,23 @@ void HostApp::draw_settings() {
             if (m_edit == Edit::SavesFolder) commit_edit();
             else begin_edit(Edit::SavesFolder);
         }
+        y += row_h + gap;
+    }
+    // ROMs folder: where the games are read from; Choose… opens the Windows folder picker
+    {
+        const RectF r = row(y, tr(Str::SetRomsFolder), kRowRoms);
+        const String choose = tr(Str::SetChoose);
+        const double bw = pill_width(choose, 20, 26);
+        const RectF cb{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)};
+        const double tx = r.x + px(200), tw = cb.x - px(16) - tx;
+        if (m_rv.scanning && m_rv.chosen)
+            text_fit(tr(Str::RomsLooking).replaced(U"{0}", Format(m_rv.seen)).replaced(U"{1}", Format(m_rv.total)), 20, 13,
+                     Vec2{tx, r.center().y}, tw, t.ink_muted);
+        else if (m_rv.folder.empty()) text_fit(tr(Str::RomsNotChosen), 20, 13, Vec2{tx, r.center().y}, tw, t.ink_muted);
+        else if (m_rv.missing)
+            text_fit(tr(Str::RomsFolderNotFound) + U": " + u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.warning_text);
+        else text_fit(u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.ink);
+        if (pill_button(cb, choose, ButtonKind::Secondary, focus(kRowRoms), true, 20) || activate == kRowRoms) pick_roms_folder();
         y += row_h + gap;
     }
     // Game runtime: its status, and the page that manages it
