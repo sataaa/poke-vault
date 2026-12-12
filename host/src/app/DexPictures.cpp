@@ -4,6 +4,7 @@
 
 #include "../platform/Fs.hpp"
 #include "Pokedex.hpp"
+#include "RomScan.hpp"
 
 namespace pv::app::dex {
 
@@ -355,9 +356,12 @@ std::vector<InstalledGame> picture_sources(const std::vector<InstalledGame>& ins
 PictureSet load_pictures(const std::vector<InstalledGame>& installed) {
     PictureSet set;
     for (const InstalledGame& g : picture_sources(installed)) {
+        // From the ROMs folder (unpacked in memory), else from a build's own copy.
         bool read = false;
         std::string err = "the ROM could not be read";
-        const std::vector<uint8_t> rom = platform::read_bytes(g.rom, &read);
+        std::vector<uint8_t> rom;
+        if (!g.source.file.empty()) read = read_rom(g.source, &rom, &err);
+        else rom = platform::read_bytes(g.rom, &read);
         if (read && decode_pictures(g.game.id, rom, &set.pictures, &err)) {
             set.game_id = g.game.id;
             break;

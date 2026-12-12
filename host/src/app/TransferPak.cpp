@@ -23,7 +23,8 @@ std::vector<Cart> offered(const SaveLibrary& library, const std::vector<Installe
     std::map<std::string, std::string> created;
     for (int i = 0; i < (int)games.size(); i++) {
         const std::string& game = games[(size_t)i].game.id;
-        if (format_for_game(game) != SaveFormat::Gen1) continue;
+        // Only Gen 1 cartridges whose ROM a Stadium build can be given (its build's own copy).
+        if (format_for_game(game) != SaveFormat::Gen1 || games[(size_t)i].rom.empty()) continue;
         const std::string here = library.cartridge_save(game);
         for (const SaveRecord& r : library.saves_for_game(game)) {
             Cart c{r.id, game, i, r.id == here, state_of(library, r.id)};

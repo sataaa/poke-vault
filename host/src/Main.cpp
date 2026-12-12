@@ -4,6 +4,7 @@
 //                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N] [--runtime-dir DIR]
 //                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
+//                 [--roms-dir DIR]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
@@ -12,7 +13,9 @@
 // --log-frame-hash write the hash of the host's own copy of frame N to host.log
 // --runtime-dir    keep the game runtime in DIR instead of <exe dir>\..\retroarch
 // --open           start on the game runtime setup step, the firewall setup step (-continue: and press
-//                  Continue once), on Settings -> Game runtime, on Settings, or on Saves
+//                  Continue once), on Settings -> Game runtime, on Settings, on Saves, or with the
+//                  Not recognised list of the ROMs folder open (not-recognised)
+// --roms-dir       read the games from DIR in this run, without storing it as the ROMs folder
 // --firewall-stub  test option: the firewall rules and Windows' prompt are pretended (the rule there
 //                  at start, and the prompt's answer); nothing is elevated and no rule changes
 // --ui-step        test option: every frame moves the animations by S seconds, whatever the frame took,
@@ -57,6 +60,7 @@ ui::StartupOptions parse_args() {
         }
         else if (a == U"--log-frame-hash" && has_value) o.log_frame_hash_at = ParseOr<uint64>(args[++i], 0);
         else if (a == U"--runtime-dir" && has_value) o.runtime_dir = platform::path_from_utf8(args[++i].toUTF8());
+        else if (a == U"--roms-dir" && has_value) o.roms_dir = platform::path_from_utf8(args[++i].toUTF8());
         else if (a == U"--open" && has_value) o.open = args[++i].toUTF8();
         else if (a == U"--firewall-stub" && has_value) o.firewall_stub = args[++i].toUTF8();
         else if (a == U"--ui-step" && has_value) o.ui_step = std::max(0.0, ParseOr<double>(args[++i], 0.0));
@@ -115,6 +119,7 @@ void Main() {
     Window::SetStyle(WindowStyle::Sizable);
     Scene::SetResizeMode(ResizeMode::Actual);
     Window::SetMinimumFrameBufferSize(Size{1280, 720});
+    DragDrop::AcceptFilePaths(true); // a folder dropped onto the window can become the ROMs folder
     Window::Maximize();
     // Only the window's close button ends the app; Esc belongs to the host menu.
     System::SetTerminationTriggers(UserAction::CloseButtonClicked);

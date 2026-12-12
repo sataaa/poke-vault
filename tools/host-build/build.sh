@@ -14,6 +14,7 @@
 #   PV_LINK_CHECK  set to 1 to also build link-check.exe (the checks of the recompiled games)
 #   PV_REFERENCE_SAVES  folder of real Gen 1 .sav files the tests also read
 #                  (default <build dir>/../reference/saves, used when it exists)
+#   PV_ROMS_DIR    the player's ROMs folder: the tests also scan it (only read, nothing is copied)
 #   PV_RUNTIME_ARCHIVES folder holding RetroArch.7z and RetroArch_cores.7z: the tests then
 #                  install the pinned game runtime from it into <build dir>/runtime-test
 #                  (no network; unpacks about 430 MB, so it is never part of the default build)
@@ -153,9 +154,10 @@ fi
 # Tests, unless nothing they use changed since they last passed.
 if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
     REF_SAVES="${PV_REFERENCE_SAVES:-$BUILD/../reference/saves}"
-    TEST_ARGS=("protocol\\games.json" "" "" "" "")
+    TEST_ARGS=("protocol\\games.json" "" "" "" "" "")
     if [[ -d "$REF_SAVES" ]]; then TEST_ARGS[1]="$(wslpath -w "$REF_SAVES")"; fi
     if [[ -d "$APP/games" ]]; then TEST_ARGS[2]="$(wslpath -w "$APP/games")"; fi
+    if [[ -n "${PV_ROMS_DIR:-}" ]]; then TEST_ARGS[5]="$(wslpath -w "$PV_ROMS_DIR")"; fi
     if [[ -n "${PV_RUNTIME_ARCHIVES:-}" ]]; then
         TEST_ARGS[3]="$(wslpath -w "$PV_RUNTIME_ARCHIVES")"
         mkdir -p "$BUILD/runtime-test"
@@ -165,7 +167,7 @@ if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
     STAMP="$BUILD/tests.passed"
     KEY="$( { sha256sum "$TESTS_EXE" "$PROJ/protocol/games.json" "$PROJ/protocol/runtime.json"
               printf '%s\n' "${TEST_ARGS[@]}" "${PV_RUNTIME_DOWNLOAD_ROOT:-}"
-              for d in "$REF_SAVES" "$APP/games"; do [[ -d "$d" ]] && find "$d" -type f -printf '%P %s %T@\n' | sort; done
+              for d in "$REF_SAVES" "$APP/games" "${PV_ROMS_DIR:-}"; do [[ -n "$d" && -d "$d" ]] && find "$d" -type f -printf '%P %s %T@\n' | sort; done
               true; } | sha256sum | cut -d' ' -f1)"
     # The runtime install tests use folders outside the build: they always run when asked for.
     if [[ -n "${PV_RUNTIME_ARCHIVES:-}${PV_RUNTIME_DOWNLOAD_ROOT:-}" ]]; then PV_FORCE_TESTS=1; fi

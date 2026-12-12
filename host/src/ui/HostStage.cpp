@@ -70,6 +70,14 @@ void HostApp::set_focus(int index) {
 
 bool HostApp::start_game(int index) {
     if (index < 0 || index >= (int)m_games.size()) return false;
+    // A cart whose folder is gone, or that this version cannot play yet.
+    if (m_games[index].folder_missing || !m_games[index].has_build()) {
+        show_toast(cart_block_reason(index));
+        g_ui.play(Sfx::Error);
+        PV_LOG("Play: %s refused, %s", m_games[index].game.id.c_str(),
+               m_games[index].folder_missing ? "its ROMs folder is not there" : "it has no build to play");
+        return false;
+    }
     if (!m_autostarting && !runtime_ready()) {
         show_toast(play_block_reason());
         g_ui.play(Sfx::Error);

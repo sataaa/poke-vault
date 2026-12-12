@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include "../app/LinkBroker.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
+#include "../app/RomScan.hpp"
 #include "../app/FirewallSetup.hpp"
 #include "../app/RuntimeInstall.hpp"
 #include "../app/SaveLibrary.hpp"
@@ -43,6 +45,7 @@ struct StartupOptions {
     std::string then_open; // --then-open <tab>@T: change to that tab (library|saves|settings) at T seconds of UI clock
     double then_open_at = 0;
     bool settings_walk = false; // --settings-walk: Settings focus walks the rows, host.log says what was visible
+    std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
 };
 
 struct DetectedController {
@@ -56,7 +59,7 @@ String pad_label(app::ControllerKind kind, int code);
 
 class HostApp {
 public:
-    static constexpr int kSettingsRuntimeRow = 8; // the Game runtime row on the Settings page
+    static constexpr int kSettingsRuntimeRow = 9; // the Game runtime row on the Settings page
     explicit HostApp(StartupOptions opts);
     ~HostApp();
 
@@ -67,7 +70,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, TransferPak };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, TransferPak, NotRecognised, ConfirmRoms };
     enum class Zone { Content, Tabs, Row }; // Row: the top-row cartridges (keyboard)
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -121,6 +124,26 @@ private:
 
     // --- setup and services
     void load_games();
+    // The ROMs folder (HostRoms.cpp)
+    void init_roms();
+    void poll_roms();
+    void rebuild_games();
+    std::string roms_folder() const; // the folder in use, UTF-8; empty: none
+    void pick_roms_folder();        // the Windows folder picker, then a scan of the chosen folder
+    void choose_roms_folder(const std::string& folder);
+    void handle_dropped_files();
+    int not_recognised_count() const;
+    String rom_note(const app::RomEntry& e) const; // "Looks like Pokémon Crystal Version (Rev A) …"
+    void open_not_recognised();
+    void draw_not_recognised_modal(double scale);
+    void draw_confirm_roms_modal(double scale);
+    // The rising count and Cancel of a running scan; true when Cancel was pressed.
+    bool draw_roms_progress(const RectF& r, bool cancel_focused);
+    bool draw_text_link(const String& label, const Vec2& left_center, double size); // a quiet link; true when pressed
+    void draw_roms_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave);
+    void start_arrival(); // the found carts drop onto the shelf one by one
+    double cart_drop(int game, bool* landed); // 0..1 how far the cart has dropped in; 1 when it is not dropping
+    String cart_block_reason(int game) const; // why this cart cannot start now, empty when it can
     void apply_theme_and_sound_prefs();
     void save_config();
     std::filesystem::path install_root() const;
@@ -286,6 +309,8 @@ private:
     std::unique_ptr<app::SaveLibrary> m_library;
     app::LinkBroker m_links; // the sessions use it: it outlives them
     std::vector<app::InstalledGame> m_games;
+    std::vector<app::CatalogGame> m_catalog;  // games.json
+    std::vector<app::InstalledGame> m_builds; // recompiled builds under the install root
 
     // stage: handhelds left to right in start order
     std::vector<std::unique_ptr<Handheld>> m_hh;
@@ -408,7 +433,7 @@ private:
     bool m_fw_press_continue = false; // --open setup-firewall-continue: press Continue once shown
 
     // onboarding
-    int m_onboard_step = 0;   // 0 name, 1 game runtime, 2 firewall
+    int m_onboard_step = 0;   // 0 name, 1 game runtime, 2 ROMs folder, 3 firewall
     int m_onboard_dir = 1;    // the card came in from the right (1) or the left (-1)
     double m_step_t = 1;      // time since the step changed
     int m_step_focus = 0;
@@ -426,6 +451,7 @@ private:
     std::array<std::pair<double, double>, 32> m_set_spans{}; // each row's top and bottom in the page
     double m_set_content_h = 0;               // the page's height as drawn last
     double m_set_walk_t = 0;
+    std::array<bool, 32> m_set_named{}; // --settings-walk: rows whose name host.log has
     int m_set_col = 0; // mapping row: 0 keyboard, 1 controller
     enum class Edit { None, ProfileName, SavesFolder };
     Edit m_edit = Edit::None;
@@ -475,6 +501,20 @@ private:
     Texture m_dex_atlas;         // every picture, in number order
     std::vector<ColorF> m_dex_backgrounds;
     std::vector<int> m_dex_swallow; // keys still held from the overlay: no game sees them until released
+
+    // ROMs folder
+    std::unique_ptr<app::RomScanner> m_roms;
+    app::RomFolderView m_rv;          // as last read from the scanner
+    uint64 m_rv_rev = 0;
+    bool m_games_stale = false;       // the scan changed while the shelf could not follow
+    uint64 m_arrived_seen = 0;
+    std::map<std::string, double> m_drop_at; // game id -> UI clock when its cart starts to drop in
+    std::string m_dex_source;          // the game the Pokédex pictures come from
+    std::string m_drop_folder;         // a folder dropped onto the window, waiting for the confirm
+    ScrollArea m_nr_sc;                // the Not recognised list
+    int m_roms_focus = 0;              // the ROMs step and the empty state: keyboard focus
+    double m_scan_shown_t = 0;         // how long a watch scan has run (shown after 0.5 s)
+    std::string m_empty_logged, m_shelf_logged; // what host.log last said about the library page
 
     // Backups / delete dialogs
     std::string m_sv_target;

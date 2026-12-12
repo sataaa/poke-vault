@@ -1,6 +1,7 @@
 #include "Catalogue.hpp"
 
 #include <algorithm>
+#include <cctype>
 
 #include "../platform/Fs.hpp"
 #include "Json.hpp"
@@ -35,10 +36,25 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
         CatalogGame c;
         c.id = g["id"].as_string();
         c.title = g["title"].as_string(c.id);
-        c.platform = g["platform"].as_string("gb");
-        c.exe = g["exe"].as_string();
-        c.rom_file = g["romFile"].as_string();
-        if (c.id.empty() || c.exe.empty() || c.rom_file.empty()) continue;
+        c.platform = g["system"].as_string(g["platform"].as_string("gb"));
+        c.core = g["core"].as_string("");
+        c.exe = g["exe"].as_string("");
+        c.rom_file = g["romFile"].as_string("");
+        if (c.exe.empty() != c.rom_file.empty()) c.exe.clear(), c.rom_file.clear(); // a build needs both
+        for (const Json& a : g["accepted"].items()) {
+            AcceptedRom r;
+            r.label = a["label"].as_string("");
+            r.zip_sha256 = a["zipSha256"].as_string("");
+            r.rom_size = (uint64_t)a["romSize"].as_number(0);
+            r.rom_sha1 = a["romSha1"].as_string("");
+            for (char& ch : r.rom_sha1) ch = (char)std::tolower((unsigned char)ch);
+            for (char& ch : r.zip_sha256) ch = (char)std::tolower((unsigned char)ch);
+            if (r.rom_sha1.size() == 40) c.accepted.push_back(std::move(r));
+        }
+        for (const Json& t : g["transferPakGames"].items())
+            if (t.is_string()) c.transfer_pak_games.push_back(t.as_string());
+        c.own_save_size = (uint64_t)g["ownSaveSize"].as_number(0);
+        if (c.id.empty() || c.accepted.empty()) continue;
         out.push_back(std::move(c));
     }
     if (err) err->clear();
@@ -79,8 +95,8 @@ ScanResult scan_install_root(const fs::path& root, const std::vector<CatalogGame
         if (!it->is_directory(ec)) continue;
         std::string name = platform::path_utf8(it->path().filename());
         auto cat = std::find_if(catalog.begin(), catalog.end(), [&](const CatalogGame& g) { return g.id == name; });
-        if (cat == catalog.end()) {
-            r.skipped.push_back(name + ": not a game id from games.json");
+        if (cat == catalog.end() || cat->exe.empty()) {
+            r.skipped.push_back(name + (cat == catalog.end() ? ": not a game id from games.json" : ": this game has no build"));
             continue;
         }
         fs::path info_path = it->path() / "BUILD-INFO.txt";

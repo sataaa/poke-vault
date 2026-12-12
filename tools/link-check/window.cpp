@@ -18,8 +18,15 @@
 //                power on, shelf collapse and cable plug kept), but for the selected cart's lift
 //   settings     a profile, Settings with --settings-walk (the keyboard focus goes through every row):
 //                at 1280x720 (the smallest window) and 1920x720 every row must be reached and be fully
-//                visible while focused
+//                visible while focused, the ROMs folder and Game runtime rows among them
+//   roms         a profile and --roms (the player's ROMs folder, only read): with no ROMs folder the
+//                "Choose your ROMs folder" card; a folder of hard links (under --out) to one supported dump
+//                and one other revision shows one cart and "Not recognised (1)" naming the file and the
+//                game it resembles; the whole --roms folder at 1280x720 shows the leftmost carts with an
+//                edge fade on the right only. Nothing in --roms may change, and no file of a ROM's size
+//                may appear in the data folder
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
+//                (link, stadium, interrupt and motion --games read the games from --roms)
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
 //   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
 //                (--from: Stadium's own save, Red's and Blue's are stored), or in an empty library that
@@ -42,7 +49,7 @@ namespace {
 
 struct WindowOptions {
     std::string what;
-    fs::path app, data, out, from, save_a, save_b, runtime, reference_app;
+    fs::path app, data, out, from, save_a, save_b, runtime, reference_app, roms;
     bool games = false;
     int seconds = 40;
     int block = 3; // interrupt: the file held open, 2 = port 1, 3 = port 2 (1 is Stadium's own save)
@@ -50,9 +57,9 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
-            "                  [--runtime-dir DIR] [--games [--reference-app DIR]]\n",
+            "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR]\n",
             why);
     return 2;
 }
@@ -86,6 +93,7 @@ public:
             else if (o.what == "firewall") firewall();
             else if (o.what == "motion") motion();
             else if (o.what == "settings") settings();
+            else if (o.what == "roms") roms();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -127,7 +135,7 @@ private:
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings") {
+        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -175,6 +183,8 @@ private:
         env += L"LOCALAPPDATA=" + o.data.wstring() + L'\0';
         env += L'\0';
         std::wstring cmd = quoted((app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
+        // The cases that start games read them from the ROMs folder.
+        if (!o.roms.empty() && o.what != "roms") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = L"pokevault-check";
         STARTUPINFOW si = {sizeof si};
         si.lpDesktop = desk.data();
@@ -395,7 +405,8 @@ private:
             }
             if (rounds >= 2) break;
         }
-        require(rows.size() >= 19, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 19");
+        require(rows.size() >= 20, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 20");
+        require(rows.count(8) && rows.count(9), size + ": the ROMs folder row (8) or the Game runtime row (9) was not reached");
         for (const auto& [row, line] : rows) {
             say("  %s", line.c_str());
             require(line.find("fully visible") != std::string::npos, size + ": a focused row was cut off: " + line);
@@ -409,7 +420,11 @@ private:
         settings_walk(w, 1280, 720); // the smallest window
         settings_walk(w, 1920, 720); // wide and low
         close_normally(w, 30);
-        say("PASS window settings: every Settings row reached by the keys and fully visible at 1280x720 and 1920x720");
+        const std::string log = text_of(paths.host_log());
+        require(log.find("settings row 8: ROMs folder") != std::string::npos && log.find("settings row 9: Game runtime") != std::string::npos,
+                "host.log does not name the ROMs folder and Game runtime rows");
+        say("PASS window settings: every Settings row (ROMs folder and Game runtime among them) reached by the keys and fully "
+            "visible at 1280x720 and 1920x720");
     }
 
     // Pictures of one start of the app; true when host.log then holds `expect`.
@@ -556,6 +571,105 @@ private:
             games.c_str());
     }
 
+    // host.log once it holds `what`, within `seconds`.
+    std::string wait_log(const std::string& what, int seconds) {
+        const auto at = Clock::now();
+        for (;;) {
+            const std::string log = text_of(paths.host_log());
+            if (log.find(what) != std::string::npos) return log;
+            require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
+            Sleep(250);
+        }
+    }
+
+    // Every file under `dir`: name, size and time, to see that nothing changed.
+    static std::string listing(const fs::path& dir) {
+        std::string s;
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code e2;
+            s += it->path().string() + " " + std::to_string(it->is_regular_file(e2) ? it->file_size(e2) : 0) + " " +
+                 std::to_string(it->last_write_time(e2).time_since_epoch().count()) + "\n";
+        }
+        return s;
+    }
+
+    // The last line of host.log that starts with `prefix` after `tag` (empty when none).
+    static std::string last_line(const std::string& log, const std::string& prefix) {
+        std::istringstream in(log);
+        std::string line, found;
+        while (std::getline(in, line))
+            if (const size_t p = line.find(prefix); p != std::string::npos) found = line.substr(p);
+        return found;
+    }
+
+    void roms() {
+        const std::string before = listing(o.roms);
+        require(!before.empty(), o.roms.string() + " holds no files");
+        // UX-R1: no ROMs folder yet.
+        HWND w = start(L"");
+        std::string log = wait_log("library: the Choose your ROMs folder card (no ROMs folder)", 20);
+        Sleep(1500);
+        require(capture(w, "roms-no-folder"), "the empty library picture is empty");
+        resize_client(w, 1280, 720);
+        require(capture(w, "roms-no-folder-720"), "the empty library picture is empty");
+        close_normally(w, 30);
+        say("  no ROMs folder: the Choose your ROMs folder card");
+
+        // UX-R3: one supported dump and another revision of a game, as hard links under --out.
+        const fs::path links = o.out / "roms-one-bad";
+        std::error_code ec;
+        fs::remove_all(links, ec);
+        fs::create_directories(links);
+        const char* good = "Pokemon - Red Version (USA, Europe) (SGB Enhanced).zip";
+        const char* bad = "Pokemon - Crystal Version (USA, Europe).zip";
+        for (const char* name : {good, bad})
+            require(CreateHardLinkW((links / name).c_str(), (o.roms / name).c_str(), NULL) != 0,
+                    std::string("cannot make a hard link to ") + name + " under " + links.string());
+        fresh_profile(true);
+        w = start(L" --roms-dir " + quoted(links.wstring()) + L" --open not-recognised");
+        log = wait_log("not recognised: ", 30);
+        Sleep(1500);
+        require(capture(w, "roms-not-recognised"), "the Not recognised picture is empty");
+        close_normally(w, 30);
+        size_t listed = 0;
+        for (size_t p = log.find("not recognised: "); p != std::string::npos; p = log.find("not recognised: ", p + 1)) listed++;
+        const std::string line = last_line(log, "not recognised: ");
+        say("  %s", line.c_str());
+        require(listed == 1, std::to_string(listed) + " files listed as not recognised, not 1");
+        require(line.find(bad) != std::string::npos && line.find("Looks like Pok\xC3\xA9mon Crystal Version") != std::string::npos,
+                "the list does not name the file and the game it resembles");
+        require(log.find("shelf: 1 cartridge(s)") != std::string::npos, "the shelf does not hold the one supported cart");
+        fs::remove_all(links, ec);
+
+        // UX-SH6: every game of the catalogue, at 1280x720.
+        fresh_profile(true);
+        w = start(L" --roms-dir " + quoted(o.roms.wstring()));
+        wait_log("game(s), ", 90); // the scan finished
+        resize_client(w, 1280, 720);
+        Sleep(1500);
+        require(capture(w, "roms-shelf-720"), "the shelf picture is empty");
+        close_normally(w, 30);
+        log = text_of(paths.host_log());
+        const std::string shelf = last_line(log, "shelf: 8 cart(s) at 1280x720");
+        say("  %s", shelf.c_str());
+        require(!shelf.empty(), "host.log has no shelf of 8 carts at 1280x720");
+        require(shelf.find(", 0 of ") != std::string::npos && shelf.find("edge fade right") != std::string::npos &&
+                    shelf.find("left") == std::string::npos,
+                "the first picture does not show the leftmost carts with an edge fade on the right only");
+
+        // Nothing in the ROMs folder changed, and nothing of a ROM's size was written.
+        require(listing(o.roms) == before, "something in " + o.roms.string() + " changed");
+        for (auto it = fs::recursive_directory_iterator(o.data, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code e2;
+            require(!it->is_regular_file(e2) || it->file_size(e2) < 256 * 1024,
+                    it->path().string() + " is as big as a ROM: nothing of a ROM may be written");
+        }
+        say("PASS window roms: the Choose your ROMs folder card with no folder; Not recognised (1) names the other revision and the "
+            "game it resembles; 8 carts at 1280x720 start at the left with an edge fade on the right; the ROMs folder unchanged, "
+            "no ROM bytes written");
+    }
+
     void plain() {
         std::wstring options;
         int sessions = 0;
@@ -692,7 +806,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -711,11 +825,15 @@ int window_main(int argc, char** argv) {
         else if (a == "--save-b") o.save_b = argv[++i];
         else if (a == "--runtime-dir") o.runtime = argv[++i];
         else if (a == "--reference-app") o.reference_app = argv[++i];
+        else if (a == "--roms") o.roms = argv[++i];
         else return usage_window(("unknown option: " + a).c_str());
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
     if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
+    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || (o.what == "motion" && o.games)) &&
+        o.roms.empty())
+        return usage_window("--roms is needed: the games are read from the ROMs folder");
     if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))
         return usage_window("--from, or --save-a and --save-b, are needed");
     o.data = fs::absolute(o.data);

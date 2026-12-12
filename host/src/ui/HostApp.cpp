@@ -39,7 +39,7 @@ void HostApp::init() {
     // A profile that has not been through the setup steps yet starts at the game runtime step.
     const bool open_firewall = have_profile && m_opts.open.rfind("setup-firewall", 0) == 0;
     m_onboarding = !have_profile || !m_cfg.setup_done || m_opts.open == "setup-runtime" || open_firewall;
-    m_onboard_step = open_firewall ? 2 : have_profile ? 1 : 0;
+    m_onboard_step = open_firewall ? 3 : have_profile ? 1 : 0;
     m_fw_press_continue = m_opts.open == "setup-firewall-continue";
     if (have_profile) m_name_input = u8(m_cfg.profile_name);
     init_runtime();
@@ -80,7 +80,9 @@ void HostApp::autostart() {
     for (const std::string& id : m_opts.autoplay) {
         int i = game_index(id);
         if (i < 0) {
-            PV_LOG("--play %s: no such installed game", id.c_str());
+            PV_LOG("--play %s: no such cartridge on the shelf", id.c_str());
+        } else if (!m_games[i].has_build() || m_games[i].folder_missing) {
+            PV_LOG("--play %s: this cartridge cannot be played now", id.c_str());
         } else if (is_n64(i) && m_hh.empty()) { // without the picker
             std::vector<app::PakCart> paks;
             std::string why;
@@ -109,19 +111,17 @@ std::filesystem::path HostApp::install_root() const {
     return platform::exe_dir() / "games";
 }
 
+// The catalogue, the recompiled builds that are installed, and the ROMs folder they are matched with.
 void HostApp::load_games() {
     std::filesystem::path catalog_path = platform::exe_dir() / "games.json";
     std::string err;
-    auto catalog = app::parse_games_json(platform::read_text(catalog_path), &err);
+    m_catalog = app::parse_games_json(platform::read_text(catalog_path), &err);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
-    auto scan = app::scan_install_root(install_root(), catalog);
+    auto scan = app::scan_install_root(install_root(), m_catalog);
     for (auto& s : scan.skipped) PV_LOG("skipped game folder %s", s.c_str());
-    m_games = std::move(scan.games);
-    PV_LOG("%zu installed game(s) under %s", m_games.size(), path_utf8(install_root()).c_str());
-    m_library->set_installed(m_games);
-    m_lift.assign(m_games.size(), motion::Spring{});
-    m_row_lift.assign(m_games.size(), motion::Spring{});
-    m_selected = std::clamp(m_selected, 0, std::max(0, (int)m_games.size() - 1));
+    m_builds = std::move(scan.games);
+    PV_LOG("%zu recompiled build(s) under %s", m_builds.size(), path_utf8(install_root()).c_str());
+    init_roms();
 }
 
 int HostApp::game_index(const std::string& id) const {
@@ -242,6 +242,8 @@ void HostApp::run_frame() {
 
     draw_background(Scene::Rect());
 
+    poll_roms();
+    handle_dropped_files();
     if (m_onboarding) {
         draw_onboarding();
         draw_toast();
@@ -535,7 +537,8 @@ void HostApp::handle_global_keys() {
     }
     if (KeyEscape.down() && !editing) {
         if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
-            m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium) { // Esc = Cancel
+            m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
+            m_modal == Modal::ConfirmRoms) { // Esc = Cancel
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
             if (m_pak_phase == PakPhase::Choose) leave_transfer_pak(false, false); // back to the shelf
@@ -1016,8 +1019,17 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // Heading
     const double hy = top + px(46);
     const RectF head = text(tr(Str::ShelfHeading), 32, Vec2{x0, hy}, t.ink);
-    text(n == 1 ? tr(Str::ShelfCountOne) : fill(tr(Str::ShelfCountMany), Format(n)), 20,
-         Vec2{head.x + head.w + px(18), hy + px(12)}, t.ink_muted);
+    const RectF count = text(n == 1 ? tr(Str::ShelfCountOne) : fill(tr(Str::ShelfCountMany), Format(n)), 20,
+                             Vec2{head.x + head.w + px(18), hy + px(12)}, t.ink_muted);
+    // The ROMs folder: a scan's rising count (with Cancel for a newly chosen folder), or that it is gone.
+    const double right = x0 + px(1344);
+    if (m_rv.scanning && (m_rv.chosen || m_scan_shown_t > 0.5)) {
+        const double pw = px(640);
+        if (draw_roms_progress(RectF{right - pw, hy - px(6), pw, px(52)}, false)) m_roms->cancel();
+    } else if (m_rv.missing) {
+        text_fit(fill(tr(Str::RomsMissingLine), u8(m_rv.folder)), 20, 14, Vec2{count.x + count.w + px(28), hy + px(24)},
+                 right - (count.x + count.w + px(28)), t.warning_text);
+    }
 
     // Carts on the ledge. The row is the shared scroller: dragged, flicked and wheeled, never
     // snapped; a new selection (keys, a click) brings the selected cart and its neighbours into view.
@@ -1054,11 +1066,17 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     double x = x0 - slide;
     RectF play_from{0, 0, 0, 0};
     m_shelf_carts.assign((size_t)n, RectF{0, 0, 0, 0});
+    // Carts dropping onto the shelf (after the setup steps, or a ROM added to the folder); a click skips it.
+    if (!m_drop_at.empty() && live && MouseL.down()) m_drop_at.clear();
     for (int i = 0; i < n; i++) {
         const auto& g = m_games[i];
         const bool n64 = g.game.platform != "gb";
         const double w = px(cart_w(i)), h = px(n64 ? 300 : 320);
-        const RectF base{x, cy + px(320) - h, w, h};
+        bool landed = false;
+        const double drop = cart_drop(i, &landed);
+        if (landed) g_ui.play(Sfx::Seat, 0.5);
+        const ScopedColorMul2D drop_fade{ColorF{1, (g.folder_missing ? 0.5 : 1.0) * std::min(1.0, drop * 2)}};
+        const RectF base{x, cy + px(320) - h - (1 - motion::ease_out(drop)) * px(160), w, h};
         // The selected cart stands 20 px up, a hovered one rises 6 px; a pressed one dips 2 px.
         // Carts are told apart by their place in the row, as they move while held.
         const Feel feel_i = feel(kShelfCartKey + (uint64)i, base.stretched(px(20), 0, 0, 0).mouseOver(), live);
@@ -1076,6 +1094,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             // A Game Boy label shows the save in the cartridge: "RED · 0:17", or "New save".
             CartArt art{g.game.id, u8(label.kicker), u8(label.name), n64 ? String() : save_line(summary(sid), false),
                         n64 ? String() : last, n64};
+            if (g.folder_missing) art.line1 = tr(Str::RomsFolderNotFound), art.line2 = tr(Str::RomsReconnect);
             const Transformer2D lean{Mat3x2::Rotate(Math::ToRadians(m_shelf_lean.x), Vec2{cr.center().x, base.y + base.h})};
             if (i == m_selected) {
                 RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
@@ -1099,6 +1118,21 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     ledge.rounded(ledge.h / 2).drawShadow(Vec2{0, px(10)}, px(24), 0, t.shadow);
     ledge.rounded(ledge.h / 2).draw(t.surface);
     edge_fades(RectF{0, band.y - px(40), W, band.h + px(60)}, Axis::X, m_shelf_sc.offset(), max_scroll, t.bg);
+    if (live) { // for the window check: how the row first shows
+        char state[160];
+        snprintf(state, sizeof state, "shelf: %d cart(s) at %dx%d, %.0f of %.0f px scrolled, edge fade %s%s", n, Scene::Width(),
+                 Scene::Height(), m_shelf_sc.offset(), max_scroll, m_shelf_sc.offset() > 0.5 ? "left " : "",
+                 max_scroll - m_shelf_sc.offset() > 0.5 ? "right" : "");
+        if (m_shelf_logged != state) {
+            m_shelf_logged = state;
+            if (!m_shelf_sc.s.moving() && !m_shelf_sc.s.dragging()) PV_LOG("%s", state);
+        }
+    }
+    // The files of the folder that are no supported dump: a quiet link under the shelf, never an error.
+    if (const int nr = not_recognised_count(); nr > 0 && live) {
+        const String link = fill(tr(Str::RomsNotRecognised), Format(nr));
+        if (draw_text_link(link, Vec2{right - text_width(link, 18), top + px(558)}, 18)) open_not_recognised();
+    }
 
     // Detail card for the selected cart
     if (m_selected < 0 || m_selected >= n) return;
@@ -1134,34 +1168,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const double mw = pill_width(manage, 24, 40);
     const RectF manage_r{play_r.x - px(16) - mw, play_r.center().y - px(34), mw, px(68)};
     if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
-    const String blocked = play_block_reason();
+    const String blocked = cart_block_reason(m_selected);
     if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, blocked.isEmpty(), 32)) start_game(m_selected);
     if (!blocked.isEmpty()) // why Play is off, under the card
         text_right_center(blocked, 20, Vec2{card.x + card.w - px(40), card.y + card.h + px(30)}, t.ink_muted);
-}
-
-void HostApp::draw_empty_state() {
-    const Theme& t = T();
-    const double W = Scene::Width();
-    const RectF card{std::round((W - px(960)) / 2), px(72 + 116), px(960), px(470)};
-    const RectF body = card_with_header(card, tr(Str::EmptyKicker), tr(Str::EmptyTitle), t.accent);
-    const double x = body.x + px(40);
-    text_box(tr(Str::EmptyLead), 26, RectF{x, body.y + px(30), body.w - px(80), px(110)}, t.ink);
-    const RectF ptr{x, body.y + px(150), body.w - px(80), px(110)};
-    ptr.rounded(px(18)).draw(t.surface_alt);
-    const RectF icon{ptr.x + px(26), ptr.center().y - px(28), px(56), px(56)};
-    icon.rounded(px(14)).draw(t.cart_gb);
-    icon.rounded(px(14)).drawFrame(px(2), 0, hex(0x3A2A3124));
-    RectF{icon.x + px(10), icon.y + px(10), px(36), px(12)}.rounded(px(4)).draw(hex6(0x2B1F26));
-    const double px0 = icon.x + icon.w + px(20);
-    text(tr(Str::EmptyPointerTitle), 20, Vec2{px0, ptr.y + px(18)}, t.ink_muted);
-    const RectF l2 = text(tr(Str::EmptyPointerBody), 24, Vec2{px0, ptr.y + px(52)}, t.ink);
-    text(tr(Str::EmptyPointerPath), 22, Vec2{l2.x + l2.w + px(10), ptr.y + px(54)}, t.accent_text);
-    text(tr(Str::EmptyFootnote), 20, Vec2{x, ptr.y + ptr.h + px(18)}, t.ink_muted);
-    const RectF ledge{std::round((W - px(1460)) / 2), px(72 + 788), px(1460), px(26)};
-    const ScopedColorMul2D fade{ColorF{1, 0.7}};
-    ledge.rounded(ledge.h / 2).drawShadow(Vec2{0, px(10)}, px(24), 0, t.shadow);
-    ledge.rounded(ledge.h / 2).draw(t.surface);
 }
 
 
@@ -1182,6 +1192,8 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::Backups) return draw_backups_modal(scale);
     if (m_modal == Modal::ConfirmDelete) return draw_delete_modal(scale);
     if (m_modal == Modal::ConfirmStadium) return draw_stadium_modal(scale);
+    if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
+    if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
 
     if (m_modal == Modal::MidSave) {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};

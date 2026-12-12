@@ -1,5 +1,5 @@
-// First launch: one card per step (the profile name, the game runtime, then the Windows
-// permission for the firewall rule), with step dots,
+// First launch: one card per step (the profile name, the game runtime, the ROMs folder, then
+// the Windows permission for the firewall rule), with step dots,
 // Back on every step but the first, and the card sliding in the direction of travel.
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -9,7 +9,7 @@ namespace pv::ui {
 
 namespace {
 
-constexpr int kSteps = 3; // Name, Game runtime, Firewall
+constexpr int kSteps = 4; // Name, Game runtime, ROMs folder, Firewall
 
 } // namespace
 
@@ -56,6 +56,7 @@ void HostApp::draw_onboarding() {
             m_onboarding = false;
             m_tab_t = 0;
             autostart();
+            start_arrival(); // the found carts drop onto the shelf
             return;
         }
     }
@@ -82,7 +83,10 @@ void HostApp::draw_onboarding() {
     const ScopedColorMul2D fade{ColorF{1, in * (1.0 - out) * (1.0 - 0.6 * slide)}};
     const Transformer2D scale{Mat3x2::Scale(0.96 + 0.04 * in, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const String title = m_onboard_step == 0 ? tr(Str::OnboardTitle) : m_onboard_step == 1 ? tr(Str::RtStepTitle) : tr(Str::FwStepTitle);
+    const String title = m_onboard_step == 0   ? tr(Str::OnboardTitle)
+                         : m_onboard_step == 1 ? tr(Str::RtStepTitle)
+                         : m_onboard_step == 2 ? tr(Str::RomsStepTitle)
+                                               : tr(Str::FwStepTitle);
     const RectF body = card_with_header(card, tr(Str::OnboardKicker), title, ball::red);
 
     // Footer: Back on the left; the step dots, "Step n of N" and the primary on the right.
@@ -114,6 +118,7 @@ void HostApp::draw_onboarding() {
         if (pill_button(nb, next, ButtonKind::Primary) && !m_onboard_leaving) submit_name();
     } else {
         if (m_onboard_step == 1) draw_runtime_step(body, primary_slot, keys, &leave);
+        else if (m_onboard_step == 2) draw_roms_step(body, primary_slot, keys, &leave);
         else draw_firewall_step(body, primary_slot, keys, &leave);
         const String back = tr(Str::OnboardBack);
         const RectF bb{primary_slot.x, primary_slot.center().y - px(26), pill_width(back, 20, 26), px(52)};

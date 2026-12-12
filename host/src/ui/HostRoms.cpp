@@ -1,0 +1,445 @@
+// The ROMs folder in the window: the shelf built from its scan, the "Choose your ROMs folder"
+// card, the setup step, a scan's rising count and Cancel, the quiet "Not recognised (n)" list,
+// a folder that goes away, new cartridges dropping onto the shelf, and a folder dropped onto
+// the window.
+#include "../platform/Fs.hpp"
+#include "../platform/Log.hpp"
+#include "HostApp.hpp"
+#include "Strings.hpp"
+
+namespace pv::ui {
+
+using platform::path_from_utf8;
+using platform::path_utf8;
+
+namespace {
+
+String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
+
+// 1240 -> "1,240"
+String grouped(int n) {
+    String s = Format(n);
+    for (int at = (int)s.size() - 3; at > 0; at -= 3) s.insert(s.begin() + at, U',');
+    return s;
+}
+
+constexpr double kDropTime = 0.12;    // one cart drops onto the ledge
+constexpr double kDropStagger = 0.04; // the next one starts this much later
+constexpr double kArrivalMax = 0.40;  // all of them, at most
+
+const app::CatalogGame* catalog_game(const std::vector<app::CatalogGame>& c, const std::string& id) {
+    for (const app::CatalogGame& g : c)
+        if (g.id == id) return &g;
+    return nullptr;
+}
+
+} // namespace
+
+std::string HostApp::roms_folder() const {
+    if (m_opts.roms_dir) return path_utf8(m_opts.roms_dir->lexically_normal());
+    return m_cfg.roms_folder;
+}
+
+void HostApp::init_roms() {
+    std::string cached_folder;
+    std::vector<app::RomEntry> cached = m_library->rom_scan(&cached_folder);
+    const std::string folder = roms_folder();
+    const bool scanned = !folder.empty() && cached_folder == folder;
+    if (!scanned) cached.clear();
+    PV_LOG("ROMs folder: %s (%zu file(s) known from the last scan)", folder.empty() ? "none chosen" : folder.c_str(), cached.size());
+    app::SaveLibrary* library = m_library.get();
+    m_roms = std::make_unique<app::RomScanner>(
+        m_catalog, [library](const std::string& f, const std::vector<app::RomEntry>& files) { library->set_rom_scan(f, files); });
+    m_roms->start(folder, std::move(cached), scanned);
+    m_rv = m_roms->view();
+    m_rv_rev = m_rv.revision;
+    m_arrived_seen = m_rv.arrived_seq;
+    // A folder that is gone is greyed from the first picture on.
+    std::error_code ec;
+    if (!folder.empty() && !std::filesystem::is_directory(path_from_utf8(folder), ec)) m_rv.missing = true;
+    rebuild_games();
+    m_library->set_installed(m_games); // also when the shelf is empty: library.json exists from the first start
+}
+
+void HostApp::poll_roms() {
+    if (!m_roms) return;
+    m_scan_shown_t = m_rv.scanning ? m_scan_shown_t + g_ui.dt : 0;
+    if (m_roms->revision() != m_rv_rev) {
+        const std::string before = m_rv.folder;
+        m_rv = m_roms->view();
+        m_rv_rev = m_rv.revision;
+        bool arrival = false;
+        // A newly chosen folder finished its scan: it is the ROMs folder from now on.
+        if (!m_rv.folder.empty() && m_rv.folder != roms_folder()) {
+            m_cfg.roms_folder = m_rv.folder;
+            m_opts.roms_dir.reset();
+            save_config();
+            PV_LOG("ROMs folder is now %s", m_rv.folder.c_str());
+            arrival = !m_onboarding;
+        }
+        if (m_rv.arrived_seq != m_arrived_seen) {
+            m_arrived_seen = m_rv.arrived_seq;
+            String names;
+            for (const std::string& id : m_rv.arrived) {
+                const app::CatalogGame* g = catalog_game(m_catalog, id);
+                names += (names.isEmpty() ? U"" : U", ") + u8(g ? g->title : id);
+                m_drop_at[id] = g_ui.clock;
+                PV_LOG("new cartridge in the ROMs folder: %s", id.c_str());
+            }
+            if (!names.isEmpty() && !m_onboarding) show_toast(fill(tr(Str::RomsNewCart), names));
+        }
+        m_games_stale = true;
+        if (m_games_stale) rebuild_games();
+        if (arrival && before != m_rv.folder) start_arrival();
+    } else if (m_games_stale) {
+        rebuild_games();
+    }
+    // --open not-recognised (test option): the list, once the folder has been looked through.
+    if (m_opts.open == "not-recognised" && !m_onboarding && !m_rv.scanning && m_rv_rev > 1 && not_recognised_count() > 0) {
+        m_opts.open.clear();
+        open_not_recognised();
+    }
+}
+
+void HostApp::rebuild_games() {
+    std::vector<std::string> duplicates;
+    std::vector<app::InstalledGame> carts =
+        app::carts_from(path_from_utf8(m_rv.folder), m_rv.files, m_catalog, m_rv.missing, &duplicates);
+    app::attach_builds(carts, m_builds);
+    bool same = carts.size() == m_games.size();
+    for (size_t i = 0; same && i < carts.size(); i++) same = carts[i].game.id == m_games[i].game.id;
+    if (same) { // nothing moves: indices held by running games stay right
+        m_games = std::move(carts);
+        m_games_stale = false;
+        return;
+    }
+    // Another set of carts changes every index: wait until nothing on the stage or in the
+    // Transfer Pak picker refers to one.
+    if (running() || m_modal == Modal::TransferPak || m_pak_game >= 0) {
+        m_games_stale = true;
+        return;
+    }
+    m_games_stale = false;
+    for (const std::string& d : duplicates) PV_LOG("ROMs folder: %s is another dump of a game already on the shelf", d.c_str());
+    const std::string selected = m_selected >= 0 && m_selected < (int)m_games.size() ? m_games[m_selected].game.id : "";
+    std::map<std::string, std::pair<motion::Spring, motion::Spring>> lifts;
+    for (size_t i = 0; i < m_games.size() && i < m_lift.size() && i < m_row_lift.size(); i++)
+        lifts[m_games[i].game.id] = {m_lift[i], m_row_lift[i]};
+    m_games = std::move(carts);
+    m_library->set_installed(m_games);
+    m_lift.assign(m_games.size(), motion::Spring{});
+    m_row_lift.assign(m_games.size(), motion::Spring{});
+    m_selected = 0;
+    for (size_t i = 0; i < m_games.size(); i++) {
+        if (const auto it = lifts.find(m_games[i].game.id); it != lifts.end()) m_lift[i] = it->second.first, m_row_lift[i] = it->second.second;
+        if (m_games[i].game.id == selected) m_selected = (int)i;
+    }
+    m_sv_cart = std::clamp(m_sv_cart, 0, std::max(0, (int)m_games.size() - 1));
+    m_row_focus = std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
+    m_cart_menu = -1;
+    m_detail_focus = -1;
+    m_dex_rev = 0; // the Pokédex's size follows the games
+    PV_LOG("shelf: %zu cartridge(s) from %s", m_games.size(), m_rv.folder.empty() ? "no ROMs folder" : m_rv.folder.c_str());
+    const auto sources = app::dex::picture_sources(m_games);
+    if (!sources.empty() && sources[0].game.id != m_dex_source) load_dex_pictures();
+}
+
+void HostApp::choose_roms_folder(const std::string& folder) {
+    PV_LOG("ROMs folder chosen: %s (looking through it)", folder.c_str());
+    m_roms->choose(folder);
+    g_ui.play(Sfx::Tick);
+}
+
+void HostApp::pick_roms_folder() {
+    const std::string now = roms_folder();
+    const Optional<FilePath> dir = Dialog::SelectFolder(now.empty() ? U"" : u8(now), tr(Str::RomsChoose));
+    if (!dir) return;
+    choose_roms_folder(path_utf8(path_from_utf8(dir->toUTF8()).make_preferred().lexically_normal()));
+}
+
+// A folder (or a ROM file, meaning its folder) dropped onto the window becomes the ROMs folder
+// after a confirm; on the setup step it is the answer to the step's question.
+void HostApp::handle_dropped_files() {
+    if (!DragDrop::HasNewFilePaths()) return;
+    const Array<DroppedFilePath> dropped = DragDrop::GetDroppedFilePaths();
+    if (dropped.isEmpty()) return;
+    std::filesystem::path p = path_from_utf8(dropped[0].path.toUTF8()).make_preferred();
+    std::error_code ec;
+    if (!std::filesystem::is_directory(p, ec)) p = p.parent_path();
+    if (!std::filesystem::is_directory(p, ec)) return;
+    const std::string folder = path_utf8(p.lexically_normal());
+    PV_LOG("folder dropped onto the window: %s", folder.c_str());
+    if (m_onboarding) {
+        if (m_onboard_step == 2) choose_roms_folder(folder);
+        return;
+    }
+    if (m_modal != Modal::None) return;
+    m_drop_folder = folder;
+    m_modal = Modal::ConfirmRoms;
+    m_modal_t = 0;
+    m_modal_focus = 1;
+    g_ui.play(Sfx::Prompt);
+}
+
+int HostApp::not_recognised_count() const {
+    int n = 0;
+    for (const app::RomEntry& e : m_rv.files) n += !e.recognised();
+    return n;
+}
+
+String HostApp::rom_note(const app::RomEntry& e) const {
+    if (e.problem == "damaged") return tr(Str::RomsDamaged);
+    if (e.problem == "too big") return tr(Str::RomsTooBig);
+    if (!e.problem.empty()) return tr(Str::RomsUnreadable);
+    if (e.like.empty()) return tr(Str::RomsNotSupported);
+    const app::CatalogGame* g = catalog_game(m_catalog, e.like);
+    const String title = u8(g ? g->title : e.like);
+    const String wanted = u8(g && !g->accepted.empty() ? g->accepted[0].label : std::string());
+    return tr(e.like_detail.empty() ? Str::RomsLooksLikePlain : Str::RomsLooksLike)
+        .replaced(U"{0}", title)
+        .replaced(U"{1}", u8(e.like_detail))
+        .replaced(U"{2}", wanted);
+}
+
+void HostApp::open_not_recognised() {
+    m_modal = Modal::NotRecognised;
+    m_modal_t = 0;
+    m_modal_focus = 0;
+    m_nr_sc.s.jump(0);
+    for (const app::RomEntry& e : m_rv.files)
+        if (!e.recognised()) PV_LOG("not recognised: %s: %s", e.path.c_str(), rom_note(e).toUTF8().c_str());
+}
+
+bool HostApp::draw_text_link(const String& label, const Vec2& lc, double size) {
+    const Theme& t = T();
+    const RectF r = text_left_center(label, size, lc, t.accent_text);
+    const Feel f = feel(r.stretched(px(6), px(4)));
+    if (f.over) {
+        RectF{r.x, r.y + r.h - px(2), r.w, px(2)}.draw(t.accent_text);
+        Cursor::RequestStyle(CursorStyle::Hand);
+    }
+    return f.fired;
+}
+
+bool HostApp::draw_roms_progress(const RectF& r, bool cancel_focused) {
+    const Theme& t = T();
+    const bool can_cancel = m_rv.chosen;
+    const String cancel = tr(Str::Cancel);
+    const double cw = can_cancel ? pill_width(cancel, 20, 26) : 0;
+    const RectF area{r.x, r.y, r.w - (can_cancel ? cw + px(16) : 0), r.h};
+    String label = m_rv.total > 0 ? tr(Str::RomsLooking).replaced(U"{0}", grouped(m_rv.seen)).replaced(U"{1}", grouped(m_rv.total))
+                                  : tr(Str::RomsListing);
+    if (m_rv.chosen) {
+        const int found = (int)m_rv.found.size();
+        label += U" · " + (found == 0 ? tr(Str::RomsFoundNone)
+                           : found == 1 ? tr(Str::RomsFoundOne) : fill(tr(Str::RomsFoundMany), Format(found)));
+    }
+    text_fit(label, 20, 14, Vec2{area.x, area.y + px(14)}, area.w, t.ink);
+    const RectF track{area.x, area.y + area.h - px(14), area.w, px(8)};
+    track.rounded(track.h / 2).draw(with_alpha(t.ink, 0.15));
+    const double k = m_rv.total > 0 ? clamp01((double)m_rv.seen / m_rv.total) : 0.0;
+    if (k > 0) RectF{track.x, track.y, track.w * k, track.h}.rounded(track.h / 2).draw(t.accent);
+    if (!can_cancel) return false;
+    const RectF cb{r.x + r.w - cw, r.center().y - px(26), cw, px(52)};
+    return pill_button(cb, cancel, ButtonKind::Secondary, cancel_focused, true, 20);
+}
+
+// The library with no cartridges: one card, one explanation, one primary button.
+void HostApp::draw_empty_state() {
+    const Theme& t = T();
+    const double W = Scene::Width();
+    const RectF card{std::round((W - px(960)) / 2), px(72 + 116), px(960), px(470)};
+    const RectF body = card_with_header(card, tr(Str::EmptyKicker), tr(Str::EmptyTitle), t.accent);
+    const double x = body.x + px(40), w = body.w - px(80);
+    const bool scanning = m_rv.scanning;
+    const bool keys = m_zone == Zone::Content && page_has_keys() && !running() && m_tab == Tab::Library &&
+                      Scene::FrameCount() != m_keys_used_frame;
+    String lead = tr(Str::EmptyLead);
+    ColorF lead_color = t.ink;
+    if (!scanning && !m_rv.folder.empty()) {
+        lead = m_rv.missing ? fill(tr(Str::RomsMissingLine), u8(m_rv.folder)) : fill(tr(Str::EmptyNoneFound), u8(m_rv.folder));
+        if (m_rv.missing) lead_color = t.warning_text;
+    }
+    text_box(lead, 26, RectF{x, body.y + px(30), w, px(110)}, lead_color);
+    const RectF box{x, body.y + px(150), w, px(110)};
+    box.rounded(px(18)).draw(t.surface_alt);
+    // A small folder.
+    const RectF icon{box.x + px(26), box.center().y - px(24), px(60), px(46)};
+    RectF{icon.x, icon.y - px(8), px(26), px(14)}.rounded(px(5)).draw(t.cart_gb);
+    icon.rounded(px(8)).draw(t.cart_gb);
+    icon.rounded(px(8)).drawFrame(px(2), 0, hex(0x3A2A3124));
+    RectF{icon.x, icon.y + px(10), icon.w, px(3)}.draw(hex(0x3A2A3118));
+    const double bx = icon.x + icon.w + px(22), bw = box.x + box.w - px(26) - bx;
+    if (scanning) {
+        if (draw_roms_progress(RectF{bx, box.center().y - px(26), bw, px(52)}, keys)) m_roms->cancel();
+        if (keys && (KeyEnter.down() || KeyEscape.down()) && m_rv.chosen) m_roms->cancel();
+    } else {
+        text_fit(tr(Str::EmptyFolderLine), 20, 14, Vec2{bx, box.y + px(26)}, bw, t.ink_muted);
+        const String choose = tr(Str::RomsChoose);
+        const RectF pb{bx, box.y + px(48), pill_width(choose, 22, 32), px(52)};
+        if (pill_button(pb, choose, ButtonKind::Primary, keys, true, 22) || (keys && KeyEnter.down())) pick_roms_folder();
+    }
+    const double fy = box.y + box.h + px(30);
+    text_left_center(tr(Str::EmptyNothingCopied), 20, Vec2{x, fy}, t.ink_muted);
+    if (const int nr = not_recognised_count(); nr > 0 && !scanning) {
+        const String link = fill(tr(Str::RomsNotRecognised), Format(nr));
+        if (draw_text_link(link, Vec2{x + w - text_width(link, 20), fy}, 20)) open_not_recognised();
+    }
+    const RectF ledge{std::round((W - px(1460)) / 2), px(72 + 788), px(1460), px(26)};
+    const ScopedColorMul2D fade{ColorF{1, 0.7}};
+    ledge.rounded(ledge.h / 2).drawShadow(Vec2{0, px(10)}, px(24), 0, t.shadow);
+    ledge.rounded(ledge.h / 2).draw(t.surface);
+    // For the window check: what the card says.
+    const std::string state = scanning ? "scanning" : m_rv.folder.empty() ? "no ROMs folder" : m_rv.missing ? "folder not found" : "nothing recognised";
+    if (state != m_empty_logged) {
+        m_empty_logged = state;
+        PV_LOG("library: the Choose your ROMs folder card (%s)", state.c_str());
+    }
+}
+
+void HostApp::draw_not_recognised_modal(double scale) {
+    const Theme& t = T();
+    const double W = Scene::Width(), H = Scene::Height();
+    const RectF card{W / 2 - px(560), H / 2 - px(330), px(1120), px(660)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    std::vector<const app::RomEntry*> rows;
+    for (const app::RomEntry& e : m_rv.files)
+        if (!e.recognised()) rows.push_back(&e);
+    const RectF body = card_with_header(card, tr(Str::RomsKicker), fill(tr(Str::RomsNotRecognised), Format(rows.size())), t.accent);
+    const double x = body.x + px(40), w = body.w - px(80);
+    text_fit(fill(tr(Str::RomsNotRecLead), u8(m_rv.folder)), 20, 14, Vec2{x, body.y + px(30)}, w, t.ink_muted);
+    // The list, on the shared scroller.
+    const double row_h = 84;
+    const RectF view{x, body.y + px(58), w, card.y + card.h - px(32 + 68 + 20) - (body.y + px(58))};
+    const double view_h = view.h / px(1);
+    const double max = std::max(0.0, rows.size() * row_h - view_h);
+    m_nr_sc.update(view, max, Axis::Y, row_h, true);
+    {
+        const Rect old_clip = Graphics2D::GetScissorRect();
+        const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+        Graphics2D::SetScissorRect(view.asRect());
+        for (size_t i = 0; i < rows.size(); i++) {
+            const double y = view.y + px(i * row_h) - px(m_nr_sc.offset());
+            if (y > view.y + view.h || y + px(row_h) < view.y) continue;
+            const RectF r{view.x, y + px(6), view.w - px(24), px(row_h - 12)};
+            r.rounded(px(14)).draw(t.surface_alt);
+            text_fit(u8(rows[i]->path), 22, 15, Vec2{r.x + px(20), r.y + px(22)}, r.w - px(40), t.ink);
+            text_fit(rom_note(*rows[i]), 18, 13, Vec2{r.x + px(20), r.y + px(52)}, r.w - px(40), t.ink_muted);
+        }
+        Graphics2D::SetScissorRect(old_clip);
+    }
+    edge_fades(view, Axis::Y, m_nr_sc.offset(), max, t.surface);
+    if (max > 0) scrollbar(RectF{view.x + view.w - px(12), view.y, px(10), view.h}, m_nr_sc, view_h, true);
+    const String close = tr(Str::Close);
+    const double ow = std::max(pill_width(close, 24, 40), px(160));
+    bool hit = pill_button(RectF{card.x + card.w - px(40) - ow, card.y + card.h - px(32 + 68), ow, px(68)}, close,
+                           ButtonKind::Primary, true);
+    if (m_modal_t > 0 && KeyEnter.down()) hit = true;
+    if (hit) m_modal = Modal::None;
+}
+
+void HostApp::draw_confirm_roms_modal(double scale) {
+    const Theme& t = T();
+    const double W = Scene::Width(), H = Scene::Height();
+    const RectF card{W / 2 - px(460), H / 2 - px(210), px(920), px(420)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::RomsKicker), tr(Str::RomsDropTitle), t.accent);
+    text_box(fill(tr(Str::RomsDropBody), u8(m_drop_folder)), 24, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
+    const String cancel = tr(Str::Cancel), use = tr(Str::RomsDropUse);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), uw = pill_width(use, 24, 40);
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF ur{card.x + card.w - px(40) - uw, by, uw, px(68)};
+    const RectF cr{ur.x - px(16) - cw, by, cw, px(68)};
+    if (KeyLeft.down()) m_modal_focus = 0;
+    if (KeyRight.down()) m_modal_focus = 1;
+    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
+    bool use_hit = pill_button(ur, use, ButtonKind::Primary, m_modal_focus == 1);
+    if (m_modal_t > 0 && KeyEnter.down()) (m_modal_focus == 0 ? cancel_hit : use_hit) = true;
+    if (cancel_hit) m_modal = Modal::None;
+    if (use_hit) {
+        m_modal = Modal::None;
+        choose_roms_folder(m_drop_folder);
+    }
+}
+
+// Setup step 3: where the games are.
+void HostApp::draw_roms_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave) {
+    const Theme& t = T();
+    const double x = body.x + px(40), w = body.w - px(80);
+    text_box(tr(Str::RomsStepBody), 24, RectF{x, body.y + px(26), w, px(110)}, t.ink);
+    const double y = body.y + px(160);
+    enum { kPrimary = 1, kChoose, kNotNow, kCancel };
+    std::vector<UiButton> buttons;
+    const bool chosen = !m_rv.folder.empty();
+    if (m_rv.scanning) {
+        if (draw_roms_progress(RectF{x, y, w, px(52)}, keys && m_step_focus == kCancel)) m_roms->cancel();
+    } else if (chosen) {
+        text_fit(fill(tr(Str::RomsStepFolder), u8(m_rv.folder)), 18, 13, Vec2{x, y + px(10)}, w, t.ink_muted);
+        int carts = (int)m_games.size();
+        String line = carts == 0 ? tr(Str::RomsFoundNone) : carts == 1 ? tr(Str::RomsFoundOne) : fill(tr(Str::RomsFoundMany), Format(carts));
+        if (const int nr = not_recognised_count(); nr > 0) line += U" · " + fill(tr(Str::RomsNotRecognised), Format(nr));
+        if (m_rv.missing) line = fill(tr(Str::RomsMissingLine), u8(m_rv.folder));
+        text_fit(line, 24, 16, Vec2{x, y + px(48)}, w, m_rv.missing ? t.warning_text : t.ink);
+    } else {
+        text_box(tr(Str::RomsStepLater), 18, RectF{x, y, w, px(30)}, t.ink_muted);
+    }
+    const String primary = chosen ? tr(Str::OnboardNext) : tr(Str::RomsChoose);
+    const double pw = pill_width(primary, 24, 40);
+    const RectF pr{primary_slot.x + primary_slot.w - pw, primary_slot.y, pw, primary_slot.h};
+    m_step_primary_x = pr.x;
+    const double sy = y + px(96);
+    if (chosen && !m_rv.scanning) {
+        const String again = tr(Str::RomsChooseAnother);
+        buttons.push_back({RectF{x, sy, pill_width(again, 20, 26), px(52)}, again, ButtonKind::Secondary, true, kChoose, 20});
+    } else if (!chosen && !m_rv.scanning) {
+        const String later = tr(Str::RtNotNow);
+        buttons.push_back({RectF{x, sy, pill_width(later, 20, 26), px(52)}, later, ButtonKind::Secondary, true, kNotNow, 20});
+    }
+    buttons.push_back({pr, primary, ButtonKind::Primary, true, kPrimary, 24});
+    if (m_step_focus == 0) m_step_focus = kPrimary;
+    switch (run_buttons(buttons, m_step_focus, keys)) {
+    case kPrimary:
+        if (chosen || m_rv.scanning) *leave = true; // a running scan goes on; its carts arrive on the shelf
+        else pick_roms_folder();
+        g_ui.play(Sfx::Tick);
+        break;
+    case kChoose: pick_roms_folder(); break;
+    case kNotNow: *leave = true; break;
+    default: break;
+    }
+}
+
+void HostApp::start_arrival() {
+    if (!g_ui.animations || m_games.empty()) return;
+    const size_t n = m_games.size();
+    const double stagger = n > 1 ? std::min(kDropStagger, (kArrivalMax - kDropTime) / (double)(n - 1)) : 0.0;
+    for (size_t i = 0; i < n; i++) m_drop_at[m_games[i].game.id] = g_ui.clock + i * stagger;
+    PV_LOG("shelf: %zu cartridge(s) drop in, %.0f ms in all", n, ((n - 1) * stagger + kDropTime) * 1000);
+}
+
+double HostApp::cart_drop(int game, bool* landed) {
+    const auto it = m_drop_at.find(m_games[game].game.id);
+    if (it == m_drop_at.end()) return 1.0;
+    if (!g_ui.animations) {
+        m_drop_at.erase(it);
+        return 1.0;
+    }
+    const double k = (g_ui.clock - it->second) / kDropTime;
+    if (k <= 0) return 0.0;
+    if (k < 1) return k;
+    m_drop_at.erase(it);
+    *landed = true;
+    return 1.0;
+}
+
+String HostApp::cart_block_reason(int game) const {
+    if (game < 0 || game >= (int)m_games.size()) return U"";
+    if (m_games[game].folder_missing) return tr(Str::PlayFolderMissing);
+    if (!m_games[game].has_build()) return tr(Str::PlayNotYet);
+    return play_block_reason();
+}
+
+} // namespace pv::ui

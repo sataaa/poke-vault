@@ -68,7 +68,7 @@ SaveFormat format_for_game(const std::string& game_id) {
     if (game_id == "pokered" || game_id == "pokeblue" || game_id == "pokeyellow") return SaveFormat::Gen1;
     if (game_id == "pokegold" || game_id == "pokesilver") return SaveFormat::GoldSilver;
     if (game_id == "pokecrystal") return SaveFormat::Crystal;
-    if (game_id == "pokestadium") return SaveFormat::Stadium;
+    if (game_id == "pokestadium" || game_id == "pokestadium2") return SaveFormat::Stadium;
     return SaveFormat::Unknown;
 }
 
@@ -81,6 +81,8 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
     m_cartridges.clear();
     m_locks.clear();
     m_installed.clear();
+    m_rom_folder.clear();
+    m_rom_files.clear();
     std::error_code ec;
     if (!fs::exists(m_paths.library(), ec)) return quarantined;
     std::string perr;
@@ -115,6 +117,20 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
     }
     for (const Json& g : j["installed"].items()) {
         if (g["id"].is_string()) m_installed.push_back(g["id"].as_string());
+    }
+    m_rom_folder = j["romScan"]["folder"].as_string("");
+    for (const Json& f : j["romScan"]["files"].items()) {
+        RomEntry e;
+        e.path = f["path"].as_string("");
+        e.size = (uint64_t)f["size"].as_number(0);
+        e.mtime = f["mtime"].as_string("");
+        e.game_id = f["gameId"].as_string("");
+        e.inner = f["inner"].as_string("");
+        e.sha1 = f["sha1"].as_string("");
+        e.like = f["like"].as_string("");
+        e.like_detail = f["likeDetail"].as_string("");
+        e.problem = f["problem"].as_string("");
+        if (!e.path.empty() && !e.mtime.empty()) m_rom_files.push_back(std::move(e));
     }
     // Stale locks: the previous host ended while a game held these saves.
     const std::set<std::string> stored = finish_storing_locked(j["locks"]);
@@ -204,6 +220,19 @@ void SaveLibrary::fold_old_clocks_locked() {
         fs::remove(rtc, ec);
         if (ec) leave(ec.message());
     }
+}
+
+void SaveLibrary::set_rom_scan(const std::string& folder, const std::vector<RomEntry>& files) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_rom_folder = folder;
+    m_rom_files = files;
+    persist_locked();
+}
+
+std::vector<RomEntry> SaveLibrary::rom_scan(std::string* folder) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (folder) *folder = m_rom_folder;
+    return m_rom_files;
 }
 
 void SaveLibrary::set_installed(const std::vector<InstalledGame>& games) {
@@ -1161,6 +1190,26 @@ bool SaveLibrary::persist_locked(std::string* err) {
         installed.push_back(g);
     }
     j.set("installed", installed);
+    if (!m_rom_folder.empty()) {
+        Json scan = Json::object();
+        scan.set("folder", m_rom_folder);
+        Json files = Json::array();
+        for (const RomEntry& e : m_rom_files) {
+            Json f = Json::object();
+            f.set("path", e.path);
+            f.set("size", (double)e.size);
+            f.set("mtime", e.mtime);
+            if (!e.game_id.empty()) f.set("gameId", e.game_id);
+            if (!e.inner.empty()) f.set("inner", e.inner);
+            if (!e.sha1.empty()) f.set("sha1", e.sha1);
+            if (!e.like.empty()) f.set("like", e.like);
+            if (!e.like_detail.empty()) f.set("likeDetail", e.like_detail);
+            if (!e.problem.empty()) f.set("problem", e.problem);
+            files.push_back(f);
+        }
+        scan.set("files", files);
+        j.set("romScan", scan);
+    }
     Json saves = Json::array();
     for (const auto& kv : m_saves) {
         Json s = Json::object();

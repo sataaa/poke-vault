@@ -212,7 +212,7 @@ void HostApp::draw_runtime_step(const RectF& body, const RectF& primary_slot, bo
     enum { kPrimary = 1, kFolder, kNotNow, kPause, kCancel, kDetails, kCopy };
     std::vector<UiButton> buttons;
     String primary;
-    if (busy || ready || !m_runtime) primary = tr(Str::OnboardNext); // the firewall step follows
+    if (busy || ready || !m_runtime) primary = tr(Str::OnboardNext); // the ROMs folder step follows
     else if (failed) primary = tr(Str::RtTryAgain);
     else primary = s.resumable ? tr(Str::RtContinue) : tr(Str::RtDownload);
     const double pw = pill_width(primary, 24, 40);
