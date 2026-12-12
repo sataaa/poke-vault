@@ -18,6 +18,7 @@
 #include "../app/LinkBroker.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
+#include "../app/RuntimeInstall.hpp"
 #include "../app/SaveLibrary.hpp"
 #include "../app/Session.hpp"
 #include "../app/Stage.hpp"
@@ -32,6 +33,8 @@ struct StartupOptions {
     std::vector<std::string> autoplay;              // --play <gameId>[,<gameId>...]: start those carts at start
     std::vector<std::string> autolink;              // --link <gameA>,<gameB>: with --play, join those two
     std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play pokestadium, its ports (- = empty)
+    std::optional<std::filesystem::path> runtime_dir; // --runtime-dir: the game runtime folder (default <exe dir>\..\retroarch)
+    std::string open;                               // --open setup-runtime | game-runtime | settings: start on that surface
 };
 
 struct DetectedController {
@@ -45,6 +48,7 @@ String pad_label(app::ControllerKind kind, int code);
 
 class HostApp {
 public:
+    static constexpr int kSettingsRuntimeRow = 8; // the Game runtime row on the Settings page
     explicit HostApp(StartupOptions opts);
     ~HostApp();
 
@@ -125,7 +129,7 @@ private:
     void draw_top_bar();
     void draw_top_row(double reveal);
     void draw_tabs(const Vec2& left_center, bool in_pill);
-    void draw_profile(const Vec2& right_center);
+    RectF draw_profile(const Vec2& right_center);
     void draw_library();
     void draw_shelf(double alpha, double offset_y);
     void draw_empty_state();
@@ -171,6 +175,30 @@ private:
     void draw_delete_modal(double scale);
     void draw_settings();
     void draw_onboarding();
+    // The game runtime (HostRuntime.cpp)
+    struct UiButton {
+        RectF r;
+        String label;
+        ButtonKind kind;
+        bool enabled;
+        int id;
+        double font;
+    };
+    void init_runtime();
+    void poll_runtime();
+    bool runtime_ready() const;
+    String play_block_reason() const; // empty when games may start
+    void runtime_pick_folder();
+    void open_runtime_page();
+    void close_runtime_page();
+    String runtime_error_text() const;
+    int run_buttons(const std::vector<UiButton>& buttons, int& focus, bool keys); // the id pressed, or -1
+    void draw_runtime_progress(const RectF& r, bool compact);
+    void draw_runtime_error(const RectF& area);
+    void draw_runtime_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave);
+    void draw_runtime_page();
+    double draw_runtime_top_pill(double right);
+    void finish_onboarding();
     void draw_dock();
     void draw_dex();
     void draw_modal();
@@ -329,7 +357,22 @@ private:
     String m_toast_games; // not empty: a link cable toast
     double m_toast_t = -1;
 
+    // game runtime
+    std::unique_ptr<app::RuntimeInstall> m_runtime;
+    app::RuntimeStatus m_rt;  // read every frame
+    bool m_rt_page = false;   // Settings shows the Game runtime page
+    int m_rt_focus = 0;
+    bool m_rt_details = false;
+    double m_rt_copied_t = -1;
+    bool m_rt_check_done = false; // Check files just finished without finding anything
+    bool m_autostarting = false;  // --play: the recomp games start without the runtime
+
     // onboarding
+    int m_onboard_step = 0;   // 0 name, 1 game runtime
+    int m_onboard_dir = 1;    // the card came in from the right (1) or the left (-1)
+    double m_step_t = 1;      // time since the step changed
+    int m_step_focus = 0;
+    double m_step_primary_x = 0;
     String m_name_input;
     String m_name_error;
     double m_onboard_t = 0;

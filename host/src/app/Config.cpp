@@ -96,6 +96,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     sanitize(out->bindings);
     out->saves_dir = j["savesDir"].as_string("");
     out->install_root = j["installRoot"].as_string("");
+    out->setup_done = j["setupDone"].as_bool(false);
     // A config without a valid profile name sends the player through onboarding again.
     std::string name;
     if (check_profile_name(out->profile_name, &name) != NameCheck::Ok) return false;
@@ -125,6 +126,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("bindings", b);
     j.set("savesDir", c.saves_dir);
     j.set("installRoot", c.install_root);
+    j.set("setupDone", c.setup_done);
     return platform::write_text_atomic(file, j.dump(), err);
 }
 

@@ -39,8 +39,13 @@ HostApp::~HostApp() = default;
 
 void HostApp::init() {
     std::string err;
-    m_onboarding = !app::load_config(m_paths.config(), &m_cfg, &err);
+    const bool have_profile = app::load_config(m_paths.config(), &m_cfg, &err);
     if (!err.empty()) PV_LOG("%s (defaults used)", err.c_str());
+    // A profile that has not been through the setup steps yet starts at the game runtime step.
+    m_onboarding = !have_profile || !m_cfg.setup_done || m_opts.open == "setup-runtime";
+    m_onboard_step = have_profile ? 1 : 0;
+    if (have_profile) m_name_input = u8(m_cfg.profile_name);
+    init_runtime();
     if (!m_cfg.saves_dir.empty()) m_paths.saves_dir = path_from_utf8(m_cfg.saves_dir);
     m_library = std::make_unique<app::SaveLibrary>(m_paths);
     err.clear();
@@ -56,12 +61,21 @@ void HostApp::init() {
         m_onboard_t = 0;
         g_ui.play(Sfx::Chime);
     } else {
+        if (m_opts.open == "game-runtime") open_runtime_page();
+        else if (m_opts.open == "settings") switch_tab(Tab::Settings);
         autostart();
     }
 }
 
 // --play and --link.
 void HostApp::autostart() {
+    // The recomp games do not use the game runtime yet, so the test option starts them without it.
+    if (!m_opts.autoplay.empty() && !runtime_ready()) PV_LOG("--play: the game runtime is not installed; starting anyway");
+    m_autostarting = true;
+    struct Done {
+        bool& flag;
+        ~Done() { flag = false; }
+    } done{m_autostarting};
     if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || m_opts.autoplay[0] != "pokestadium"))
         PV_LOG("--pak needs --play pokestadium");
     for (const std::string& id : m_opts.autoplay) {
@@ -148,6 +162,7 @@ void HostApp::switch_tab(Tab t) {
     }
     m_edit = Edit::None;
     m_capture_row = -1;
+    m_rt_page = false;
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
@@ -196,6 +211,8 @@ void HostApp::run_frame() {
         if (m_toast_t > kToast) m_toast_t = -1;
     }
     if (m_copied_t >= 0) m_copied_t += dt;
+    if (m_rt_copied_t >= 0) m_rt_copied_t += dt;
+    poll_runtime();
     if (m_set_message_t >= 0) m_set_message_t += dt;
     m_cart_menu_t += dt;
     m_cable_menu_t += dt;
@@ -247,7 +264,10 @@ void HostApp::run_frame() {
         switch (m_tab) {
         case Tab::Library: draw_library(); break;
         case Tab::Saves: draw_saves(); break;
-        case Tab::Settings: draw_settings(); break;
+        case Tab::Settings:
+            if (m_rt_page) draw_runtime_page();
+            else draw_settings();
+            break;
         }
     } else {
         draw_stage();
@@ -279,6 +299,7 @@ void HostApp::run_frame() {
 
 void HostApp::shutdown() {
     m_closing = true;
+    m_runtime.reset(); // stops a download; its partial file waits for the next start
     update_rumble(nullptr);
     // Every game saves and exits at the same time, within one shared budget.
     int budget_ms = 1800;
@@ -475,6 +496,8 @@ void HostApp::handle_global_keys() {
         } else if (m_zone == Zone::Row) {
             m_zone = Zone::Content;
             g_ui.play(Sfx::Tick);
+        } else if (m_tab == Tab::Settings && m_rt_page && m_zone == Zone::Content) {
+            close_runtime_page(); // Back to Settings, on the Game runtime row
         } else {
             // Esc opens the host menu: keyboard focus moves to the tabs.
             m_zone = m_zone == Zone::Tabs ? Zone::Content : Zone::Tabs;
@@ -765,7 +788,7 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
     }
 }
 
-void HostApp::draw_profile(const Vec2& rc) {
+RectF HostApp::draw_profile(const Vec2& rc) {
     const Theme& t = T();
     const String name = u8(m_cfg.profile_name);
     const double h = px(52);
@@ -776,6 +799,7 @@ void HostApp::draw_profile(const Vec2& rc) {
     Circle{ac, px(20)}.draw(t.accent);
     text_center(name.isEmpty() ? U"?" : name.substr(0, 1).uppercased(), 20, ac, t.accent_ink);
     text_left_center(name, 20, Vec2{ac.x + px(20 + 12), rc.y}, t.band_ink);
+    return r;
 }
 
 void HostApp::draw_top_bar() {
@@ -789,7 +813,8 @@ void HostApp::draw_top_bar() {
     const RectF brand = text_left_center(tr(Str::AppName), 24, Vec2{x + px(30 + 12), bar.center().y}, t.band_ink);
     x = brand.x + brand.w + px(24 + 8);
     draw_tabs(Vec2{x, bar.center().y}, false);
-    draw_profile(Vec2{bar.w - px(24), bar.center().y});
+    const RectF profile = draw_profile(Vec2{bar.w - px(24), bar.center().y});
+    draw_runtime_top_pill(profile.x - px(16));
 }
 
 void HostApp::draw_top_row(double reveal) {
@@ -997,7 +1022,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const double mw = pill_width(manage, 24, 40);
     const RectF manage_r{play_r.x - px(16) - mw, play_r.center().y - px(34), mw, px(68)};
     if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
-    if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, true, 32)) start_game(m_selected);
+    const String blocked = play_block_reason();
+    if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, blocked.isEmpty(), 32)) start_game(m_selected);
+    if (!blocked.isEmpty()) // why Play is off, under the card
+        text_right_center(blocked, 20, Vec2{card.x + card.w - px(40), card.y + card.h + px(30)}, t.ink_muted);
 }
 
 void HostApp::draw_empty_state() {
