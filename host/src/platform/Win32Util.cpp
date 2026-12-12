@@ -80,4 +80,12 @@ std::set<uint32_t> xinput_devices() {
 
 void set_quiet_error_mode() { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX); }
 
+bool cursor_on_screen(long* x, long* y) {
+    POINT p;
+    if (!GetCursorPos(&p)) return false;
+    *x = p.x;
+    *y = p.y;
+    return true;
+}
+
 } // namespace pv::platform

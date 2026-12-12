@@ -16,11 +16,11 @@ namespace pv::ui {
 
 namespace {
 
-constexpr double kCollapse = 0.24; // shelf shrinks into the top row
+constexpr double kCollapse = motion::kShelfCollapse; // shelf shrinks into the top row
 constexpr double kConsoleIn = 0.18; // console rises, cart slides into its slot
 constexpr double kTvIn = 0.26;     // the TV slides in from the side
-constexpr double kPowerOn = 0.22;  // bright line opens to the full screen
-constexpr double kPowerOff = 0.20; // screen shrinks to a line
+constexpr double kPowerOn = motion::kPowerOnLine;  // bright line opens to the full screen
+constexpr double kPowerOff = motion::kPowerOffLine; // screen shrinks to a line
 constexpr double kLeave = 0.18;    // console and TV leave
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
@@ -161,7 +161,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     const bool cart_menu_click = m_cart_menu >= 0 && MouseL.down();
     if (h.off_t < 0 && !g_ui.mouse_consumed && (tv.mouseOver() || console.mouseOver())) {
         Cursor::RequestStyle(CursorStyle::Hand);
-        if (!cart_menu_click && MouseL.down()) click_running_game(m_focus, kTvIn + kPowerOn);
+        if (!cart_menu_click && feel(0x57AD1ull << 44, true).fired) click_running_game(m_focus, kTvIn + kPowerOn);
     }
 }
 

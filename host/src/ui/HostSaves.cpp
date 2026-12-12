@@ -273,12 +273,14 @@ void HostApp::draw_saves() {
         const auto& g = m_games[i];
         const RectF row{x0, cy, left_w, px(128)};
         const bool open = i == m_sv_cart;
+        const Feel f = feel(row);
         if (open) {
             // The open cartridge's row reaches into the panel: one shape.
             RoundRect{row.x, row.y, row.w + px(40), row.h, px(18)}.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
             RoundRect{row.x, row.y, row.w + px(40), row.h, px(18)}.draw(t.surface);
-        } else if (hovered(row)) {
-            row.rounded(px(18)).draw(with_alpha(t.surface, 0.6));
+        } else {
+            if (f.hover > 0) row.rounded(px(18)).draw(with_alpha(t.surface, 0.6 * f.hover));
+            draw_pressed(row.rounded(px(18)), f);
         }
         const RectF cr{row.x + px(24), row.center().y - px(53), px(92), px(106)};
         const auto label = app::cart_label(g.game.title);
@@ -289,8 +291,8 @@ void HostApp::draw_saves() {
         text_fit(save_line(summary(sid), false), 20, 14, Vec2{tx, row.y + px(84)}, row.x + row.w - px(16) - tx,
                  t.ink_muted);
         if (open && keys && m_sv_pane == 0) focus_ring(row.rounded(px(18)));
-        if (hovered(row)) Cursor::RequestStyle(CursorStyle::Hand);
-        if (clicked(row) && i != m_sv_cart) {
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.fired && i != m_sv_cart) {
             m_sv_cart = i;
             m_sv_open_t = 0;
             m_sv_scroll = 0;

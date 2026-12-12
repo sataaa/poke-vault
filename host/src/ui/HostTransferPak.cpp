@@ -15,6 +15,8 @@ namespace pv::ui {
 
 namespace {
 
+// Press keys of the picker's clickables that move (not rectangles).
+constexpr uint64 kPakCartKey = 0x9A01ull << 48, kPakPortKey = 0x9A02ull << 48, kPakArrowKey = 0x9A03ull << 48;
 constexpr double kFly = 0.18;     // carts leave the shelf and go back
 constexpr double kPick = 0.12;    // a picked cart lifts, its port fills
 constexpr double kDropIn = 0.22;  // loading: a cart drops into its Pak
@@ -277,7 +279,7 @@ void HostApp::draw_transfer_pak() {
                     // One that is cut off would slide away under the mouse.
                     const bool whole = at[i].x >= view.x && at[i].x + at[i].w <= view.x + view.w;
                     if (whole && !Cursor::Delta().isZero() && m_pak.focused_cart() != i) m_pak.focus_cart(i);
-                    if (fresh && MouseL.down()) {
+                    if (fresh && feel(kPakCartKey + (uint64)i, true).fired) {
                         m_pak.focus_cart(i);
                         toggle_pak_cart(i);
                     }
@@ -325,7 +327,7 @@ void HostApp::draw_transfer_pak() {
             text_fit(save_name(summary(id)), 20, 14, Vec2{tx, r.y + px(57)}, r.x + r.w - px(12) - tx, t.ink);
             if (choosing && r.mouseOver()) {
                 Cursor::RequestStyle(CursorStyle::Hand);
-                if (fresh && MouseL.down()) {
+                if (fresh && feel(kPakPortKey + (uint64)port, true).fired) {
                     m_pak.empty_port(port);
                     g_ui.play(Sfx::Tick);
                 }
@@ -382,7 +384,7 @@ void HostApp::draw_transfer_pak() {
             Triangle{c.center.movedBy(side * px(2), 0), px(20), side * 90_deg}.draw(t.ink);
             if (!c.mouseOver()) continue;
             Cursor::RequestStyle(CursorStyle::Hand);
-            if (fresh && MouseL.down() && m_pak.move(side, 0)) g_ui.play(Sfx::Tick);
+            if (fresh && feel(kPakArrowKey + (uint64)(side + 1), true).fired && m_pak.move(side, 0)) g_ui.play(Sfx::Tick);
         }
     }
 
@@ -460,7 +462,7 @@ void HostApp::draw_pak_guide(const Vec2& lc, bool* choose, bool* start, bool* ba
         if (over) {
             all.rounded(px(24)).draw(with_alpha(t.ink, 0.06));
             Cursor::RequestStyle(CursorStyle::Hand);
-            if (m_modal_t > 0 && MouseL.down()) *e.hit = true;
+            if (m_modal_t > 0 && feel(all).fired) *e.hit = true;
         }
         key.rounded(px(16)).draw(t.band);
         text_center(e.key, 16, key.center(), t.band_ink);

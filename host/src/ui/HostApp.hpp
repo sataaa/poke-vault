@@ -137,6 +137,11 @@ private:
     void draw_tabs(const Vec2& left_center, bool in_pill);
     RectF draw_profile(const Vec2& right_center);
     void draw_library();
+    // The page under the top bar, through the page layer: a page change cross-fades the old
+    // page's last picture with the live new page (motion::page_blend).
+    void draw_page_layer(bool stage);
+    void draw_current_page(bool stage);
+    void begin_page_change(int dir); // dir +1: to a later tab or a sub-page, -1: back
     void draw_shelf(double alpha, double offset_y);
     void draw_empty_state();
     void draw_stage();
@@ -329,10 +334,16 @@ private:
     int32 m_keys_used_frame = -1; // frame whose key press the tabs already handled
     int m_selected = 0;
     int m_detail_focus = -1; // -1 shelf, 0 Manage save, 1 Play
-    Array<double> m_lift;
+    Array<motion::Spring> m_lift;     // each shelf cart's lift (selected, hovered, pressed)
+    Array<motion::Spring> m_row_lift; // each top-row cart's rise
     bool m_shelf_snap = false; // the shelf appears at the selected cart instead of sliding to it
     double m_shelf_scroll = 0, m_shelf_target = 0; // how far the cart row is slid left, in design pixels
     double m_tab_t = 0; // time since the visible page changed
+    MSRenderTexture m_page_rt[2]; // the page layer: the live page, and the old page while it fades
+    int m_page_last = -1;         // the layer the page was drawn into last
+    int m_page_snap = -1;         // the old page's layer during a change
+    double m_page_t = -1;         // time into the page change, -1: none
+    int m_page_dir = 1;
 
     // handheld menu
     bool m_menu_open = false;

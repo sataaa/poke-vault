@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "Interaction.hpp"
 #include "Theme.hpp"
 
 namespace pv::ui {
@@ -30,6 +31,9 @@ struct Ui {
     // fixed step for pictures of the motion (the --ui-step test option).
     double dt = 0;
     double clock = 0; // the sum of every dt so far
+    // Focus rings show after keys and hide after the mouse moves or clicks (focus-visible).
+    bool focus_visible = true;
+    ix::PressMachine press; // the press of the left button, shared by every clickable
 
     double px(double v) const { return v * u; }
     // Animation length: the given seconds, or an instant cut when animations are off.
@@ -42,8 +46,9 @@ extern Ui g_ui;
 inline double px(double v) { return g_ui.px(v); }
 inline const Theme& T() { return *g_ui.t; }
 
-double ease_out(double t);
-double clamp01(double t);
+// The motion tokens' cubic ease-out (Interaction.hpp).
+inline double ease_out(double t) { return motion::ease_out(t); }
+inline double clamp01(double t) { return motion::clamp01(t); }
 ColorF with_alpha(const ColorF& c, double a);
 
 // Text in Kosugi Maru. `size` is in reference pixels.
@@ -61,8 +66,11 @@ void text_box(const String& s, double size, const RectF& area, const ColorF& col
 void draw_texture_pattern(const RectF& area, const ColorF& stroke);
 void draw_background(const RectF& area);
 
+// The keyboard focus ring: only while focus is visible (after keys, not after the mouse).
 void focus_ring(const RoundRect& r);
 void focus_ring_circle(const Circle& c);
+// The same gold ring as a mark of selection (the selected cart): always shown.
+void selection_ring(const RoundRect& r);
 void soft_shadow(const RoundRect& r, double blur, double offset_y, const ColorF& color);
 
 enum class ButtonKind { Primary, Secondary, Danger, DangerFilled };
@@ -73,7 +81,34 @@ double pill_width(const String& label, double font_size, double padding_x);
 
 // Hit test that respects modal consumption.
 bool hovered(const RectF& r);
-bool clicked(const RectF& r);
+
+// Every clickable goes through one press/release machine: it activates when the left button is
+// released on it after being pressed on it, shows a pressed look meanwhile, and does nothing when
+// the pointer leaves before the release. Hover and the pressed look are eased (motion tokens).
+// Clickables are told apart by their rectangle, or by a key of their own.
+struct Feel {
+    bool over = false;  // the pointer is on it (and no other clickable holds the press)
+    bool held = false;  // pressed and the pointer still on it
+    bool fired = false; // released on it: activate now
+    double hover = 0;   // eased hover level 0..1
+    double press = 0;   // eased pressed level 0..1
+};
+// Starts a frame: the left button and the keys, for the press machine and focus-visible.
+void begin_frame_input();
+uint64 key_of(const RectF& r);
+Feel feel(const RectF& r, bool enabled = true);
+Feel feel(uint64 key, bool over, bool enabled = true);
+bool clicked(const RectF& r); // feel(r).fired
+bool held_now(const RectF& r); // this rectangle's press is held now (for a look drawn elsewhere)
+// The hover overlay (white on filled shapes and dark themes, ink on light outlined ones) and the
+// pressed overlay; the scale that squeezes a pressed pill about `center`.
+void draw_hover(const RoundRect& shape, const Feel& f, bool filled);
+void draw_pressed(const RoundRect& shape, const Feel& f);
+inline void draw_feel(const RoundRect& shape, const Feel& f, bool filled) {
+    draw_hover(shape, f, filled);
+    draw_pressed(shape, f);
+}
+Mat3x2 press_squeeze(const Feel& f, const Vec2& center);
 
 void ball_icon(const Vec2& center, double radius, const ColorF& top);
 void ultra_ball_icon(const Vec2& center, double radius);
