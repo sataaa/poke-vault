@@ -101,6 +101,7 @@ void HostApp::open_runtime_page() {
     m_rt_check_done = false;
     m_tab_t = 0;
     m_zone = Zone::Content;
+    if (m_fw) m_fw->refresh(); // rules may have changed outside the app
 }
 
 void HostApp::close_runtime_page() {
@@ -209,7 +210,7 @@ void HostApp::draw_runtime_step(const RectF& body, const RectF& primary_slot, bo
     enum { kPrimary = 1, kFolder, kNotNow, kPause, kCancel, kDetails, kCopy };
     std::vector<UiButton> buttons;
     String primary;
-    if (busy || ready || !m_runtime) primary = tr(Str::RtDone);
+    if (busy || ready || !m_runtime) primary = tr(Str::OnboardNext); // the firewall step follows
     else if (failed) primary = tr(Str::RtTryAgain);
     else primary = s.resumable ? tr(Str::RtContinue) : tr(Str::RtDownload);
     const double pw = pill_width(primary, 24, 40);
@@ -342,8 +343,9 @@ void HostApp::draw_runtime_page() {
             if (b.rfind("cores/", 0) == 0) cores_ok = false;
         cores_label = cores_ok ? U"✓ " + tr(Str::RtCoresList) : (s.installed_set == 0 ? tr(Str::RtPillMissing) : tr(Str::RtPillDamaged));
         status_pill(r, r.x + r.w - px(24), cores_label, cores_ok);
-        y += row_h + px(24);
+        y += row_h + px(12);
     }
+    y = draw_firewall_row(x0, y, cw, buttons) + px(4);
 
     // What is going on, and what can be done about it.
     const double x = x0 + px(8), w = cw - px(16);
@@ -446,6 +448,10 @@ void HostApp::draw_runtime_page() {
         m_rt_copied_t = 0;
         break;
     default:
+        if (pressed >= 900) {
+            firewall_page_press(pressed);
+            break;
+        }
         if (m_runtime && pressed >= kSource0 && pressed - kSource0 < (int)m_runtime->pins().credits.size())
             System::LaunchBrowser(u8(m_runtime->pins().credits[pressed - kSource0].source));
         break;

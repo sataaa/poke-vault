@@ -18,6 +18,7 @@
 #include "../app/LinkBroker.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
+#include "../app/FirewallSetup.hpp"
 #include "../app/RuntimeInstall.hpp"
 #include "../app/SaveLibrary.hpp"
 #include "../app/Session.hpp"
@@ -34,7 +35,8 @@ struct StartupOptions {
     std::vector<std::string> autolink;              // --link <gameA>,<gameB>: with --play, join those two
     std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play pokestadium, its ports (- = empty)
     std::optional<std::filesystem::path> runtime_dir; // --runtime-dir: the game runtime folder (default <exe dir>\..\retroarch)
-    std::string open;                               // --open setup-runtime | game-runtime | settings: start on that surface
+    std::string open;                               // --open setup-runtime | setup-firewall[-continue] | game-runtime | settings
+    std::string firewall_stub; // --firewall-stub <rule>,<answer>: no real prompt or rule (rule ok|missing|stale, answer accept|decline|refuse)
 };
 
 struct DetectedController {
@@ -198,6 +200,14 @@ private:
     void draw_runtime_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave);
     void draw_runtime_page();
     double draw_runtime_top_pill(double right);
+    // The firewall rule (HostFirewall.cpp)
+    void init_firewall();
+    void poll_firewall();
+    String firewall_outcome_text() const;
+    void draw_firewall_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave);
+    // The Firewall rule row of the Game runtime page and the lines under it; returns the next y.
+    double draw_firewall_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
+    void firewall_page_press(int id);
     void finish_onboarding();
     void draw_dock();
     void draw_dex();
@@ -367,8 +377,15 @@ private:
     bool m_rt_check_done = false; // Check files just finished without finding anything
     bool m_autostarting = false;  // --play: the recomp games start without the runtime
 
+    // firewall rule
+    std::unique_ptr<app::FirewallSetup> m_fw;
+    app::FirewallStatus m_fws; // read every frame
+    bool m_fw_details = false;
+    double m_fw_copied_t = -1;
+    bool m_fw_press_continue = false; // --open setup-firewall-continue: press Continue once shown
+
     // onboarding
-    int m_onboard_step = 0;   // 0 name, 1 game runtime
+    int m_onboard_step = 0;   // 0 name, 1 game runtime, 2 firewall
     int m_onboard_dir = 1;    // the card came in from the right (1) or the left (-1)
     double m_step_t = 1;      // time since the step changed
     int m_step_focus = 0;
