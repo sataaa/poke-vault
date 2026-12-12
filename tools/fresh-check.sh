@@ -48,7 +48,7 @@ refuse_while_running() {
     list="$(timeout 300 powershell.exe -NoProfile -NonInteractive -Command '(Get-Process).ProcessName' | tr -d '\r')" \
         || die "cannot list the running programs"
     [[ -n "$list" ]] || die "the list of running programs is empty"
-    for exe in PokeVault.exe $(python3 -I -c 'import json,sys; print(*(g["exe"] for g in json.load(open(sys.argv[1]))["games"]))' "$REPO/protocol/games.json"); do
+    for exe in PokeVault.exe $(python3 -I -c 'import json,sys; print(*(g["exe"] for g in json.load(open(sys.argv[1]))["games"] if g.get("exe")))' "$REPO/protocol/games.json"); do
         if grep -qixF "${exe%.exe}" <<< "$list"; then die "$exe is running. Close it and start this again."; fi
     done
 }
@@ -266,7 +266,7 @@ build() {
         log "PASS: built and installed from $(git -C "$CLONE" rev-parse HEAD) without recompiled games; $(du -sh "$FRESH" | cut -f1) in $FRESH"
         return 0
     fi
-    for g in $(python3 -I -c 'import json,sys; print(*(g["id"] for g in json.load(open(sys.argv[1]))["games"]))' "$CLONE/protocol/games.json"); do
+    for g in $(python3 -I -c 'import json,sys; print(*(g["id"] for g in json.load(open(sys.argv[1]))["games"] if g.get("exe")))' "$CLONE/protocol/games.json"); do
         if [[ "$g" == pokestadium ]]; then want="$(. "$CLONE/tools/stadium-build/pins.env" && echo "game=$STADIUM_REPO@$STADIUM_COMMIT")"
         else want="$(. "$CLONE/tools/gb-build/pins.env" && echo "engine=$GB_ENGINE_REPO@$GB_ENGINE_COMMIT")"; fi
         grep -qxF "$want" "$FRESH/app/games/$g/BUILD-INFO.txt" || { log "FAIL: $g is not installed from $want"; return 1; }
