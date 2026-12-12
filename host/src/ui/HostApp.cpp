@@ -1042,9 +1042,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     m_shelf_snap = false;
     const double slide = px(m_shelf_sc.offset());
     // Carts lean a little against fast motion; a soft tick as a cart passes the middle while dragged.
-    m_shelf_lean.step(g_ui.animations ? scroll::lean_for(m_shelf_sc.s.velocity()) : 0.0, g_ui.dt, g_ui.animations,
-                      motion::kQuick);
-    if (n > 0) {
+    const bool juice = scroll::kLeanAndDetent;
+    m_shelf_lean.step(juice && g_ui.animations ? scroll::lean_for(m_shelf_sc.s.velocity()) : 0.0, g_ui.dt,
+                      g_ui.animations, motion::kQuick);
+    if (juice && n > 0) {
         const double mid = m_shelf_sc.offset() + view_w / 2 - row_x;
         int at = 0;
         for (double edge = 0; at + 1 < n && edge + widths[at] + kGap / 2 < mid; at++) edge += widths[at] + kGap;

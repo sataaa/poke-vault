@@ -116,7 +116,6 @@ Mat3x2 press_squeeze(const Feel& f, const Vec2& center);
 enum class Axis { X, Y };
 struct ScrollArea {
     scroll::Scroller s;
-    scroll::PointerResult last; // what this frame's pointer did
     double thumb_grab = -1;     // where the thumb was taken, while it is dragged
     // Once a frame, before the content is drawn: `view` takes the presses and the wheel, `max`
     // is the scrollable length, `step` one wheel notch; `live`: input reaches it.

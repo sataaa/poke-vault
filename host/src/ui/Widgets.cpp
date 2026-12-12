@@ -205,7 +205,7 @@ void ScrollArea::update(const RectF& view, double max, Axis axis, double step, b
     const ix::Pointer p = live && thumb_grab < 0 ? ix::Pointer{MouseL.down(), MouseL.pressed(), MouseL.up()} : ix::Pointer{};
     // 6 px of pointer travel at 100 % Windows scaling, in reference pixels.
     const double threshold = scroll::kDragThreshold * std::max(1.0, Window::GetState().scaling) / g_ui.u;
-    last = s.pointer(p, pos, over && !g_ui.press.busy(), threshold, g_ui.animations, &g_ui.press);
+    s.pointer(p, pos, over && !g_ui.press.busy(), threshold, g_ui.animations, &g_ui.press);
     if (!over || s.held()) return;
     if (const double w = Mouse::Wheel(); w != 0) s.wheel(w, step, g_ui.animations);
     // A touchpad's sideways scroll moves a row with the fingers.

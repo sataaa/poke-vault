@@ -186,6 +186,10 @@ inline constexpr double kLeanMax = 3;          // degrees a cart leans against f
 inline constexpr double kLeanSpeed = 2000;     // px/s at which the lean is full
 inline constexpr double kDetentRate = 12;      // ticks per second at most
 inline constexpr double kDetentVolume = 0.5;   // of the UI volume
+// Choices that may change: Animations off also stops the glide and the wheel ease (instead of
+// keeping them); the carts lean and tick while the shelf moves. The scroll is free: no snapping.
+inline constexpr bool kInertiaWhenAnimationsOff = false;
+inline constexpr bool kLeanAndDetent = true;
 
 enum class Phase { Rest, Pressed, Dragging, Glide, Return, Ease };
 
@@ -221,6 +225,7 @@ public:
 
     // Advances the clock and the motion by dt seconds.
     void frame(double dt, bool animations) {
+        animations = animations || kInertiaWhenAnimationsOff;
         m_t += std::max(0.0, dt);
         if (!animations && moving()) {
             m_x = m_phase == Phase::Glide ? std::clamp(m_x, 0.0, m_max) : m_to;
@@ -251,6 +256,7 @@ public:
     // press to a drag or a catch, so the clickable under the pointer does not fire.
     PointerResult pointer(const ix::Pointer& p, double pos, bool inside, double threshold, bool animations,
                           ix::PressMachine* pm = nullptr) {
+        animations = animations || kInertiaWhenAnimationsOff;
         PointerResult r;
         if (p.down && inside) {
             r.caught = moving();
