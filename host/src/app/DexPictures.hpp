@@ -1,5 +1,5 @@
-// Decodes the front picture of every species from a Game Boy ROM the player
-// has installed. Pure functions over bytes, checked at every read: a damaged
+// Decodes the front picture of every species from a Game Boy ROM in the player's
+// ROMs folder. Pure functions over bytes, checked at every read: a damaged
 // ROM gives false, never a wild access. Nothing decoded is written to disk.
 #pragma once
 

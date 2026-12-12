@@ -19,6 +19,7 @@
 #include "Gen1Save.hpp"
 #include "../platform/Fs.hpp"
 #include "Paths.hpp"
+#include "RomScan.hpp"
 
 namespace pv::app {
 
@@ -133,6 +134,11 @@ public:
 
     // Records the installed games and makes sure each cartridge holds a save record.
     void set_installed(const std::vector<InstalledGame>& games);
+
+    // The last scan of the ROMs folder, kept so the shelf is there at once on the next start and
+    // unchanged files are not read again.
+    void set_rom_scan(const std::string& folder, const std::vector<RomEntry>& files);
+    std::vector<RomEntry> rom_scan(std::string* folder) const;
 
     std::string cartridge_save(const std::string& game_id) const;
     std::optional<SaveRecord> record(const std::string& save_id) const;
@@ -249,6 +255,8 @@ private:
     DataPaths m_paths;
     mutable std::mutex m_mutex;
     std::vector<std::string> m_installed; // game ids
+    std::string m_rom_folder;              // the scanned ROMs folder
+    std::vector<RomEntry> m_rom_files;     // and its files
     std::map<std::string, SaveRecord> m_saves;
     std::map<std::string, std::string> m_cartridges; // game id -> save id
     std::map<std::string, SaveLock> m_locks;         // save id -> lock

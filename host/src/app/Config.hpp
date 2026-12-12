@@ -31,6 +31,7 @@ struct Config {
     Bindings bindings = default_bindings();
     std::string saves_dir; // empty: the default saves folder under the data root
     std::string install_root; // empty: <exe dir>\games
+    std::string roms_folder;  // the player's ROM dumps, read in place; empty: not chosen yet
     bool setup_done = false;  // the setup steps after the name were gone through once
 };
 
