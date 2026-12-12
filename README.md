@@ -15,54 +15,72 @@ Early development.
 
 ## Build everything
 
-Poke Vault is built on your own PC, because the games are recompiled from your own ROMs. Nothing ROM-derived is ever committed or distributed. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. You need about 20 GB of free disk space. On a six-core PC, plan two and a half hours for the first build. Later ones only redo what changed.
+Poke Vault is built on your own PC. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. The games run in the game runtime (RetroArch, below), which the app downloads itself, so building needs no ROMs and no recompiled games. On a six-core PC the first build takes about a minute plus the downloads; later ones only redo what changed.
 
 1. **On Windows**, install
    - WSL 2 with Ubuntu 22.04 or newer;
    - [Git for Windows](https://git-scm.com/download/win);
-   - the [Visual Studio 2022 Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with the workload **Desktop development with C++** and, under its individual components, **MSVC v143 - VS 2022 C++ x64/x86 build tools (v14.44)**, a **Windows 11 SDK**, **C++ CMake tools for Windows** and **C++ Clang tools for Windows** (clang-cl 19.1.5).
+   - the [Visual Studio 2022 Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with the workload **Desktop development with C++** and, under its individual components, **MSVC v143 - VS 2022 C++ x64/x86 build tools (v14.44)** and a **Windows 11 SDK**.
 2. **In WSL**, install
 
    ```bash
    sudo apt update
-   sudo apt install git make gcc g++ python3 python3-venv pipx curl tar xz-utils unzip rsync ninja-build binutils-mips-linux-gnu
-   pipx install cmake
-   pipx ensurepath   # then open a new shell
+   sudo apt install git python3 curl unzip rsync
    ```
-
-   CMake must be 3.24 or newer, and the package of Ubuntu 22.04 is older; that is why it comes from `pipx`.
 3. **Clone this repository** into your WSL home folder:
 
    ```bash
    git clone https://github.com/sataaa/poke-vault.git
    cd poke-vault
    ```
-4. **Choose one folder for everything else**, on a Windows drive and without spaces in its path. It gets three folders: `roms` (your ROMs), `build` (downloads, generated and compiled files) and `app` (the finished app). Without this step it is `D:\games\poke-vault`, and the paths in this README assume that.
+4. **Choose one folder for everything else**, on a Windows drive and without spaces in its path. It gets the folders `build` (downloads, generated and compiled files) and `app` (the finished app), and `roms` for your ROMs. Without this step it is `D:\games\poke-vault`, and the paths in this README assume that.
 
    ```bash
    export PV_ROOT=/mnt/c/poke-vault   # C:\poke-vault; not needed for D:\games\poke-vault
    echo 'export PV_ROOT=/mnt/c/poke-vault' >> ~/.bashrc   # so that every new shell has it
    ```
-5. **Put your ROM zips** into its `roms` folder. Zips are matched by hash, so their names do not matter. These dumps are accepted (the hashes are in [`protocol/games.json`](protocol/games.json)):
+5. **Build**, from the folder of the repository:
+
+   ```sh
+   tools/host-build/build.sh
+   ```
+
+   It stops with a message when something is missing, and can simply be started again.
+6. **Start** `app\PokeVault.exe` in that folder, by default `D:\games\poke-vault\app\PokeVault.exe`.
+
+After `git pull`, run the command of step 5 again. The steps, options and pinned versions of the build are in [`tools/host-build/README.md`](tools/host-build/README.md).
+
+## Recompiled games (paused, optional)
+
+**These builds are paused and not needed:** the games run in the game runtime. They are kept only for the older recompiled Game Boy and Stadium games, which this version's shelf still shows when they are installed. Nothing else in this README needs them.
+
+They recompile the games from your own ROMs; nothing ROM-derived is ever committed or distributed. They need about 20 GB of free disk space and, on a six-core PC, two and a half hours for the first build.
+
+1. **On Windows**, add the Visual Studio components **C++ CMake tools for Windows** and **C++ Clang tools for Windows** (clang-cl 19.1.5).
+2. **In WSL**, install
+
+   ```bash
+   sudo apt install make gcc g++ python3-venv pipx tar xz-utils ninja-build binutils-mips-linux-gnu
+   pipx install cmake
+   pipx ensurepath   # then open a new shell
+   ```
+
+   CMake must be 3.24 or newer, and the package of Ubuntu 22.04 is older; that is why it comes from `pipx`.
+3. **Put your ROM zips** into the `roms` folder. Zips are matched by hash, so their names do not matter. These dumps are accepted (the hashes are in [`protocol/games.json`](protocol/games.json)):
    - Pokémon Red, Blue, Yellow, Gold and Silver (USA, Europe)
    - Pokémon Crystal (USA, Europe) (**Rev A**)
    - Pokémon Stadium (USA), the first version, not Rev A or Rev B
 
    The next step, as written, needs all seven. To build fewer Game Boy games, give the first command a list such as `--games "pokered pokeblue"`; leave the second one out if you have no Stadium.
-6. **Build**, from the folder of the repository:
+4. **Build** the games, then the app with the checks that play them:
 
    ```sh
    tools/gb-build/build-all.sh
    tools/stadium-build/build-all.sh
-   tools/host-build/build.sh
+   PV_LINK_CHECK=1 tools/host-build/build.sh
    ```
 
-   The first command builds the Game Boy games, the second one Pokémon Stadium and the third one the app itself. Each stops with a message when something is missing, and can simply be started again. The app's shelf shows every game that is installed.
-7. **Start** `app\PokeVault.exe` in that folder, by default `D:\games\poke-vault\app\PokeVault.exe`.
-
-After `git pull`, run the commands of step 6 again. The app and the games must speak the same protocol version; a game of another version does not start and says so.
-
-The steps, options and pinned versions of each build are in [`tools/gb-build/README.md`](tools/gb-build/README.md), [`tools/stadium-build/README.md`](tools/stadium-build/README.md) and [`tools/host-build/README.md`](tools/host-build/README.md).
+   The app and the games must speak the same protocol version; a game of another version does not start and says so. The steps, options and pinned versions are in [`tools/gb-build/README.md`](tools/gb-build/README.md) and [`tools/stadium-build/README.md`](tools/stadium-build/README.md).
 
 ## Using Poke Vault
 
@@ -262,6 +280,6 @@ At the end `library.json` has no lock and `sessions\` and `quarantine\` are empt
 
 `link-check window onboarding|runtime|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3] [--runtime-dir DIR]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, `runtime`: the game runtime step, the Game runtime page and Settings at 1280×720 (each start gets a runtime folder inside the data folder, or the one `--runtime-dir` names, and nothing may be written to it), Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
 
-`tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; `journey` runs three journeys in a row; `window` runs the window checks with the last journey's data; `verify-untouched` shows that your own app, saves and ROMs did not change.
+`tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; it builds no recompiled game unless given `--recomp`, which also runs the paused "Recompiled games" builds. `journey` (three journeys in a row) and `window` (the window checks with the last journey's data) need those games, so they need `build --recomp`; `verify-untouched` shows that your own app, saves and ROMs did not change.
 
 Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
