@@ -5,7 +5,9 @@
 // rules (its save, input, ports, TV and starts), the Transfer Pak (its saves stored all or
 // none, the picker, controllers in a dialog), the link cables, pixel conversion, and the
 // Pokédex (owned species across saves, decoding pictures from a ROM), and the game runtime
-// setup (pins, SHA-256, download, resume, check, repair, update; see runtime_tests.hpp).
+// setup (pins, SHA-256, download, resume, check, repair, update; see runtime_tests.hpp), and the
+// firewall rule (what the rules mean, the helper's arguments, the step with a pretended prompt;
+// firewall_tests.hpp, which never changes a rule).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
 //              [folder holding the pinned runtime archives] [work folder for installing them]
@@ -16,7 +18,7 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RuntimePins,RuntimeInstall}.cpp host/src/platform/{Fs,Log,Sha256,Http,Unpack}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RuntimePins,RuntimeInstall,FirewallSetup}.cpp host/src/platform/{Fs,Log,Sha256,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -1756,6 +1758,7 @@ static void test_json() {
 }
 
 #include "runtime_tests.hpp"
+#include "firewall_tests.hpp"
 
 static void test_stage_focus() {
     using namespace app;
@@ -3913,6 +3916,12 @@ int main(int argc, char** argv) {
 #endif
         {"runtime_real_folder", test_runtime_real_folder},
         {"runtime_real_download", test_runtime_real_download},
+        {"firewall_evaluate", firewall_tests::test_firewall_evaluate},
+        {"firewall_helper_args", firewall_tests::test_firewall_helper_args},
+        {"firewall_setup_flow", firewall_tests::test_firewall_setup_flow},
+#ifdef _WIN32
+        {"firewall_read_only", firewall_tests::test_firewall_read_only},
+#endif
     };
     for (auto& t : tests) {
         g_test = t.name;

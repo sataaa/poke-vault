@@ -7,6 +7,13 @@
   PokeVault.vcxproj   template project, our sources, /utf-8, include paths
   App/Resource.rc     the engine resources the host needs (rc paths are relative to App/)
   App/icon.ico        an original Poké Ball-style icon
+  pvcore.vcxproj      src/app and src/platform as one static library, compiled once for
+                      the tests and the tools
+  host_tests.vcxproj, pv-firewall.vcxproj, firewall-check.vcxproj, link-check.vcxproj
+                      console programs on top of pvcore
+  all.proj            builds the projects named in $(Projects) (joined by +) in parallel
+
+A file is only written when its content changes, so MSBuild's up-to-date checks hold.
 """
 import math
 import pathlib
@@ -65,6 +72,117 @@ def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
     if marker not in text:
         sys.exit("gen_project: template layout changed (Cpp.targets import not found)")
     return text.replace(marker, group + marker)
+
+
+def write_if_changed(path: pathlib.Path, data) -> None:
+    data = data.encode("utf-8") if isinstance(data, str) else data
+    if path.exists() and path.read_bytes() == data:
+        return
+    path.write_bytes(data)
+
+
+def guid_for(name: str) -> str:
+    import uuid
+    return str(uuid.uuid5(uuid.UUID(PROJECT_GUID), name)).upper()
+
+
+def plain_vcxproj(name: str, kind: str, sources, includes=(), refs=()) -> str:
+    """A console program or static library without Siv3D: /O2 /W3 /utf-8 /MP, C++20, static CRT."""
+    items = "\n".join(f'    <ClCompile Include="{s}" />' for s in sources)
+    refs_xml = "\n".join(
+        f'    <ProjectReference Include="{r}.vcxproj"><Project>{{{guid_for(r)}}}</Project></ProjectReference>'
+        for r in refs)
+    inc = ";".join(["$(ProjectDir)src", "$(ProjectDir)protocol", *[f"$(ProjectDir){i}" for i in includes]])
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{{{guid_for(name)}}}</ProjectGuid>
+    <RootNamespace>{name.replace("-", "_")}</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>{kind}</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)out\\$(ProjectName)\\</OutDir>
+    <IntDir>$(ProjectDir)obj\\$(ProjectName)\\</IntDir>
+    <TargetName>$(ProjectName)</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <Optimization>MaxSpeed</Optimization>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <DebugInformationFormat>None</DebugInformationFormat>
+      <SDLCheck>false</SDLCheck>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>{inc};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+{items}
+  </ItemGroup>
+  <ItemGroup>
+{refs_xml}
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\\Microsoft.Cpp.targets" />
+</Project>
+"""
+
+
+def all_proj(names) -> str:
+    """msbuild all.proj /m /p:Projects=PokeVault+host_tests : those projects, side by side."""
+    items = "\n".join(
+        f"    <ToBuild Include=\"{n}.vcxproj\" Condition=\"$([System.String]::Copy('+$(Projects)+').Contains('+{n}+'))\" />"
+        for n in names)
+    return f"""<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- msbuild all.proj /m /p:Projects=PokeVault+host_tests : those projects, side by side. -->
+  <ItemGroup>
+{items}
+  </ItemGroup>
+  <Target Name="Build">
+    <MSBuild Projects="@(ToBuild)" BuildInParallel="true" Properties="Configuration=Release;Platform=x64" />
+  </Target>
+</Project>
+"""
+
+
+def rel_sources(proj: pathlib.Path, folder: str):
+    return [s.relative_to(proj).as_posix().replace("/", "\\") for s in sorted((proj / folder).glob("*.cpp"))]
+
+
+def gen_plain_projects(proj: pathlib.Path) -> None:
+    core = rel_sources(proj, "src/app") + rel_sources(proj, "src/platform")
+    write_if_changed(proj / "pvcore.vcxproj", plain_vcxproj("pvcore", "StaticLibrary", core))
+    write_if_changed(proj / "host_tests.vcxproj",
+                     plain_vcxproj("host_tests", "Application", ["tests\\test_main.cpp"], refs=["pvcore"]))
+    # The firewall helper: started by the app through Windows' permission prompt.
+    write_if_changed(proj / "pv-firewall.vcxproj",
+                     plain_vcxproj("pv-firewall", "Application", rel_sources(proj, "helper"), refs=["pvcore"]))
+    # The by-hand firewall check; it plays the games with link-check's Gen 1 player.
+    write_if_changed(proj / "firewall-check.vcxproj",
+                     plain_vcxproj("firewall-check", "Application", rel_sources(proj, "firewall-check"),
+                                   includes=["link-check"], refs=["pvcore"]))
+    write_if_changed(proj / "link-check.vcxproj",
+                     plain_vcxproj("link-check", "Application", rel_sources(proj, "link-check"), refs=["pvcore"]))
+    names = ["PokeVault", "pvcore", "host_tests", "pv-firewall", "firewall-check", "link-check"]
+    write_if_changed(proj / "all.proj", all_proj(names))
 
 
 def gen_rc(template_rc: pathlib.Path) -> str:
@@ -152,11 +270,11 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     template, proj = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-    (proj / "PokeVault.vcxproj").write_text(gen_vcxproj(template / "OpenSiv3D_0.6.16.vcxproj", proj),
-                                            encoding="utf-8")
+    write_if_changed(proj / "PokeVault.vcxproj", gen_vcxproj(template / "OpenSiv3D_0.6.16.vcxproj", proj))
     (proj / "App").mkdir(exist_ok=True)
-    (proj / "App" / "Resource.rc").write_text(gen_rc(template / "App" / "Resource.rc"), encoding="utf-8")
-    (proj / "App" / "icon.ico").write_bytes(gen_ico())
+    write_if_changed(proj / "App" / "Resource.rc", gen_rc(template / "App" / "Resource.rc"))
+    write_if_changed(proj / "App" / "icon.ico", gen_ico())
+    gen_plain_projects(proj)
 
 
 if __name__ == "__main__":

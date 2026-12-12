@@ -1,5 +1,7 @@
 #include "Unpack.hpp"
 
+#include <algorithm>
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -25,7 +27,7 @@ std::wstring quote(const std::wstring& s) { return L"\"" + s + L"\""; }
 
 UnpackOutcome unpack_archive(const std::filesystem::path& archive, const std::filesystem::path& dest, int strip,
                              const std::vector<std::string>& members, const std::atomic<bool>& cancel,
-                             const std::function<void()>& tick) {
+                             const std::function<void()>& tick, int timeout_seconds) {
     UnpackOutcome out;
     wchar_t sys[MAX_PATH] = {};
     GetSystemDirectoryW(sys, MAX_PATH);
@@ -64,14 +66,18 @@ UnpackOutcome unpack_archive(const std::filesystem::path& archive, const std::fi
     if (job) AssignProcessToJobObject(job, pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    while (WaitForSingleObject(pi.hProcess, 100) == WAIT_TIMEOUT) {
-        if (tick) tick();
-        if (cancel) {
+    const ULONGLONG deadline = GetTickCount64() + (ULONGLONG)std::max(0, timeout_seconds) * 1000;
+    for (;;) {
+        const bool late = GetTickCount64() >= deadline;
+        if (cancel || late) {
+            if (job) TerminateJobObject(job, 1);
             TerminateProcess(pi.hProcess, 1);
             WaitForSingleObject(pi.hProcess, 5000);
-            out.cancelled = true;
+            (cancel ? out.cancelled : out.timed_out) = true;
             break;
         }
+        if (WaitForSingleObject(pi.hProcess, 100) != WAIT_TIMEOUT) break;
+        if (tick) tick();
     }
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -82,6 +88,10 @@ UnpackOutcome unpack_archive(const std::filesystem::path& archive, const std::fi
     std::filesystem::remove(log, ec);
     if (out.cancelled) {
         out.detail = "cancelled";
+        return out;
+    }
+    if (out.timed_out) {
+        out.detail = "tar.exe did not finish within " + std::to_string(timeout_seconds) + " s and was ended";
         return out;
     }
     out.ok = code == 0;
@@ -95,7 +105,7 @@ UnpackOutcome unpack_archive(const std::filesystem::path& archive, const std::fi
 #else
 
 UnpackOutcome unpack_archive(const std::filesystem::path&, const std::filesystem::path&, int, const std::vector<std::string>&,
-                             const std::atomic<bool>&, const std::function<void()>&) {
+                             const std::atomic<bool>&, const std::function<void()>&, int) {
     return {false, false, "unpacking needs Windows"};
 }
 

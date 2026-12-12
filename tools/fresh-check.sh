@@ -4,9 +4,12 @@
 #
 #   tools/fresh-check.sh build              clone, then run the "Build everything" commands of the clone's README
 #   tools/fresh-check.sh build --update     the same in the clone that is there, after git pull
+#   tools/fresh-check.sh build --recomp     also the paused "Recompiled games" builds (hours; only for the
+#                                           recompiled games, which nothing else needs); --update works with it
 #   tools/fresh-check.sh journey [SEED]     link-check journey three times in a row, with the fresh install
+#                                           (needs build --recomp)
 #   tools/fresh-check.sh window             PokeVault.exe itself: first start, two linked games, Stadium, an end
-#                                           in the middle of storing
+#                                           in the middle of storing (needs build --recomp)
 #   tools/fresh-check.sh verify-untouched   your own app, saves and ROMs are as they were before `build`
 #
 # Environment (all optional):
@@ -19,7 +22,7 @@
 #                   (default $PV_USER_ROOT/build/reference/saves/{red,blue}_viridian_pc_pokedex.sav)
 #
 # `build` runs in a shell with an empty home folder and only the programs of a bare Ubuntu and
-# of the packages that the README names. That is not a new PC: libraries, headers and the
+# of the packages that the README names. Without --recomp it never builds a recompiled game. That is not a new PC: libraries, headers and the
 # Visual Studio components that are installed here are still there.
 # Everything is written below PV_FRESH; evidence\ has the logs, lists and pictures.
 set -euo pipefail
@@ -53,10 +56,13 @@ refuse_while_running() {
 # --- the trip of one save, and the window
 
 LINK_CHECK="$FRESH/build/link-check/link-check.exe"
+RECOMP_MARK="$FRESH/recomp-built"
+need_recomp() { [[ -f "$RECOMP_MARK" ]] || die "this needs the recompiled games: run build --recomp first (paused builds, hours)"; }
 
 journey() { # [SEED]: three journeys in a row, each with an empty data folder
     local seed="${1:-$(date +%s)}" n data out passed=0
     [[ $seed =~ ^[0-9]+$ ]] || die "SEED must be a number"
+    need_recomp
     [[ -x "$LINK_CHECK" ]] || die "no $LINK_CHECK: run build first"
     refuse_while_running
     for n in 1 2 3; do
@@ -77,6 +83,7 @@ journey() { # [SEED]: three journeys in a row, each with an empty data folder
 
 window() { # the real PokeVault.exe on a desktop nobody sees, with copies of the last journey's data folder
     local from="$FRESH/journey/data-3" out="$EVIDENCE/window" name
+    need_recomp
     [[ -f "$from/PokeVault/library.json" ]] || die "no data folder of a journey in $from: run journey first"
     refuse_while_running
     rm -rf "$FRESH/window" "$out"
@@ -152,12 +159,15 @@ verify_untouched() {
 
 # --- the build
 
-# The section "Build everything" of the README.
-readme_section() { awk '/^## /{on = ($0 == "## Build everything")} on' "$CLONE/README.md"; }
-readme_commands() { # its only `sh` block
-    readme_section | awk '/^ *```sh$/{on = 1; n++; next} /^ *```$/{on = 0} on {sub(/^ +/, ""); print} END {exit n != 1}'
+# A section of the README: "Build everything", or with --recomp also "Recompiled games (paused, optional)".
+SECTIONS=("## Build everything")
+readme_section() { # [heading]
+    awk -v want="${1:-${SECTIONS[0]}}" '/^## /{on = ($0 == want)} on' "$CLONE/README.md"
 }
-readme_packages() { readme_section | sed -n 's/^ *sudo apt install //p'; }
+readme_commands() { # <heading>: its only `sh` block
+    readme_section "$1" | awk '/^ *```sh$/{on = 1; n++; next} /^ *```$/{on = 0} on {sub(/^ +/, ""); print} END {exit n != 1}'
+}
+readme_packages() { local s; for s in "${SECTIONS[@]}"; do readme_section "$s" | sed -n 's/^ *sudo apt install //p'; done; }
 
 # A folder with links to every program of a bare Ubuntu and of the README's packages.
 make_shell() {
@@ -193,7 +203,14 @@ in_shell() { # <command line>
 }
 
 build() {
-    local url branch commands line begin took g want
+    local url branch commands line begin took g want section update=0 recomp=0
+    for line in "$@"; do
+        case "$line" in
+            --update) update=1 ;;
+            --recomp) recomp=1; SECTIONS+=("## Recompiled games (paused, optional)") ;;
+            *) die "unknown option $line" ;;
+        esac
+    done
     refuse_while_running
     url="${PV_REPO_URL:-$(git -C "$REPO" remote get-url origin)}"
     branch="${PV_REPO_BRANCH:-$(git -C "$REPO" branch --show-current)}"
@@ -208,7 +225,7 @@ build() {
         rm "$EVIDENCE/user-files-before.tmp.folders"
         mv "$EVIDENCE/user-files-before.tmp" "$EVIDENCE/user-files-before.txt"
     fi
-    if [[ "${1:-}" == --update ]]; then
+    if [[ $update == 1 ]]; then
         git -C "$CLONE" pull -q --ff-only || die "cannot update $CLONE"
     else
         for line in home build app roms shell; do
@@ -217,33 +234,45 @@ build() {
         mkdir -p "$FRESH_HOME"
         log "cloning $url, branch $branch"
         git clone -q --branch "$branch" "$url" "$CLONE"
-        log "copying your ROM zips"
         mkdir -p "$FRESH/roms"
-        compgen -G "$USER_ROOT/roms/*.zip" >/dev/null || die "no ROM zips in $USER_ROOT/roms"
-        cp "$USER_ROOT"/roms/*.zip "$FRESH/roms/"
+        if [[ $recomp == 1 ]]; then # only the recompiled games are built from ROMs
+            log "copying your ROM zips"
+            compgen -G "$USER_ROOT/roms/*.zip" >/dev/null || die "no ROM zips in $USER_ROOT/roms"
+            cp "$USER_ROOT"/roms/*.zip "$FRESH/roms/"
+        fi
     fi
     log "commit $(git -C "$CLONE" log -1 --format='%H %s')"
     make_shell "$FRESH/shell"
-    if readme_section | grep -q 'pipx install cmake'; then in_shell 'pipx install cmake' || die "pipx install cmake failed"; fi
-    in_shell 'cmake --version' | head -1
-    commands="$(readme_commands)" || die "the README must have one sh block under Build everything"
-    while read -r line; do
-        [[ -n "$line" ]] || continue
-        log "$ $line"
-        begin=$SECONDS
-        in_shell "$line" < /dev/null || { log "FAILED after $(((SECONDS - begin) / 60)) min: $line"; return 1; }
-        took=$((SECONDS - begin))
-        log "done in $((took / 60)) min $((took % 60)) s: $line"
-    done <<< "$commands"
+    rm -f "$RECOMP_MARK"
+    for section in "${SECTIONS[@]}"; do
+        if readme_section "$section" | grep -q 'pipx install cmake'; then
+            in_shell 'pipx install cmake' || die "pipx install cmake failed"
+            in_shell 'cmake --version' | head -1
+        fi
+        commands="$(readme_commands "$section")" || die "the README must have one sh block under $section"
+        while read -r line; do
+            [[ -n "$line" ]] || continue
+            log "$ $line"
+            begin=$SECONDS
+            in_shell "$line" < /dev/null || { log "FAILED after $(((SECONDS - begin) / 60)) min: $line"; return 1; }
+            took=$((SECONDS - begin))
+            log "done in $((took / 60)) min $((took % 60)) s: $line"
+        done <<< "$commands"
+    done
 
-    # What the README promises: the app and every game, from the pinned commits.
+    # What the README promises: the app, and with --recomp every game, from the pinned commits.
     [[ -f "$FRESH/app/PokeVault.exe" ]] || { log "FAIL: no PokeVault.exe"; return 1; }
+    if [[ $recomp != 1 ]]; then
+        log "PASS: built and installed from $(git -C "$CLONE" rev-parse HEAD) without recompiled games; $(du -sh "$FRESH" | cut -f1) in $FRESH"
+        return 0
+    fi
     for g in $(python3 -I -c 'import json,sys; print(*(g["id"] for g in json.load(open(sys.argv[1]))["games"]))' "$CLONE/protocol/games.json"); do
         if [[ "$g" == pokestadium ]]; then want="$(. "$CLONE/tools/stadium-build/pins.env" && echo "game=$STADIUM_REPO@$STADIUM_COMMIT")"
         else want="$(. "$CLONE/tools/gb-build/pins.env" && echo "engine=$GB_ENGINE_REPO@$GB_ENGINE_COMMIT")"; fi
         grep -qxF "$want" "$FRESH/app/games/$g/BUILD-INFO.txt" || { log "FAIL: $g is not installed from $want"; return 1; }
         echo "  $g: $want"
     done
+    touch "$RECOMP_MARK"
     log "PASS: built and installed from $(git -C "$CLONE" rev-parse HEAD); $(du -sh "$FRESH" | cut -f1) in $FRESH"
 }
 

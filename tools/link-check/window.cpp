@@ -6,6 +6,9 @@
 //   runtime      a profile, no game runtime: the setup step, Settings -> Game runtime and
 //                Settings, with the window at 1280x720 (--runtime-dir: show that install instead);
 //                nothing may be written to the runtime folder without a press of Download
+//   firewall     a profile and a pretended firewall (--firewall-stub: no prompt, no rule is changed):
+//                the firewall setup step as it opens, after the prompt was declined, refused and
+//                accepted, and the Game runtime page with the rule missing, set and stale (1280x720)
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
 //   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
@@ -36,7 +39,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR]\n",
             why);
@@ -69,6 +72,7 @@ public:
             prepare();
             if (o.what == "interrupt") interrupt();
             else if (o.what == "runtime") runtime();
+            else if (o.what == "firewall") firewall();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -108,7 +112,7 @@ private:
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "runtime") {
+        if (o.what == "runtime" || o.what == "firewall") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -345,6 +349,40 @@ private:
             given ? " (installed runtime shown)" : "");
     }
 
+    // Pictures of one start of the app; true when host.log then holds `expect`.
+    void firewall_picture(const std::wstring& options, const std::string& name, bool at_720, const std::string& expect) {
+        std::error_code ec;
+        fs::remove(paths.host_log(), ec);
+        HWND w = start(options);
+        Sleep(3000);
+        if (at_720) {
+            resize_client(w, 1280, 720);
+            Sleep(1000);
+        } else {
+            Sleep(1500); // Continue is pressed after a second; the stubbed prompt answers 0.6 s later
+        }
+        require(capture(w, name), "the picture " + name + " is empty");
+        close_normally(w, 30);
+        const std::string log = text_of(paths.host_log());
+        require(log.find("firewall: stubbed") != std::string::npos, "the firewall was not stubbed: a real prompt could have shown");
+        require(log.find(expect) != std::string::npos, name + ": host.log does not say \"" + expect + "\"");
+        say("  %s: host.log says \"%s\"", name.c_str(), expect.c_str());
+    }
+
+    void firewall() {
+        firewall_picture(L" --open setup-firewall --firewall-stub missing,decline", "firewall-step", false, "firewall: rule missing");
+        firewall_picture(L" --open setup-firewall-continue --firewall-stub missing,decline", "firewall-step-declined", false,
+                         "firewall: add declined at the prompt");
+        firewall_picture(L" --open setup-firewall-continue --firewall-stub missing,refuse", "firewall-step-refused", false,
+                         "firewall: add not allowed");
+        firewall_picture(L" --open setup-firewall-continue --firewall-stub missing,accept", "firewall-step-done", false, "firewall: add done");
+        firewall_picture(L" --open setup-firewall --firewall-stub missing,decline", "firewall-step-720", true, "firewall: rule missing");
+        firewall_picture(L" --open game-runtime --firewall-stub missing,decline", "firewall-page-missing-720", true, "firewall: rule missing");
+        firewall_picture(L" --open game-runtime --firewall-stub ok,decline", "firewall-page-ok-720", true, "firewall: rule ok");
+        firewall_picture(L" --open game-runtime --firewall-stub stale,decline", "firewall-page-stale-720", true, "firewall: rule stale");
+        say("PASS window firewall: the step (start, declined, refused, done) and the page (missing, set, stale) pictured, stubbed");
+    }
+
     void plain() {
         std::wstring options;
         int sessions = 0;
@@ -480,7 +518,7 @@ int window_main(int argc, char** argv) {
     WindowOptions o;
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
-    if (o.what != "onboarding" && o.what != "runtime" && o.what != "link" && o.what != "stadium" && o.what != "interrupt")
+    if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "link" && o.what != "stadium" && o.what != "interrupt")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

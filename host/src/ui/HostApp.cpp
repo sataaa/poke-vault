@@ -42,10 +42,13 @@ void HostApp::init() {
     const bool have_profile = app::load_config(m_paths.config(), &m_cfg, &err);
     if (!err.empty()) PV_LOG("%s (defaults used)", err.c_str());
     // A profile that has not been through the setup steps yet starts at the game runtime step.
-    m_onboarding = !have_profile || !m_cfg.setup_done || m_opts.open == "setup-runtime";
-    m_onboard_step = have_profile ? 1 : 0;
+    const bool open_firewall = have_profile && m_opts.open.rfind("setup-firewall", 0) == 0;
+    m_onboarding = !have_profile || !m_cfg.setup_done || m_opts.open == "setup-runtime" || open_firewall;
+    m_onboard_step = open_firewall ? 2 : have_profile ? 1 : 0;
+    m_fw_press_continue = m_opts.open == "setup-firewall-continue";
     if (have_profile) m_name_input = u8(m_cfg.profile_name);
     init_runtime();
+    init_firewall();
     if (!m_cfg.saves_dir.empty()) m_paths.saves_dir = path_from_utf8(m_cfg.saves_dir);
     m_library = std::make_unique<app::SaveLibrary>(m_paths);
     err.clear();
@@ -213,6 +216,7 @@ void HostApp::run_frame() {
     if (m_copied_t >= 0) m_copied_t += dt;
     if (m_rt_copied_t >= 0) m_rt_copied_t += dt;
     poll_runtime();
+    poll_firewall();
     if (m_set_message_t >= 0) m_set_message_t += dt;
     m_cart_menu_t += dt;
     m_cable_menu_t += dt;
@@ -300,6 +304,7 @@ void HostApp::run_frame() {
 void HostApp::shutdown() {
     m_closing = true;
     m_runtime.reset(); // stops a download; its partial file waits for the next start
+    m_fw.reset();      // waits for a status read (or for Windows' prompt, if one is up)
     update_rumble(nullptr);
     // Every game saves and exits at the same time, within one shared budget.
     int budget_ms = 1800;

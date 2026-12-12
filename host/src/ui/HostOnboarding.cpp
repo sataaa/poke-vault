@@ -1,4 +1,5 @@
-// First launch: one card per step (the profile name, then the game runtime), with step dots,
+// First launch: one card per step (the profile name, the game runtime, then the Windows
+// permission for the firewall rule), with step dots,
 // Back on every step but the first, and the card sliding in the direction of travel.
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -8,7 +9,7 @@ namespace pv::ui {
 
 namespace {
 
-constexpr int kSteps = 2; // Name, Game runtime
+constexpr int kSteps = 3; // Name, Game runtime, Firewall
 
 } // namespace
 
@@ -81,7 +82,7 @@ void HostApp::draw_onboarding() {
     const ScopedColorMul2D fade{ColorF{1, in * (1.0 - out) * (1.0 - 0.6 * slide)}};
     const Transformer2D scale{Mat3x2::Scale(0.96 + 0.04 * in, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const String title = m_onboard_step == 0 ? tr(Str::OnboardTitle) : tr(Str::RtStepTitle);
+    const String title = m_onboard_step == 0 ? tr(Str::OnboardTitle) : m_onboard_step == 1 ? tr(Str::RtStepTitle) : tr(Str::FwStepTitle);
     const RectF body = card_with_header(card, tr(Str::OnboardKicker), title, ball::red);
 
     // Footer: Back on the left; the step dots, "Step n of N" and the primary on the right.
@@ -112,7 +113,8 @@ void HostApp::draw_onboarding() {
         m_step_primary_x = nb.x;
         if (pill_button(nb, next, ButtonKind::Primary) && !m_onboard_leaving) submit_name();
     } else {
-        draw_runtime_step(body, primary_slot, keys, &leave);
+        if (m_onboard_step == 1) draw_runtime_step(body, primary_slot, keys, &leave);
+        else draw_firewall_step(body, primary_slot, keys, &leave);
         const String back = tr(Str::OnboardBack);
         const RectF bb{primary_slot.x, primary_slot.center().y - px(26), pill_width(back, 20, 26), px(52)};
         if (pill_button(bb, back, ButtonKind::Secondary, false, !m_onboard_leaving, 20)) go_to(m_onboard_step - 1);
@@ -126,7 +128,8 @@ void HostApp::draw_onboarding() {
             i <= m_onboard_step ? t.accent : with_alpha(t.ink_muted, 0.30));
     text_right_center(tr(Str::OnboardStepOf).replaced(U"{0}", Format(m_onboard_step + 1)).replaced(U"{1}", Format(kSteps)), 17,
                       Vec2{dx + dots_w, primary_slot.center().y + px(16)}, t.ink_muted);
-    if (leave) finish_onboarding();
+    if (leave && m_onboard_step < kSteps - 1) go_to(m_onboard_step + 1);
+    else if (leave) finish_onboarding();
 }
 
 } // namespace pv::ui

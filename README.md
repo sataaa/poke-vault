@@ -15,60 +15,78 @@ Early development.
 
 ## Build everything
 
-Poke Vault is built on your own PC, because the games are recompiled from your own ROMs. Nothing ROM-derived is ever committed or distributed. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. You need about 20 GB of free disk space. On a six-core PC, plan two and a half hours for the first build. Later ones only redo what changed.
+Poke Vault is built on your own PC. The build runs in WSL and uses the Microsoft compilers of Windows; the result is a normal Windows x64 app. The games run in the game runtime (RetroArch, below), which the app downloads itself, so building needs no ROMs and no recompiled games. On a six-core PC the first build takes about a minute plus the downloads; later ones only redo what changed.
 
 1. **On Windows**, install
    - WSL 2 with Ubuntu 22.04 or newer;
    - [Git for Windows](https://git-scm.com/download/win);
-   - the [Visual Studio 2022 Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with the workload **Desktop development with C++** and, under its individual components, **MSVC v143 - VS 2022 C++ x64/x86 build tools (v14.44)**, a **Windows 11 SDK**, **C++ CMake tools for Windows** and **C++ Clang tools for Windows** (clang-cl 19.1.5).
+   - the [Visual Studio 2022 Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with the workload **Desktop development with C++** and, under its individual components, **MSVC v143 - VS 2022 C++ x64/x86 build tools (v14.44)** and a **Windows 11 SDK**.
 2. **In WSL**, install
 
    ```bash
    sudo apt update
-   sudo apt install git make gcc g++ python3 python3-venv pipx curl tar xz-utils unzip rsync ninja-build binutils-mips-linux-gnu
-   pipx install cmake
-   pipx ensurepath   # then open a new shell
+   sudo apt install git python3 curl unzip rsync
    ```
-
-   CMake must be 3.24 or newer, and the package of Ubuntu 22.04 is older; that is why it comes from `pipx`.
 3. **Clone this repository** into your WSL home folder:
 
    ```bash
    git clone https://github.com/sataaa/poke-vault.git
    cd poke-vault
    ```
-4. **Choose one folder for everything else**, on a Windows drive and without spaces in its path. It gets three folders: `roms` (your ROMs), `build` (downloads, generated and compiled files) and `app` (the finished app). Without this step it is `D:\games\poke-vault`, and the paths in this README assume that.
+4. **Choose one folder for everything else**, on a Windows drive and without spaces in its path. It gets the folders `build` (downloads, generated and compiled files) and `app` (the finished app), and `roms` for your ROMs. Without this step it is `D:\games\poke-vault`, and the paths in this README assume that.
 
    ```bash
    export PV_ROOT=/mnt/c/poke-vault   # C:\poke-vault; not needed for D:\games\poke-vault
    echo 'export PV_ROOT=/mnt/c/poke-vault' >> ~/.bashrc   # so that every new shell has it
    ```
-5. **Put your ROM zips** into its `roms` folder. Zips are matched by hash, so their names do not matter. These dumps are accepted (the hashes are in [`protocol/games.json`](protocol/games.json)):
+5. **Build**, from the folder of the repository:
+
+   ```sh
+   tools/host-build/build.sh
+   ```
+
+   It stops with a message when something is missing, and can simply be started again.
+6. **Start** `app\PokeVault.exe` in that folder, by default `D:\games\poke-vault\app\PokeVault.exe`.
+
+After `git pull`, run the command of step 5 again. The steps, options and pinned versions of the build are in [`tools/host-build/README.md`](tools/host-build/README.md).
+
+## Recompiled games (paused, optional)
+
+**These builds are paused and not needed:** the games run in the game runtime. They are kept only for the older recompiled Game Boy and Stadium games, which this version's shelf still shows when they are installed. Nothing else in this README needs them.
+
+They recompile the games from your own ROMs; nothing ROM-derived is ever committed or distributed. They need about 20 GB of free disk space and, on a six-core PC, two and a half hours for the first build.
+
+1. **On Windows**, add the Visual Studio components **C++ CMake tools for Windows** and **C++ Clang tools for Windows** (clang-cl 19.1.5).
+2. **In WSL**, install
+
+   ```bash
+   sudo apt install make gcc g++ python3-venv pipx tar xz-utils ninja-build binutils-mips-linux-gnu
+   pipx install cmake
+   pipx ensurepath   # then open a new shell
+   ```
+
+   CMake must be 3.24 or newer, and the package of Ubuntu 22.04 is older; that is why it comes from `pipx`.
+3. **Put your ROM zips** into the `roms` folder. Zips are matched by hash, so their names do not matter. These dumps are accepted (the hashes are in [`protocol/games.json`](protocol/games.json)):
    - Pokémon Red, Blue, Yellow, Gold and Silver (USA, Europe)
    - Pokémon Crystal (USA, Europe) (**Rev A**)
    - Pokémon Stadium (USA), the first version, not Rev A or Rev B
 
    The next step, as written, needs all seven. To build fewer Game Boy games, give the first command a list such as `--games "pokered pokeblue"`; leave the second one out if you have no Stadium.
-6. **Build**, from the folder of the repository:
+4. **Build** the games, then the app with the checks that play them:
 
    ```sh
    tools/gb-build/build-all.sh
    tools/stadium-build/build-all.sh
-   tools/host-build/build.sh
+   PV_LINK_CHECK=1 tools/host-build/build.sh
    ```
 
-   The first command builds the Game Boy games, the second one Pokémon Stadium and the third one the app itself. Each stops with a message when something is missing, and can simply be started again. The app's shelf shows every game that is installed.
-7. **Start** `app\PokeVault.exe` in that folder, by default `D:\games\poke-vault\app\PokeVault.exe`.
-
-After `git pull`, run the commands of step 6 again. The app and the games must speak the same protocol version; a game of another version does not start and says so.
-
-The steps, options and pinned versions of each build are in [`tools/gb-build/README.md`](tools/gb-build/README.md), [`tools/stadium-build/README.md`](tools/stadium-build/README.md) and [`tools/host-build/README.md`](tools/host-build/README.md).
+   The app and the games must speak the same protocol version; a game of another version does not start and says so. The steps, options and pinned versions are in [`tools/gb-build/README.md`](tools/gb-build/README.md) and [`tools/stadium-build/README.md`](tools/stadium-build/README.md).
 
 ## Using Poke Vault
 
 `PokeVault.exe` is the host: the cartridge shelf, the handhelds and the TV the games play on, saves and settings.
 
-On first launch Poke Vault asks for a profile name, then offers the game runtime (below). Pick a cartridge and press **Play**. The game boots inside a handheld and the shelf shrinks into the top row.
+On first launch Poke Vault asks for a profile name, then offers the game runtime and the Windows permission for its firewall rule (below). Pick a cartridge and press **Play**. The game boots inside a handheld and the shelf shrinks into the top row.
 
 Up to four games run at once, side by side in the order they were started. Click a cartridge in the top row for its details and **Start on its own** (or connected by a [link cable](#link-cable)); a fifth can start once one is turned off. Each cartridge can run only once at a time; clicking a cart that is already playing focuses its handheld.
 
@@ -90,6 +108,14 @@ The games will run in [RetroArch](https://www.retroarch.com/) 1.22.2 with the Ga
 - **Check files** reads every program again; **Repair** replaces only those that changed or went missing (it downloads the archive that holds them again). **Update** appears when a newer Poke Vault pins a newer runtime. While games run, Repair and Update wait.
 - The archives are unpacked with the `tar.exe` that comes with Windows. On Windows 10 it cannot open `.7z` files; use an unpacked folder there.
 - Until the runtime is installed, **Play** says so and stays off. The games of this version do not use it yet; later versions run them in it.
+
+### Firewall rule
+
+Poke Vault talks to its games over `127.0.0.1` only. RetroArch's command interface, which it uses for that, listens on every address, and Windows asks about the network the first time a program does that. The last step of the first launch, **Continue**, adds one rule to Windows Defender Firewall instead: it blocks every incoming connection to the game runtime's `retroarch.exe` from other computers, so Windows has no reason to ask and nothing on the network reaches the games. Windows asks for permission once (its administrator prompt) to add it.
+
+- The rule is called "Poke Vault game runtime" (group "Poke Vault"): inbound, block, every protocol and profile, for `<runtime folder>\retroarch.exe` only. `pv-firewall.exe`, beside `PokeVault.exe`, is the only part that changes it, and only after the prompt; it refuses any program that is not the pinned `retroarch.exe`. Poke Vault itself only reads the rules.
+- **Skip for now**, or No at the prompt, is fine: games still start, and Windows may ask about the network while you play. **Settings → Game runtime** shows the rule's state (✓ Set, Not set, or Old folder when the runtime moved) with **Fix**, or **Remove**, each with one prompt.
+- To see what it would do without changing anything: `pv-firewall.exe add --program "<runtime folder>\retroarch.exe" --dry-run` prints the exact rule; `pv-firewall.exe status --program ...` lists the rules for it.
 
 ### Pokémon Stadium
 
@@ -168,7 +194,7 @@ None of this is needed to play.
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
-`--data-dir` keeps all data in another folder. `--runtime-dir DIR` uses another game runtime folder, and `--open setup-runtime`, `--open game-runtime` or `--open settings` starts on that screen. `--play` starts that cartridge at start, with or without the game runtime; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
+`--data-dir` keeps all data in another folder. `--runtime-dir DIR` uses another game runtime folder, and `--open setup-runtime`, `--open setup-firewall`, `--open game-runtime` or `--open settings` starts on that screen (`--open setup-firewall-continue` also presses Continue once). `--firewall-stub <rule>,<answer>` pretends the firewall for tests: the rule at start (`ok`, `missing`, `stale`) and the answer to the permission prompt (`accept`, `decline`, `refuse`); no prompt appears and no rule changes. `--play` starts that cartridge at start, with or without the game runtime; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
 
 ### Testing a spoke with pvprobe
 
@@ -222,7 +248,7 @@ pvprobe link pokered pokeblue --mute --detach-at 4000
 
 ### Checking the link cable
 
-`link-check.exe` (built by `tools/host-build/build.sh` into `D:\games\poke-vault\build\link-check\`) plays whole trades and battles between two real games, without a window and without a person. It uses the host's own sessions, save library and cable relay, in a scratch data folder; your saves are not touched and every game is muted.
+`link-check.exe` (built by `PV_LINK_CHECK=1 tools/host-build/build.sh` into `D:\games\poke-vault\build\link-check\`) plays whole trades and battles between two real games, without a window and without a person. It uses the host's own sessions, save library and cable relay, in a scratch data folder; your saves are not touched and every game is muted.
 
 ```bat
 set DIRS=--games D:\games\poke-vault\app\games --saves D:\games\poke-vault\build\reference\saves --work D:\games\poke-vault\build\link-check\work
@@ -240,6 +266,12 @@ link-check fault  pokered,pokeblue --runs 5 --jobs 3 %DIRS%
 - The cartridges fall out of step in a link battle when the first of the ten random numbers one game sends is 0 (once in 253 battles), with a real cable too: the other game takes it for filler and starts one number later. `link-check` compares both lists before the first turn. Such a battle is printed as `VOID` and played again with another seed.
 - The seed decides which game the cable starts from, who talks first and by how many frames (0 to 16). Repeat one run with `--seed N`. `--load-every N` makes every Nth run while all processor cores are busy; these runs come last, and their frame rate is not checked. At most 4 pairs run at once.
 - Every run also checks the relay and the engine's own counters (`[LINK] stats:` in the game's log): no overlapping, dropped or given-up transfer. Runs without extra load also fail below 58 fps in any 10 seconds, so close heavy programs first. A failed run prints both screens and keeps its folder with every relayed packet (`packets.txt`) and both games' RAM (`.ram`: C000-DFFF, then FF80-FFFE).
+
+### Checking the firewall rule by hand
+
+Whether `127.0.0.1` still reaches `retroarch.exe` under the block rule can only be checked by a person, because adding the rule needs Windows' permission prompt. `tools/host-build/build.sh` puts `firewall-check.exe`, `firewall-check.bat`, a copy of `pv-firewall.exe` and `runtime.json` into `<build>\..\firewall-check\`. Copy them into a folder that also holds `retroarch\` (a game runtime install Windows has never asked about, for example a copy of one the app downloaded) and `saves\` (`red_viridian_pc_pokedex.sav`, `blue_viridian_pc_pokedex.sav`: each stands in the Viridian Pokémon Center with a Pokémon), two folders below the ROMs folder (`D:\games\poke-vault\build\firewall-gate\` with ROMs in `D:\games\poke-vault\roms\`), or give the three paths as arguments: `firewall-check.bat [retroarch.exe] [roms folder] [saves folder]`.
+
+It adds the rule (one prompt), starts Red and Blue muted in two RetroArch windows with the command interface on and the Gambatte link as network client of a relay on `127.0.0.1`, checks `GET_STATUS` and `READ_CORE_MEMORY`, that both link clients connect, and that both games reach the Cable Club receptionist (which needs the cable to carry bytes; it presses their buttons through RetroArch's network gamepad, also on `127.0.0.1`, so do not click the two windows). Then it checks that no other rule for that `retroarch.exe` appeared, asks whether a Windows Security Alert showed, prints PASS or FAIL for each check, and asks whether to remove the rule (one more prompt). The log is `out\firewall-check.txt`. `--no-rule` rehearses everything without a rule, for a copy that Windows already allowed.
 
 ### One save through the whole trip
 
@@ -260,8 +292,8 @@ link-check journey --install-root D:\games\poke-vault\app --data-dir D:\games\po
 
 At the end `library.json` has no lock and `sessions\` and `quarantine\` are empty. A save must stand in the Viridian Pokémon Center with the Pokédex and exactly one Pokémon, a Charmander; B's must be level 6 (the Prime Cup steps send it out first, `lead 4 6`); A's bag must be empty and its item PC must hold exactly one Potion, as the reference saves do. Stop 1 checks this and names what does not fit. One line per stop, then `JOURNEY PASSED`; a failure names its stop and keeps the data folder, the pictures and the logs.
 
-`link-check window onboarding|runtime|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3] [--runtime-dir DIR]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, `runtime`: the game runtime step, the Game runtime page and Settings at 1280×720 (each start gets a runtime folder inside the data folder, or the one `--runtime-dir` names, and nothing may be written to it), Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
+`link-check window onboarding|runtime|firewall|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3] [--runtime-dir DIR]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, `runtime`: the game runtime step, the Game runtime page and Settings at 1280×720 (each start gets a runtime folder inside the data folder, or the one `--runtime-dir` names, and nothing may be written to it), `firewall`: the firewall step as it opens and after the prompt was declined, refused and accepted, and the Game runtime page with the rule missing, set and stale, all with `--firewall-stub`, Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
 
-`tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; `journey` runs three journeys in a row; `window` runs the window checks with the last journey's data; `verify-untouched` shows that your own app, saves and ROMs did not change.
+`tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; it builds no recompiled game unless given `--recomp`, which also runs the paused "Recompiled games" builds. `journey` (three journeys in a row) and `window` (the window checks with the last journey's data) need those games, so they need `build --recomp`; `verify-untouched` shows that your own app, saves and ROMs did not change.
 
 Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
