@@ -167,7 +167,12 @@ void HostApp::draw_settings() {
     const double W = Scene::Width();
     const double x0 = std::round((W - px(1344)) / 2);
     const double col_w = px(640);
-    const double top = area.y;
+    // The page scrolls (shared scroller) when it is taller than the window leaves room for;
+    // a page that fits does not move, so its controls stay plain clicks.
+    const double view_h = area.h / px(1);
+    const double page_max = std::max(0.0, m_set_content_h - view_h);
+    m_set_sc.update(area, page_max, Axis::Y, 76 + 12, m_modal == Modal::None && !m_dex_open && page_max > 0);
+    const double top = area.y - px(m_set_sc.offset());
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
     const bool editing = m_edit != Edit::None;
     const bool capturing = m_capture_row >= 0;
@@ -305,6 +310,26 @@ void HostApp::draw_settings() {
         if (KeyEnter.down() || KeySpace.down()) activate = m_set_focus;
     }
     auto focus = [&](int row) { return keys && m_set_focus == row && !editing; };
+    // Home/End: the first and the last row.
+    if (keys && !editing && !capturing) {
+        if (KeyHome.down()) m_set_focus = 0;
+        if (KeyEnd.down()) m_set_focus = kRowCount - 1;
+    }
+    // A row the keys reach comes fully into view (its place as drawn last frame).
+    if (m_set_focus != m_set_seen && m_set_focus >= 0 && m_set_focus < kRowCount && m_set_spans[m_set_focus].second > 0) {
+        m_set_sc.s.bring_into_view(m_set_spans[m_set_focus].first, m_set_spans[m_set_focus].second, view_h, 16, g_ui.animations);
+        m_set_seen = m_set_focus;
+    }
+    // Where each row is, in the page (reference pixels from its top).
+    double bottom = 0;
+    auto mark = [&](int id, const RectF& r) {
+        const double y0 = (r.y - top) / px(1), y1 = (r.y + r.h - top) / px(1);
+        if (id >= 0 && id < kRowCount) m_set_spans[id] = {y0, y1};
+        bottom = std::max(bottom, y1);
+    };
+    const Rect old_clip = Graphics2D::GetScissorRect();
+    const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+    Graphics2D::SetScissorRect(area.asRect());
 
     // --- heading
     text(tr(Str::SettingsHeading), 32, Vec2{x0, top + px(30)}, t.ink);
@@ -314,8 +339,9 @@ void HostApp::draw_settings() {
     double y = top + px(96);
     text(tr(Str::SettingsGeneral), 26, Vec2{x0, y}, t.ink_muted);
     y += px(46);
-    auto row = [&](double yy, const String& label) {
+    auto row = [&](double yy, const String& label, int id) {
         const RectF r{x0, yy, col_w, row_h};
+        mark(id, r);
         RoundRect rr = r.rounded(px(18));
         rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
         rr.draw(t.surface);
@@ -325,7 +351,7 @@ void HostApp::draw_settings() {
 
     // Profile name
     {
-        const RectF r = row(y, tr(Str::SetProfileName));
+        const RectF r = row(y, tr(Str::SetProfileName), kRowProfile);
         const RectF f{r.x + r.w - px(24 + 300), r.center().y - px(26), px(300), px(52)};
         text_field(f, u8(m_cfg.profile_name), m_edit == Edit::ProfileName, m_edit_text, focus(kRowProfile));
         if (clicked(f) || activate == kRowProfile) {
@@ -336,7 +362,7 @@ void HostApp::draw_settings() {
     }
     // Theme
     {
-        const RectF r = row(y, tr(Str::SetTheme));
+        const RectF r = row(y, tr(Str::SetTheme), kRowTheme);
         const double cw = px(178), ch = px(48);
         const RectF ultra{r.x + r.w - px(24) - cw, r.center().y - ch / 2, cw, ch};
         const RectF poke{ultra.x - px(12) - cw, ultra.y, cw, ch};
@@ -359,7 +385,7 @@ void HostApp::draw_settings() {
     for (int which = 0; which < 2; which++) {
         const int id = which == 0 ? kRowSounds : kRowAnims;
         bool& value = which == 0 ? m_cfg.ui_sounds : m_cfg.animations;
-        const RectF r = row(y, tr(which == 0 ? Str::SetUiSounds : Str::SetAnimations));
+        const RectF r = row(y, tr(which == 0 ? Str::SetUiSounds : Str::SetAnimations), id);
         const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
         text_right_center(value ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
         bool hit = toggle_switch(sw, value, focus(id));
@@ -384,7 +410,7 @@ void HostApp::draw_settings() {
         const int id = v.id;
         int& value = v.value;
         bool& drag = v.drag;
-        const RectF r = row(y, tr(v.label));
+        const RectF r = row(y, tr(v.label), id);
         const RectF sr{r.x + r.w - px(24 + 56 + 260), r.y, px(260), r.h};
         text_right_center(Format(value), 22, Vec2{r.x + r.w - px(24), r.center().y}, t.ink);
         const bool was_drag = drag;
@@ -400,9 +426,10 @@ void HostApp::draw_settings() {
         }
         y += row_h + gap;
     }
+    if (m_drag_game_vol || m_drag_stadium_vol || m_drag_ui_vol) m_set_sc.disarm(); // a slider took the press
     // Saves folder: changing it moves the saves there
     {
-        const RectF r = row(y, tr(Str::SetSavesFolder));
+        const RectF r = row(y, tr(Str::SetSavesFolder), kRowSaves);
         const RectF f{r.x + px(200), r.center().y - px(26), r.w - px(200 + 24), px(52)};
         text_field(f, u8(m_library->saves_folder()), m_edit == Edit::SavesFolder, m_edit_text, focus(kRowSaves));
         if (clicked(f) || activate == kRowSaves) {
@@ -413,7 +440,7 @@ void HostApp::draw_settings() {
     }
     // Game runtime: its status, and the page that manages it
     {
-        const RectF r = row(y, tr(Str::SetGameRuntime));
+        const RectF r = row(y, tr(Str::SetGameRuntime), kRowRuntime);
         const String open = tr(Str::SetOpen);
         const RectF ob{r.x + r.w - px(24) - pill_width(open, 20, 26), r.center().y - px(26), pill_width(open, 20, 26), px(52)};
         String state;
@@ -437,6 +464,7 @@ void HostApp::draw_settings() {
         const RectF lb{x0 + col_w - pill_width(lic, 20, 28), y, pill_width(lic, 20, 28), px(52)};
         text_fit(tr(Str::EditHint), 17, 13, Vec2{x0 + px(8), lb.center().y}, lb.x - x0 - px(24), t.ink_muted);
         if (pill_button(lb, lic, ButtonKind::Secondary, false, true, 20)) LicenseManager::ShowInBrowser();
+        mark(-1, lb);
     }
 
     // --- Controls column
@@ -446,6 +474,7 @@ void HostApp::draw_settings() {
     y += px(46);
     {
         const RectF r{cx, y, col_w, row_h};
+        mark(kRowController, r);
         RoundRect rr = r.rounded(px(18));
         rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
         rr.draw(t.surface);
@@ -503,6 +532,7 @@ void HostApp::draw_settings() {
         for (int i = 0; i < app::kGbButtonCount; i++) {
             const int id = kRowMapFirst + i;
             const RectF r{cx, y, col_w, mrow_h};
+            mark(id, r);
             r.rounded(px(18)).draw(t.surface);
             text_left_center(button_name(i), 22, Vec2{c1, r.center().y}, t.ink);
             for (int col = 0; col < 2; col++) {
@@ -536,6 +566,7 @@ void HostApp::draw_settings() {
         y += px(10);
         const String reset = tr(Str::SetResetDefaults);
         const RectF rb{cx, y, pill_width(reset, 22, 32), px(56)};
+        mark(kRowReset, rb);
         if (pill_button(rb, reset, ButtonKind::Secondary, focus(kRowReset), true, 22) || activate == kRowReset) {
             m_cfg.bindings = app::default_bindings();
             save_config();
@@ -545,6 +576,25 @@ void HostApp::draw_settings() {
         if (m_set_message_t >= 0 && m_set_message_t < 4.0) {
             text_box(m_set_message, 20, RectF{rb.x + rb.w + px(20), rb.y + px(4), col_w - rb.w - px(20), px(56)},
                      m_set_message_ok ? t.success_text : t.warning_text);
+        }
+    }
+    Graphics2D::SetScissorRect(old_clip);
+    m_set_content_h = bottom + 40;
+    edge_fades(area, Axis::Y, m_set_sc.offset(), m_set_sc.s.max(), t.bg);
+
+    // Test option --settings-walk: the focus goes through every row; host.log says whether each
+    // one was fully visible once the page had brought it into view.
+    if (m_opts.settings_walk) {
+        m_set_walk_t += g_ui.dt;
+        if (m_set_walk_t >= 0.4) {
+            m_set_walk_t = 0;
+            const auto [a, b] = m_set_spans[m_set_focus];
+            const double shown_top = m_set_sc.offset(), shown_bottom = shown_top + view_h;
+            const bool whole = a >= shown_top - 0.5 && b <= shown_bottom + 0.5;
+            PV_LOG("settings walk %dx%d row %d %s (%.0f-%.0f in %.0f-%.0f)", Scene::Width(), Scene::Height(), m_set_focus,
+                   whole ? "fully visible" : "cut off", a, b, shown_top, shown_bottom);
+            m_set_focus = (m_set_focus + 1) % kRowCount;
+            m_zone = Zone::Content;
         }
     }
 }

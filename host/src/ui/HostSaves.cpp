@@ -211,14 +211,14 @@ void HostApp::draw_saves() {
                 } else {
                     m_sv_cart = carts[cart_pos - 1];
                     m_sv_open_t = 0;
-                    m_sv_scroll = 0;
+                    m_sv_sc.s.jump(0);
                     g_ui.play(Sfx::Tick);
                 }
             }
             if (KeyDown.down() && cart_pos + 1 < n) {
                 m_sv_cart = carts[cart_pos + 1];
                 m_sv_open_t = 0;
-                m_sv_scroll = 0;
+                m_sv_sc.s.jump(0);
                 g_ui.play(Sfx::Tick);
             }
             if (KeyRight.down() || KeyEnter.down()) {
@@ -295,7 +295,7 @@ void HostApp::draw_saves() {
         if (f.fired && i != m_sv_cart) {
             m_sv_cart = i;
             m_sv_open_t = 0;
-            m_sv_scroll = 0;
+            m_sv_sc.s.jump(0);
             m_sv_row = 0;
             m_sv_pane = 0;
             g_ui.play(Sfx::Tick);
@@ -311,17 +311,40 @@ void HostApp::draw_saves() {
     const RectF body = card_with_header(panel, u8(game.game.title), tr(Str::SvTitle), game_color(gid));
     const RectF view{body.x + px(32), body.y + px(24), body.w - px(64), body.h - px(24 + 24)};
 
-    // Scrolling: the wheel over the list, and the keyboard focus kept in view.
-    const double max_scroll = std::max(0.0, px(content_h) - view.h);
-    if (view.mouseOver() && !g_ui.mouse_consumed && Mouse::Wheel() != 0) m_sv_scroll += Mouse::Wheel() * px(90);
+    // Scrolling: the shared scroller (drag, glide, eased wheel, thumb), and the keyboard focus
+    // kept in view; PageUp/PageDown move the focus a view's height, Home/End to the first/last row.
+    const double view_h = view.h / px(1);
+    const double max_scroll = std::max(0.0, content_h - view_h);
+    const bool live = m_modal == Modal::None && !m_dex_open;
+    m_sv_sc.update(view, max_scroll, Axis::Y, 90, live);
+    if (keys && m_sv_pane == 1) {
+        const int last = (int)rows.size() - 1;
+        int to = m_sv_row;
+        if (KeyHome.down()) to = 0;
+        if (KeyEnd.down()) to = last;
+        if (KeyPageDown.down() && m_sv_row < last) {
+            const double want = rows[m_sv_row].y + view_h * 0.9;
+            to = m_sv_row + 1;
+            while (to < last && rows[to + 1].y <= want) to++;
+        }
+        if (KeyPageUp.down() && m_sv_row > 0) {
+            const double want = rows[m_sv_row].y - view_h * 0.9;
+            to = m_sv_row - 1;
+            while (to > 0 && rows[to - 1].y >= want) to--;
+        }
+        if (to != m_sv_row) {
+            m_sv_row = to;
+            m_sv_col = std::clamp(m_sv_col, 0, rows[m_sv_row].cols - 1);
+            m_sv_follow = true;
+            g_ui.play(Sfx::Tick);
+        }
+    }
     if (m_sv_follow) {
         const SvRow& r = rows[m_sv_row];
-        const double ry = px(r.y), rh = px(r.h);
-        if (ry - px(60) < m_sv_scroll) m_sv_scroll = ry - px(60);
-        if (ry + rh + px(12) > m_sv_scroll + view.h) m_sv_scroll = ry + rh + px(12) - view.h;
+        m_sv_sc.s.bring_into_view(r.y - 60, r.y + r.h + 12, view_h, 0, g_ui.animations);
         m_sv_follow = false;
     }
-    m_sv_scroll = std::clamp(m_sv_scroll, 0.0, max_scroll);
+    const double scroll_y = m_sv_sc.offset();
 
     const Rect old_scissor = Graphics2D::GetScissorRect();
     const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
@@ -329,7 +352,7 @@ void HostApp::draw_saves() {
     // Clicks outside the visible list never reach rows scrolled out of it.
     const bool consumed_before = g_ui.mouse_consumed;
     if (!view.mouseOver()) g_ui.mouse_consumed = true;
-    auto Y = [&](double ry) { return view.y + px(ry) - m_sv_scroll; };
+    auto Y = [&](double ry) { return view.y + px(ry - scroll_y); };
 
     for (const auto& [hy, label] : headings) text(label, 24, Vec2{view.x + px(4), Y(hy)}, t.ink_muted);
 
@@ -461,10 +484,9 @@ void HostApp::draw_saves() {
     }
     g_ui.mouse_consumed = consumed_before;
     Graphics2D::SetScissorRect(old_scissor);
-    // A hint that the list goes on below.
-    if (m_sv_scroll < max_scroll - 1)
-        RectF{view.x, view.y + view.h - px(24), view.w, px(24)}.draw(
-            Arg::top = with_alpha(t.surface, 0.0), Arg::bottom = t.surface);
+    // Fades where the list goes on, and its scrollbar.
+    edge_fades(view.stretched(px(8)), Axis::Y, scroll_y, max_scroll, t.surface);
+    scrollbar(RectF{view.x + view.w + px(11), view.y, px(10), view.h}, m_sv_sc, view_h, live);
 
     // --- actions (after drawing, so the lists above stay consistent this frame)
     std::string err, new_id;

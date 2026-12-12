@@ -21,6 +21,8 @@
 // --ui-freeze      with --ui-step: the animations stop at T seconds
 // --then-open      test option: <tab>@T changes to that tab (library, saves, settings) when the UI clock
 //                  reaches T seconds, as a click on the tab does
+// --settings-walk  test option: on Settings the keyboard focus goes through every row, one every
+//                  0.4 s, and host.log says whether each row was fully visible
 #include <Siv3D.hpp>
 
 #include "app/Paths.hpp"
@@ -58,6 +60,7 @@ ui::StartupOptions parse_args() {
         else if (a == U"--open" && has_value) o.open = args[++i].toUTF8();
         else if (a == U"--firewall-stub" && has_value) o.firewall_stub = args[++i].toUTF8();
         else if (a == U"--ui-step" && has_value) o.ui_step = std::max(0.0, ParseOr<double>(args[++i], 0.0));
+        else if (a == U"--settings-walk") o.settings_walk = true;
         else if (a == U"--ui-freeze" && has_value) o.ui_freeze = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--then-open" && has_value) {
             const Array<String> parts = args[++i].split(U'@');

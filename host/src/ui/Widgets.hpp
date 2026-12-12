@@ -38,7 +38,7 @@ struct Ui {
     double px(double v) const { return v * u; }
     // Animation length: the given seconds, or an instant cut when animations are off.
     double dur(double seconds) const { return animations ? seconds : 0.0; }
-    void play(Sfx s) const;
+    void play(Sfx s, double volume = 1.0) const; // volume: a share of the UI volume
 };
 
 extern Ui g_ui;
@@ -109,6 +109,26 @@ inline void draw_feel(const RoundRect& shape, const Feel& f, bool filled) {
     draw_pressed(shape, f);
 }
 Mat3x2 press_squeeze(const Feel& f, const Vec2& center);
+
+// A scrolling list or row on the shared scroller (Interaction.hpp): drag after the threshold,
+// glide, rubber-band ends, catch, the eased wheel (sideways rows turn the wheel sideways),
+// horizontal touchpad scroll 1:1 on rows. Offsets are in reference pixels.
+enum class Axis { X, Y };
+struct ScrollArea {
+    scroll::Scroller s;
+    scroll::PointerResult last; // what this frame's pointer did
+    double thumb_grab = -1;     // where the thumb was taken, while it is dragged
+    // Once a frame, before the content is drawn: `view` takes the presses and the wheel, `max`
+    // is the scrollable length, `step` one wheel notch; `live`: input reaches it.
+    void update(const RectF& view, double max, Axis axis, double step, bool live);
+    double offset() const { return s.offset(); }
+    // A slider (or any control with its own drag) took this press.
+    void disarm() { s.disarm(); }
+};
+// The draggable scrollbar of a vertical list beside `track`, for a view of `view_len` reference px.
+void scrollbar(const RectF& track, ScrollArea& a, double view_len, bool live);
+// Fades over the sides of `view` where content is hidden (`offset` and `max` in reference px).
+void edge_fades(const RectF& view, Axis axis, double offset, double max, const ColorF& color);
 
 void ball_icon(const Vec2& center, double radius, const ColorF& top);
 void ultra_ball_icon(const Vec2& center, double radius);

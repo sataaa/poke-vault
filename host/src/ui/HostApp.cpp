@@ -16,6 +16,8 @@ using platform::path_utf8;
 namespace {
 
 constexpr double kToast = 2.6;
+// Press keys of the carts, by their place in the row (they move while pressed).
+constexpr uint64 kShelfCartKey = 0x9B01ull << 48, kRowCartKey = 0x9B02ull << 48;
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 
@@ -888,37 +890,6 @@ void HostApp::draw_top_row(double reveal) {
     shape.draw(with_alpha(t.surface, 0.72));
     text_left_center(tr(Str::RowCartridges), 20, Vec2{px(40), y0 + px(44 + 13)}, t.ink_muted);
 
-    double x = px(210);
-    m_row_carts.assign(m_games.size(), RectF{0, 0, 0, 0});
-    for (size_t i = 0; i < m_games.size(); i++) {
-        const auto& g = m_games[i];
-        const bool n64 = g.game.platform != "gb";
-        const RectF base = n64 ? RectF{x, y0 + px(9), px(119), px(99)} : RectF{x, y0 + px(2), px(92), px(106)};
-        const Feel f = feel(base);
-        if (m_row_lift.size() != m_games.size()) m_row_lift.assign(m_games.size(), motion::Spring{});
-        m_row_lift[i].step((f.over ? motion::kCartHoverLift : 0.0) - (f.held ? motion::kCartPressDip : 0.0), g_ui.dt,
-                           g_ui.animations);
-        const RectF cr = base.movedBy(0, -px(m_row_lift[i].x));
-        m_row_carts[i] = cr;
-        const auto label = app::cart_label(g.game.title);
-        CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", n64};
-        const bool playing = handheld_of_game((int)i) >= 0;
-        const int port = pak_port((int)i); // in Stadium's Transfer Pak
-        {
-            const ScopedColorMul2D dim{ColorF{1, playing || port > 0 ? 0.42 : 1.0}};
-            draw_cartridge(cr, art, true);
-        }
-        if (playing || port > 0)
-            text_center(playing ? tr(Str::Playing) : fill(tr(Str::PakTag), Format(port)), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
-        const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && page_has_keys();
-        if (m_cart_menu == (int)i) selection_ring(RoundRect{cr, px(6)});
-        else if (kb) focus_ring(RoundRect{cr, px(6)});
-        // A playing cart focuses its handheld; any other opens its menu.
-        if (f.fired) open_cart_menu((int)i);
-        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
-        x += cr.w + px(22);
-    }
-
     // Running band pill: tabs + profile, on the right.
     const double pill_h = px(72);
     const String name = u8(m_cfg.profile_name);
@@ -927,6 +898,60 @@ void HostApp::draw_top_row(double reveal) {
     const double prof_w = px(6 + 40 + 12 + 20) + text_width(name, 20);
     const double pill_w = px(8) + tabs_w + px(10) + prof_w + px(10);
     const RectF pill{row.w - px(24) - pill_w, y0 + px(26), pill_w, pill_h};
+
+    // The carts between the label and the pill: the shared scroller when they do not fit.
+    const int n = (int)m_games.size();
+    constexpr double kLead = 14, kGap = 22;
+    auto cart_w = [&](int i) { return m_games[i].game.platform != "gb" ? 119.0 : 92.0; };
+    const RectF view{px(210 - kLead), y0, std::max(0.0, pill.x - px(16) - px(210 - kLead)), h};
+    double row_w = -kGap;
+    for (int i = 0; i < n; i++) row_w += kGap + cart_w(i);
+    const double view_w = view.w / px(1);
+    m_row_sc.update(view, std::max(0.0, kLead + row_w + kLead - view_w), Axis::X, 92 + kGap, reveal >= 1);
+    if (m_zone == Zone::Row && m_row_focus != m_row_seen && m_row_focus >= 0 && m_row_focus < n) {
+        double at = kLead;
+        for (int i = 0; i < m_row_focus; i++) at += cart_w(i) + kGap;
+        m_row_sc.s.bring_into_view(at, at + cart_w(m_row_focus), view_w, kLead, g_ui.animations);
+    }
+    m_row_seen = m_zone == Zone::Row ? m_row_focus : -1;
+    const Rect old_clip = Graphics2D::GetScissorRect();
+    {
+        const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+        Graphics2D::SetScissorRect(RectF{view.x, 0, view.w, y0 + h + px(28)}.asRect());
+        double x = px(210) - px(m_row_sc.offset());
+        m_row_carts.assign(m_games.size(), RectF{0, 0, 0, 0});
+        for (size_t i = 0; i < m_games.size(); i++) {
+            const auto& g = m_games[i];
+            const bool n64 = g.game.platform != "gb";
+            const RectF base = n64 ? RectF{x, y0 + px(9), px(119), px(99)} : RectF{x, y0 + px(2), px(92), px(106)};
+            const Feel f = feel(kRowCartKey + (uint64)i, base.mouseOver() && view.mouseOver());
+            if (m_row_lift.size() != m_games.size()) m_row_lift.assign(m_games.size(), motion::Spring{});
+            m_row_lift[i].step((f.over ? motion::kCartHoverLift : 0.0) - (f.held ? motion::kCartPressDip : 0.0), g_ui.dt,
+                               g_ui.animations);
+            const RectF cr = base.movedBy(0, -px(m_row_lift[i].x));
+            m_row_carts[i] = cr;
+            const auto label = app::cart_label(g.game.title);
+            CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", n64};
+            const bool playing = handheld_of_game((int)i) >= 0;
+            const int port = pak_port((int)i); // in Stadium's Transfer Pak
+            {
+                const ScopedColorMul2D dim{ColorF{1, playing || port > 0 ? 0.42 : 1.0}};
+                draw_cartridge(cr, art, true);
+            }
+            if (playing || port > 0)
+                text_center(playing ? tr(Str::Playing) : fill(tr(Str::PakTag), Format(port)), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
+            const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && page_has_keys();
+            if (m_cart_menu == (int)i) selection_ring(RoundRect{cr, px(6)});
+            else if (kb) focus_ring(RoundRect{cr, px(6)});
+            // A playing cart focuses its handheld; any other opens its menu.
+            if (f.fired) open_cart_menu((int)i);
+            if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+            x += cr.w + px(kGap);
+        }
+        Graphics2D::SetScissorRect(old_clip);
+    }
+    edge_fades(view, Axis::X, m_row_sc.offset(), m_row_sc.s.max(), t.bg.lerp(t.surface, 0.72));
+
     pill.rounded(pill_h / 2).draw(t.band);
     draw_tabs(Vec2{pill.x + px(8), pill.center().y}, true);
     draw_profile(Vec2{pill.x + pill.w - px(10), pill.center().y});
@@ -965,6 +990,10 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                 m_selected++;
                 g_ui.play(Sfx::Tick);
             }
+            if ((KeyHome.down() && m_selected > 0) || (KeyEnd.down() && m_selected + 1 < n)) {
+                m_selected = KeyHome.down() ? 0 : n - 1;
+                g_ui.play(Sfx::Tick);
+            }
             if (KeyDown.down()) m_detail_focus = 1;
             if (KeyUp.down()) {
                 m_zone = Zone::Tabs;
@@ -990,31 +1019,37 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     text(n == 1 ? tr(Str::ShelfCountOne) : fill(tr(Str::ShelfCountMany), Format(n)), 20,
          Vec2{head.x + head.w + px(18), hy + px(12)}, t.ink_muted);
 
-    // Carts on the ledge
+    // Carts on the ledge. The row is the shared scroller: dragged, flicked and wheeled, never
+    // snapped; a new selection (keys, a click) brings the selected cart and its neighbours into view.
     const double cy = top + px(188);
-    // When the row is wider than the window it slides sideways, so that the selected
-    // cart and the ones next to it are completely on screen.
     auto cart_w = [&](int i) { return m_games[i].game.platform != "gb" ? 360.0 : 280.0; };
     constexpr double kGap = 48, kEdge = 96;
     const double view_w = W / px(1), row_x = x0 / px(1);
-    double row_w = -kGap, sel_x = 0;
-    for (int i = 0; i < n; i++) {
-        if (i == m_selected) sel_x = row_w + kGap;
-        row_w += kGap + cart_w(i);
-    }
+    std::vector<double> widths((size_t)n);
+    double row_w = -kGap;
+    for (int i = 0; i < n; i++) row_w += kGap + (widths[i] = cart_w(i));
+    const double max_scroll = std::max(0.0, row_x + row_w - (view_w - kEdge));
+    const RectF band{0, top + px(100), W, px(188 + 320 + 26 - 100)};
+    const bool live = alpha >= 1 && offset_y == 0 && !running() && m_tab == Tab::Library;
+    m_shelf_sc.update(band, max_scroll, Axis::X, 280 + kGap, live);
     if (n > 0) {
-        const int s = std::clamp(m_selected, 0, n - 1);
-        const double left = sel_x - (s > 0 ? cart_w(s - 1) + kGap : 0);
-        const double right = sel_x + cart_w(s) + (s + 1 < n ? kGap + cart_w(s + 1) : 0);
-        m_shelf_target = std::max(m_shelf_target, row_x + right - (view_w - kEdge));
-        m_shelf_target = std::min(m_shelf_target, s <= 1 ? 0.0 : row_x + left - kEdge); // back home by the second cart
-        m_shelf_target = std::clamp(m_shelf_target, 0.0, std::max(0.0, row_x + row_w - (view_w - kEdge)));
+        m_selected = std::clamp(m_selected, 0, n - 1);
+        const double follow = scroll::row_follow(m_shelf_sc.s.settled(), widths, kGap, row_x, kEdge, view_w, m_selected);
+        if (m_shelf_snap || m_shelf_seen < 0) m_shelf_sc.s.jump(follow); // the shelf appears at the selected cart
+        else if (m_selected != m_shelf_seen) m_shelf_sc.s.scroll_to(follow, g_ui.animations);
+        m_shelf_seen = m_selected;
     }
-    m_shelf_scroll = g_ui.animations && !m_shelf_snap ? Math::Lerp(m_shelf_scroll, m_shelf_target, 1 - std::exp(-18 * g_ui.dt))
-                                     : m_shelf_target;
-    if (std::abs(m_shelf_target - m_shelf_scroll) < 0.5) m_shelf_scroll = m_shelf_target;
     m_shelf_snap = false;
-    const double slide = px(m_shelf_scroll);
+    const double slide = px(m_shelf_sc.offset());
+    // Carts lean a little against fast motion; a soft tick as a cart passes the middle while dragged.
+    m_shelf_lean.step(g_ui.animations ? scroll::lean_for(m_shelf_sc.s.velocity()) : 0.0, g_ui.dt, g_ui.animations,
+                      motion::kQuick);
+    if (n > 0) {
+        const double mid = m_shelf_sc.offset() + view_w / 2 - row_x;
+        int at = 0;
+        for (double edge = 0; at + 1 < n && edge + widths[at] + kGap / 2 < mid; at++) edge += widths[at] + kGap;
+        if (m_shelf_detent.update(at, g_ui.clock, m_shelf_sc.s.dragging())) g_ui.play(Sfx::Tick, scroll::kDetentVolume);
+    }
     double x = x0 - slide;
     RectF play_from{0, 0, 0, 0};
     m_shelf_carts.assign((size_t)n, RectF{0, 0, 0, 0});
@@ -1024,27 +1059,31 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         const double w = px(cart_w(i)), h = px(n64 ? 300 : 320);
         const RectF base{x, cy + px(320) - h, w, h};
         // The selected cart stands 20 px up, a hovered one rises 6 px; a pressed one dips 2 px.
-        const Feel feel_i = feel(base.stretched(px(20), 0, 0, 0));
+        // Carts are told apart by their place in the row, as they move while held.
+        const Feel feel_i = feel(kShelfCartKey + (uint64)i, base.stretched(px(20), 0, 0, 0).mouseOver(), live);
         const double lift = (i == m_selected ? motion::kCartLift : feel_i.over ? motion::kCartHoverLift : 0.0) -
                             (feel_i.held ? motion::kCartPressDip : 0.0);
         m_lift[i].step(lift, g_ui.dt, g_ui.animations);
         const RectF cr = base.movedBy(0, -px(m_lift[i].x));
-        const auto label = app::cart_label(g.game.title);
-        const std::string sid = m_library->cartridge_save(g.game.id);
-        String last;
-        if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
-            last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
-        // A Game Boy label shows the save in the cartridge: "RED · 0:17", or "New save".
-        CartArt art{g.game.id, u8(label.kicker), u8(label.name), n64 ? String() : save_line(summary(sid), false),
-                    n64 ? String() : last, n64};
-        if (i == m_selected) {
-            RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
-        } else if (feel_i.hover > 0) { // a larger shadow, never the glow
-            RoundRect{cr, px(18)}.drawShadow(Vec2{0, px(16)}, px(30), 0, with_alpha(t.shadow, feel_i.hover));
-        }
         m_shelf_carts[i] = cr;
-        if (!pak_holds(i) && pak_port(i) == 0) draw_cartridge(cr, art, false); // else it has left the shelf
-        if (i == m_selected) selection_ring(RoundRect{cr, px(18)});
+        if (cr.x < W && cr.x + cr.w > 0) {
+            const auto label = app::cart_label(g.game.title);
+            const std::string sid = m_library->cartridge_save(g.game.id);
+            String last;
+            if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
+                last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
+            // A Game Boy label shows the save in the cartridge: "RED · 0:17", or "New save".
+            CartArt art{g.game.id, u8(label.kicker), u8(label.name), n64 ? String() : save_line(summary(sid), false),
+                        n64 ? String() : last, n64};
+            const Transformer2D lean{Mat3x2::Rotate(Math::ToRadians(m_shelf_lean.x), Vec2{cr.center().x, base.y + base.h})};
+            if (i == m_selected) {
+                RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
+            } else if (feel_i.hover > 0) { // a larger shadow, never the glow
+                RoundRect{cr, px(18)}.drawShadow(Vec2{0, px(16)}, px(30), 0, with_alpha(t.shadow, feel_i.hover));
+            }
+            if (!pak_holds(i) && pak_port(i) == 0) draw_cartridge(cr, art, false); // else it has left the shelf
+            if (i == m_selected) selection_ring(RoundRect{cr, px(18)});
+        }
         if (feel_i.over) Cursor::RequestStyle(CursorStyle::Hand);
         if (feel_i.fired) {
             if (m_selected != i) g_ui.play(Sfx::Tick);
@@ -1058,6 +1097,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const RectF ledge{x0 - px(56) - slide, cy + px(320), px(std::max(1460.0, row_w + 112)), px(26)};
     ledge.rounded(ledge.h / 2).drawShadow(Vec2{0, px(10)}, px(24), 0, t.shadow);
     ledge.rounded(ledge.h / 2).draw(t.surface);
+    edge_fades(RectF{0, band.y - px(40), W, band.h + px(60)}, Axis::X, m_shelf_sc.offset(), max_scroll, t.bg);
 
     // Detail card for the selected cart
     if (m_selected < 0 || m_selected >= n) return;
