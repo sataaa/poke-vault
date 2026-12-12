@@ -667,7 +667,13 @@ static void test_runtime_tar_unpack() {
     PROCESS_INFORMATION pi = {};
     std::wstring c = cmd;
     CHECK(CreateProcessW(NULL, c.data(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi));
-    WaitForSingleObject(pi.hProcess, 30000);
+    // A hard limit: a tar.exe that hangs is ended, never left behind.
+    if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_TIMEOUT) {
+        printf("  FAIL tar.exe did not pack the test archive within 30 s; ended\n");
+        g_failed++;
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     std::atomic<bool> cancel{false};
@@ -681,6 +687,10 @@ static void test_runtime_tar_unpack() {
     fs::create_directories(dir / "all");
     u = platform::unpack_archive(dir / "t.zip", dir / "all", 1, {}, cancel);
     CHECK(u.ok && platform::read_text(dir / "all/readme.txt") == "R");
+    // The time limit: with none left, tar.exe is ended and the unpacking fails.
+    fs::create_directories(dir / "late");
+    u = platform::unpack_archive(dir / "t.zip", dir / "late", 1, {}, cancel, {}, 0);
+    CHECK(!u.ok && u.timed_out && !u.cancelled && u.detail.find("did not finish") != std::string::npos);
     write_file(dir / "broken.7z", "not an archive");
     u = platform::unpack_archive(dir / "broken.7z", dir / "all", 1, {}, cancel);
     CHECK(!u.ok && !u.detail.empty());

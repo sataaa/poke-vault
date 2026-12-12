@@ -222,7 +222,7 @@ pvprobe link pokered pokeblue --mute --detach-at 4000
 
 ### Checking the link cable
 
-`link-check.exe` (built by `tools/host-build/build.sh` into `D:\games\poke-vault\build\link-check\`) plays whole trades and battles between two real games, without a window and without a person. It uses the host's own sessions, save library and cable relay, in a scratch data folder; your saves are not touched and every game is muted.
+`link-check.exe` (built by `PV_LINK_CHECK=1 tools/host-build/build.sh` into `D:\games\poke-vault\build\link-check\`) plays whole trades and battles between two real games, without a window and without a person. It uses the host's own sessions, save library and cable relay, in a scratch data folder; your saves are not touched and every game is muted.
 
 ```bat
 set DIRS=--games D:\games\poke-vault\app\games --saves D:\games\poke-vault\build\reference\saves --work D:\games\poke-vault\build\link-check\work
