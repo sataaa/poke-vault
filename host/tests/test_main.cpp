@@ -9,10 +9,12 @@
 // firewall rule (what the rules mean, the helper's arguments, the step with a pretended prompt;
 // firewall_tests.hpp, which never changes a rule), and the interaction layer (activate on release,
 // motion tokens, Animations off, spring, fades, page cross-fade; interaction_tests.hpp) and the shared
-// scroller (drag, glide, rubber band, catch, wheel, keys, thumb; scroll_tests.hpp).
+// scroller (drag, glide, rubber band, catch, wheel, keys, thumb; scroll_tests.hpp), and the ROMs
+// folder (hashes, zips, the scan and its watch; rom_tests.hpp).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
 //              [folder holding the pinned runtime archives] [work folder for installing them]
+//              [the player's ROMs folder, only read]
 //
 // The first optional folder adds checks against real saves (every *.sav in it must
 // be a valid Gen 1 save). The second one, the app's games folder, checks that the
@@ -20,7 +22,7 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RuntimePins,RuntimeInstall,FirewallSetup}.cpp host/src/platform/{Fs,Log,Sha256,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup}.cpp host/src/platform/{Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -101,8 +103,8 @@ static void test_games_json() {
     std::string err;
     auto games = app::parse_games_json(platform::read_text(games_json_path), &err);
     CHECK(err.empty());
-    CHECK(games.size() == 7);
-    if (games.size() == 7) {
+    CHECK(games.size() == 8);
+    if (games.size() == 8) {
         CHECK(games[0].id == "pokered");
         CHECK(games[0].exe == "pokered.exe");
         CHECK(games[0].rom_file == "pokered.gb");
@@ -117,11 +119,17 @@ static void test_games_json() {
         CHECK(games[5].platform == "gb");
         CHECK(games[6].id == "pokestadium");
         CHECK(games[6].platform == "n64");
+        CHECK(games[6].core == "mupen64plus_next" && games[0].core == "gambatte");
+        CHECK(games[6].transfer_pak_games.size() == 3 && games[6].own_save_size == 0x20000);
+        CHECK(games[7].id == "pokestadium2" && games[7].exe.empty() && games[7].platform == "n64");
+        CHECK(games[7].transfer_pak_games.size() == 6 && games[7].accepted.size() == 1);
+        CHECK(games[7].accepted[0].rom_sha1 == "d8343e69a7dc63b869cf6361d87cde64444281d3");
+        for (const auto& g : games) CHECK(!g.accepted.empty() && g.accepted[0].rom_sha1.size() == 40 && g.accepted[0].rom_size > 0);
     }
     app::parse_games_json("{ not json", &err);
     CHECK(!err.empty());
     auto none = app::parse_games_json("{\"games\": [{\"id\": \"x\"}]}", &err);
-    CHECK(none.empty()); // no exe / romFile: dropped
+    CHECK(none.empty()); // no accepted dump: dropped
 }
 
 static void test_build_info() {
@@ -3802,12 +3810,15 @@ static void test_dialog_pads() {
     CHECK(d.pressed(1, pad::Start, 9.04) == 0);
 }
 
+#include "rom_tests.hpp"
+
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
     installed_games_dir = argc > 3 ? argv[3] : "";
     runtime_archives_dir = argc > 4 ? argv[4] : "";
     runtime_work_dir = argc > 5 ? argv[5] : "";
+    roms_dir = argc > 6 ? argv[6] : "";
     g_tmp_root = fs::temp_directory_path() / "pokevault-host-tests";
     std::error_code ec;
     fs::remove_all(g_tmp_root, ec);
@@ -3935,6 +3946,15 @@ int main(int argc, char** argv) {
         {"scroll_click_or_drag", scroll_tests::test_scroll_click_or_drag},
         {"scroll_keys_after_drag", scroll_tests::test_scroll_keys_after_drag},
         {"scroll_thumb_detent_lean", scroll_tests::test_scroll_thumb_detent_lean},
+        {"sha1_crc_inflate", rom_tests::test_sha1_crc_inflate},
+        {"zip_reading", rom_tests::test_zip_reading},
+        {"rom_identify_and_resemble", rom_tests::test_identify_and_resemble},
+        {"rom_carts_and_read", rom_tests::test_carts_and_read_rom},
+        {"rom_scanner", rom_tests::test_rom_scanner},
+        {"rom_scan_kept", rom_tests::test_rom_scan_kept},
+        {"rom_dex_pictures_from_zip", rom_tests::test_dex_pictures_from_zip},
+        {"rom_transfer_pak_needs_a_build", rom_tests::test_transfer_pak_needs_a_build},
+        {"rom_real_folder", rom_tests::test_real_roms_folder},
         {"firewall_evaluate", firewall_tests::test_firewall_evaluate},
         {"firewall_helper_args", firewall_tests::test_firewall_helper_args},
         {"firewall_setup_flow", firewall_tests::test_firewall_setup_flow},
