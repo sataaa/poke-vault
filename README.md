@@ -68,7 +68,7 @@ The steps, options and pinned versions of each build are in [`tools/gb-build/REA
 
 `PokeVault.exe` is the host: the cartridge shelf, the handhelds and the TV the games play on, saves and settings.
 
-On first launch Poke Vault asks for a profile name. Pick a cartridge and press **Play**. The game boots inside a handheld and the shelf shrinks into the top row.
+On first launch Poke Vault asks for a profile name, then offers the game runtime (below). Pick a cartridge and press **Play**. The game boots inside a handheld and the shelf shrinks into the top row.
 
 Up to four games run at once, side by side in the order they were started. Click a cartridge in the top row for its details and **Start on its own** (or connected by a [link cable](#link-cable)); a fifth can start once one is turned off. Each cartridge can run only once at a time; clicking a cart that is already playing focuses its handheld.
 
@@ -78,6 +78,18 @@ Up to four games run at once, side by side in the order they were started. Click
 - Esc moves keyboard focus to the tabs (Left from the first tab reaches the top-row cartridges); F1–F4 give it back to the games. F1–F4 and Esc never reach a game, and no game gets input while the window is in the background.
 
 Closing the window saves and turns off every running game.
+
+### Game runtime
+
+The games will run in [RetroArch](https://www.retroarch.com/) 1.22.2 with the Gambatte and Mupen64Plus-Next cores, exactly as the libretro team releases them. Poke Vault does not include them: the second step of the first launch, or **Settings → Game runtime**, downloads them once (about 430 MB) from `buildbot.libretro.com`. Nothing is downloaded before you press **Download**.
+
+- Every file is checked against the SHA-256 that Poke Vault pins in [`protocol/runtime.json`](protocol/runtime.json): the two archives, and every program inside them. A file that does not match is never installed. The cores come from the 1.22.2 stable bundle, because the nightly builds change every day.
+- The download continues in the background while you use the app; **Pause**, **Resume** and **Cancel** keep what was downloaded, and so does closing Poke Vault: the next download continues where it stopped.
+- **I have the files in a folder** installs without the network, from a folder that holds `RetroArch.7z` and `RetroArch_cores.7z` as downloaded from the addresses in `runtime.json`, or an unpacked `RetroArch-Win64` folder with the two cores in its `cores\` folder. The same checks apply.
+- It is installed in `retroarch\` beside the app folder (`D:\games\poke-vault\retroarch\` by default), and Poke Vault never changes it afterwards except through this page. Partial downloads wait in `retroarch-setup\` next to it.
+- **Check files** reads every program again; **Repair** replaces only those that changed or went missing (it downloads the archive that holds them again). **Update** appears when a newer Poke Vault pins a newer runtime. While games run, Repair and Update wait.
+- The archives are unpacked with the `tar.exe` that comes with Windows. On Windows 10 it cannot open `.7z` files; use an unpacked folder there.
+- Until the runtime is installed, **Play** says so and stays off. The games of this version do not use it yet; later versions run them in it.
 
 ### Pokémon Stadium
 
@@ -156,7 +168,7 @@ None of this is needed to play.
 PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
-`--data-dir` keeps all data in another folder. `--play` starts that cartridge at start; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
+`--data-dir` keeps all data in another folder. `--runtime-dir DIR` uses another game runtime folder, and `--open setup-runtime`, `--open game-runtime` or `--open settings` starts on that screen. `--play` starts that cartridge at start, with or without the game runtime; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For Red's title screen, frame 1650 is `EDF5413F`.
 
 ### Testing a spoke with pvprobe
 
@@ -248,7 +260,7 @@ link-check journey --install-root D:\games\poke-vault\app --data-dir D:\games\po
 
 At the end `library.json` has no lock and `sessions\` and `quarantine\` are empty. A save must stand in the Viridian Pokémon Center with the Pokédex and exactly one Pokémon, a Charmander; B's must be level 6 (the Prime Cup steps send it out first, `lead 4 6`); A's bag must be empty and its item PC must hold exactly one Potion, as the reference saves do. Stop 1 checks this and names what does not fit. One line per stop, then `JOURNEY PASSED`; a failure names its stop and keeps the data folder, the pictures and the logs.
 
-`link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
+`link-check window onboarding|runtime|link|stadium|interrupt --app DIR --data-dir DIR --out DIR [--from DATA_DIR] [--save-a A.sav --save-b B.sav] [--seconds N] [--block 2|3] [--runtime-dir DIR]` runs `PokeVault.exe` itself on a desktop nobody sees, takes pictures of its window and closes it with the normal close message: the first start with sounds off, `runtime`: the game runtime step, the Game runtime page and Settings at 1280×720 (each start gets a runtime folder inside the data folder, or the one `--runtime-dir` names, and nothing may be written to it), Red and Blue linked, Stadium with Red's save in port 1, and `interrupt`: while the closing app stores Stadium's saves, the check holds one file open without allowing it to be replaced, ends the app right after the file before it was replaced, and requires the next start to finish the storing.
 
 `tools/fresh-check.sh` does all of this on a fresh install: `build` clones the repository into `build\fresh` and runs the commands of "Build everything" in a shell with only the programs the README names; `journey` runs three journeys in a row; `window` runs the window checks with the last journey's data; `verify-untouched` shows that your own app, saves and ROMs did not change.
 

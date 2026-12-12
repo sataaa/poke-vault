@@ -3,6 +3,9 @@
 // with the normal close message, as a click on its close box does.
 //
 //   onboarding   only a config.json that turns the sounds off: the first start
+//   runtime      a profile, no game runtime: the setup step, Settings -> Game runtime and
+//                Settings, with the window at 1280x720 (--runtime-dir: show that install instead);
+//                nothing may be written to the runtime folder without a press of Download
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
 //   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
@@ -26,15 +29,16 @@ namespace {
 
 struct WindowOptions {
     std::string what;
-    fs::path app, data, out, from, save_a, save_b;
+    fs::path app, data, out, from, save_a, save_b, runtime;
     int seconds = 40;
     int block = 3; // interrupt: the file held open, 2 = port 1, 3 = port 2 (1 is Stadium's own save)
 };
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
-            "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n",
+            "%s\nusage: link-check window onboarding|runtime|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
+            "                  [--runtime-dir DIR]\n",
             why);
     return 2;
 }
@@ -64,6 +68,7 @@ public:
         try {
             prepare();
             if (o.what == "interrupt") interrupt();
+            else if (o.what == "runtime") runtime();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -101,8 +106,12 @@ private:
         require(!fs::exists(o.data) || fs::is_empty(o.data, ec), "the data folder " + o.data.string() + " is not empty");
         fs::create_directories(paths.root);
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "interrupt" && o.from.empty()) {
-            config = "{\"version\":1,\"profileName\":\"Tester\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
+        const std::string profile =
+            "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
+        if (o.what == "runtime") {
+            config = profile;
+        } else if (o.what == "interrupt" && o.from.empty()) {
+            config = profile;
             const auto text = read_file(o.app / "games.json");
             std::string err;
             const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
@@ -117,7 +126,7 @@ private:
             fs::copy(o.from / "PokeVault", paths.root, fs::copy_options::recursive, ec);
             require(!ec, "cannot copy " + o.from.string() + ": " + ec.message());
             fs::remove_all(paths.logs(), ec);
-            config = "{\"version\":1,\"profileName\":\"Tester\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
+            config = profile;
             app::SaveLibrary library(paths);
             std::string err;
             library.load(&err);
@@ -145,7 +154,7 @@ private:
         FreeEnvironmentStringsW(all);
         env += L"LOCALAPPDATA=" + o.data.wstring() + L'\0';
         env += L'\0';
-        std::wstring cmd = quoted((o.app / "PokeVault.exe").wstring()) + options;
+        std::wstring cmd = quoted((o.app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
         std::wstring desk = L"pokevault-check";
         STARTUPINFOW si = {sizeof si};
         si.lpDesktop = desk.data();
@@ -289,6 +298,53 @@ private:
         return found;
     }
 
+    // The game runtime folder this check gives the app: its own, unless --runtime-dir names one.
+    fs::path runtime_dir() const { return o.runtime.empty() ? o.data / "retroarch" : o.runtime; }
+
+    // Makes the window's inside exactly w x h pixels.
+    void resize_client(HWND w, int width, int height) {
+        ShowWindow(w, SW_RESTORE);
+        Sleep(300);
+        RECT r = {0, 0, width, height};
+        AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(w, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
+        SetWindowPos(w, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        Sleep(800);
+        RECT c;
+        GetClientRect(w, &c);
+        say("window inside: %ldx%ld", c.right, c.bottom);
+        require(c.right == width && c.bottom == height, "the window could not be made " + std::to_string(width) + "x" + std::to_string(height));
+    }
+
+    void runtime() {
+        const fs::path rt = runtime_dir(), setup = fs::path(rt).concat("-setup");
+        const bool given = !o.runtime.empty();
+        HWND w = start(L" --open setup-runtime");
+        Sleep(4000);
+        require(capture(w, "runtime-setup-step"), "the setup step picture is empty");
+        resize_client(w, 1280, 720);
+        require(capture(w, "runtime-setup-step-720"), "the setup step picture is empty");
+        close_normally(w, 30);
+        w = start(L" --open game-runtime");
+        Sleep(3000);
+        resize_client(w, 1280, 720);
+        Sleep(1000);
+        require(capture(w, "runtime-page-720"), "the Game runtime page picture is empty");
+        close_normally(w, 30);
+        w = start(L" --open settings");
+        Sleep(3000);
+        resize_client(w, 1280, 720);
+        Sleep(1000);
+        require(capture(w, "settings-720"), "the Settings picture is empty");
+        close_normally(w, 30);
+        std::error_code ec;
+        if (!given) require(!fs::exists(rt, ec) && !fs::exists(setup, ec), "something was written to the runtime folder without Download");
+        else require(!fs::exists(setup, ec), "a check of an installed runtime wrote to " + setup.string());
+        const std::string log = text_of(paths.host_log());
+        require(log.find("game runtime: RetroArch") != std::string::npos, "host.log does not report the game runtime");
+        say("PASS window runtime: setup step and Game runtime page pictured (1280x720), nothing downloaded or written%s",
+            given ? " (installed runtime shown)" : "");
+    }
+
     void plain() {
         std::wstring options;
         int sessions = 0;
@@ -424,7 +480,8 @@ int window_main(int argc, char** argv) {
     WindowOptions o;
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
-    if (o.what != "onboarding" && o.what != "link" && o.what != "stadium" && o.what != "interrupt") return usage_window("unknown check");
+    if (o.what != "onboarding" && o.what != "runtime" && o.what != "link" && o.what != "stadium" && o.what != "interrupt")
+        return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
         if (i + 1 >= argc) return usage_window(("missing value or unknown option: " + a).c_str());
@@ -436,6 +493,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--block") o.block = atoi(argv[++i]);
         else if (a == "--save-a") o.save_a = argv[++i];
         else if (a == "--save-b") o.save_b = argv[++i];
+        else if (a == "--runtime-dir") o.runtime = argv[++i];
         else return usage_window(("unknown option: " + a).c_str());
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
