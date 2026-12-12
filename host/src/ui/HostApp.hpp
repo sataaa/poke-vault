@@ -5,6 +5,7 @@
 
 #include <Siv3D.hpp>
 
+#include <array>
 #include <deque>
 #include <filesystem>
 #include <map>
@@ -41,6 +42,7 @@ struct StartupOptions {
     double ui_freeze = -1; // --ui-freeze T: with --ui-step, the UI clock stops at T seconds
     std::string then_open; // --then-open <tab>@T: change to that tab (library|saves|settings) at T seconds of UI clock
     double then_open_at = 0;
+    bool settings_walk = false; // --settings-walk: Settings focus walks the rows, host.log says what was visible
 };
 
 struct DetectedController {
@@ -313,7 +315,8 @@ private:
     double m_pak_t = 0;                    // time in this phase
     bool m_pak_start = false;              // after Leaving: start without cartridges
     uint64 m_pak_rev = 0;
-    double m_pak_scroll = 0;               // how far the cart row is slid left, in design pixels
+    ScrollArea m_pak_sc;                   // the cart row, slid left by its offset (design pixels)
+    int m_pak_seen = -1;                   // the focused cart the row last followed
     int m_pak_clicks = 0;                  // seat clicks played while loading
     std::array<double, app::pak::kPorts> m_pak_fill{}; // how far each slot's cart has popped in
     std::map<std::string, double> m_pak_lift;
@@ -337,7 +340,12 @@ private:
     Array<motion::Spring> m_lift;     // each shelf cart's lift (selected, hovered, pressed)
     Array<motion::Spring> m_row_lift; // each top-row cart's rise
     bool m_shelf_snap = false; // the shelf appears at the selected cart instead of sliding to it
-    double m_shelf_scroll = 0, m_shelf_target = 0; // how far the cart row is slid left, in design pixels
+    ScrollArea m_shelf_sc;     // the cart row, slid left by its offset (design pixels)
+    int m_shelf_seen = -1;     // the selection the row last followed
+    motion::Spring m_shelf_lean; // degrees the shelf carts lean against fast motion
+    scroll::Detent m_shelf_detent;
+    ScrollArea m_row_sc;       // the top-row carts when they overflow
+    int m_row_seen = -1;       // the keyboard focus the top row last followed
     double m_tab_t = 0; // time since the visible page changed
     MSRenderTexture m_page_rt[2]; // the page layer: the live page, and the old page while it fades
     int m_page_last = -1;         // the layer the page was drawn into last
@@ -413,6 +421,11 @@ private:
 
     // settings
     int m_set_focus = 0;
+    ScrollArea m_set_sc;                      // the page, when it is taller than the window (design pixels)
+    int m_set_seen = -1;                      // the row the page last brought into view
+    std::array<std::pair<double, double>, 32> m_set_spans{}; // each row's top and bottom in the page
+    double m_set_content_h = 0;               // the page's height as drawn last
+    double m_set_walk_t = 0;
     int m_set_col = 0; // mapping row: 0 keyboard, 1 controller
     enum class Edit { None, ProfileName, SavesFolder };
     Edit m_edit = Edit::None;
@@ -433,7 +446,7 @@ private:
     int m_sv_row = 0, m_sv_col = 0;
     bool m_sv_follow = false; // scroll the focused row into view
     double m_sv_open_t = 1;   // time since the open cartridge changed
-    double m_sv_scroll = 0;
+    ScrollArea m_sv_sc;        // the open cartridge's list (design pixels)
     std::string m_sv_focus_save; // focus this save's row once it is listed
     mutable uint64 m_sum_rev = 0;
     mutable std::map<std::string, app::SaveSummary> m_summaries;
@@ -454,7 +467,7 @@ private:
     double m_dex_k = 0;          // 0 docked .. 1 open
     DexFocus m_dex_focus = DexFocus::All;
     app::dex::Filter m_dex_filter = app::dex::Filter::All;
-    double m_dex_scroll = 0; // in design pixels
+    ScrollArea m_dex_sc; // the grid (design pixels)
     uint64 m_dex_rev = 0;
     int m_dex_size = app::dex::kGen1Size, m_dex_owned = 0;
     app::dex::Owners m_dex_owners{};

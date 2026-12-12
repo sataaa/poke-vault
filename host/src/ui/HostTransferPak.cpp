@@ -77,7 +77,8 @@ void HostApp::open_transfer_pak(int game) {
     m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games));
     m_pak_phase = PakPhase::Choose;
     m_pak_t = 0;
-    m_pak_scroll = 0;
+    m_pak_sc = ScrollArea{};
+    m_pak_seen = -1;
     m_pak_fill.fill(0);
     m_pak_lift.clear();
     m_dialog_pads.open();
@@ -217,25 +218,23 @@ void HostApp::draw_transfer_pak() {
     const double carts_y = card.y + px(128 + 130);
     const int n = (int)m_pak.carts().size();
 
-    // Where the carts stand. More than four slide sideways, the focused one always in view.
+    // Where the carts stand: the shared scroller (dragged, flicked, wheeled); the focused cart
+    // is brought into view when the focus moves.
     const double pitch = n <= 3 ? 256 : n == 4 ? 224 : 200;
     const double row_w = n > 0 ? (n - 1) * pitch + kCartW : 0, view_w = kCardW - 2 * kInset;
     const double most = std::max(0.0, row_w - view_w);
-    if (n > 0 && most > 0) {
-        const double at = m_pak.focused_cart() * pitch;
-        double target = std::clamp(m_pak_scroll, at + kCartW + (m_pak.focused_cart() + 1 < n ? pitch - kCartW + 24 : 0) - view_w,
-                                   std::max(0.0, at - (m_pak.focused_cart() > 0 ? pitch - kCartW + 24 : 0)));
-        target = std::clamp(target, 0.0, most);
-        m_pak_scroll = g_ui.animations && fresh ? Math::Lerp(m_pak_scroll, target, 1 - std::exp(-18 * dt)) : target;
-        if (std::abs(target - m_pak_scroll) < 0.5) m_pak_scroll = target;
-    } else {
-        m_pak_scroll = 0;
-    }
-    const double first = most > 0 ? -m_pak_scroll : (view_w - row_w) / 2;
     const RectF view{x0 - px(8), card.y + px(128 + 62), inner + px(16), px(300)};
+    m_pak_sc.update(view, most, Axis::X, pitch, choosing && fresh);
+    if (const int f = m_pak.focused_cart(); n > 0 && f != m_pak_seen) {
+        if (f >= 0) // at once when the picker opens
+            m_pak_sc.s.bring_into_view(f * pitch, f * pitch + kCartW, view_w, f > 0 && f + 1 < n ? pitch - kCartW + 24 : 0,
+                                       g_ui.animations && m_pak_seen >= 0);
+        m_pak_seen = f;
+    }
+    const double first = (most > 0 ? 0.0 : (view_w - row_w) / 2) - m_pak_sc.offset();
     // More carts to the side: an arrow that is also a button, over the carts.
     auto arrow = [&](int side) -> Optional<Circle> {
-        if (!choosing || most <= 0 || (side < 0 ? m_pak_scroll < 1 : m_pak_scroll > most - 1)) return none;
+        if (!choosing || most <= 0 || (side < 0 ? m_pak_sc.offset() < 1 : m_pak_sc.offset() > most - 1)) return none;
         return Circle{side < 0 ? card.x + px(22) : card.x + card.w - px(22), carts_y + px(kCartH / 2), px(24)};
     };
     const bool over_arrow = (arrow(-1) && arrow(-1)->mouseOver()) || (arrow(1) && arrow(1)->mouseOver());
@@ -278,7 +277,7 @@ void HostApp::draw_transfer_pak() {
                     Cursor::RequestStyle(CursorStyle::Hand);
                     // One that is cut off would slide away under the mouse.
                     const bool whole = at[i].x >= view.x && at[i].x + at[i].w <= view.x + view.w;
-                    if (whole && !Cursor::Delta().isZero() && m_pak.focused_cart() != i) m_pak.focus_cart(i);
+                    if (whole && !Cursor::Delta().isZero() && !m_pak_sc.s.held() && !m_pak_sc.s.moving() && m_pak.focused_cart() != i) m_pak.focus_cart(i);
                     if (fresh && feel(kPakCartKey + (uint64)i, true).fired) {
                         m_pak.focus_cart(i);
                         toggle_pak_cart(i);

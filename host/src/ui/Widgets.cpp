@@ -9,10 +9,10 @@ namespace pv::ui {
 
 Ui g_ui;
 
-void Ui::play(Sfx s) const {
+void Ui::play(Sfx s, double volume) const {
     size_t i = (size_t)s;
     if (!sounds || i >= sfx.size() || sfx[i].isEmpty()) return;
-    sfx[i].playOneShot(ui_volume);
+    sfx[i].playOneShot(ui_volume * volume);
 }
 
 ColorF with_alpha(const ColorF& c, double a) { return ColorF{c.r, c.g, c.b, c.a * a}; }
@@ -194,6 +194,62 @@ Feel feel(const RectF& r, bool enabled) { return feel(key_of(r), r.mouseOver(), 
 bool clicked(const RectF& r) { return feel(r).fired; }
 bool held_now(const RectF& r) {
     return g_ui.press.busy() && g_ui.press.owner() == key_of(r) && MouseL.pressed() && r.mouseOver();
+}
+
+void ScrollArea::update(const RectF& view, double max, Axis axis, double step, bool live) {
+    s.set_max(max);
+    s.frame(g_ui.dt, g_ui.animations);
+    const Vec2 c = Cursor::PosF();
+    const double pos = (axis == Axis::X ? c.x : c.y) / g_ui.u;
+    const bool over = live && !g_ui.mouse_consumed && view.mouseOver();
+    const ix::Pointer p = live && thumb_grab < 0 ? ix::Pointer{MouseL.down(), MouseL.pressed(), MouseL.up()} : ix::Pointer{};
+    // 6 px of pointer travel at 100 % Windows scaling, in reference pixels.
+    const double threshold = scroll::kDragThreshold * std::max(1.0, Window::GetState().scaling) / g_ui.u;
+    s.pointer(p, pos, over && !g_ui.press.busy(), threshold, g_ui.animations, &g_ui.press);
+    if (!over || s.held()) return;
+    if (const double w = Mouse::Wheel(); w != 0) s.wheel(w, step, g_ui.animations);
+    // A touchpad's sideways scroll moves a row with the fingers.
+    if (const double h = Mouse::WheelH(); h != 0 && axis == Axis::X) s.nudge(h * 120 / g_ui.u);
+}
+
+void scrollbar(const RectF& track, ScrollArea& a, double view_len, bool live) {
+    const Theme& t = T();
+    const double max = a.s.max();
+    if (max <= 0) {
+        a.thumb_grab = -1;
+        return;
+    }
+    track.rounded(track.w / 2).draw(t.surface_alt);
+    const double len = track.h / g_ui.u;
+    const scroll::Thumb th = scroll::thumb(len, view_len, max, std::clamp(a.offset(), 0.0, max));
+    const RectF thumb_r{track.x, track.y + px(th.pos), track.w, px(th.len)};
+    const double y = Cursor::PosF().y / g_ui.u;
+    const Feel f = feel(thumb_r.stretched(px(6), 0), live && a.thumb_grab < 0 && !a.s.held());
+    if (live && f.held && MouseL.down()) a.thumb_grab = y - th.pos; // taken
+    if (a.thumb_grab >= 0) {
+        if (!MouseL.pressed() || !live) a.thumb_grab = -1;
+        else a.s.jump(scroll::offset_for_thumb(y - a.thumb_grab, len, view_len, max));
+    } else if (live && !g_ui.mouse_consumed && MouseL.down() && !g_ui.press.busy() && track.stretched(px(6), 0).mouseOver()) {
+        // A press on the track pages towards it.
+        const double page = view_len * 0.9;
+        a.s.scroll_to(a.s.settled() + (y < track.y / g_ui.u + th.pos ? -page : page), g_ui.animations);
+    }
+    const double level = a.thumb_grab >= 0 ? 1.0 : f.hover;
+    thumb_r.rounded(track.w / 2).draw(with_alpha(t.ink_muted, 0.45 + 0.20 * level));
+    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+}
+
+void edge_fades(const RectF& view, Axis axis, double offset, double max, const ColorF& color) {
+    const double w = px(48);
+    const double a0 = clamp01(offset / 48), a1 = clamp01((max - offset) / 48);
+    const ColorF clear = with_alpha(color, 0.0);
+    if (axis == Axis::X) {
+        if (a0 > 0) RectF{view.x, view.y, w, view.h}.draw(Arg::left = with_alpha(color, a0), Arg::right = clear);
+        if (a1 > 0) RectF{view.x + view.w - w, view.y, w, view.h}.draw(Arg::left = clear, Arg::right = with_alpha(color, a1));
+    } else {
+        if (a0 > 0) RectF{view.x, view.y, view.w, w}.draw(Arg::top = with_alpha(color, a0), Arg::bottom = clear);
+        if (a1 > 0) RectF{view.x, view.y + view.h - w, view.w, w}.draw(Arg::top = clear, Arg::bottom = with_alpha(color, a1));
+    }
 }
 
 void draw_hover(const RoundRect& rr, const Feel& f, bool filled) {

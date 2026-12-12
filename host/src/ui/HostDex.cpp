@@ -115,7 +115,7 @@ void HostApp::close_dex() {
 void HostApp::set_dex_filter(dex::Filter f) {
     if (m_dex_filter == f) return;
     m_dex_filter = f;
-    m_dex_scroll = 0;
+    m_dex_sc.s.jump(0);
     m_dex_list = dex::list_species(m_dex_owners, m_dex_size, f);
     g_ui.play(Sfx::Tick);
 }
@@ -145,24 +145,25 @@ void HostApp::handle_dex_keys() {
         else if (KeyDown.down()) m_dex_focus = (DexFocus)m_dex_filter;
         break;
     case DexFocus::List: {
-        if (KeyUp.down() && m_dex_scroll <= 0) {
+        if (KeyUp.down() && m_dex_sc.s.settled() <= 0) {
             m_dex_focus = (DexFocus)m_dex_filter;
             break;
         }
-        // One row per press; holding the key keeps going.
-        auto move = [](const Input& key) {
-            if (key.down()) return kRow;
-            return key.pressedDuration() > 0.35s ? kRow * 8 * g_ui.dt : 0.0;
-        };
-        m_dex_scroll += move(KeyDown) - move(KeyUp);
+        // One row per press, eased; holding the key keeps going.
+        for (int way : {1, -1}) {
+            const Input& key = way > 0 ? KeyDown : KeyUp;
+            if (key.down()) m_dex_sc.s.scroll_to(m_dex_sc.s.settled() + way * kRow, g_ui.animations);
+            else if (key.pressedDuration() > 0.35s) m_dex_sc.s.jump(m_dex_sc.offset() + way * kRow * 8 * g_ui.dt);
+        }
         break;
     }
     }
-    if (KeyPageDown.down()) m_dex_scroll += kRow * 4;
-    if (KeyPageUp.down()) m_dex_scroll -= kRow * 4;
-    if (KeyHome.down()) m_dex_scroll = 0;
-    if (KeyEnd.down()) m_dex_scroll = dex_max_scroll();
-    m_dex_scroll = std::clamp(m_dex_scroll, 0.0, dex_max_scroll());
+    // PageUp/PageDown move four rows, Home/End to the ends, eased like the wheel.
+    m_dex_sc.s.set_max(dex_max_scroll());
+    if (KeyPageDown.down()) m_dex_sc.s.scroll_to(m_dex_sc.s.settled() + kRow * 4, g_ui.animations);
+    if (KeyPageUp.down()) m_dex_sc.s.scroll_to(m_dex_sc.s.settled() - kRow * 4, g_ui.animations);
+    if (KeyHome.down()) m_dex_sc.s.scroll_to(0, g_ui.animations);
+    if (KeyEnd.down()) m_dex_sc.s.scroll_to(dex_max_scroll(), g_ui.animations);
     if (m_dex_focus != before) g_ui.play(Sfx::Tick);
 }
 
@@ -261,21 +262,16 @@ void HostApp::draw_dex() {
 
     // List
     const RectF view = part(kView);
-    if (live && view.mouseOver() && Mouse::Wheel() != 0) m_dex_scroll += Mouse::Wheel() * kRow;
-    const double max_scroll = dex_max_scroll();
-    m_dex_scroll = std::clamp(m_dex_scroll, 0.0, max_scroll); // the list also shrinks when saves change
+    // The shared scroller: dragged with inertia, one row per wheel notch eased, a draggable thumb.
+    const double max_scroll = dex_max_scroll(); // the list also shrinks when saves change
+    m_dex_sc.update(view, max_scroll, Axis::Y, kRow, live);
     draw_dex_tiles(view, on_screen(view).stretched(1).asRect(), at_rest);
     if (m_dex_list.empty())
         text_center(tr(m_dex_filter == dex::Filter::Owned ? Str::DexNoneOwned : Str::DexNoneMissing), 24, view.center(),
                     t.ink_muted);
     if (max_scroll > 0) {
-        if (m_dex_scroll < max_scroll - 1)
-            RectF{view.x, view.y + view.h - px(14), view.w, px(14)}.draw(Arg::top = with_alpha(t.surface, 0.0),
-                                                                        Arg::bottom = t.surface);
-        const RectF bar{view.x + view.w + px(24), view.y, px(10), view.h};
-        bar.rounded(bar.w / 2).draw(t.surface_alt);
-        const double h = bar.h * kView.h / (kView.h + max_scroll);
-        RectF{bar.x, bar.y + (bar.h - h) * (m_dex_scroll / max_scroll), bar.w, h}.rounded(bar.w / 2).draw(with_alpha(t.ink_muted, 0.45));
+        edge_fades(RectF{view.x, view.y, view.w, view.h}, Axis::Y, m_dex_sc.offset(), max_scroll, t.surface);
+        scrollbar(RectF{view.x + view.w + px(24), view.y, px(10), view.h}, m_dex_sc, kView.h, live);
     }
     if (focused(DexFocus::List)) focus_ring(view.stretched(px(5)).rounded(px(20)));
 
@@ -295,7 +291,7 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
     const double w = (view.w - px(kGap) * (kColumns - 1)) / kColumns;
     Array<Tile> tiles;
     for (int i = 0; i < (int)m_dex_list.size(); i++) {
-        const double y = i / kColumns * kRow - m_dex_scroll;
+        const double y = i / kColumns * kRow - m_dex_sc.offset();
         if (y + kTileH <= 0 || y >= kView.h) continue;
         const int n = m_dex_list[i];
         tiles << Tile{n, RectF{view.x + i % kColumns * (w + px(kGap)), view.y + std::round(px(y)), w, px(kTileH)},

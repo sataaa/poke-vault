@@ -16,6 +16,9 @@
 //                Red and Blue started and joined by a cable, pictured at set times of the start;
 //                with --reference-app the same pictures of that app must match (the cart seat,
 //                power on, shelf collapse and cable plug kept), but for the selected cart's lift
+//   settings     a profile, Settings with --settings-walk (the keyboard focus goes through every row):
+//                at 1280x720 (the smallest window) and 1920x720 every row must be reached and be fully
+//                visible while focused
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
 //   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
@@ -47,7 +50,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]]\n",
             why);
@@ -82,6 +85,7 @@ public:
             else if (o.what == "runtime") runtime();
             else if (o.what == "firewall") firewall();
             else if (o.what == "motion") motion();
+            else if (o.what == "settings") settings();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -123,7 +127,7 @@ private:
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion") {
+        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -362,6 +366,50 @@ private:
         require(log.find("game runtime: RetroArch") != std::string::npos, "host.log does not report the game runtime");
         say("PASS window runtime: setup step and Game runtime page pictured (1280x720), nothing downloaded or written%s",
             given ? " (installed runtime shown)" : "");
+    }
+
+    // The rows host.log says the Settings walk reached at this window size, once it went round
+    // the page; each must have been fully visible.
+    void settings_walk(HWND w, int width, int height) {
+        resize_client(w, width, height);
+        const std::string size = std::to_string(width) + "x" + std::to_string(height);
+        const std::string tag = "settings walk " + size + " row ";
+        const auto at = Clock::now();
+        std::map<int, std::string> rows;
+        int rounds = 0;
+        for (;;) {
+            require(seconds_since(at) < 40, "the Settings walk did not go round the page at " + size);
+            Sleep(500);
+            std::istringstream log(text_of(paths.host_log()));
+            std::string line;
+            rows.clear();
+            rounds = 0;
+            int last = -1;
+            while (std::getline(log, line)) {
+                const size_t p = line.find(tag);
+                if (p == std::string::npos) continue;
+                const int row = atoi(line.c_str() + p + tag.size());
+                if (row < last) rounds++;
+                last = row;
+                if (rounds == 1) rows[row] = line.substr(p); // the first whole round after the resize settled
+            }
+            if (rounds >= 2) break;
+        }
+        require(rows.size() >= 19, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 19");
+        for (const auto& [row, line] : rows) {
+            say("  %s", line.c_str());
+            require(line.find("fully visible") != std::string::npos, size + ": a focused row was cut off: " + line);
+        }
+        require(capture(w, "settings-walk-" + size), "the Settings picture is empty");
+    }
+
+    void settings() {
+        HWND w = start(L" --open settings --settings-walk");
+        Sleep(2000);
+        settings_walk(w, 1280, 720); // the smallest window
+        settings_walk(w, 1920, 720); // wide and low
+        close_normally(w, 30);
+        say("PASS window settings: every Settings row reached by the keys and fully visible at 1280x720 and 1920x720");
     }
 
     // Pictures of one start of the app; true when host.log then holds `expect`.
@@ -644,7 +692,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
