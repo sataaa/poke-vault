@@ -155,6 +155,22 @@ bool RetroArchCommands::open(bool test_mode, bool achievements) {
     return true;
 }
 
+bool RetroArchCommands::attach(uint16_t command_port, uint16_t pad_port) {
+    if (m_impl || !command_port) return false;
+    auto p = std::make_unique<Impl>();
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data)) return false;
+    p->started = true;
+    if (!p->command.claim([&] { return command_port; })) return false;
+    if (pad_port) {
+        if (!p->pad.claim([&] { return pad_port; })) return false;
+        p->sender = std::make_unique<UdpSocket>();
+        if (!p->sender->connect_to(p->pad.get())) return false;
+    }
+    m_impl = std::move(p);
+    return true;
+}
+
 uint16_t RetroArchCommands::port() const { return m_impl ? m_impl->command.get() : 0; }
 uint16_t RetroArchCommands::pad_port() const { return m_impl ? m_impl->pad.get() : 0; }
 

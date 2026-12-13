@@ -64,6 +64,15 @@
 #include "app/Json.hpp"
 #include "platform/FirstFrame.hpp"
 
+#include <atomic>
+#include <thread>
+
+#include "Gen1Player.hpp"
+#include "RuntimePad.hpp"
+#include "app/Gen1Save.hpp"
+#include "app/SaveLibrary.hpp"
+#include "platform/RetroArchCommands.hpp"
+
 namespace {
 
 struct WindowOptions {
@@ -76,7 +85,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR]\n",
             why);
@@ -115,6 +124,7 @@ public:
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
             else if (o.what == "stage") stage();
+            else if (o.what == "cable") cable();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -160,7 +170,7 @@ private:
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
-            o.what == "embed" || o.what == "stage") {
+            o.what == "embed" || o.what == "stage" || o.what == "cable") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -1046,6 +1056,145 @@ private:
         return at == std::string::npos ? 0 : atoi(cfg.c_str() + at + key.size()); // slot 0 is RetroArch's default
     }
 
+    // Red and Blue in the game runtime joined by the cable (each holding its Viridian save), played by
+    // this program over their test channels (--test-pads: muted, achievements off). Red talks to the
+    // receptionist first; Blue only 9 s later.
+    void cable() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        {
+            const auto text = read_file(o.app / "games.json");
+            std::string err;
+            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+            app::InstalledGame red, blue;
+            for (const auto& g : catalog) {
+                if (g.id == "pokered") red.game = g;
+                if (g.id == "pokeblue") blue.game = g;
+            }
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed({red, blue});
+            require(library.import_save("pokeblue", o.save_b, &m_blue, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string());
+            if (library.cartridge_save("pokeblue") != m_blue) library.swap("pokeblue", m_blue);
+        }
+        const HWND w = start(L" --play pokered,pokeblue --link pokered,pokeblue --mute --test-pads --unplug-at 150");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 2, 30);
+        auto log_has = [&](const std::string& text) { return text_of(paths.host_log()).find(text) != std::string::npos; };
+        auto wait_log = [&](const std::string& text, int seconds) {
+            for (const auto until = Clock::now() + std::chrono::seconds(seconds); !log_has(text);) {
+                require(Clock::now() < until, "host.log never said: " + text);
+                Sleep(50);
+            }
+        };
+        wait_log("plugged in (connecting)", 40);
+        wait_log("connecting, the plug ends pulse", 20);
+        // The plug ends pulse while connecting (60-100 %, 1.2 s): two pictures half a period apart differ there.
+        const std::string log = text_of(paths.host_log());
+        const size_t at = log.find(": plug ends ");
+        require(at != std::string::npos, "no plug end positions in host.log");
+        double x1 = 0, y1 = 0, x2 = 0, y2 = 0, size = 0;
+        require(sscanf(log.c_str() + at, ": plug ends %lf,%lf and %lf,%lf, size %lf", &x1, &y1, &x2, &y2, &size) == 5,
+                "cannot read the plug end positions");
+        auto plug_level = [&](double cx, double cy) {
+            double sum = 0;
+            int n = 0;
+            const int h = std::max(2, (int)(size / 3));
+            for (int y = (int)cy - h; y <= (int)cy + h; y++)
+                for (int x = (int)cx - h; x <= (int)cx + h; x++) {
+                    if (x < 0 || y < 0 || x >= m_last_w || y >= m_last_h) continue;
+                    const uint8_t* p = &m_last[((size_t)y * m_last_w + x) * 4];
+                    sum += p[0] + p[1] + p[2];
+                    n++;
+                }
+            return n ? sum / n : 0.0;
+        };
+        double low = 1e9, high = -1;
+        for (int k = 0; k < 8; k++) {
+            require(capture(w, "cable-connecting-" + std::to_string(k)), "cannot capture the connecting cable");
+            const double v = plug_level(x1, y1);
+            low = std::min(low, v);
+            high = std::max(high, v);
+            Sleep(150);
+        }
+        require(high - low > 12, "the plug ends do not pulse while connecting (levels " + std::to_string(low) + " to " +
+                                     std::to_string(high) + ")");
+        say("  connecting: the plug ends pulse (plug level %.0f to %.0f over 1.2 s)", low, high);
+
+        // Play both games to the Cable Club over their test channels.
+        auto ports_of = [&](const std::string& instance, uint16_t* cmd, uint16_t* pad) {
+            const std::string t = text_of(paths.host_log());
+            const size_t p = t.find("[" + instance + "] test channel: command port ");
+            require(p != std::string::npos, instance + " has no test channel");
+            unsigned c = 0, d = 0;
+            require(sscanf(t.c_str() + p + instance.size() + 3, "test channel: command port %u, pad port %u", &c, &d) == 2,
+                    "cannot read the test ports of " + instance);
+            *cmd = (uint16_t)c;
+            *pad = (uint16_t)d;
+        };
+        platform::RetroArchCommands ch[2];
+        const char* instances[2] = {"pokered-1", "pokeblue-1"};
+        for (int i = 0; i < 2; i++) {
+            uint16_t c = 0, d = 0;
+            ports_of(instances[i], &c, &d);
+            require(ch[i].attach(c, d), "cannot reach the test channel of " + std::string(instances[i]));
+        }
+        std::string errors[2];
+        std::atomic<int> at_counter{0}, in_room{0};
+        std::thread players[2];
+        for (int i = 0; i < 2; i++)
+            players[i] = std::thread([&, i] {
+                try {
+                    linkplay::RuntimePad pad(ch[i]);
+                    linkplay::Player p(pad, i ? "pokeblue" : "pokered", 11 + i);
+                    p.boot();
+                    p.walk_to_counter();
+                    at_counter++;
+                    while (at_counter < 2) p.wait_frames(2);
+                    if (i == 1) p.wait_frames(60 * 9); // Red waits at the receptionist meanwhile
+                    for (int tries = 0; tries < 6 && !p.talk_at_counter(); tries++) p.wait_frames(30);
+                    p.choose_room(false);
+                    in_room++;
+                } catch (const std::exception& e) {
+                    errors[i] = e.what();
+                }
+            });
+        for (auto& t : players) t.join();
+        require(errors[0].empty() && errors[1].empty(), "a game did not reach the Cable Club: " + errors[0] + " " + errors[1]);
+        wait_log("the games talk", 20);
+        Sleep(1500);
+        require(capture(w, "cable-connected"), "cannot capture the connected cable");
+        const std::string after = text_of(paths.host_log());
+        require(count_of(after, "link toast 'Link cable connected'") == 1, "not exactly one 'connected' toast");
+        require(after.find("COVERS A SCREEN") == std::string::npos, "a link toast covered a game screen");
+        const size_t toast = after.find("link toast 'Link cable connected'");
+        say("  %s", after.substr(toast, after.find('\n', toast) - toast).c_str());
+        const bool waited = after.find("link toast 'Waiting for") != std::string::npos;
+        say("  Red waited 9 s for Blue at the receptionist: %s", waited ? "the cable named Blue" : "the games answered at once, nothing to name");
+
+        // Unplugged by the test option, as the cable menu does; both games keep running.
+        wait_log("--unplug-at: taking out 1 cable", 150);
+        wait_log("link toast 'Link cable unplugged'", 10);
+        for (int i = 0; i < 2; i++) {
+            std::vector<uint8_t> a, b;
+            require(ch[i].read(0xFFD3, 2, &a), std::string(instances[i]) + " does not answer after the unplug");
+            Sleep(300);
+            require(ch[i].read(0xFFD3, 2, &b) && a != b, std::string(instances[i]) + " stopped after the unplug");
+        }
+        require(capture(w, "cable-unplugged"), "cannot capture after the unplug");
+        require(text_of(paths.host_log()).find("COVERS A SCREEN") == std::string::npos, "a link toast covered a game screen");
+        close_normally(w, 40);
+        sessions_in_log(2);
+        no_locks_left();
+        app::SaveLibrary reader(paths);
+        std::string err;
+        reader.load(&err);
+        for (const std::string& id : {m_red, m_blue})
+            require(app::gen1::check(read_file(reader.canonical_path(id))) == app::gen1::Check::Ok, "a save is not valid after quit");
+        say("PASS window cable: plugged in, the plug ends pulsed while connecting, one 'connected' toast once both games talked, "
+            "every link toast clear of the game screens, unplugged with both games running on, both saves valid after quit");
+    }
+
     void stage() {
         m_own_appdata = true;
         const auto two = std::wstring(L" --play pokered,pokeblue --mute");
@@ -1579,7 +1728,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -1604,12 +1753,14 @@ int window_main(int argc, char** argv) {
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
     if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
-    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || o.what == "embed" || o.what == "stage" ||
+    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" ||
          (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
-    if ((o.what == "embed" || o.what == "stage") && (o.save_a.empty() || o.runtime.empty()))
+    if ((o.what == "embed" || o.what == "stage" || o.what == "cable") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
+    // The cable check: Blue's save beside Red's unless given.
+    if (o.what == "cable" && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
     if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))
         return usage_window("--from, or --save-a and --save-b, are needed");
     o.data = fs::absolute(o.data);

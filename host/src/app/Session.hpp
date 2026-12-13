@@ -21,6 +21,10 @@
 #include "SessionPolicy.hpp"
 #include "SessionSaves.hpp"
 
+namespace pv::platform {
+class LinkRelay;
+}
+
 namespace pv::app {
 
 enum class SessionPhase { Booting, Running, Saving, Ended };
@@ -76,6 +80,7 @@ struct RuntimeGame {
     fs::path core;     // the core's DLL
     int controller_index = -1; // an exclusive XInput slot, or no controller
     bool force_mute = false;    // for unattended runs
+    bool test_channel = false;  // muted checks only: memory reads and a network pad on the command channel
     void* owner = nullptr; // the host window (HWND)
     int width = 480, height = 432; // the drawn screen's size when it starts (physical pixels)
     std::array<int, 8> keys{};     // the player's keys for A, B, Select, Start, Right, Left, Up, Down
@@ -96,7 +101,8 @@ struct SessionSettings {
     bool muted = false;
     uint64_t log_frame_hash_at = 0; // verification aid: log the hash of this frame, 0 = off
     LinkBroker* links = nullptr;    // link cables; must outlive the session
-    uint64_t link_id = 0;           // this game's number there
+    uint64_t link_id = 0;           // this game's number there (and in `relay`)
+    platform::LinkRelay* relay = nullptr; // game runtime: the link cable relay; must outlive the session
     std::optional<RuntimeGame> runtime; // set: the game runs in the game runtime, not on its build
 };
 

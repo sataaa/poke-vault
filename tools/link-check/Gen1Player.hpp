@@ -89,7 +89,8 @@ struct Interrupted : std::runtime_error { // stop() was called
 
 class Player {
 public:
-    Player(Game& game, const std::string& game_id, uint32_t seed) : m_game(game), ram(Ram::of(game_id)), m_rng(seed) {}
+    Player(Game& game, const std::string& game_id, uint32_t seed, uint32_t tiles = kTileMap)
+        : m_game(game), ram(Ram::of(game_id)), m_tiles(tiles), m_rng(seed) {}
 
     // --- reading the game
 
@@ -105,7 +106,7 @@ public:
     }
     // The screen as 18 rows of 20 characters. '>' is the menu cursor, 'v' the "press A" arrow.
     std::array<std::string, 18> screen() {
-        const std::vector<uint8_t> t = bytes(kTileMap, 360);
+        const std::vector<uint8_t> t = bytes(m_tiles, 360);
         std::array<std::string, 18> rows;
         for (int y = 0; y < 18; y++)
             for (int x = 0; x < 20; x++) rows[y] += letter(t[y * 20 + x]);
@@ -375,6 +376,12 @@ public:
         wait_frames(30);
     }
 
+    void set_room(bool) {} // the first generation chooses the room at the counter
+    // Out of a Cable Club room as the cartridge wants it (A+B+START+SELECT: the rooms have no door),
+    // and back to the Pokémon Center.
+    void leave_room() { soft_reset(); }
+    void boot_after_leaving() { boot(); }
+
     // Opens the START menu and one of its items. `at` is text that only its screen shows.
     void start_menu(const char* item, const char* at) {
         until(20, "the START menu", [&] {
@@ -490,10 +497,13 @@ private:
 public:
     const Ram ram;
 
+protected:
+    const uint32_t m_tiles;
+    std::atomic<Stage> m_stage{Stage::Boot};
+
 private:
     std::mt19937 m_rng;
     std::atomic<bool> m_stop{false};
-    std::atomic<Stage> m_stage{Stage::Boot};
     std::atomic<int> m_turns{0};
     std::mutex m_mutex;
     std::array<std::string, 18> m_last;

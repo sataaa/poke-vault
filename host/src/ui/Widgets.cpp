@@ -503,8 +503,8 @@ void cable_icon(const Vec2& c, double k, const ColorF& color) {
     RectF{Arg::center = c + Vec2{11 * k, 0}, 8 * k, 13 * k}.rounded(2 * k).draw(color);
 }
 
-void link_toast(const String& message, const String& games, double alpha, bool top) {
-    if (alpha <= 0) return;
+RectF link_toast(const String& message, const String& games, double alpha, bool top) {
+    if (alpha <= 0) return {};
     const Theme& t = T();
     const double tw = std::max(text_width(message, 24), text_width(games, 20));
     const double w = px(14 + 44 + 14 + 34) + tw, h = px(88);
@@ -518,6 +518,7 @@ void link_toast(const String& message, const String& games, double alpha, bool t
     const double x = disc.x + px(22 + 14);
     text_left_center(message, 24, Vec2{x, r.center().y - px(15)}, with_alpha(t.toast_ink, alpha));
     text_left_center(games, 20, Vec2{x, r.center().y + px(17)}, with_alpha(t.toast_muted, alpha));
+    return r;
 }
 
 } // namespace pv::ui

@@ -1,5 +1,8 @@
 #include "Session.hpp"
 
+#include "CableRelay.hpp"
+#include "../platform/LinkRelay.hpp"
+
 #include <chrono>
 #include <fstream>
 #include <set>
@@ -549,6 +552,7 @@ void Session::runtime_worker() {
             m_impl->commands.reset();
             dead = std::move(m_impl->ra);
         }
+        if (m_settings.relay) m_settings.relay->close_port(m_settings.link_id);
         if (dead) {
             // The game must not write a copy that is being moved.
             if (!dead->process_exited()) dead->kill();
@@ -647,12 +651,22 @@ void Session::runtime_worker() {
     PV_LOG("[%s] audio: volume %d%%, muted %s", instance.c_str(), m_settings.volume, cfg.muted ? "yes" : "no");
     for (size_t i = 0; i < cfg.keys.size(); i++) cfg.keys[i] = rt.keys[i];
     const fs::path config = session_config_file(session_dir);
+    const std::string program = path_utf8(rt.exe.lexically_normal());
+    // The link cable needs Winsock in RetroArch, which only its command interface starts: a game
+    // without a verified block rule has no link port.
+    if (m_settings.relay && runtime_link_game(g.game.id)) {
+        if (commands_protected(program)) {
+            cfg.link_port = m_settings.relay->open_port(m_settings.link_id);
+            PV_LOG("[%s] link port %u", instance.c_str(), (unsigned)cfg.link_port);
+        } else {
+            PV_LOG("[%s] no link port: no verified block rule", instance.c_str());
+        }
+    }
     if (!write_text(session_core_options_file(session_dir), core_options_cfg(cfg), &err))
         return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
 
     // 3. Never rely on a cached or simulated rule. Players who skipped the rule
     // can still play and save on exit without opening a listener.
-    const std::string program = path_utf8(rt.exe.lexically_normal());
     platform::RetroArchLaunch launch;
     launch.instance_id = instance;
     launch.exe = rt.exe;
@@ -667,14 +681,28 @@ void Session::runtime_worker() {
         if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
         if (commands_protected(program)) {
             auto next = std::make_shared<platform::RetroArchCommands>();
-            if (!next->open())
+            const bool test = rt.test_channel && rt.force_mute; // never with sound, never with achievements
+            if (!next->open(test, false))
                 return finish(SessionEnd::BootFailed, SessionProblem::NoConnectionObjects, "cannot reserve a command port");
             commands = std::move(next);
             cfg.command_port = commands->port();
+            if (test) {
+                cfg.test_pad_port = commands->pad_port();
+                PV_LOG("[%s] test channel: command port %u, pad port %u", instance.c_str(), (unsigned)cfg.command_port,
+                       (unsigned)cfg.test_pad_port);
+            }
         } else {
             commands.reset();
             cfg.command_port = 0;
             PV_LOG("[%s] no verified block rule; starting without commands", instance.c_str());
+            // The rule went away since the link port was opened: no cable for this game.
+            if (cfg.link_port) {
+                m_settings.relay->close_port(m_settings.link_id);
+                cfg.link_port = 0;
+                PV_LOG("[%s] link port closed: no verified block rule", instance.c_str());
+                if (!write_text(session_core_options_file(session_dir), core_options_cfg(cfg), &err))
+                    return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+            }
         }
         if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
         if (!write_text(config, retroarch_cfg(cfg), &err))
@@ -751,6 +779,9 @@ void Session::runtime_worker() {
 
     // 6. Turn off: RetroArch quits (writing the save), then the save is stored. Killed only after the limit.
     m_phase = SessionPhase::Saving;
+    // The partner is an empty port from now on; this game's port stays open until it has quit,
+    // so its connect never meets a closed port while it saves.
+    if (m_settings.relay) m_settings.relay->unplug_game(m_settings.link_id);
     const OffTimes times = off_times(false, m_closing);
     const int64_t t0 = steady_ms();
     bool exited = false;

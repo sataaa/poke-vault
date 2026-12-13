@@ -68,6 +68,7 @@ constexpr const char32_t* kEnglish[] = {
     U"{} cannot use the link cable yet.",
     U"{} is turning off.",
     U"The link cable could not be connected.",
+    U"Waiting for {}…",
     // Dialogs
     U"Saving",
     U"Still saving",

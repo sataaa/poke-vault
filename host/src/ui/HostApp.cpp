@@ -215,9 +215,12 @@ void HostApp::autostart() {
     }
     const int a = handheld_of_game(game_index(m_opts.autolink[0]));
     const int b = handheld_of_game(game_index(m_opts.autolink[1]));
-    const auto partners = a >= 0 ? app::link_partners(link_games(), m_links.cables(), m_hh[a]->serial)
+    const auto partners = a >= 0 ? app::link_partners(link_games(), all_cables(), m_hh[a]->serial)
                                  : std::vector<uint64_t>{};
-    if (b >= 0 && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end())
+    // Games in the game runtime open their link ports while they start: the cable waits for them.
+    const bool runtime_pair = a >= 0 && b >= 0 && a != b && m_hh[a]->runtime && m_hh[b]->runtime &&
+                              app::runtime_link_game(m_opts.autolink[0]) && app::runtime_link_game(m_opts.autolink[1]);
+    if (runtime_pair || (b >= 0 && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end()))
         connect_cable(m_hh[a]->serial, m_hh[b]->serial);
     else PV_LOG("--link: these two games cannot be joined");
 }
@@ -271,6 +274,7 @@ void HostApp::show_toast(const String& s) {
 }
 
 void HostApp::show_link_toast(const String& message, const String& games) {
+    m_toast_logged = false;
     m_toast = message;
     m_toast_games = games;
     m_toast_t = 0;
@@ -380,6 +384,12 @@ void HostApp::run_frame() {
         m_opts.turn_off_at = -1;
         PV_LOG("--turn-off-at: turning off %zu game(s)", m_hh.size());
         for (auto& h : m_hh) request_turn_off(*h);
+    }
+    if (m_opts.unplug_at >= 0 && Scene::Time() >= m_opts.unplug_at) {
+        m_opts.unplug_at = -1;
+        const auto cables = all_cables();
+        PV_LOG("--unplug-at: taking out %zu cable(s)", cables.size());
+        for (const app::Cable& c : cables) unplug_cable(c.id);
     }
     handle_global_keys();
     if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
@@ -1494,8 +1504,26 @@ void HostApp::draw_toast() {
     double a = 1.0;
     if (m_toast_t < 0.12) a = m_toast_t / 0.12;
     if (m_toast_t > kToast - 0.3) a = (kToast - m_toast_t) / 0.3;
-    if (m_toast_games.isEmpty()) toast(m_toast, clamp01(a), running());
-    else link_toast(m_toast, m_toast_games, clamp01(a), running());
+    if (m_toast_games.isEmpty()) {
+        toast(m_toast, clamp01(a), running());
+        return;
+    }
+    const RectF r = link_toast(m_toast, m_toast_games, clamp01(a), running());
+    if (m_toast_t >= 0.12 && !m_toast_logged) {
+        // For the window check: the toast never covers a game screen.
+        m_toast_logged = true;
+        std::string screens;
+        bool covers = false;
+        for (const auto& h : m_hh) {
+            if (h->screen.w <= 0) continue;
+            char b[80];
+            snprintf(b, sizeof b, " %.0f,%.0f,%.0fx%.0f", h->screen.x, h->screen.y, h->screen.w, h->screen.h);
+            screens += b;
+            covers = covers || r.intersects(h->screen);
+        }
+        PV_LOG("link toast '%s' at %.0f,%.0f,%.0fx%.0f; game screens%s; %s", m_toast.toUTF8().c_str(), r.x, r.y, r.w, r.h,
+               screens.empty() ? " none" : screens.c_str(), covers ? "COVERS A SCREEN" : "clear of every screen");
+    }
 }
 
 } // namespace pv::ui

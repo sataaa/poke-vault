@@ -203,6 +203,22 @@ inline void run(const fs::path& golden_dir) {
     const app::Settings co = app::core_option_settings(s);
     CHECK(value_of(co, "gambatte_gb_colorization") == "auto");
     CHECK(value_of(co, "gambatte_gb_link_mode") == "Not Connected");
+    CHECK(value_of(co, "gambatte_gb_link_network_port") == "<missing>");
+    {
+        app::RetroArchSession linked = s;
+        linked.link_port = 56407;
+        linked.core_options = {{"gambatte_gb_link_mode", "Network Server"}}; // an entry cannot make it a server
+        const app::Settings lo = app::core_option_settings(linked);
+        CHECK(value_of(lo, "gambatte_gb_link_mode") == "Network Client");
+        CHECK(value_of(lo, "gambatte_gb_link_network_port") == "56407");
+        std::string ip;
+        for (int i = 1; i <= 12; i++) ip += value_of(lo, "gambatte_gb_link_network_server_ip_" + std::to_string(i));
+        CHECK(ip == "127000000001");
+        app::RetroArchSession n64 = linked;
+        n64.core = "mupen64plus_next";
+        n64.core_options.clear();
+        CHECK(app::core_option_settings(n64).empty());
+    }
     app::RetroArchSession own = s;
     own.core_options = {{"gambatte_gb_colorization", "internal"}, {"gambatte_mix_frames", "disabled"}};
     const app::Settings co2 = app::core_option_settings(own);

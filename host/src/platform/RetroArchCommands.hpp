@@ -39,6 +39,8 @@ public:
     RetroArchCommands& operator=(const RetroArchCommands&) = delete;
 
     bool open(bool test_mode = false, bool achievements = false);
+    // Test tools only: talk to a game another program started with these ports (pad_port 0: none).
+    bool attach(uint16_t command_port, uint16_t pad_port);
     uint16_t port() const;
     uint16_t pad_port() const;
     // Check after startup, before trusting responses on this port.

@@ -65,6 +65,7 @@ enum class Str : int {
     FocusNoCable,
     FocusTurningOff,
     CableFailed,
+    CableWaiting,
     // Dialogs
     MidSaveKicker,
     MidSaveTitle,

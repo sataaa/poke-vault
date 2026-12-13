@@ -2020,6 +2020,23 @@ static void test_json() {
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
 #include "retroarch_tests.hpp"
+#include "relay_tests.hpp"
+
+static void test_cable_relay() {
+    relay_tests::run_rules([](bool ok, int line) {
+        CHECK(ok || line < 0);
+        if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+}
+
+static void test_link_relay_sockets() {
+#ifndef _WIN32
+    relay_tests::run_sockets([](bool ok, int line) {
+        CHECK(ok || line < 0);
+        if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+#endif
+}
 
 // The reviewed config files sit in tests/golden: beside protocol/ (games.json's folder) in the
 // build folder, under host/ in the repository.
@@ -3099,6 +3116,18 @@ static void test_link_rules() {
     CHECK(link_partners({red, gold, off}, none, 1).empty());
     CHECK(link_partners({red, gold}, none, 4).empty());
     CHECK(link_partners({red}, none, 9).empty());
+    // The game runtime: Gen 1 and Gen 2 in any pair, only with another game in the runtime.
+    const LinkGame rt_red{11, "pokered", true, true}, rt_gold{12, "pokegold", true, true},
+        rt_crystal{13, "pokecrystal", true, true}, rt_off{14, "pokesilver", false, true};
+    CHECK((link_partners({rt_red, rt_gold, rt_crystal, red}, none, 11) == Ids{12, 13}));
+    CHECK((link_partners({rt_red, rt_gold, rt_off}, none, 12) == Ids{11}));
+    CHECK(link_partners({red, rt_gold}, none, 1).empty());
+    CHECK(start_connected_refusal("pokecrystal", &rt_gold, none, false, true) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokered", &rt_gold, none, false, true) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokered", &red, none, false, true) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokeblue", &rt_red, none, false, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokestadium", &rt_red, none, false, true) == LinkRefusal::NotLinkable);
+    CHECK(start_connected_refusal("pokesilver", &rt_off, none, false, true) == LinkRefusal::FocusNotLinkable);
     CHECK(cable_of(red_blue, 2) == &red_blue[0] && cable_of(red_blue, 3) == nullptr);
 }
 
@@ -4141,6 +4170,8 @@ int main(int argc, char** argv) {
         void (*fn)();
     } tests[] = {
         {"games_json", test_games_json},
+        {"cable_relay", test_cable_relay},
+        {"link_relay_sockets", test_link_relay_sockets},
         {"build_info", test_build_info},
         {"scan", test_scan},
         {"move_saves", test_move_saves},
