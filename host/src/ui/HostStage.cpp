@@ -1198,14 +1198,15 @@ void HostApp::draw_cable_menu() {
     const RectF item = menu.stretched(-pad);
     const RoundRect rr = item.rounded(item.h / 2);
     rr.draw(t.surface_alt);
-    draw_pressed(rr, feel(item));
+    const Feel pressed = feel(item); // asked once: a press fires a single time
+    draw_pressed(rr, pressed);
     focus_ring(rr);
     cable_icon(Vec2{item.x + px(12 + 17), item.center().y}, px(1), t.link_cable);
     text_left_center(label, 20, Vec2{item.x + px(12 + 46), item.center().y}, t.ink);
     if (hovered(item)) Cursor::RequestStyle(CursorStyle::Hand);
     const bool fresh = m_cable_menu_t <= 0; // the click that opened it
     const bool key = page_has_keys() && (KeyEnter.down() || KeySpace.down()); // not the Enter for a dialog above
-    if ((!fresh && clicked(item)) || key) {
+    if ((!fresh && pressed.fired) || key) {
         unplug_cable(m_cable_menu);
         m_cable_menu = 0;
         hide_held_input(-1);
