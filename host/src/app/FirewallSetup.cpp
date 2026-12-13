@@ -26,12 +26,19 @@ std::string fold(const std::string& s) {
 
 bool same_program_path(const std::string& a, const std::string& b) { return !a.empty() && fold(a) == fold(b); }
 
+bool commands_protected(const std::string& program) {
+    std::vector<platform::FwRule> rules;
+    return platform::fw_list(kFirewallRuleName, program, &rules).result == platform::FwResult::Ok &&
+           evaluate_firewall(rules, program) == FwState::Ok && platform::fw_profiles_protected();
+}
+
 FwState evaluate_firewall(const std::vector<platform::FwRule>& rules, const std::string& program) {
     int ours = 0, good = 0;
     for (const platform::FwRule& r : rules) {
         if (r.name != kFirewallRuleName) continue;
         ours++;
-        if (same_program_path(r.program, program) && r.inbound && r.block && r.enabled && r.protocol == "any" && r.profiles == 7) good++;
+        if (same_program_path(r.program, program) && r.inbound && r.block && r.enabled && r.protocol == "any" &&
+            r.profiles == 7 && r.unrestricted) good++;
     }
     if (ours == 0) return FwState::Missing;
     return ours == 1 && good == 1 ? FwState::Ok : FwState::Stale;

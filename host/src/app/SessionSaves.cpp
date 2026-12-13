@@ -1,8 +1,35 @@
 #include "SessionSaves.hpp"
 
+#include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 
 namespace pv::app {
+
+bool clear_session_slot(SaveLibrary& library, const std::string& game, const std::string& instance, std::string* err) {
+    const fs::path dir = library.paths().sessions() / platform::path_from_utf8(instance);
+    const fs::path saves = dir / "saves";
+    std::error_code ec;
+    std::vector<fs::path> copies;
+    if (fs::exists(saves, ec)) {
+        for (auto it = fs::directory_iterator(saves, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            auto ext = it->path().extension().string();
+            for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (ext == ".srm") copies.push_back(it->path());
+        }
+    }
+    if (!ec) {
+        for (const auto& copy : copies) {
+            // The original slot is unknown. Recovery always creates a new save for this game.
+            if (library.quarantine(game, instance, copy, err).empty()) {
+                if (err && err->empty()) *err = "cannot set aside " + platform::path_utf8(copy);
+                return false;
+            }
+        }
+        fs::remove_all(dir, ec);
+    }
+    if (ec && err) *err = platform::path_utf8(dir) + ": " + ec.message();
+    return !ec;
+}
 
 SessionSaves::Open SessionSaves::open() {
     // One save alone plays on even when library.json cannot be written; several depend on it.

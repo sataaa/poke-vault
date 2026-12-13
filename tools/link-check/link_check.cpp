@@ -591,9 +591,12 @@ int usage(const char* why) {
 int journey_main(int argc, char** argv); // journey.cpp
 int window_main(int argc, char** argv);  // window.cpp
 
+int runtime_journey(int argc, char** argv, bool save_game);
+
 int main(int argc, char** argv) {
     // Inherited by the games: a crash is an exit code, not a dialog on the desktop.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    if (argc >= 2 && std::string(argv[1]) == "runtime") return runtime_journey(argc, argv, true);
     if (argc >= 2 && std::string(argv[1]) == "journey") return journey_main(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "window") return window_main(argc, argv);
     Options o;

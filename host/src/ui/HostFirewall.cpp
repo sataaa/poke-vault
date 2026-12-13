@@ -33,7 +33,7 @@ app::FirewallSetup::Hooks stub_hooks(const std::string& spec, const std::string&
         platform::FwRule r;
         r.name = app::kFirewallRuleName;
         r.program = p;
-        r.inbound = r.block = r.enabled = true;
+        r.inbound = r.block = r.enabled = r.unrestricted = true;
         r.protocol = "any";
         r.profiles = 7;
         return r;
@@ -183,7 +183,7 @@ void HostApp::draw_firewall_step(const RectF& body, const RectF& primary_slot, b
     switch (pressed) {
     case kPrimary:
         if (ok || !m_fw) *leave = true;
-        else m_fw->add();
+        else if (!running()) m_fw->add();
         g_ui.play(Sfx::Tick);
         break;
     case kSkip:
@@ -227,7 +227,7 @@ double HostApp::draw_firewall_row(double x0, double y, double cw, std::vector<Ui
     const String act = ok ? tr(Str::FwRemove) : tr(Str::FwFix);
     const double aw = pill_width(act, 20, 26);
     const RectF ab{r.x + r.w - px(24) - aw, r.center().y - px(26), aw, px(52)};
-    buttons.push_back({ab, act, ok ? ButtonKind::Secondary : ButtonKind::Primary, m_fw && !s.working && !s.reading, ok ? kFwRemove : kFwFix, 20});
+    buttons.push_back({ab, act, ok ? ButtonKind::Secondary : ButtonKind::Primary, m_fw && !s.working && !s.reading && !running(), ok ? kFwRemove : kFwFix, 20});
     const double pw = pill_width(label, 18, 18);
     const RectF p{ab.x - px(16) - pw, r.center().y - px(20), pw, px(40)};
     p.rounded(p.h / 2).draw(tone > 0 ? with_alpha(t.success, 0.14) : tone < 0 ? with_alpha(t.warning, 0.16) : with_alpha(t.ink_muted, 0.12));
@@ -258,7 +258,7 @@ double HostApp::draw_firewall_row(double x0, double y, double cw, std::vector<Ui
 }
 
 void HostApp::firewall_page_press(int id) {
-    if (!m_fw) return;
+    if (!m_fw || (running() && (id == kFwFix || id == kFwRemove))) return;
     switch (id) {
     case kFwFix: m_fw->add(); break;
     case kFwRemove: m_fw->remove(); break;

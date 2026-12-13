@@ -23,7 +23,7 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig}.cpp host/src/platform/{Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -326,6 +326,28 @@ static void test_stale_lock_after_host_crash() {
     // And the lock is gone from disk too.
     app::SaveLibrary lib2(paths);
     CHECK(lib2.load(&err).empty());
+}
+
+static void test_orphan_runtime_save() {
+    app::DataPaths paths{fresh_dir("orphan")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    const auto slot = paths.sessions() / "pokered-1";
+    const auto save = slot / "saves" / "Red Version.SrM";
+    write_file(lib.canonical_path("pokered"), "OLD");
+    write_file(save, "NEW");
+    write_file(paths.quarantine(), "blocked");
+    CHECK(!app::clear_session_slot(lib, "pokered", "pokered-1", &err));
+    CHECK(platform::read_text(save) == "NEW");
+    fs::remove(paths.quarantine());
+    CHECK(app::clear_session_slot(lib, "pokered", "pokered-1", &err));
+    CHECK(!fs::exists(slot));
+    auto copies = lib.list_quarantined("pokered");
+    CHECK(copies.size() == 1);
+    if (!copies.empty()) CHECK(platform::read_text(copies.front().file) == "NEW");
+    CHECK(platform::read_text(lib.canonical_path("pokered")) == "OLD");
 }
 
 static void test_move_saves() {
@@ -3847,6 +3869,7 @@ int main(int argc, char** argv) {
         {"cart_label", test_cart_label},
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
+        {"orphan_runtime_save", test_orphan_runtime_save},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},

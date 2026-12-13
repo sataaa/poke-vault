@@ -16,7 +16,7 @@ inline platform::FwRule our_rule(const std::string& program) {
     platform::FwRule r;
     r.name = app::kFirewallRuleName;
     r.program = program;
-    r.inbound = r.block = r.enabled = true;
+    r.inbound = r.block = r.enabled = r.unrestricted = true;
     r.protocol = "any";
     r.profiles = 7;
     return r;
@@ -45,6 +45,7 @@ inline void test_firewall_evaluate() {
     CHECK(changed([](platform::FwRule& r) { r.inbound = false; }) == FwState::Stale);
     CHECK(changed([](platform::FwRule& r) { r.protocol = "udp"; }) == FwState::Stale);
     CHECK(changed([](platform::FwRule& r) { r.profiles = 4; }) == FwState::Stale);
+    CHECK(changed([](platform::FwRule& r) { r.unrestricted = false; }) == FwState::Stale);
     // Other rules for the program (a prompt's allow rule) are not ours and do not count.
     platform::FwRule other = our_rule(kProgram);
     other.name = "retroarch";

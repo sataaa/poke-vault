@@ -1,5 +1,5 @@
-// The game runtime session: the generated RetroArch config (against a golden file, nothing
-// online or listening, every written path inside the session folder, the window transparent
+// The game runtime session: the generated RetroArch config (against a golden file, only a
+// protected command port, every written path inside the session folder, the window transparent
 // and off the screen at the drawn screen's size, no hotkeys), the core options, the save's
 // name, which way each game plays, and the first-frame test of a window picture.
 // Included by test_main.cpp.
@@ -7,7 +7,13 @@
 
 #include <set>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#endif
+
+#include "app/LoopbackPort.hpp"
 #include "app/RetroArchConfig.hpp"
+#include "platform/RetroArchCommands.hpp"
 #include "platform/FirstFrame.hpp"
 
 namespace retroarch_tests {
@@ -24,6 +30,7 @@ inline app::RetroArchSession sample_session() {
     s.spawn_x = 2048;
     s.spawn_y = 0;
     s.volume = 50;
+    s.command_port = 53124;
     s.keys = {0x58, 0x5A, 0x08, 0x0D, 0x27, 0x25, 0x26, 0x28};
     return s;
 }
@@ -64,7 +71,31 @@ inline void run(const fs::path& golden_dir) {
     std::set<std::string> keys;
     for (const auto& [k, v] : cfg) CHECK(keys.insert(k).second);
 
-    // Nothing reaches the network, nothing listens, nothing is kept.
+    CHECK(value_of(cfg, "network_cmd_enable") == "true");
+    CHECK(value_of(cfg, "network_cmd_port") == "53124");
+    CHECK(value_of(cfg, "network_remote_base_port") == "<missing>");
+    auto local = s;
+    local.command_port = 0;
+    local.test_pad_port = 53125;
+    local.muted = true;
+    const auto offline = app::retroarch_settings(local);
+    CHECK(value_of(offline, "network_cmd_enable") == "false");
+    CHECK(value_of(offline, "network_cmd_port") == "<missing>");
+    CHECK(value_of(offline, "network_remote_enable") == "false");
+    local.command_port = s.command_port;
+    const auto test = app::retroarch_settings(local);
+    CHECK(value_of(test, "network_remote_enable") == "true");
+    CHECK(value_of(test, "network_remote_enable_user_p1") == "true");
+    CHECK(value_of(test, "network_remote_base_port") == "53125");
+    CHECK(value_of(test, "cheevos_enable") == "false");
+    CHECK(value_of(test, "audio_mute_enable") == "true");
+    local.test_pad_port = local.command_port;
+    CHECK(value_of(app::retroarch_settings(local), "network_remote_enable") == "false");
+    local.test_pad_port = 53125;
+    local.muted = false;
+    CHECK(value_of(app::retroarch_settings(local), "network_remote_enable") == "false");
+
+    // No other listener, no online features, nothing kept.
     for (const std::string& k : app::online_keys()) {
         const std::string v = value_of(cfg, k);
         CHECK(v == "false");
@@ -199,6 +230,81 @@ inline void run(const fs::path& golden_dir) {
     CHECK(app::play_route("n64", "mupen64plus_next", false, true, true) == PlayRoute::Build);
     CHECK(app::play_route("n64", "mupen64plus_next", false, true, false) == PlayRoute::None);
     CHECK(app::play_route("gb", "mgba", true, true, false) == PlayRoute::None);
+
+    g_test = "command ports";
+    app::LoopbackPort first, second;
+    CHECK(first.claim([] { return uint16_t(53124); }));
+    int tries = 0;
+    CHECK(second.claim([&] { return uint16_t(53124 + tries++); }));
+    CHECK(tries == 2 && second.get() == 53125);
+    {
+        app::LoopbackPort busy, another;
+        CHECK(!busy.claim([] { return uint16_t(53124); }));
+        CHECK(!busy.get());
+        CHECK(another.claim([] { return uint16_t(53126); }));
+    }
+    app::LoopbackPort released;
+    CHECK(released.claim([] { return uint16_t(53126); }));
+#ifdef _WIN32
+    platform::RetroArchCommands player, achievements, harness;
+    CHECK(player.open());
+    CHECK(player.port() && !player.pad_port());
+    CHECK(!player.button(8, true) && !player.write(0xc000, {1}));
+    const SOCKET owner = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    CHECK(owner != INVALID_SOCKET);
+    if (owner != INVALID_SOCKET) {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(player.port());
+        CHECK(bind(owner, (const sockaddr*)&address, sizeof address) == 0);
+        CHECK(player.owned_by(GetCurrentProcessId()));
+        CHECK(!player.owned_by(GetCurrentProcessId() + 1));
+        closesocket(owner);
+    }
+    CHECK(achievements.open(true, true));
+    CHECK(achievements.port() && !achievements.pad_port());
+    CHECK(!achievements.button(8, true));
+    CHECK(!achievements.write(0xc000, {1}));
+    CHECK(!achievements.screenshot());
+    CHECK(harness.open(true, false));
+    CHECK(harness.pad_port() && harness.port() && harness.port() != harness.pad_port());
+    CHECK(harness.port() != player.port() && harness.port() != achievements.port());
+    CHECK(!harness.button(-1, true) && !harness.button(16, true));
+#endif
+
+    g_test = "command replies";
+    using namespace platform::retroarch;
+    CHECK(read_request(0xc000, 16) == "READ_CORE_MEMORY c000 16");
+    CHECK(read_request(0, 0).empty());
+    CHECK(read_request(0, 65536).empty());
+    CHECK(read_request(UINT32_MAX, 2).empty());
+    std::vector<uint8_t> bytes;
+    CHECK(memory_reply("READ_CORE_MEMORY C000 00 fF\n", 0xc000, 2, &bytes));
+    CHECK(bytes == std::vector<uint8_t>({0, 255}));
+    for (auto bad : {"READ_CORE_MEMORY C001 00 ff", "READ_CORE_MEMORY C000 00",
+                     "READ_CORE_MEMORY C000 00 01 02", "READ_CORE_MEMORY C000 00 fz",
+                     "READ_CORE_MEMORY C000 -1 no memory map defined", "GET_STATUS PLAYING", ""}) {
+        CHECK(!memory_reply(bad, 0xc000, 2, &bytes));
+        CHECK(bytes.empty());
+    }
+    CHECK(status_reply("GET_STATUS PLAYING game_boy,Red"));
+    CHECK(status_reply("GET_STATUS PAUSED\n"));
+    CHECK(!status_reply("GET_STATUS PLAYING_BAD"));
+    CHECK(!status_reply(""));
+    g_test = "runtime heartbeat";
+    Heartbeat heartbeat{1000};
+    CHECK(heartbeat.due(1000));
+    CHECK(heartbeat.record(1250, false, 10000));
+    CHECK(!heartbeat.due(1749) && heartbeat.due(1750));
+    CHECK(!heartbeat.silent(11000, 10000));
+    CHECK(heartbeat.silent(11001, 10000));
+    CHECK(!heartbeat.record(11002, true, 10000)); // too late to revive the session
+    CHECK(heartbeat.last_answer == 1000);
+    Heartbeat active{1000};
+    CHECK(active.record(11000, true, 10000));
+    CHECK(!active.silent(11002, 10000));
+    CHECK(active.silent(21003, 10000));
 
     g_test = "first frame";
     std::vector<uint32_t> px(160 * 144, 0xFF000000u);

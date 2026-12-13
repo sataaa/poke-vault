@@ -50,6 +50,8 @@
 // Each case refuses a data folder that is not empty, and stops when PokeVault.exe or a game is
 // running already; it never closes a program it did not start.
 #include "Common.hpp"
+#include "app/FirewallSetup.hpp"
+#include "platform/Fs.hpp"
 
 #include <cstdarg>
 
@@ -1014,6 +1016,11 @@ private:
         watch.start();
         HWND w = start(play);
         std::string log = wait_log("game window shown", 30);
+        const bool commands = app::commands_protected(platform::path_utf8(o.runtime / "retroarch.exe"));
+        const auto config = text_of(paths.sessions() / "pokered-1" / "retroarch.cfg");
+        require(config.find(commands ? "network_cmd_enable = \"true\"" : "network_cmd_enable = \"false\"") != std::string::npos,
+                "command configuration does not match the runtime's firewall state");
+        require(config.find("network_remote_enable = \"false\"") != std::string::npos, "unexpected network gamepad");
         const DWORD ra = retroarch_pid(1);
         require(ra != 0, "no RetroArch is running");
         Sleep(1500);
@@ -1108,6 +1115,9 @@ private:
         log = text_of(paths.host_log());
         require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the session did not end clean (see host.log)");
         require(log.find("] audio: volume 80%, muted yes") != std::string::npos, "--mute did not mute the game (see host.log)");
+        if (commands)
+            require(log.find("SAVE_FILES before WM_CLOSE: status received") != std::string::npos,
+                    "no command reply before shutdown");
         // RetroArch used the working copy the session prepared (so it loaded save A from it).
         {
             const std::string tag = "] working copy ";
@@ -1186,6 +1196,23 @@ private:
         require(read_file(crashed.canonical_path(m_red)) == save_a, "save A changed after the crash");
         say("  crash: RetroArch ended by itself, the session ended as a crash, the working copy set aside, save A untouched "
             "(embed-crash.png)");
+
+        if (commands) {
+            profile_with_save_a();
+            w = start(play);
+            wait_log("game window shown", 30);
+            const DWORD stalled = retroarch_pid(1);
+            require(stalled != 0, "no game to pause");
+            suspend_process(stalled, true);
+            log = wait_log("session ended (4", 25);
+            require(retroarch_pid(1) == 0, "silent game left running");
+            close_normally(w, 30);
+            app::SaveLibrary hung(paths);
+            hung.load(&err);
+            require(!hung.list_quarantined("pokered").empty(), "silent game's save was not set aside");
+            require(read_file(hung.canonical_path(m_red)) == save_a, "save A changed after silence");
+            say("  commands: save flushed before close, silent game stopped and save set aside");
+        } else say("  commands skipped: no verified firewall rule");
 
         say("PASS window embed: %s; no RetroArch window could be seen before the hand-over or outside the drawn screen; only the app "
             "and its owned game window shown, one taskbar button; save A loaded and came back with a backup; nothing written outside "
