@@ -99,7 +99,7 @@ Closing the window saves and turns off every running game.
 
 ### Game runtime
 
-The games will run in [RetroArch](https://www.retroarch.com/) 1.22.2 with the Gambatte and Mupen64Plus-Next cores, exactly as the libretro team releases them. Poke Vault does not include them: the second step of the first launch, or **Settings → Game runtime**, downloads them once (about 430 MB) from `buildbot.libretro.com`. Nothing is downloaded before you press **Download**.
+Red, Blue and Yellow run in [RetroArch](https://www.retroarch.com/) 1.22.2 with the Gambatte and Mupen64Plus-Next cores, exactly as the libretro team releases them. Poke Vault does not include them: the second step of the first launch, or **Settings → Game runtime**, downloads them once (about 430 MB) from `buildbot.libretro.com`. Nothing is downloaded before you press **Download**.
 
 - Every file is checked against the SHA-256 that Poke Vault pins in [`protocol/runtime.json`](protocol/runtime.json): the two archives, and every program inside them. A file that does not match is never installed. The cores come from the 1.22.2 stable bundle, because the nightly builds change every day.
 - The download continues in the background while you use the app; **Pause**, **Resume** and **Cancel** keep what was downloaded, and so does closing Poke Vault: the next download continues where it stopped.
@@ -107,14 +107,14 @@ The games will run in [RetroArch](https://www.retroarch.com/) 1.22.2 with the Ga
 - It is installed in `retroarch\` beside the app folder (`D:\games\poke-vault\retroarch\` by default), and Poke Vault never changes it afterwards except through this page. Partial downloads wait in `retroarch-setup\` next to it.
 - **Check files** reads every program again; **Repair** replaces only those that changed or went missing (it downloads the archive that holds them again). **Update** appears when a newer Poke Vault pins a newer runtime. While games run, Repair and Update wait.
 - The archives are unpacked with the `tar.exe` that comes with Windows. On Windows 10 it cannot open `.7z` files; use an unpacked folder there.
-- Until the runtime is installed, **Play** says so and stays off. The games of this version do not use it yet; later versions run them in it.
+- Until the runtime is installed, **Play** says so and stays off.
 
 ### Firewall rule
 
 Poke Vault talks to its games over `127.0.0.1` only. RetroArch's command interface, which it uses for that, listens on every address, and Windows asks about the network the first time a program does that. The last step of the first launch, **Continue**, adds one rule to Windows Defender Firewall instead: it blocks every incoming connection to the game runtime's `retroarch.exe` from other computers, so Windows has no reason to ask and nothing on the network reaches the games. Windows asks for permission once (its administrator prompt) to add it.
 
 - The rule is called "Poke Vault game runtime" (group "Poke Vault"): inbound, block, every protocol and profile, for `<runtime folder>\retroarch.exe` only. `pv-firewall.exe`, beside `PokeVault.exe`, is the only part that changes it, and only after the prompt; it refuses any program that is not the pinned `retroarch.exe`. Poke Vault itself only reads the rules.
-- **Skip for now**, or No at the prompt, is fine: games still start, and Windows may ask about the network while you play. **Settings → Game runtime** shows the rule's state (✓ Set, Not set, or Old folder when the runtime moved) with **Fix**, or **Remove**, each with one prompt.
+- **Skip for now**, or No at the prompt, is fine: games still start. Without a verified rule, Poke Vault leaves the command interface off and relies on RetroArch saving at exit. **Settings → Game runtime** shows the rule's state (✓ Set, Not set, or Old folder when the runtime moved) with **Fix**, or **Remove**, each with one prompt.
 - To see what it would do without changing anything: `pv-firewall.exe add --program "<runtime folder>\retroarch.exe" --dry-run` prints the exact rule; `pv-firewall.exe status --program ...` lists the rules for it.
 
 ### Pokémon Stadium
@@ -195,6 +195,19 @@ PokeVault.exe --data-dir D:\tmp\pv-test --play pokered --log-frame-hash 1650
 ```
 
 `--data-dir` keeps all data in another folder. `--runtime-dir DIR` uses another game runtime folder, and `--open setup-runtime`, `--open setup-firewall`, `--open game-runtime`, `--open settings` or `--open saves` starts on that screen (`--open setup-firewall-continue` also presses Continue once). `--firewall-stub <rule>,<answer>` pretends the firewall for tests: the rule at start (`ok`, `missing`, `stale`) and the answer to the permission prompt (`accept`, `decline`, `refuse`); no prompt appears and no rule changes. `--play` starts that cartridge at start, with or without the game runtime; a comma list such as `--play pokered,pokeblue` starts several side by side. `--link pokered,pokeblue` joins two of them with a cable once both run. `--play pokestadium` starts Stadium with empty Transfer Paks; `--pak <saveId>,<saveId>` with it puts saves into ports 1 and up (`-` leaves a port empty; the ids are in `library.json`). `--log-frame-hash N` writes the hash of the host's own copy of frame N to `host.log`. For pictures of the motion, `--ui-step S` moves every animation by S seconds a frame whatever the frame took (the game screens then show no pictures, and a cable plugs in no earlier than 0.3 s), `--ui-freeze T` stops them at T seconds, and `--then-open <tab>@T` changes to that tab (`library`, `saves`, `settings`) at T seconds. For Red's title screen, frame 1650 is `EDF5413F`.
+
+### Testing a game in RetroArch
+
+With the firewall rule set, Poke Vault checks each running game over its own local port. If the game stops answering for ten seconds, the app stops it and sets its working save aside. On a normal turn off, the app asks RetroArch to write the save before closing its window. Only a clean exit allows the library to store that copy.
+
+Build the tools with `tools/pvprobe/build.sh` and `PV_LINK_CHECK=1 tools/host-build/build.sh`. Both commands below take a Red, Blue or Yellow ROM (loose or zipped) and a matching 32 KiB save in the Viridian Pokémon Center with the Pokédex and a party. Use absolute paths. From the build folder in Windows, with the runtime rule already set, run
+
+```bat
+pvprobe\pvprobe runtime --mute --runtime-dir "%RUNTIME%" --rom "%ROM%" --save "%SAVE%" --work "%CD%\checks"
+link-check\link-check runtime --mute --runtime-dir "%RUNTIME%" --rom "%ROM%" --save "%SAVE%" --work "%CD%\checks"
+```
+
+Each run creates a new folder under `--work`, copies the save there, disables achievements and starts a muted game. Both tools press buttons to continue and compare the party in memory with the save. The second also saves from the game's menu, waits for the changed file before closing the window and compares it again after exit. Only the checks turn on RetroArch's network gamepad.
 
 ### Testing a spoke with pvprobe
 

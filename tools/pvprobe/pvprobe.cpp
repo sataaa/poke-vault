@@ -35,8 +35,9 @@
 // Buttons use the --input letters: U D L R A B S(tart) T(select).
 // Exit code 0 when every check passed.
 //
-// Build: tools/pvprobe/build.sh (MSVC, C++17, links iphlpapi). Single file on
-// purpose. Only the automated players are shared, with tools/link-check.
+//   pvprobe runtime --mute --runtime-dir DIR --rom FILE --save FILE --work DIR
+// Build: tools/pvprobe/build.sh (MSVC, C++20). The runtime check shares the
+// host's command client and the player used by link-check.
 
 #define _CRT_SECURE_NO_WARNINGS
 #ifndef _WIN32_WINNT
@@ -76,6 +77,7 @@
 #include <vector>
 
 #include "Gen1Player.hpp"
+#include "platform/Fs.hpp"
 #include "StadiumSteps.hpp"
 #include "pvproto.h"
 
@@ -1012,7 +1014,7 @@ static const fs::path kRefSaves = kRoot / "build" / "reference" / "saves";
 // optionally, a working copy of a save.
 static bool prepare_instance(Instance& in, const std::string& game, int n, const Options& o,
                              const std::string& save_src, const fs::path& install_root) {
-    fs::path catalog = o.has("--catalog") ? fs::u8path(o.get("--catalog")) : find_catalog();
+    fs::path catalog = o.has("--catalog") ? pv::platform::path_from_utf8(o.get("--catalog")) : find_catalog();
     CatalogEntry ce;
     if (catalog.empty() || !catalog_lookup(catalog, game, &ce)) {
         say("game '%s' not found in games.json (%ls)", game.c_str(), catalog.c_str());
@@ -1021,31 +1023,31 @@ static bool prepare_instance(Instance& in, const std::string& game, int n, const
     in.game = game;
     in.n64 = ce.platform == "n64";
     in.id = game + "-" + std::to_string(n);
-    in.install_dir = install_root / fs::u8path(game);
-    if (o.has("--install")) in.install_dir = fs::u8path(o.get("--install"));
-    in.exe = in.install_dir / fs::u8path(ce.exe);
+    in.install_dir = install_root / pv::platform::path_from_utf8(game);
+    if (o.has("--install")) in.install_dir = pv::platform::path_from_utf8(o.get("--install"));
+    in.exe = in.install_dir / pv::platform::path_from_utf8(ce.exe);
     if (!fs::exists(in.exe)) {
         say("spoke not installed: %ls", in.exe.c_str());
         return false;
     }
-    fs::path session = local_app_data() / PV_DATA_DIR_NAME / PV_SESSIONS_DIR_NAME / fs::u8path(in.id);
+    fs::path session = local_app_data() / PV_DATA_DIR_NAME / PV_SESSIONS_DIR_NAME / pv::platform::path_from_utf8(in.id);
     std::error_code ec;
     fs::remove_all(session, ec);
     fs::create_directories(session, ec);
-    fs::path rom_src = o.has("--rom") ? fs::u8path(o.get("--rom")) : (in.n64 ? kDefaultN64RomRoot : kDefaultRomRoot) / fs::u8path(ce.rom_file);
-    in.rom = session / fs::u8path(ce.rom_file);
+    fs::path rom_src = o.has("--rom") ? pv::platform::path_from_utf8(o.get("--rom")) : (in.n64 ? kDefaultN64RomRoot : kDefaultRomRoot) / pv::platform::path_from_utf8(ce.rom_file);
+    in.rom = session / pv::platform::path_from_utf8(ce.rom_file);
     if (!fs::copy_file(rom_src, in.rom, fs::copy_options::overwrite_existing, ec)) {
         say("cannot copy ROM %ls: %s", rom_src.c_str(), ec.message().c_str());
         return false;
     }
-    in.save = session / fs::u8path(game + ".sav");
+    in.save = session / pv::platform::path_from_utf8(game + ".sav");
     if (!save_src.empty()) {
-        if (!fs::copy_file(fs::u8path(save_src), in.save, fs::copy_options::overwrite_existing, ec)) {
+        if (!fs::copy_file(pv::platform::path_from_utf8(save_src), in.save, fs::copy_options::overwrite_existing, ec)) {
             say("cannot copy save %s: %s", save_src.c_str(), ec.message().c_str());
             return false;
         }
     }
-    in.log = local_app_data() / PV_DATA_DIR_NAME / PV_LOGS_DIR_NAME / fs::u8path(in.id + ".log");
+    in.log = local_app_data() / PV_DATA_DIR_NAME / PV_LOGS_DIR_NAME / pv::platform::path_from_utf8(in.id + ".log");
     return true;
 }
 
@@ -1332,13 +1334,13 @@ static bool prepare_paks(Instance& in, const Options& o, const fs::path& install
         CatalogEntry game;
         const std::string id = eq != 1 || colon == std::string::npos ? "" : pak.substr(eq + 1, colon - eq - 1);
         if (port < 1 || port > (int)PV_PAD_PORTS || in.paks.count(port) ||
-            !catalog_lookup(o.has("--catalog") ? fs::u8path(o.get("--catalog")) : find_catalog(), id, &game) || game.platform == "n64") {
+            !catalog_lookup(o.has("--catalog") ? pv::platform::path_from_utf8(o.get("--catalog")) : find_catalog(), id, &game) || game.platform == "n64") {
             say("--pak %s: expected PORT=GAME:SAV, each port once", pak.c_str());
             return false;
         }
-        const fs::path rom = install_root / fs::u8path(id) / fs::u8path(game.rom_file);
-        const fs::path source = fs::u8path(pak.substr(colon + 1));
-        const fs::path save = in.save.parent_path() / ("port" + std::to_string(port)) / fs::u8path(id + ".sav");
+        const fs::path rom = install_root / pv::platform::path_from_utf8(id) / pv::platform::path_from_utf8(game.rom_file);
+        const fs::path source = pv::platform::path_from_utf8(pak.substr(colon + 1));
+        const fs::path save = in.save.parent_path() / ("port" + std::to_string(port)) / pv::platform::path_from_utf8(id + ".sav");
         std::error_code ec;
         fs::create_directories(save.parent_path(), ec);
         // A missing file stays missing: the game must refuse it.
@@ -1416,13 +1418,13 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
         say("--expect-save needs PORT=TEXT");
         return 2;
     }
-    const fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("boot-" + game);
+    const fs::path out_dir = o.has("--out") ? pv::platform::path_from_utf8(o.get("--out")) : kDefaultOutRoot / pv::platform::path_from_utf8("boot-" + game);
     std::error_code ec;
     fs::create_directories(out_dir, ec);
     const std::string steps_file = o.get("--steps");
     std::string steps = kN64DefaultSteps;
     if (o.has("--steps") && steps_file != "-") {
-        steps = read_text(fs::u8path(steps_file));
+        steps = read_text(pv::platform::path_from_utf8(steps_file));
         if (steps.empty()) {
             say("cannot read %s", steps_file.c_str());
             return 2;
@@ -1430,7 +1432,7 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
     }
 
     Instance in;
-    const fs::path install_root = o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot;
+    const fs::path install_root = o.has("--install-root") ? pv::platform::path_from_utf8(o.get("--install-root")) : kDefaultAppRoot;
     if (!prepare_instance(in, game, 1, o, o.get("--save"), install_root) || !prepare_paks(in, o, install_root)) return 2;
     const Snapshot before = snapshot_dir(in.install_dir), user_before = snapshot_user_folders();
     const double t_start = now_ms();
@@ -1499,8 +1501,8 @@ static int cmd_boot_n64(const Options& o, const std::string& game) {
     ProbeStadium game_io(in);
     stadium::Steps run(game_io);
     run.out_dir = out_dir;
-    run.refs = o.has("--refs") ? fs::u8path(o.get("--refs")) : kDefaultRefs;
-    if (o.has("--steps") && steps_file != "-") run.folder = fs::u8path(steps_file).parent_path();
+    run.refs = o.has("--refs") ? pv::platform::path_from_utf8(o.get("--refs")) : kDefaultRefs;
+    if (o.has("--steps") && steps_file != "-") run.folder = pv::platform::path_from_utf8(steps_file).parent_path();
     run.paks_before = paks_before;
     run.gen1_rom = kDefaultRomRoot / "pokered.gb";
     std::unique_ptr<KillDuringWrite> killer;
@@ -1611,7 +1613,7 @@ static int cmd_boot(const Options& o) {
     }
     std::string game = o.positional[0];
     CatalogEntry entry;
-    if (catalog_lookup(o.has("--catalog") ? fs::u8path(o.get("--catalog")) : find_catalog(), game, &entry) &&
+    if (catalog_lookup(o.has("--catalog") ? pv::platform::path_from_utf8(o.get("--catalog")) : find_catalog(), game, &entry) &&
         entry.platform == "n64")
         return cmd_boot_n64(o, game);
     for (const char* name : {"--steps", "--refs", "--crash", "--pak", "--kill-during-write", "--expect-error", "--expect-save"}) {
@@ -1626,7 +1628,7 @@ static int cmd_boot(const Options& o) {
         return 2;
     }
     uint64_t frames = strtoull(o.get("--frames", "3000").c_str(), NULL, 10);
-    fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("boot-" + game);
+    fs::path out_dir = o.has("--out") ? pv::platform::path_from_utf8(o.get("--out")) : kDefaultOutRoot / pv::platform::path_from_utf8("boot-" + game);
     std::error_code ec;
     fs::create_directories(out_dir, ec);
 
@@ -1650,7 +1652,7 @@ static int cmd_boot(const Options& o) {
     }
 
     Instance in;
-    if (!prepare_instance(in, game, 1, o, o.get("--save"), o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot))
+    if (!prepare_instance(in, game, 1, o, o.get("--save"), o.has("--install-root") ? pv::platform::path_from_utf8(o.get("--install-root")) : kDefaultAppRoot))
         return 2;
     if (rtc_check && (!seed_rtc(rtc_path(in.save)) || (!o.has("--save") && !seed_gen2_save(game, in.save)))) {
         say("cannot write the seeded clock and save in %ls", in.save.parent_path().c_str());
@@ -1664,7 +1666,7 @@ static int cmd_boot(const Options& o) {
         check_bad_version(in);
         return result();
     }
-    if (o.has("--script")) send_script(in, read_text(fs::u8path(o.get("--script"))));
+    if (o.has("--script")) send_script(in, read_text(pv::platform::path_from_utf8(o.get("--script"))));
 
     uint64_t seq = 0, last_logged = 0;
     uint32_t pad_state = 0;
@@ -1745,7 +1747,7 @@ static int cmd_boot(const Options& o) {
     std::vector<std::string> extra;
     for (auto& e : fs::directory_iterator(in.save.parent_path(), ec))
         if (e.path() != in.save && e.path() != in.rom && e.path() != rtc)
-            extra.push_back(e.path().filename().u8string());
+            extra.push_back(pv::platform::path_utf8(e.path().filename()));
     std::string extra_text;
     for (auto& e : extra) extra_text += " " + e;
     check(extra.empty(), "[%s] session folder holds only the ROM copy, the --save file and its .rtc%s", in.id.c_str(),
@@ -1797,14 +1799,14 @@ static int cmd_link(const Options& o) {
         return 2;
     }
     const uint64_t detach_at = strtoull(o.get("--detach-at", "0").c_str(), NULL, 10);
-    fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("link-" + ga + "-" + gb);
+    fs::path out_dir = o.has("--out") ? pv::platform::path_from_utf8(o.get("--out")) : kDefaultOutRoot / pv::platform::path_from_utf8("link-" + ga + "-" + gb);
     std::error_code ec;
     fs::create_directories(out_dir, ec);
-    std::string save_a = o.get("--save-a", (kRefSaves / ref_save_name(ga)).u8string());
-    std::string save_b = o.get("--save-b", (kRefSaves / ref_save_name(gb)).u8string());
-    fs::path install_root = o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot;
+    std::string save_a = o.get("--save-a", pv::platform::path_utf8(kRefSaves / ref_save_name(ga)));
+    std::string save_b = o.get("--save-b", pv::platform::path_utf8(kRefSaves / ref_save_name(gb)));
+    fs::path install_root = o.has("--install-root") ? pv::platform::path_from_utf8(o.get("--install-root")) : kDefaultAppRoot;
 
-    Gen1Save before_a = gen1_read(fs::u8path(save_a)), before_b = gen1_read(fs::u8path(save_b));
+    Gen1Save before_a = gen1_read(pv::platform::path_from_utf8(save_a)), before_b = gen1_read(pv::platform::path_from_utf8(save_b));
     say("[A] %s save %s: player %s, party %s", ga.c_str(), save_a.c_str(), before_a.player.c_str(),
         party_text(before_a).c_str());
     say("[B] %s save %s: player %s, party %s", gb.c_str(), save_b.c_str(), before_b.player.c_str(),
@@ -2019,7 +2021,7 @@ static bool play_save(Instance& in, const Options& o, const fs::path& out_dir, c
     const auto picture = [&](const std::string& name) {
         if (in.wait_frame(1, 1000) == 0) return;
         const PvFrameHeader* h = in.header();
-        const fs::path png = out_dir / fs::u8path(what + "-" + name + ".png");
+        const fs::path png = out_dir / pv::platform::path_from_utf8(what + "-" + name + ".png");
         stadium::write_png_bgra(png, in.frame_buf.data(), h->width, h->height, h->stride);
         say("[%s] picture -> %ls", in.id.c_str(), png.c_str());
     };
@@ -2058,13 +2060,13 @@ static int cmd_pc(const Options& o) {
         say("usage: pvprobe pc pokered|pokeblue|pokeyellow --save SAV [--box 1-12] [--withdraw NAME]");
         return 2;
     }
-    const fs::path out_dir = o.has("--out") ? fs::u8path(o.get("--out")) : kDefaultOutRoot / fs::u8path("pc-" + game);
-    const fs::path root = o.has("--install-root") ? fs::u8path(o.get("--install-root")) : kDefaultAppRoot;
+    const fs::path out_dir = o.has("--out") ? pv::platform::path_from_utf8(o.get("--out")) : kDefaultOutRoot / pv::platform::path_from_utf8("pc-" + game);
+    const fs::path root = o.has("--install-root") ? pv::platform::path_from_utf8(o.get("--install-root")) : kDefaultAppRoot;
     std::error_code ec;
     fs::create_directories(out_dir, ec);
-    const fs::path result_save = out_dir / fs::u8path(game + ".sav");
+    const fs::path result_save = out_dir / pv::platform::path_from_utf8(game + ".sav");
     const std::string name = o.get("--withdraw");
-    const Gen1Save first = gen1_read(fs::u8path(o.get("--save")));
+    const Gen1Save first = gen1_read(pv::platform::path_from_utf8(o.get("--save")));
     {
         Instance in;
         if (!prepare_instance(in, game, 1, o, o.get("--save"), root)) return 2;
@@ -2094,7 +2096,7 @@ static int cmd_pc(const Options& o) {
     if (box) check(now.current_box == box - 1 && now.boxes_made, "the current box is %d", now.current_box + 1);
     {
         Instance in;
-        if (!prepare_instance(in, game, 1, o, result_save.u8string(), root)) return 2;
+        if (!prepare_instance(in, game, 1, o, pv::platform::path_utf8(result_save), root)) return 2;
         const bool played = play_save(in, o, out_dir, "again", [](linkplay::Player&) {});
         check(played, "[%s] again: started and turned off", in.id.c_str());
     }
@@ -2161,8 +2163,8 @@ static int cmd_sav(const Options& o) {
     bool ok = true;
     for (auto& f : o.positional) {
         say("%s", f.c_str());
-        for (auto& line : save_lines(fs::u8path(f))) say("  %s", line.c_str());
-        const Gen1Save s = gen1_read(fs::u8path(f));
+        for (auto& line : save_lines(pv::platform::path_from_utf8(f))) say("  %s", line.c_str());
+        const Gen1Save s = gen1_read(pv::platform::path_from_utf8(f));
         ok = ok && s.valid_size && s.checksum_ok;
     }
     return ok ? 0 : 1;
@@ -2173,7 +2175,7 @@ static int cmd_sav_diff(const Options& o) {
         say("usage: pvprobe sav-diff FILE FILE");
         return 2;
     }
-    const fs::path a = fs::u8path(o.positional[0]), b = fs::u8path(o.positional[1]);
+    const fs::path a = pv::platform::path_from_utf8(o.positional[0]), b = pv::platform::path_from_utf8(o.positional[1]);
     const std::vector<std::string> la = save_lines(a), lb = save_lines(b);
     for (auto& l : la) say("%s %s", std::count(lb.begin(), lb.end(), l) ? "  both  " : "  first ", l.c_str());
     for (auto& l : lb)
@@ -2204,10 +2206,13 @@ static int cmd_sav_diff(const Options& o) {
     return count ? 1 : 0;
 }
 
+int runtime_journey(int argc, char** argv, bool save_game);
+
 int main(int argc, char** argv) {
     // Inherited by the spokes: a missing DLL or a crash becomes an exit code
     // instead of a loader/WER dialog on the desktop.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    if (argc >= 2 && std::string(argv[1]) == "runtime") return runtime_journey(argc, argv, false);
     if (argc < 2) {
         printf("pvprobe (protocol %u)\n"
                "  pvprobe boot <gameId> [--frames N] [--dump] [--dump-at F,..] [--expect-hash F:HASH,..]\n"

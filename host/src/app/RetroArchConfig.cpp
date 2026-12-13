@@ -111,7 +111,7 @@ std::string retroarch_key_name(int vk) {
 
 const std::vector<std::string>& online_keys() {
     static const std::vector<std::string> keys = {
-        "network_cmd_enable", "network_remote_enable", "stdin_cmd_enable", "netplay_public_announce",
+        "network_remote_enable", "stdin_cmd_enable", "netplay_public_announce",
         "netplay_use_mitm_server", "netplay_nat_traversal", "discord_allow", "cloud_sync_enable", "ai_service_enable",
         "cheevos_enable", "network_on_demand_thumbnails", "menu_show_online_updater", "menu_show_core_updater",
         "menu_show_legacy_thumbnail_updater", "quick_menu_show_download_thumbnails", "settings_show_network",
@@ -125,6 +125,7 @@ const std::vector<std::string>& online_keys() {
 Settings retroarch_settings(const RetroArchSession& s) {
     const fs::path& rt = s.runtime;
     const fs::path& d = s.dir;
+    const bool test_pad = s.muted && s.command_port && s.test_pad_port && s.test_pad_port != s.command_port;
     Settings o = {
         // Read only from the install; written only into the session folder.
         {"config_save_on_exit", "false"},
@@ -260,10 +261,10 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"slowmotion_ratio", "1.000000"},
         {"cheevos_enable", "false"},
         {"cheevos_hardcore_mode_enable", "false"},
-        // Nothing reaches the network and nothing listens.
-        {"network_cmd_enable", "false"},
-        {"network_remote_enable", "false"},
-        {"network_remote_enable_user_p1", "false"},
+        // RetroArch binds all interfaces. The host checks the block rule before assigning a port.
+        {"network_cmd_enable", s.command_port ? "true" : "false"},
+        {"network_remote_enable", test_pad ? "true" : "false"},
+        {"network_remote_enable_user_p1", test_pad ? "true" : "false"},
         {"stdin_cmd_enable", "false"},
         {"discord_allow", "false"},
         {"ai_service_enable", "false"},
@@ -285,6 +286,8 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"wifi_enabled", "false"},
         {"core_info_cache_enable", "false"},
     };
+    if (s.command_port) o.emplace_back("network_cmd_port", std::to_string(s.command_port));
+    if (test_pad) o.emplace_back("network_remote_base_port", std::to_string(s.test_pad_port));
     // On the keyboard and on any controller (the autoconfig profiles may bind a button to the menu).
     for (const char* key : kHotkeys)
         for (const char* form : {"", "_btn", "_axis", "_mbtn"}) o.push_back({std::string(key) + form, "nul"});

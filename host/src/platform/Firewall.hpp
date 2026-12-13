@@ -18,6 +18,7 @@ struct FwRule {
     bool block = false;
     bool enabled = true;
     std::string protocol; // "any", "tcp", "udp" or the number
+    bool unrestricted = false; // all addresses and interfaces, no service restriction
     int profiles = 0;     // bit mask: 1 domain, 2 private, 4 public
 };
 
@@ -41,6 +42,7 @@ struct FwRuleSpec {
 
 // Every rule whose name is `name` or whose program is `program` (compared without case;
 // either may be empty to skip that test).
+bool fw_profiles_protected(); // all profiles enabled, no excluded interfaces, local rules effective
 FwOutcome fw_list(const std::string& name, const std::string& program, std::vector<FwRule>* out);
 
 // Removes every rule named spec.name, then adds the one inbound block rule (all protocols,

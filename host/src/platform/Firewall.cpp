@@ -97,7 +97,12 @@ template <class F> HRESULT each_rule(INetFwRules* rules, F&& f) {
         VARIANT v;
         VariantInit(&v);
         ULONG got = 0;
-        if (it->Next(1, &v, &got) != S_OK || got == 0) break;
+        hr = it->Next(1, &v, &got);
+        if (hr != S_OK || got == 0) {
+            VariantClear(&v);
+            if (FAILED(hr)) return hr;
+            break;
+        }
         bool more = true;
         if (v.vt == VT_DISPATCH && v.pdispVal) {
             Ptr<INetFwRule> rule;
@@ -109,6 +114,25 @@ template <class F> HRESULT each_rule(INetFwRules* rules, F&& f) {
     return S_OK;
 }
 
+// The firewall returns an empty variant or an empty array for an unset interface list.
+template<class Read>
+bool no_interfaces(Read read) {
+    VARIANT value;
+    VariantInit(&value);
+    bool empty = false;
+    if (SUCCEEDED(read(&value))) {
+        empty = value.vt == VT_EMPTY || value.vt == VT_NULL;
+        if ((value.vt & VT_ARRAY) && !(value.vt & VT_BYREF) && value.parray) {
+            LONG lo = 0, hi = 0;
+            empty = SafeArrayGetDim(value.parray) == 1 &&
+                    SUCCEEDED(SafeArrayGetLBound(value.parray, 1, &lo)) &&
+                    SUCCEEDED(SafeArrayGetUBound(value.parray, 1, &hi)) && hi < lo;
+        }
+    }
+    VariantClear(&value);
+    return empty;
+}
+
 FwRule read_rule(INetFwRule* r) {
     FwRule out;
     Bstr name, program;
@@ -117,8 +141,7 @@ FwRule read_rule(INetFwRule* r) {
     out.name = name.str();
     out.program = program.str();
     NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_IN;
-    r->get_Direction(&dir);
-    out.inbound = dir == NET_FW_RULE_DIR_IN;
+    out.inbound = SUCCEEDED(r->get_Direction(&dir)) && dir == NET_FW_RULE_DIR_IN;
     NET_FW_ACTION action = NET_FW_ACTION_ALLOW;
     r->get_Action(&action);
     out.block = action == NET_FW_ACTION_BLOCK;
@@ -126,14 +149,21 @@ FwRule read_rule(INetFwRule* r) {
     r->get_Enabled(&enabled);
     out.enabled = enabled != VARIANT_FALSE;
     long protocol = NET_FW_IP_PROTOCOL_ANY;
-    r->get_Protocol(&protocol);
-    out.protocol = protocol == NET_FW_IP_PROTOCOL_ANY ? "any"
+    out.protocol = FAILED(r->get_Protocol(&protocol)) ? "unknown"
+                   : protocol == NET_FW_IP_PROTOCOL_ANY ? "any"
                    : protocol == NET_FW_IP_PROTOCOL_TCP ? "tcp"
                    : protocol == NET_FW_IP_PROTOCOL_UDP ? "udp"
                                                         : std::to_string(protocol);
     long profiles = 0;
     r->get_Profiles(&profiles);
     out.profiles = (int)(profiles & 7);
+    Bstr local, remote, types, service;
+    out.unrestricted =
+        SUCCEEDED(r->get_LocalAddresses(local.put())) && local.str() == "*" &&
+        SUCCEEDED(r->get_RemoteAddresses(remote.put())) && remote.str() == "*" &&
+        SUCCEEDED(r->get_InterfaceTypes(types.put())) && types.b && lower(types.b) == L"all" &&
+        SUCCEEDED(r->get_ServiceName(service.put())) && service.str().empty() &&
+        no_interfaces([&](VARIANT* value) { return r->get_Interfaces(value); });
     return out;
 }
 
@@ -167,6 +197,24 @@ FwOutcome check_policy(INetFwPolicy2* policy) {
 }
 
 } // namespace
+
+bool fw_profiles_protected() {
+    ComScope com;
+    if (!com.ok()) return false;
+    Ptr<INetFwPolicy2> policy;
+    Ptr<INetFwRules> rules;
+    FwOutcome fail;
+    if (!open_policy(policy, rules, &fail)) return false;
+    NET_FW_MODIFY_STATE state;
+    if (FAILED(policy->get_LocalPolicyModifyState(&state)) || state != NET_FW_MODIFY_STATE_OK) return false;
+    for (auto profile : {NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC}) {
+        VARIANT_BOOL enabled = VARIANT_FALSE;
+        if (FAILED(policy->get_FirewallEnabled(profile, &enabled)) || enabled != VARIANT_TRUE ||
+            !no_interfaces([&](VARIANT* value) { return policy->get_ExcludedInterfaces(profile, value); }))
+            return false;
+    }
+    return true;
+}
 
 FwOutcome fw_list(const std::string& name, const std::string& program, std::vector<FwRule>* out) {
     out->clear();
@@ -271,6 +319,7 @@ ElevateOutcome run_elevated(const std::string& exe_utf8, const std::string& args
 
 namespace pv::platform {
 
+bool fw_profiles_protected() { return false; }
 FwOutcome fw_list(const std::string&, const std::string&, std::vector<FwRule>* out) {
     out->clear();
     return {FwResult::Unsupported, "no Windows firewall here"};

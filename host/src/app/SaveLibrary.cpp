@@ -628,6 +628,10 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
         dir = m_paths.quarantine() /
               path_from_utf8(instance_id + "-" + platform::timestamp_compact() + "-" + std::to_string(n));
     fs::create_directories(dir, ec);
+    // Record the game before moving the only copy. Runtime filenames need not be game ids.
+    std::string note = "save=" + save_id + "\ninstance=" + instance_id + "\nquarantined=" +
+                       platform::timestamp_human() + "\n";
+    if (!platform::write_text_atomic(dir / "INFO.txt", note, err)) return {};
     fs::path dst = dir / working.filename();
     fs::rename(working, dst, ec);
     if (ec) {
@@ -649,9 +653,6 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
             fs::copy_file(rtc, rtc_dst, fs::copy_options::overwrite_existing, ec);
         }
     }
-    std::string note = "save=" + save_id + "\ninstance=" + instance_id + "\nquarantined=" +
-                       platform::timestamp_human() + "\n";
-    platform::write_text_atomic(dir / "INFO.txt", note);
     touch();
     return dst;
 }
@@ -744,7 +745,7 @@ fs::path set_aside_file(const fs::path& dir) {
     for (auto f = fs::directory_iterator(dir, ec); !ec && f != fs::directory_iterator(); f.increment(ec)) {
         std::error_code e3;
         if (!f->is_regular_file(e3) || f->path().filename() == "INFO.txt") continue;
-        if (f->path().extension() == ".sav") return f->path();
+        if (f->path().extension() == ".sav" || f->path().extension() == ".srm") return f->path();
         if (any.empty() || f->path() < any) any = f->path();
     }
     return any;

@@ -155,6 +155,10 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     s.volume = 0; // fades in as it takes focus
     s.muted = true;
     if (route(index) == app::PlayRoute::Runtime && m_runtime) {
+        if (m_fw && m_fw->status().working) {
+            show_toast(tr(Str::FwWaiting));
+            return false;
+        }
         // The game runtime plays it: RetroArch reads its level from the config, from Settings.
         app::RuntimeGame rt;
         const auto& pins = m_runtime->pins();

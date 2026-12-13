@@ -16,6 +16,9 @@ struct SetAside {
     fs::path file;
 };
 
+// Before reusing a slot, preserve any runtime save missed by stale-lock recovery.
+bool clear_session_slot(SaveLibrary& library, const std::string& game, const std::string& instance, std::string* err);
+
 class SessionSaves {
 public:
     enum class Open {

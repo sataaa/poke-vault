@@ -37,6 +37,7 @@ enum class FwState {
     Missing, // no rule of ours
     Stale,   // a rule of ours, but for another path (moved folder) or changed; Fix replaces it
 };
+bool commands_protected(const std::string& program); // always reads the real policy before launch
 FwState evaluate_firewall(const std::vector<platform::FwRule>& rules, const std::string& program);
 
 // Same file path for Windows: no case, either slash.

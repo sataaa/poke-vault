@@ -7,9 +7,11 @@
 
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
+#include "../platform/RetroArchCommands.hpp"
 #include "../platform/RetroArchProcess.hpp"
 #include "../platform/SpokeProcess.hpp"
 #include "../platform/Win32Util.hpp"
+#include "FirewallSetup.hpp"
 #include "RetroArchConfig.hpp"
 #include "TransferPak.hpp"
 
@@ -105,6 +107,7 @@ struct Session::Impl {
     std::mutex proc_mutex;        // guards proc for take_frame()
     std::unique_ptr<SpokeProcess> proc;
     std::shared_ptr<SessionPort> port; // guarded by proc_mutex
+    std::shared_ptr<platform::RetroArchCommands> commands; // guarded by proc_mutex
     std::unique_ptr<platform::RetroArchProcess> ra; // a game in the game runtime
 };
 
@@ -222,10 +225,13 @@ std::string Session::instance_id() const {
 
 bool Session::read_ram(bool cart_ram, uint32_t address, uint32_t length, std::vector<uint8_t>* out) {
     std::shared_ptr<SessionPort> port;
+    std::shared_ptr<platform::RetroArchCommands> commands;
     {
         std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
         port = m_impl->port;
+        commands = m_impl->commands;
     }
+    if (commands) return !cart_ram && commands->read(address, length, out);
     return port && port->read_ram(cart_ram, address, length, out);
 }
 
@@ -336,9 +342,10 @@ void Session::worker() {
     }
 
     // 2. Session folder: a copy of the ROM and the save working copy.
+    if (!clear_session_slot(m_library, g.game.id, launch.instance_id, &err))
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, err);
     session_dir = launch.save.parent_path();
     std::error_code ec;
-    fs::remove_all(session_dir, ec);
     fs::create_directories(session_dir, ec);
     const fs::path& rom_src = g.rom;
     if (!fs::copy_file(rom_src, launch.rom, fs::copy_options::overwrite_existing, ec)) {
@@ -529,6 +536,7 @@ void Session::runtime_worker() {
         std::unique_ptr<platform::RetroArchProcess> dead;
         {
             std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+            m_impl->commands.reset();
             dead = std::move(m_impl->ra);
         }
         if (dead) {
@@ -593,9 +601,9 @@ void Session::runtime_worker() {
     const fs::path content_name = save_content_name(rom.file, platform::path_from_utf8(rom.inner));
 
     // 2. The session folder, its config and the save's working copy.
+    if (!clear_session_slot(m_library, g.game.id, instance, &err))
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, err);
     session_dir = m_library.paths().sessions() / platform::path_from_utf8(instance);
-    fs::remove_all(session_dir, ec);
-    if (ec) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, path_utf8(session_dir) + ": " + ec.message());
     for (const std::string& sub : session_subfolders()) {
         fs::create_directories(session_dir / sub, ec);
         if (ec) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, path_utf8(session_dir / sub) + ": " + ec.message());
@@ -626,12 +634,12 @@ void Session::runtime_worker() {
     PV_LOG("[%s] audio: volume %d%%, muted %s", instance.c_str(), cfg.volume, cfg.muted ? "yes" : "no");
     for (size_t i = 0; i < cfg.keys.size(); i++) cfg.keys[i] = rt.keys[i];
     const fs::path config = session_config_file(session_dir);
-    if (!write_text(config, retroarch_cfg(cfg), &err) ||
-        !write_text(session_core_options_file(session_dir), core_options_cfg(cfg), &err))
+    if (!write_text(session_core_options_file(session_dir), core_options_cfg(cfg), &err))
         return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
 
-    // 3. RetroArch.
-    if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+    // 3. Never rely on a cached or simulated rule. Players who skipped the rule
+    // can still play and save on exit without opening a listener.
+    const std::string program = path_utf8(rt.exe.lexically_normal());
     platform::RetroArchLaunch launch;
     launch.instance_id = instance;
     launch.exe = rt.exe;
@@ -640,33 +648,78 @@ void Session::runtime_worker() {
     launch.content = content;
     launch.session_dir = session_dir;
     launch.owner = (HWND)rt.owner;
-    auto proc = std::make_unique<platform::RetroArchProcess>(launch);
-    platform::RetroArchProcess* ra = proc.get();
+    std::shared_ptr<platform::RetroArchCommands> commands;
+    platform::RetroArchProcess* ra = nullptr;
+    for (int attempt = 0;; ++attempt) {
+        if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+        if (commands_protected(program)) {
+            auto next = std::make_shared<platform::RetroArchCommands>();
+            if (!next->open())
+                return finish(SessionEnd::BootFailed, SessionProblem::NoConnectionObjects, "cannot reserve a command port");
+            commands = std::move(next);
+            cfg.command_port = commands->port();
+        } else {
+            commands.reset();
+            cfg.command_port = 0;
+            PV_LOG("[%s] no verified block rule; starting without commands", instance.c_str());
+        }
+        if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+        if (!write_text(config, retroarch_cfg(cfg), &err))
+            return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+        auto proc = std::make_unique<platform::RetroArchProcess>(launch);
+        ra = proc.get();
+        {
+            std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+            m_impl->ra = std::move(proc);
+        }
+        if (!ra->spawn(&err)) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+
+        // 4. Booting until the first frame. The game must own the port before we talk to it.
+        for (;;) {
+            HANDLE hs[2] = {m_impl->turn_off_event, ra->process()};
+            const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 20);
+            if (r == WAIT_OBJECT_0 || m_turn_off) {
+                PV_LOG("[%s] turned off while starting", instance.c_str());
+                return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+            }
+            if (r == WAIT_OBJECT_0 + 1 || ra->process_exited())
+                return finish(SessionEnd::BootFailed, SessionProblem::Exited, "");
+            if (ra->window_ready()) break;
+            if (seconds_since_start() * 1000.0 > kBootTimeoutMs)
+                return finish(SessionEnd::BootFailed, SessionProblem::NoPicture, "");
+        }
+        if (!commands) break;
+        if (commands->owned_by(ra->pid())) {
+            const int64_t deadline = m_start_ms.load() + kBootTimeoutMs;
+            for (;;) {
+                if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+                if (ra->process_exited()) return finish(SessionEnd::BootFailed, SessionProblem::Exited, "");
+                const int64_t left = deadline - steady_ms();
+                if (left <= 0) return finish(SessionEnd::BootFailed, SessionProblem::NoConnect, "GET_STATUS timed out");
+                if (commands->status(left < 250 ? (int)left : 250) && steady_ms() <= deadline) break;
+                WaitForSingleObject(m_impl->turn_off_event, 20);
+            }
+            break;
+        }
+        if (attempt >= 2 || seconds_since_start() * 1000.0 > kBootTimeoutMs)
+            return finish(SessionEnd::BootFailed, SessionProblem::NoConnect, "cannot secure the command port");
+        PV_LOG("[%s] command port %u unavailable; retrying", instance.c_str(), (unsigned)cfg.command_port);
+        {
+            std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+            proc = std::move(m_impl->ra);
+        }
+        proc->close();
+    }
     {
         std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
-        m_impl->ra = std::move(proc);
-    }
-    if (!ra->spawn(&err)) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
-
-    // 4. Booting until the window has its first frame; Turn off ends it at once (nothing was played).
-    for (;;) {
-        HANDLE hs[2] = {m_impl->turn_off_event, ra->process()};
-        const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 20);
-        if (r == WAIT_OBJECT_0 || m_turn_off) {
-            PV_LOG("[%s] turned off while starting", instance.c_str());
-            return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
-        }
-        if (r == WAIT_OBJECT_0 + 1 || ra->process_exited())
-            return finish(SessionEnd::BootFailed, SessionProblem::Exited, "");
-        if (ra->window_ready()) break;
-        if (seconds_since_start() * 1000.0 > kBootTimeoutMs)
-            return finish(SessionEnd::BootFailed, SessionProblem::NoPicture, "");
+        m_impl->commands = commands;
     }
     m_has_frame = true;
     m_phase = SessionPhase::Running;
     PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
 
-    // 5. Running: an exit nobody asked for is a crash.
+    // 5. Running: an unexpected exit or a game that stops answering is a crash.
+    platform::retroarch::Heartbeat heartbeat{steady_ms()};
     for (;;) {
         HANDLE hs[2] = {m_impl->turn_off_event, ra->process()};
         const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 50);
@@ -674,6 +727,11 @@ void Session::runtime_worker() {
         if (r == WAIT_OBJECT_0 + 1 || ra->process_exited()) {
             PV_LOG("[%s] RetroArch ended by itself (exit code %lu)", instance.c_str(), ra->exit_code());
             return finish(SessionEnd::Crashed, SessionProblem::Exited, "");
+        }
+        if (commands && heartbeat.due(steady_ms())) {
+            const bool answered = commands->status();
+            if (!m_turn_off && !heartbeat.record(steady_ms(), answered, kHeartbeatSilenceMs))
+                return finish(SessionEnd::Crashed, SessionProblem::NoHeartbeat, "GET_STATUS timed out");
         }
     }
 
@@ -683,6 +741,14 @@ void Session::runtime_worker() {
     const int64_t t0 = steady_ms();
     bool exited = false;
     DWORD code = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+        m_impl->commands.reset();
+    }
+    if (commands && !m_kill && !ra->process_exited()) {
+        const bool answered = commands->request_save_and_status();
+        PV_LOG("[%s] SAVE_FILES before WM_CLOSE: %s", instance.c_str(), answered ? "status received" : "no status");
+    }
     if (!m_kill && ra->request_close()) {
         const int64_t limit = times.flush + times.exit;
         for (;;) {
@@ -699,7 +765,7 @@ void Session::runtime_worker() {
         out.commit_error = c.error;
         out.failed_save = c.failed_save;
         out.not_restored = c.not_restored;
-        PV_LOG("[%s] quit cleanly %lld ms after WM_CLOSE", instance.c_str(), (long long)(steady_ms() - t0));
+        PV_LOG("[%s] quit cleanly %lld ms after turn off", instance.c_str(), (long long)(steady_ms() - t0));
         return finish(turn_off_end(true, !c.ok), SessionProblem::None, "");
     }
     PV_LOG("[%s] %s", instance.c_str(),

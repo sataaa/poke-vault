@@ -1,11 +1,12 @@
 // The one place that writes RetroArch's configuration for a game session. Everything is
 // generated from code for each start: RetroArch reads it with --config and never writes it
 // back. Every path RetroArch could write to points into the session folder, nothing goes
-// online, no port is opened, RetroArch's own menu and hotkeys are unbound, and its window
+// online, a local port is used when protected by the firewall, RetroArch's own menu and hotkeys are unbound, and its window
 // starts fully transparent and off the screen, so the host decides when and where it appears.
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -26,6 +27,8 @@ struct RetroArchSession {
     int spawn_x = 0, spawn_y = 0;     // where it is created: beyond every screen
     int volume = 80;                  // 0..100, from Settings
     bool muted = false;
+    uint16_t command_port = 0;        // 0 when the firewall rule is absent
+    uint16_t test_pad_port = 0;       // only for muted checks without achievements
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
 };
@@ -53,8 +56,8 @@ std::string audio_volume_db(int percent);
 // RetroArch's name of a Windows key, "nul" when it has none.
 std::string retroarch_key_name(int vk_code);
 
-// Keys that must never be on in a generated config: everything that reaches the network or
-// opens a port, and what would keep state outside the save (config written back, history,
+// Keys that must stay off in a player config: everything that reaches the network or
+// opens another port, and what would keep state outside the save (config written back, history,
 // save states, rewind, run-ahead). The tests check them.
 const std::vector<std::string>& online_keys();
 
