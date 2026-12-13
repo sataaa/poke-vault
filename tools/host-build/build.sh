@@ -165,7 +165,7 @@ if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
     fi
     TESTS_EXE="$PROJ/out/host_tests/host_tests.exe"
     STAMP="$BUILD/tests.passed"
-    KEY="$( { sha256sum "$TESTS_EXE" "$PROJ/protocol/games.json" "$PROJ/protocol/runtime.json"
+    KEY="$( { sha256sum "$TESTS_EXE" "$PROJ/protocol/games.json" "$PROJ/protocol/runtime.json" "$PROJ"/tests/golden/*
               printf '%s\n' "${TEST_ARGS[@]}" "${PV_RUNTIME_DOWNLOAD_ROOT:-}"
               for d in "$REF_SAVES" "$APP/games" "${PV_ROMS_DIR:-}"; do [[ -n "$d" && -d "$d" ]] && find "$d" -type f -printf '%P %s %T@\n' | sort; done
               true; } | sha256sum | cut -d' ' -f1)"

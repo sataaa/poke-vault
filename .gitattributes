@@ -1,0 +1,2 @@
+# The reviewed RetroArch configs are compared byte for byte, CRLF included.
+host/tests/golden/*.cfg -text
