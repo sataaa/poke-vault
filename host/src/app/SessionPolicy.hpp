@@ -5,15 +5,24 @@
 #include <cstdint>
 #include <string>
 
+#include "SaveLibrary.hpp"
+
 namespace pv::app {
 
 // How a cartridge plays: in the game runtime (an official RetroArch and its core), on its
 // recompiled build, or not yet. The runtime takes a game when this version has a session
-// layout for its system, core and save: a Game Boy game on Gambatte whose save is the
-// cartridge RAM alone, found in the ROMs folder. Games with a clock in their save follow later.
+// layout for its system, core and save, and the ROM is in the ROMs folder: a Game Boy game on
+// Gambatte whose save is the cartridge RAM (Red, Blue, Yellow) or the RAM and its clock (Gold,
+// Silver, Crystal).
 enum class PlayRoute { Runtime, Build, None };
-PlayRoute play_route(const std::string& system, const std::string& core, bool save_is_ram_only, bool has_rom,
+PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom,
                      bool has_build);
+// Whether this version has a session layout for the game's save: Red, Blue and Yellow (the
+// cartridge RAM), Gold, Silver and Crystal (the RAM and its clock).
+bool has_session_layout(const std::string& game_id);
+// The clock file a session writes beside the working copy: Gambatte's in the game runtime,
+// the recompiled engine's otherwise.
+ClockFile session_clock_file(bool runtime);
 
 enum class SessionEnd {
     None,

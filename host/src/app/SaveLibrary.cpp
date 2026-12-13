@@ -1,6 +1,7 @@
 #include "SaveLibrary.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <set>
 
 #include "../platform/Fs.hpp"
@@ -15,6 +16,8 @@ using platform::path_utf8;
 
 SaveLibrary::SaveLibrary(DataPaths paths) : m_paths(std::move(paths)) {}
 
+int64_t SaveLibrary::unix_now() const { return m_now ? m_now() : (int64_t)std::time(nullptr); }
+
 fs::path rtc_companion(const fs::path& save_file) {
     fs::path p = save_file;
     p.replace_extension(".rtc");
@@ -28,10 +31,11 @@ bool game_has_clock(const std::string& game_id) {
 }
 
 // Turns the bytes of the working copy `working` into the library's form: for a
-// Gen 2 game, the clock from the .rtc beside it is appended. No .rtc, or one
-// that is not a clock: no block. False (and `data` unchanged) only when the
-// .rtc is there but cannot be read.
-bool append_clock(const std::string& game_id, const fs::path& working, std::vector<uint8_t>* data, std::string* err) {
+// Gen 2 game, the clock from the .rtc beside it (either form, read at `now`) is
+// appended. No .rtc, or one that is not a clock: no block. False (and `data`
+// unchanged) only when the .rtc is there but cannot be read.
+bool append_clock(const std::string& game_id, const fs::path& working, int64_t now, std::vector<uint8_t>* data,
+                  std::string* err) {
     std::error_code ec;
     const fs::path rtc = rtc_companion(working);
     if (!game_has_clock(game_id) || data->size() != gen2::kSramSize || !fs::is_regular_file(rtc, ec)) return true;
@@ -42,7 +46,7 @@ bool append_clock(const std::string& game_id, const fs::path& working, std::vect
         return false;
     }
     std::vector<uint8_t> block;
-    if (gen2::block_from_engine(clock, &block)) data->insert(data->end(), block.begin(), block.end());
+    if (gen2::block_from_clock_file(clock, now, &block)) data->insert(data->end(), block.begin(), block.end());
     else PV_LOG("%s is not a clock file (%zu bytes): the save is kept without its clock", path_utf8(rtc).c_str(), clock.size());
     return true;
 }
@@ -343,7 +347,8 @@ bool SaveLibrary::is_locked(const std::string& save_id) const {
     return m_locks.count(save_id) > 0;
 }
 
-bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err) {
+bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err,
+                                       ClockFile clock) {
     const std::optional<SaveRecord> rec = record(save_id);
     if (!rec) {
         if (err) *err = "no save record '" + save_id + "'";
@@ -362,11 +367,13 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
         return false;
     }
     if (!check_size(*rec, canonical, data.size(), err)) return false;
-    // Carts with a clock (Gold, Silver, Crystal): the engine reads it from its own file.
+    // Carts with a clock (Gold, Silver, Crystal): the game reads it from its own file.
     std::vector<uint8_t> sram, block, rtc;
     if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
         data = std::move(sram);
-        if (gen2::engine_from_block(block, &rtc) &&
+        const bool made = clock == ClockFile::Gambatte ? gen2::gambatte_from_block(block, unix_now(), &rtc)
+                                                       : gen2::engine_from_block(block, &rtc);
+        if (made &&
             !platform::write_file_atomic(rtc_companion(working), rtc.data(), rtc.size(), err))
             return false;
     }
@@ -417,7 +424,7 @@ bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, boo
         *err = "the working copy " + path_utf8(use.working) + " is empty";
         return false;
     }
-    return append_clock(r.game_id, use.working, data, err);
+    return append_clock(r.game_id, use.working, unix_now(), data, err);
 }
 
 CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const platform::ReplaceStep& replace) {
@@ -1169,7 +1176,7 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
         const std::string game_id = rec != m_saves.end() ? rec->second.game_id : path_utf8(q.file.stem());
         // The clock set aside with the copy comes back with it.
         std::string clock_err;
-        if (!append_clock(game_id, q.file, &data, &clock_err))
+        if (!append_clock(game_id, q.file, unix_now(), &data, &clock_err))
             PV_LOG("set-aside copy %s recovered without its clock: %s", path_utf8(dir).c_str(), clock_err.c_str());
         r = add_save_locked(game_id, &data, "", false, &id, err);
     }

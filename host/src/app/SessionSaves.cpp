@@ -59,7 +59,7 @@ SessionSaves::Open SessionSaves::open() {
         }
     }
     for (const SaveUse& u : m_uses) {
-        if (!m_library.prepare_working_copy(u.save_id, u.working, &m_error)) {
+        if (!m_library.prepare_working_copy(u.save_id, u.working, &m_error, u.clock)) {
             m_problem_save = u.save_id;
             return Open::Failed;
         }

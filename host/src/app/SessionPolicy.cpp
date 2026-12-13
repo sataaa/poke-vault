@@ -2,11 +2,18 @@
 
 namespace pv::app {
 
-PlayRoute play_route(const std::string& system, const std::string& core, bool save_is_ram_only, bool has_rom,
+PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom,
                      bool has_build) {
-    if (system == "gb" && core == "gambatte" && save_is_ram_only && has_rom) return PlayRoute::Runtime;
+    if (system == "gb" && core == "gambatte" && has_session_layout && has_rom) return PlayRoute::Runtime;
     return has_build ? PlayRoute::Build : PlayRoute::None;
 }
+
+bool has_session_layout(const std::string& game_id) {
+    const SaveFormat f = format_for_game(game_id);
+    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal;
+}
+
+ClockFile session_clock_file(bool runtime) { return runtime ? ClockFile::Gambatte : ClockFile::Engine; }
 
 bool flush_allows_commit(bool acked, uint32_t status) { return acked && status == 0; }
 
