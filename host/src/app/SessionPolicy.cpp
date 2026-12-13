@@ -2,6 +2,12 @@
 
 namespace pv::app {
 
+PlayRoute play_route(const std::string& system, const std::string& core, bool save_is_ram_only, bool has_rom,
+                     bool has_build) {
+    if (system == "gb" && core == "gambatte" && save_is_ram_only && has_rom) return PlayRoute::Runtime;
+    return has_build ? PlayRoute::Build : PlayRoute::None;
+}
+
 bool flush_allows_commit(bool acked, uint32_t status) { return acked && status == 0; }
 
 bool commits_after_flush(bool flush_ok, int paks) { return flush_ok && paks == 0; }

@@ -308,7 +308,7 @@ struct Table {
 // Names of programs of the user's that must not run during a check.
 // When they cannot be listed, that is said too: the check never passes by default.
 inline std::string running_user_programs(const fs::path& install) {
-    std::vector<std::wstring> names = {L"PokeVault.exe"};
+    std::vector<std::wstring> names = {L"PokeVault.exe", L"retroarch.exe"};
     const auto text = read_file(install / "games.json");
     std::string err;
     const auto games = app::parse_games_json(std::string(text.begin(), text.end()), &err);

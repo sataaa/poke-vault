@@ -1,0 +1,61 @@
+// The one place that writes RetroArch's configuration for a game session. Everything is
+// generated from code for each start: RetroArch reads it with --config and never writes it
+// back. Every path RetroArch could write to points into the session folder, nothing goes
+// online, no port is opened, RetroArch's own menu and hotkeys are unbound, and its window
+// starts fully transparent and off the screen, so the host decides when and where it appears.
+#pragma once
+
+#include <array>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pv::app {
+
+namespace fs = std::filesystem;
+
+using Settings = std::vector<std::pair<std::string, std::string>>;
+
+struct RetroArchSession {
+    fs::path runtime;                 // the installed game runtime (read only)
+    fs::path dir;                     // the session folder: <data>\sessions\<instanceId>
+    std::string core;                 // the catalogue's core id: "gambatte"
+    std::string video_driver = "d3d11";
+    int width = 480, height = 432;    // the window, as big as the drawn screen (physical pixels)
+    int spawn_x = 0, spawn_y = 0;     // where it is created: beyond every screen
+    int volume = 80;                  // 0..100, from Settings
+    bool muted = false;
+    std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
+    Settings core_options;            // the catalogue entry's own, on top of the core's defaults
+};
+
+// The session folder's parts, created before the start.
+std::vector<std::string> session_subfolders();
+fs::path session_config_file(const fs::path& dir); // <dir>\retroarch.cfg
+fs::path session_core_options_file(const fs::path& dir);
+fs::path session_log_file(const fs::path& dir);
+// RetroArch names a game's save after its content file: <dir>\saves\<content stem>.srm.
+fs::path session_save_file(const fs::path& dir, const fs::path& content);
+// The file the save is named after: for "game.zip#folder/Red.gb" RetroArch takes the file inside
+// the zip (measured with 1.22.2: outer.zip#inner.gb saves inner.srm), otherwise the ROM itself.
+fs::path save_content_name(const fs::path& rom_file, const fs::path& inner);
+
+// The settings in the order they are written.
+Settings retroarch_settings(const RetroArchSession& s);
+std::string retroarch_cfg(const RetroArchSession& s);
+// The core's options: the defaults this app wants for that core, then the entry's own.
+Settings core_option_settings(const RetroArchSession& s);
+std::string core_options_cfg(const RetroArchSession& s);
+
+// Settings' volume (0..100) as RetroArch's gain in dB.
+std::string audio_volume_db(int percent);
+// RetroArch's name of a Windows key, "nul" when it has none.
+std::string retroarch_key_name(int vk_code);
+
+// Keys that must never be on in a generated config: everything that reaches the network or
+// opens a port, and what would keep state outside the save (config written back, history,
+// save states, rewind, run-ahead). The tests check them.
+const std::vector<std::string>& online_keys();
+
+} // namespace pv::app

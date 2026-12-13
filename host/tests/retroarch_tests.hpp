@@ -1,0 +1,216 @@
+// The game runtime session: the generated RetroArch config (against a golden file, nothing
+// online or listening, every written path inside the session folder, the window transparent
+// and off the screen at the drawn screen's size, no hotkeys), the core options, the save's
+// name, which way each game plays, and the first-frame test of a window picture.
+// Included by test_main.cpp.
+#pragma once
+
+#include <set>
+
+#include "app/RetroArchConfig.hpp"
+#include "platform/FirstFrame.hpp"
+
+namespace retroarch_tests {
+
+using namespace pv;
+
+inline app::RetroArchSession sample_session() {
+    app::RetroArchSession s;
+    s.runtime = "C:\\PV\\retroarch";
+    s.dir = "C:\\PV\\data\\sessions\\pokered-1";
+    s.core = "gambatte";
+    s.width = 480;
+    s.height = 432;
+    s.spawn_x = 2048;
+    s.spawn_y = 0;
+    s.volume = 50;
+    s.keys = {0x58, 0x5A, 0x08, 0x0D, 0x27, 0x25, 0x26, 0x28};
+    return s;
+}
+
+inline std::string value_of(const app::Settings& s, const std::string& key) {
+    for (const auto& [k, v] : s)
+        if (k == key) return v;
+    return "<missing>";
+}
+
+// Windows separators, whatever this test was built on.
+inline std::string windows_slashes(std::string s) {
+    std::replace(s.begin(), s.end(), '/', '\\');
+    return s;
+}
+
+inline bool starts_with(const std::string& s, const std::string& prefix) { return s.rfind(prefix, 0) == 0; }
+
+inline void run(const fs::path& golden_dir) {
+    g_test = "retroarch config";
+    const app::RetroArchSession s = sample_session();
+    const app::Settings cfg = app::retroarch_settings(s);
+
+    // The whole file, as it was reviewed.
+    const fs::path golden = golden_dir / "retroarch-gambatte.cfg";
+    const std::string text = windows_slashes(app::retroarch_cfg(s));
+    std::ifstream in(golden, std::ios::binary);
+    const std::string expected((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(!expected.empty());
+    CHECK(text == expected);
+    if (text != expected) {
+        std::ofstream(fs::path(g_tmp_root) / "retroarch-gambatte.cfg", std::ios::binary) << text;
+        printf("  the generated config differs from %s: see %s\n", golden.string().c_str(),
+               (fs::path(g_tmp_root) / "retroarch-gambatte.cfg").string().c_str());
+    }
+
+    // Each key once.
+    std::set<std::string> keys;
+    for (const auto& [k, v] : cfg) CHECK(keys.insert(k).second);
+
+    // Nothing reaches the network, nothing listens, nothing is kept.
+    for (const std::string& k : app::online_keys()) {
+        const std::string v = value_of(cfg, k);
+        CHECK(v == "false");
+        if (v != "false") printf("  %s = %s\n", k.c_str(), v.c_str());
+    }
+    for (const char* url : {"ai_service_url", "netplay_mitm_server", "core_updater_buildbot_cores_url", "core_updater_buildbot_assets_url"})
+        CHECK(value_of(cfg, url).empty());
+
+    // Every path: read from the install, or written into the session folder.
+    const std::string rt = windows_slashes(pv::platform::path_utf8(s.runtime)) + "\\";
+    const std::string dir = windows_slashes(pv::platform::path_utf8(s.dir));
+    const std::set<std::string> read_only = {"libretro_directory", "libretro_info_path", "assets_directory", "joypad_autoconfig_dir",
+                                             "audio_filter_dir", "video_filter_dir", "overlay_directory", "osk_overlay_directory"};
+    int paths = 0;
+    for (const auto& [k, v0] : cfg) {
+        const std::string v = windows_slashes(v0);
+        if (v.find(":\\") == std::string::npos) continue;
+        paths++;
+        if (read_only.count(k)) {
+            CHECK(starts_with(v, rt));
+        } else {
+            CHECK(v == dir || starts_with(v, dir + "\\"));
+            if (!(v == dir || starts_with(v, dir + "\\"))) printf("  %s = %s is outside the session folder\n", k.c_str(), v.c_str());
+        }
+    }
+    CHECK(paths >= 30);
+    for (const char* k : {"savefile_directory", "savestate_directory", "system_directory", "screenshot_directory", "log_dir",
+                          "cache_directory", "core_options_path", "playlist_directory", "content_history_path",
+                          "input_remapping_directory", "thumbnails_directory", "runtime_log_directory"})
+        CHECK(starts_with(windows_slashes(value_of(cfg, k)), dir + "\\"));
+
+    // The window: no border or menu bar, transparent, beyond the screens, as big as the drawn screen.
+    CHECK(value_of(cfg, "video_window_opacity") == "0");
+    CHECK(value_of(cfg, "video_window_show_decorations") == "false");
+    CHECK(value_of(cfg, "ui_menubar_enable") == "false");
+    CHECK(value_of(cfg, "video_window_save_positions") == "true");
+    CHECK(value_of(cfg, "video_windowed_position_x") == "2048");
+    CHECK(value_of(cfg, "video_windowed_position_y") == "0");
+    CHECK(value_of(cfg, "video_windowed_position_width") == "480");
+    CHECK(value_of(cfg, "video_windowed_position_height") == "432");
+    CHECK(value_of(cfg, "video_fullscreen") == "false");
+    CHECK(value_of(cfg, "input_driver") == "raw");
+    CHECK(value_of(cfg, "video_driver") == "d3d11");
+    CHECK(value_of(cfg, "pause_nonactive") == "false");
+    // RetroAchievements' hardcore rules: no frame delay, swap interval 1, no black frames, no fast-forward.
+    CHECK(value_of(cfg, "video_frame_delay") == "0");
+    CHECK(value_of(cfg, "video_swap_interval") == "1");
+    CHECK(value_of(cfg, "video_black_frame_insertion") == "0");
+    CHECK(value_of(cfg, "fastforward_ratio") == "1.000000");
+    app::RetroArchSession neg = s;
+    neg.spawn_x = -5;
+    CHECK(value_of(app::retroarch_settings(neg), "video_windowed_position_x") == "0"); // RetroArch reads it unsigned
+
+    // No hotkeys: no menu, no quit, no states; F1-F4 and Esc are never bound.
+    for (const char* k : {"input_menu_toggle", "input_exit_emulator", "input_load_state", "input_save_state", "input_toggle_fast_forward",
+                          "input_hold_fast_forward", "input_rewind", "input_reset", "input_pause_toggle", "input_screenshot"})
+        CHECK(value_of(cfg, k) == "nul");
+    for (const char* k : {"input_menu_toggle_btn", "input_menu_toggle_axis", "input_menu_toggle_mbtn", "input_exit_emulator_btn",
+                          "input_save_state_btn", "input_load_state_axis", "input_reset_btn"})
+        CHECK(value_of(cfg, k) == "nul");
+    CHECK(value_of(cfg, "input_menu_toggle_gamepad_combo") == "0");
+    CHECK(value_of(cfg, "input_quit_gamepad_combo") == "0");
+    for (const auto& [k, v] : cfg)
+        if (starts_with(k, "input_")) CHECK(v != "f1" && v != "f2" && v != "f3" && v != "f4" && v != "escape");
+
+    // The player's keys.
+    CHECK(value_of(cfg, "input_player1_a") == "x");
+    CHECK(value_of(cfg, "input_player1_b") == "z");
+    CHECK(value_of(cfg, "input_player1_select") == "backspace");
+    CHECK(value_of(cfg, "input_player1_start") == "enter");
+    CHECK(value_of(cfg, "input_player1_up") == "up");
+    CHECK(app::retroarch_key_name(0x70) == "nul"); // F1: the host's
+    CHECK(app::retroarch_key_name(0x1B) == "nul"); // Esc: the host's
+    CHECK(app::retroarch_key_name('7') == "num7");
+    CHECK(app::retroarch_key_name(0x74) == "f5");
+    CHECK(app::retroarch_key_name(0xA1) == "rshift");
+    app::RetroArchSession unbound = s;
+    unbound.keys[2] = 0;
+    CHECK(value_of(app::retroarch_settings(unbound), "input_player1_select") == "nul");
+
+    // Audio always on (it paces the game); its level from Settings.
+    CHECK(value_of(cfg, "audio_enable") == "true");
+    CHECK(value_of(cfg, "audio_mute_enable") == "false");
+    CHECK(app::audio_volume_db(100) == "0.000000");
+    CHECK(app::audio_volume_db(0) == "-80.000000");
+    CHECK(app::audio_volume_db(50) == "-6.020600");
+    CHECK(app::audio_volume_db(150) == "0.000000");
+    app::RetroArchSession muted = s;
+    muted.muted = true;
+    CHECK(value_of(app::retroarch_settings(muted), "audio_mute_enable") == "true");
+    CHECK(value_of(app::retroarch_settings(muted), "audio_enable") == "true");
+    muted.muted = false;
+    muted.volume = 0;
+    CHECK(value_of(app::retroarch_settings(muted), "audio_mute_enable") == "true");
+
+    g_test = "retroarch core options";
+    const app::Settings co = app::core_option_settings(s);
+    CHECK(value_of(co, "gambatte_gb_colorization") == "auto");
+    CHECK(value_of(co, "gambatte_gb_link_mode") == "Not Connected");
+    app::RetroArchSession own = s;
+    own.core_options = {{"gambatte_gb_colorization", "internal"}, {"gambatte_mix_frames", "disabled"}};
+    const app::Settings co2 = app::core_option_settings(own);
+    CHECK(value_of(co2, "gambatte_gb_colorization") == "internal");
+    CHECK(value_of(co2, "gambatte_mix_frames") == "disabled");
+    CHECK(app::core_options_cfg(s).find("gambatte_gb_colorization = \"auto\"\r\n") != std::string::npos);
+    app::RetroArchSession other = s;
+    other.core = "mupen64plus_next";
+    CHECK(app::core_option_settings(other).empty());
+
+    g_test = "retroarch session files";
+    const fs::path d = s.dir;
+    CHECK(app::session_save_file(d, "D:/roms/Pokemon - Red Version (USA, Europe).zip").filename().string() ==
+          "Pokemon - Red Version (USA, Europe).srm");
+    CHECK(app::session_save_file(d, "red.gb").filename().string() == "red.srm");
+    // A zipped ROM: the save is named after the file inside the zip.
+    CHECK(app::session_save_file(d, app::save_content_name("D:/roms/outer.zip", "folder/Pokemon Red.gb")).filename().string() ==
+          "Pokemon Red.srm");
+    CHECK(app::save_content_name("D:/roms/red.gb", "").filename().string() == "red.gb");
+    CHECK(app::session_save_file(d, "red.gb").parent_path().filename().string() == "saves");
+    CHECK(app::session_config_file(d).filename().string() == "retroarch.cfg");
+    const auto subs = app::session_subfolders();
+    for (const char* sub : {"saves", "states", "system", "logs", "config", "playlists"})
+        CHECK(std::find(subs.begin(), subs.end(), sub) != subs.end());
+
+    g_test = "play route";
+    using app::PlayRoute;
+    CHECK(app::play_route("gb", "gambatte", true, true, false) == PlayRoute::Runtime);
+    CHECK(app::play_route("gb", "gambatte", true, true, true) == PlayRoute::Runtime);   // the runtime replaces the build
+    CHECK(app::play_route("gb", "gambatte", false, true, true) == PlayRoute::Build);    // a clock in the save: later
+    CHECK(app::play_route("gb", "gambatte", false, true, false) == PlayRoute::None);
+    CHECK(app::play_route("gb", "gambatte", true, false, true) == PlayRoute::Build);    // no ROM in the folder (tests, tools)
+    CHECK(app::play_route("n64", "mupen64plus_next", false, true, true) == PlayRoute::Build);
+    CHECK(app::play_route("n64", "mupen64plus_next", false, true, false) == PlayRoute::None);
+    CHECK(app::play_route("gb", "mgba", true, true, false) == PlayRoute::None);
+
+    g_test = "first frame";
+    std::vector<uint32_t> px(160 * 144, 0xFF000000u);
+    CHECK(!platform::is_first_frame(px.data(), px.size())); // nothing presented
+    std::fill(px.begin(), px.end(), 0xFFFFFFFFu);
+    CHECK(!platform::is_first_frame(px.data(), px.size())); // the window's background
+    std::fill(px.begin(), px.end(), 0xFFF7F3F7u);
+    CHECK(platform::is_first_frame(px.data(), px.size()));  // a blank Game Boy screen in colour
+    std::fill(px.begin(), px.end(), 0xFF000000u);
+    px[5] = 0xFF102030u;
+    CHECK(platform::is_first_frame(px.data(), px.size()));
+    CHECK(!platform::is_first_frame(px.data(), 0));
+}
+
+} // namespace retroarch_tests

@@ -10,7 +10,8 @@
 // firewall_tests.hpp, which never changes a rule), and the interaction layer (activate on release,
 // motion tokens, Animations off, spring, fades, page cross-fade; interaction_tests.hpp) and the shared
 // scroller (drag, glide, rubber band, catch, wheel, keys, thumb; scroll_tests.hpp), and the ROMs
-// folder (hashes, zips, the scan and its watch; rom_tests.hpp).
+// folder (hashes, zips, the scan and its watch; rom_tests.hpp), and the game runtime session (the
+// generated RetroArch config against tests/golden, which way each game plays; retroarch_tests.hpp).
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
 //              [folder holding the pinned runtime archives] [work folder for installing them]
@@ -22,7 +23,7 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup}.cpp host/src/platform/{Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig}.cpp host/src/platform/{Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -1771,6 +1772,16 @@ static void test_json() {
 #include "firewall_tests.hpp"
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
+#include "retroarch_tests.hpp"
+
+// The reviewed config files sit in tests/golden: beside protocol/ (games.json's folder) in the
+// build folder, under host/ in the repository.
+static void test_retroarch_session() {
+    const fs::path root = fs::path(games_json_path).parent_path().parent_path();
+    std::error_code ec;
+    const fs::path in_build = root / "tests" / "golden";
+    retroarch_tests::run(fs::exists(in_build, ec) ? in_build : root / "host" / "tests" / "golden");
+}
 
 static void test_stage_focus() {
     using namespace app;
@@ -3955,6 +3966,7 @@ int main(int argc, char** argv) {
         {"rom_dex_pictures_from_zip", rom_tests::test_dex_pictures_from_zip},
         {"rom_transfer_pak_needs_a_build", rom_tests::test_transfer_pak_needs_a_build},
         {"rom_real_folder", rom_tests::test_real_roms_folder},
+        {"retroarch_session", test_retroarch_session},
         {"firewall_evaluate", firewall_tests::test_firewall_evaluate},
         {"firewall_helper_args", firewall_tests::test_firewall_helper_args},
         {"firewall_setup_flow", firewall_tests::test_firewall_setup_flow},

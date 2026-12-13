@@ -4,7 +4,7 @@
 //                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N] [--runtime-dir DIR]
 //                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
-//                 [--roms-dir DIR]
+//                 [--roms-dir DIR] [--mute] [--turn-off-at S]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
@@ -24,6 +24,9 @@
 // --ui-freeze      with --ui-step: the animations stop at T seconds
 // --then-open      test option: <tab>@T changes to that tab (library, saves, settings) when the UI clock
 //                  reaches T seconds, as a click on the tab does
+// --mute           every game is muted, whatever Settings say (checks and other unattended runs)
+// --turn-off-at    test option: every game is turned off S seconds after the app started (as Turn off in
+//                  its menu does)
 // --settings-walk  test option: on Settings the keyboard focus goes through every row, one every
 //                  0.4 s, and host.log says whether each row was fully visible
 #include <Siv3D.hpp>
@@ -65,6 +68,8 @@ ui::StartupOptions parse_args() {
         else if (a == U"--firewall-stub" && has_value) o.firewall_stub = args[++i].toUTF8();
         else if (a == U"--ui-step" && has_value) o.ui_step = std::max(0.0, ParseOr<double>(args[++i], 0.0));
         else if (a == U"--settings-walk") o.settings_walk = true;
+        else if (a == U"--mute") o.mute = true;
+        else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--ui-freeze" && has_value) o.ui_freeze = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--then-open" && has_value) {
             const Array<String> parts = args[++i].split(U'@');

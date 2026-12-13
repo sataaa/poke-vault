@@ -68,6 +68,16 @@ void HostApp::init() {
 
 // --play and --link.
 void HostApp::autostart() {
+    // --play waits for the first look through the ROMs folder when a cart it names is not on the shelf yet.
+    if (m_roms && !m_autostart_scanned && Scene::Time() < 60) {
+        for (const std::string& id : m_opts.autoplay)
+            if (game_index(id) < 0) {
+                if (!m_autostart_waiting) PV_LOG("--play: waiting for the ROMs folder scan");
+                m_autostart_waiting = true;
+                return;
+            }
+    }
+    m_autostart_waiting = false;
     // The recomp games do not use the game runtime yet, so the test option starts them without it.
     if (!m_opts.autoplay.empty() && !runtime_ready()) PV_LOG("--play: the game runtime is not installed; starting anyway");
     m_autostarting = true;
@@ -81,7 +91,7 @@ void HostApp::autostart() {
         int i = game_index(id);
         if (i < 0) {
             PV_LOG("--play %s: no such cartridge on the shelf", id.c_str());
-        } else if (!m_games[i].has_build() || m_games[i].folder_missing) {
+        } else if (route(i) == app::PlayRoute::None || m_games[i].folder_missing) {
             PV_LOG("--play %s: this cartridge cannot be played now", id.c_str());
         } else if (is_n64(i) && m_hh.empty()) { // without the picker
             std::vector<app::PakCart> paks;
@@ -252,6 +262,11 @@ void HostApp::run_frame() {
 
     update_handhelds();
     update_cables();
+    if (m_opts.turn_off_at >= 0 && Scene::Time() >= m_opts.turn_off_at) {
+        m_opts.turn_off_at = -1;
+        PV_LOG("--turn-off-at: turning off %zu game(s)", m_hh.size());
+        for (auto& h : m_hh) request_turn_off(*h);
+    }
     handle_global_keys();
     if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
         const std::string tab = std::exchange(m_opts.then_open, {});
@@ -299,6 +314,7 @@ void HostApp::run_frame() {
         m_endings.pop_front();
         open_error(game, outcome);
     }
+    place_game_windows();
 }
 
 void HostApp::draw_current_page(bool stage) {

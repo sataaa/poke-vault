@@ -71,14 +71,16 @@ void HostApp::set_focus(int index) {
 bool HostApp::start_game(int index) {
     if (index < 0 || index >= (int)m_games.size()) return false;
     // A cart whose folder is gone, or that this version cannot play yet.
-    if (m_games[index].folder_missing || !m_games[index].has_build()) {
+    const app::PlayRoute way = route(index);
+    if (m_games[index].folder_missing || way == app::PlayRoute::None) {
         show_toast(cart_block_reason(index));
         g_ui.play(Sfx::Error);
         PV_LOG("Play: %s refused, %s", m_games[index].game.id.c_str(),
-               m_games[index].folder_missing ? "its ROMs folder is not there" : "it has no build to play");
+               m_games[index].folder_missing ? "its ROMs folder is not there" : "this version cannot play it yet");
         return false;
     }
-    if (!m_autostarting && !runtime_ready()) {
+    // --play starts recompiled builds without the game runtime; a game in the runtime needs it.
+    if ((way == app::PlayRoute::Runtime || !m_autostarting) && !runtime_ready()) {
         show_toast(play_block_reason());
         g_ui.play(Sfx::Error);
         PV_LOG("Play: %s refused, the game runtime is not ready", m_games[index].game.id.c_str());
@@ -152,12 +154,37 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     s.paks = std::move(paks);
     s.volume = 0; // fades in as it takes focus
     s.muted = true;
+    if (route(index) == app::PlayRoute::Runtime && m_runtime) {
+        // The game runtime plays it: RetroArch reads its level from the config, from Settings.
+        app::RuntimeGame rt;
+        const auto& pins = m_runtime->pins();
+        rt.install = m_runtime->paths().install;
+        rt.exe = rt.install / platform::path_from_utf8(pins.executable);
+        for (const auto& [core, rel] : pins.cores)
+            if (core == g.game.core) rt.core = rt.install / platform::path_from_utf8(rel);
+        rt.owner = s3d::Platform::Windows::Window::GetHWND();
+        const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), Scene::Width(), Scene::Height());
+        const double k = slot.empty() ? 3.0 : slot.back().scale;
+        rt.width = (int)std::round(480 * k / 3.0);
+        rt.height = (int)std::round(432 * k / 3.0);
+        for (int b = 0; b < app::kGbButtonCount && b < (int)rt.keys.size(); b++) {
+            const int key = m_cfg.bindings.key[b];
+            rt.keys[b] = key == app::kNoBinding ? 0 : key;
+        }
+        s.runtime = rt;
+        s.volume = m_cfg.game_volume;
+        s.muted = m_opts.mute || m_cfg.game_volume <= 0;
+    }
     s.log_frame_hash_at = m_opts.log_frame_hash_at;
     auto h = std::make_unique<Handheld>();
     h->serial = m_next_serial++;
     h->game = index;
-    s.links = &m_links;
-    s.link_id = h->serial;
+    // A game in the game runtime has no link port yet: it is never offered a cable.
+    h->runtime = s.runtime.has_value();
+    if (!h->runtime) {
+        s.links = &m_links;
+        s.link_id = h->serial;
+    }
     h->session = std::make_unique<app::Session>(*m_library, s);
     h->session->start();
     // The first cart leaves the shelf; later ones leave the top row.
@@ -262,7 +289,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
     h.audio = app::fade_toward(h.audio, focused ? 1.0 : 0.0, dt, kAudioFade);
     if (h.session) {
         const int vol = app::faded_volume(h.audio, is_n64(h.game) ? m_cfg.stadium_volume : m_cfg.game_volume);
-        h.session->set_volume(vol, vol == 0);
+        h.session->set_volume(m_opts.mute ? 0 : vol, m_opts.mute || vol == 0);
     }
     const bool glow = focused && m_zone == Zone::Content && page_has_keys();
     h.glow = app::fade_toward(h.glow, glow ? 1.0 : 0.0, dt, g_ui.animations ? kGlowFade : kQuickFade);
@@ -391,6 +418,11 @@ void HostApp::draw_stage() {
         if (h.off_t >= 0) open = 1.0 - off_line;
         const bool audible = app::is_audible(i, m_focus, h.off_t >= 0) && m_cfg.game_volume > 0;
         draw_handheld(h, shells[i], hs, powered, open, audible);
+        // Where a game in the game runtime shows its own window this frame (see place_game_windows).
+        h.screen = RectF{std::round(shells[i].x + 50 * hs), std::round(shells[i].y + 50 * hs), std::round(480 * hs),
+                         std::round(432 * hs)};
+        h.screen_open = powered && open >= 1.0;
+        h.settled = h.x == slots[i].x && h.k == slots[i].scale && h.play_t >= g_ui.dur(kSeat) && h.off_t < 0;
 
         // The cart flies from the shelf or the top row into the slot.
         const double fly = g_ui.animations ? ease_out(h.play_t / kSeat) : 1.0;
@@ -457,6 +489,28 @@ void HostApp::click_running_game(int index, double boot_animation) {
     }
 }
 
+bool HostApp::game_windows_covered() const {
+    return m_tab != Tab::Library || m_modal != Modal::None || m_dex_open || m_dex_k > 0 || m_menu_open || m_cart_menu >= 0 ||
+           m_cable_menu != 0 || m_page_t >= 0 || stadium() != nullptr;
+}
+
+// A game in the game runtime shows its own window exactly over its drawn screen, only when the
+// power-on line has fully opened, its first frame is there (the window thread checks) and nothing
+// of the host is drawn over that place. Otherwise the host draws its last still there.
+void HostApp::place_game_windows() {
+    const bool covered = game_windows_covered();
+    const Size client = Scene::Size();
+    for (auto& hp : m_hh) {
+        Handheld& h = *hp;
+        if (!h.session || !h.session->on_runtime()) continue;
+        const RectF& r = h.screen;
+        const bool visible = !covered && r.w > 0 && h.screen_open && h.settled && h.off_t < 0 &&
+                             !h.session->turn_off_requested() && m_opts.ui_step <= 0;
+        h.session->place_window((int)r.x, (int)r.y, (int)r.w, (int)r.h, client.x, client.y, visible);
+        h.screen = RectF{0, 0, 0, 0};
+    }
+}
+
 void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bool powered, double open,
                             bool audible) {
     const Theme& t = T();
@@ -508,6 +562,10 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
             band.draw(open < 1.0 ? ColorF{0.96, 0.98, 0.93} : t.screen_off);
         }
         if (h.session && !h.have_frame && open >= 1.0 && h.session->seconds_since_start() > 2.0) {
+            if (!h.booting_logged) {
+                h.booting_logged = true;
+                PV_LOG("%s: Booting… shown on its screen", h.session->instance_id().c_str());
+            }
             const double a = 0.45 + 0.55 * Periodic::Sine0_1(1.2s);
             text_center(tr(Str::Booting), 26 * hs / g_ui.u, scr.center(), with_alpha(t.ink_muted, a));
         }
@@ -778,8 +836,8 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
 std::vector<app::LinkGame> HostApp::link_games() const {
     std::vector<app::LinkGame> out;
     for (const auto& h : m_hh)
-        out.push_back({h->serial, h->game >= 0 ? m_games[h->game].game.id : std::string(),
-                       h->live() && !h->session->turn_off_requested()});
+        out.push_back({h->serial, h->game >= 0 && !h->runtime ? m_games[h->game].game.id : std::string(),
+                       !h->runtime && h->live() && !h->session->turn_off_requested()});
     return out;
 }
 

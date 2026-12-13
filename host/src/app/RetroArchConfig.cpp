@@ -1,0 +1,326 @@
+#include "RetroArchConfig.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "../platform/Fs.hpp"
+
+namespace pv::app {
+
+namespace {
+
+std::string win(const fs::path& p) { return platform::path_utf8(fs::path(p).make_preferred()); }
+
+// RetroArch's hotkeys, all unbound: no menu, no quit, no states, no fast-forward, nothing
+// that changes the game behind the host's back or takes F1-F4 and Esc.
+const char* const kHotkeys[] = {
+    "input_menu_toggle", "input_exit_emulator", "input_toggle_fullscreen", "input_enable_hotkey",
+    "input_save_state", "input_load_state", "input_state_slot_increase", "input_state_slot_decrease",
+    "input_toggle_fast_forward", "input_hold_fast_forward", "input_toggle_slowmotion", "input_hold_slowmotion",
+    "input_rewind", "input_frame_advance", "input_pause_toggle", "input_reset", "input_screenshot",
+    "input_fps_toggle", "input_statistics_toggle", "input_shader_next", "input_shader_prev", "input_shader_toggle",
+    "input_cheat_toggle", "input_cheat_index_plus", "input_cheat_index_minus", "input_movie_record_toggle",
+    "input_recording_toggle", "input_streaming_toggle", "input_grab_mouse_toggle", "input_game_focus_toggle",
+    "input_osk_toggle", "input_overlay_next", "input_netplay_game_watch", "input_netplay_host_toggle",
+    "input_netplay_ping_toggle", "input_netplay_player_chat", "input_netplay_fade_chat_toggle", "input_ai_service",
+    "input_volume_up", "input_volume_down", "input_audio_mute", "input_desktop_menu_toggle", "input_close_content",
+    "input_runahead_toggle", "input_preempt_toggle", "input_disk_eject_toggle", "input_disk_next", "input_disk_prev",
+    "input_toggle_vrr_runloop", "input_send_debug_info", "input_turbo_fire_toggle", "input_toggle_statistics",
+    "input_replay_slot_increase", "input_replay_slot_decrease", "input_play_replay", "input_record_replay",
+    "input_halt_replay", "input_save_state_slot_increase",
+};
+
+const char* const kPadButtons[] = {"a", "b", "select", "start", "right", "left", "up", "down"};
+
+} // namespace
+
+std::vector<std::string> session_subfolders() {
+    return {"saves", "states", "system", "screenshots", "logs", "cache", "config", "remaps", "playlists",
+            "thumbnails", "cheats", "records", "database", "downloads", "shaders"};
+}
+
+fs::path session_config_file(const fs::path& dir) { return dir / "retroarch.cfg"; }
+fs::path session_core_options_file(const fs::path& dir) { return dir / "config" / "core-options.cfg"; }
+fs::path session_log_file(const fs::path& dir) { return dir / "logs" / "retroarch.log"; }
+
+fs::path save_content_name(const fs::path& rom_file, const fs::path& inner) {
+    return inner.empty() ? rom_file : inner;
+}
+
+fs::path session_save_file(const fs::path& dir, const fs::path& content) {
+    fs::path name = content.filename();
+    name.replace_extension(".srm");
+    return dir / "saves" / name;
+}
+
+std::string audio_volume_db(int percent) {
+    percent = std::clamp(percent, 0, 100);
+    // RetroArch takes -80..12 dB; 0 % is its floor (the session is muted then as well).
+    const double db = percent == 0 ? -80.0 : std::max(-80.0, 20.0 * std::log10(percent / 100.0));
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.6f", db);
+    return buf;
+}
+
+std::string retroarch_key_name(int vk) {
+    if (vk >= 'A' && vk <= 'Z') return std::string(1, (char)(vk - 'A' + 'a'));
+    if (vk >= '0' && vk <= '9') return "num" + std::string(1, (char)vk);
+    if (vk >= 0x60 && vk <= 0x69) return "keypad" + std::string(1, (char)('0' + vk - 0x60));
+    if (vk >= 0x74 && vk <= 0x7B) return "f" + std::to_string(vk - 0x70 + 1); // F5-F12; F1-F4 belong to the host
+    switch (vk) {
+    case 0x08: return "backspace";
+    case 0x09: return "tab";
+    case 0x0D: return "enter";
+    case 0x10: case 0xA0: return "shift";
+    case 0xA1: return "rshift";
+    case 0x11: case 0xA2: return "ctrl";
+    case 0xA3: return "rctrl";
+    case 0x12: case 0xA4: return "alt";
+    case 0xA5: return "ralt";
+    case 0x20: return "space";
+    case 0x21: return "pageup";
+    case 0x22: return "pagedown";
+    case 0x23: return "end";
+    case 0x24: return "home";
+    case 0x25: return "left";
+    case 0x26: return "up";
+    case 0x27: return "right";
+    case 0x28: return "down";
+    case 0x2D: return "insert";
+    case 0x2E: return "del";
+    case 0x6A: return "multiply";
+    case 0x6B: return "add";
+    case 0x6D: return "subtract";
+    case 0x6E: return "kp_period";
+    case 0x6F: return "divide";
+    case 0xBA: return "semicolon";
+    case 0xBB: return "equals";
+    case 0xBC: return "comma";
+    case 0xBD: return "minus";
+    case 0xBE: return "period";
+    case 0xBF: return "slash";
+    case 0xC0: return "backquote";
+    case 0xDB: return "leftbracket";
+    case 0xDC: return "backslash";
+    case 0xDD: return "rightbracket";
+    case 0xDE: return "quote";
+    default: return "nul";
+    }
+}
+
+const std::vector<std::string>& online_keys() {
+    static const std::vector<std::string> keys = {
+        "network_cmd_enable", "network_remote_enable", "stdin_cmd_enable", "netplay_public_announce",
+        "netplay_use_mitm_server", "netplay_nat_traversal", "discord_allow", "cloud_sync_enable", "ai_service_enable",
+        "cheevos_enable", "network_on_demand_thumbnails", "menu_show_online_updater", "menu_show_core_updater",
+        "menu_show_legacy_thumbnail_updater", "quick_menu_show_download_thumbnails", "settings_show_network",
+        "wifi_enabled", "network_remote_enable_user_p1", "netplay_allow_slaves", "cheevos_hardcore_mode_enable",
+        "core_info_cache_enable", "config_save_on_exit", "history_list_enable", "savestate_auto_load",
+        "savestate_auto_save", "rewind_enable", "run_ahead_enabled", "video_frame_delay_auto",
+    };
+    return keys;
+}
+
+Settings retroarch_settings(const RetroArchSession& s) {
+    const fs::path& rt = s.runtime;
+    const fs::path& d = s.dir;
+    Settings o = {
+        // Read only from the install; written only into the session folder.
+        {"config_save_on_exit", "false"},
+        {"libretro_directory", win(rt / "cores")},
+        {"libretro_info_path", win(rt / "info")},
+        {"assets_directory", win(rt / "assets")},
+        {"joypad_autoconfig_dir", win(rt / "autoconfig")},
+        {"audio_filter_dir", win(rt / "filters" / "audio")},
+        {"video_filter_dir", win(rt / "filters" / "video")},
+        {"overlay_directory", win(rt / "overlays")},
+        {"osk_overlay_directory", win(rt / "overlays" / "keyboards")},
+        {"video_shader_dir", win(d / "shaders")},
+        {"savefile_directory", win(d / "saves")},
+        {"savestate_directory", win(d / "states")},
+        {"system_directory", win(d / "system")},
+        {"screenshot_directory", win(d / "screenshots")},
+        {"log_dir", win(d / "logs")},
+        {"cache_directory", win(d / "cache")},
+        {"rgui_config_directory", win(d / "config")},
+        {"rgui_browser_directory", win(d)},
+        {"core_options_path", win(session_core_options_file(d))},
+        {"global_core_options", "true"},
+        {"input_remapping_directory", win(d / "remaps")},
+        {"playlist_directory", win(d / "playlists")},
+        {"content_history_directory", win(d / "playlists")},
+        {"content_favorites_directory", win(d / "playlists")},
+        {"content_image_history_directory", win(d / "playlists")},
+        {"content_music_history_directory", win(d / "playlists")},
+        {"content_video_directory", win(d / "playlists")},
+        {"content_history_path", win(d / "playlists" / "history.lpl")},
+        {"content_favorites_path", win(d / "playlists" / "favorites.lpl")},
+        {"content_image_history_path", win(d / "playlists" / "images.lpl")},
+        {"content_music_history_path", win(d / "playlists" / "music.lpl")},
+        {"content_video_history_path", win(d / "playlists" / "video.lpl")},
+        {"content_database_path", win(d / "database")},
+        {"cheat_database_path", win(d / "cheats")},
+        {"thumbnails_directory", win(d / "thumbnails")},
+        {"recording_output_directory", win(d / "records")},
+        {"recording_config_directory", win(d / "records")},
+        {"runtime_log_directory", win(d / "logs")},
+        {"core_assets_directory", win(d / "downloads")},
+        {"content_runtime_log", "false"},
+        {"content_runtime_log_aggregate", "false"},
+        {"history_list_enable", "false"},
+        {"game_specific_options", "false"},
+        {"auto_overrides_enable", "false"},
+        {"auto_remaps_enable", "false"},
+        {"auto_shaders_enable", "false"},
+        {"sort_savefiles_enable", "false"},
+        {"sort_savestates_enable", "false"},
+        {"sort_savefiles_by_content_enable", "false"},
+        {"sort_savestates_by_content_enable", "false"},
+        {"sort_screenshots_by_content_enable", "false"},
+        {"savefiles_in_content_dir", "false"},
+        {"savestates_in_content_dir", "false"},
+        {"systemfiles_in_content_dir", "false"},
+        {"screenshots_in_content_dir", "false"},
+        {"savestate_auto_load", "false"},
+        {"savestate_auto_save", "false"},
+        {"savestate_auto_index", "false"},
+        {"autosave_interval", "0"},
+        {"block_sram_overwrite", "false"},
+        {"log_to_file", "true"},
+        {"log_to_file_timestamp", "false"},
+        {"log_verbosity", "true"},
+        {"frontend_log_level", "1"},
+        {"libretro_log_level", "1"},
+        // Audio stays on: it paces the game. Its level comes from Settings.
+        {"audio_enable", "true"},
+        {"audio_mute_enable", s.muted || s.volume <= 0 ? "true" : "false"},
+        {"audio_volume", audio_volume_db(s.volume)},
+        {"audio_sync", "true"},
+        // The window: no border, no menu bar, transparent, created beyond every screen at the
+        // size of the drawn screen. The host places it and makes it visible.
+        {"video_driver", s.video_driver},
+        {"video_vsync", "true"},
+        {"video_swap_interval", "1"},
+        {"video_threaded", "false"},
+        {"video_fullscreen", "false"},
+        {"video_windowed_fullscreen", "false"},
+        {"video_window_show_decorations", "false"},
+        {"video_window_save_positions", "true"},
+        {"video_window_custom_size_enable", "true"},
+        {"video_windowed_position_x", std::to_string(std::max(0, s.spawn_x))},
+        {"video_windowed_position_y", std::to_string(std::max(0, s.spawn_y))},
+        {"video_windowed_position_width", std::to_string(s.width)},
+        {"video_windowed_position_height", std::to_string(s.height)},
+        {"video_window_opacity", "0"},
+        {"video_scale_integer", "false"},
+        {"video_aspect_ratio_auto", "true"},
+        {"video_smooth", "false"},
+        {"video_shader_enable", "false"},
+        {"video_font_enable", "false"},
+        {"video_black_frame_insertion", "0"},
+        {"video_frame_delay", "0"},
+        {"video_frame_delay_auto", "false"},
+        {"video_disable_composition", "false"},
+        {"menu_enable_widgets", "false"},
+        {"notification_show_autoconfig", "false"},
+        {"notification_show_cheats_applied", "false"},
+        {"notification_show_remap_load", "false"},
+        {"notification_show_config_override_load", "false"},
+        {"notification_show_set_initial_disk", "false"},
+        {"notification_show_fast_forward", "false"},
+        {"notification_show_refresh_rate", "false"},
+        {"notification_show_save_state", "false"},
+        {"notification_show_screenshot", "false"},
+        {"ui_menubar_enable", "false"},
+        {"ui_companion_enable", "false"},
+        {"ui_companion_start_on_boot", "false"},
+        {"desktop_menu_enable", "false"},
+        {"pause_nonactive", "false"},
+        {"pause_on_disconnect", "false"},
+        {"menu_pause_libretro", "true"},
+        {"quit_press_twice", "false"},
+        {"confirm_quit", "false"},
+        {"suspend_screensaver_enable", "false"},
+        {"menu_driver", "rgui"},
+        {"menu_show_load_content_animation", "false"},
+        {"input_menu_toggle_gamepad_combo", "0"},
+        {"input_quit_gamepad_combo", "0"},
+        {"input_driver", "raw"},
+        {"input_joypad_driver", "xinput"},
+        {"input_autodetect_enable", "true"},
+        {"input_auto_game_focus", "0"},
+        {"keyboard_gamepad_enable", "true"},
+        {"check_firmware_before_loading", "false"},
+        {"core_set_supports_no_game_enable", "false"},
+        {"run_ahead_enabled", "false"},
+        {"preemptive_frames_enable", "false"},
+        {"rewind_enable", "false"},
+        {"fastforward_ratio", "1.000000"},
+        {"slowmotion_ratio", "1.000000"},
+        {"cheevos_enable", "false"},
+        {"cheevos_hardcore_mode_enable", "false"},
+        // Nothing reaches the network and nothing listens.
+        {"network_cmd_enable", "false"},
+        {"network_remote_enable", "false"},
+        {"network_remote_enable_user_p1", "false"},
+        {"stdin_cmd_enable", "false"},
+        {"discord_allow", "false"},
+        {"ai_service_enable", "false"},
+        {"ai_service_url", ""},
+        {"cloud_sync_enable", "false"},
+        {"netplay_public_announce", "false"},
+        {"netplay_use_mitm_server", "false"},
+        {"netplay_mitm_server", ""},
+        {"netplay_nat_traversal", "false"},
+        {"netplay_allow_slaves", "false"},
+        {"network_on_demand_thumbnails", "false"},
+        {"menu_show_online_updater", "false"},
+        {"menu_show_core_updater", "false"},
+        {"menu_show_legacy_thumbnail_updater", "false"},
+        {"quick_menu_show_download_thumbnails", "false"},
+        {"settings_show_network", "false"},
+        {"core_updater_buildbot_cores_url", ""},
+        {"core_updater_buildbot_assets_url", ""},
+        {"wifi_enabled", "false"},
+        {"core_info_cache_enable", "false"},
+    };
+    // On the keyboard and on any controller (the autoconfig profiles may bind a button to the menu).
+    for (const char* key : kHotkeys)
+        for (const char* form : {"", "_btn", "_axis", "_mbtn"}) o.push_back({std::string(key) + form, "nul"});
+    for (size_t i = 0; i < s.keys.size(); i++)
+        o.push_back({std::string("input_player1_") + kPadButtons[i], s.keys[i] ? retroarch_key_name(s.keys[i]) : "nul"});
+    // The buttons a Game Boy does not have.
+    for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) o.push_back({std::string("input_player1_") + b, "nul"});
+    return o;
+}
+
+static std::string write_settings(const Settings& settings) {
+    std::string out;
+    for (const auto& [k, v] : settings) out += k + " = \"" + v + "\"\r\n";
+    return out;
+}
+
+std::string retroarch_cfg(const RetroArchSession& s) { return write_settings(retroarch_settings(s)); }
+
+Settings core_option_settings(const RetroArchSession& s) {
+    Settings o;
+    if (s.core == "gambatte") {
+        o = {
+            {"gambatte_gb_colorization", "auto"},     // the Game Boy Color's own palette for the game
+            {"gambatte_gb_hwmode", "Auto"},
+            {"gambatte_gb_link_mode", "Not Connected"}, // never its link server: it would listen on every address
+            {"gambatte_gb_bootloader", "disabled"},
+        };
+    }
+    for (const auto& [k, v] : s.core_options) {
+        auto it = std::find_if(o.begin(), o.end(), [&](const auto& kv) { return kv.first == k; });
+        if (it != o.end()) it->second = v;
+        else o.push_back({k, v});
+    }
+    return o;
+}
+
+std::string core_options_cfg(const RetroArchSession& s) { return write_settings(core_option_settings(s)); }
+
+} // namespace pv::app

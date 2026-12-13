@@ -3,8 +3,17 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace pv::app {
+
+// How a cartridge plays: in the game runtime (an official RetroArch and its core), on its
+// recompiled build, or not yet. The runtime takes a game when this version has a session
+// layout for its system, core and save: a Game Boy game on Gambatte whose save is the
+// cartridge RAM alone, found in the ROMs folder. Games with a clock in their save follow later.
+enum class PlayRoute { Runtime, Build, None };
+PlayRoute play_route(const std::string& system, const std::string& core, bool save_is_ram_only, bool has_rom,
+                     bool has_build);
 
 enum class SessionEnd {
     None,

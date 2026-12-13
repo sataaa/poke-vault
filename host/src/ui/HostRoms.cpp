@@ -95,6 +95,10 @@ void HostApp::poll_roms() {
     } else if (m_games_stale) {
         rebuild_games();
     }
+    if (m_autostart_waiting && !m_rv.scanning && !m_onboarding) {
+        m_autostart_scanned = true; // a cart still missing now is not in the folder: start the others
+        autostart();
+    }
     // --open not-recognised (test option): the list, once the folder has been looked through.
     if (m_opts.open == "not-recognised" && !m_onboarding && !m_rv.scanning && m_rv_rev > 1 && not_recognised_count() > 0) {
         m_opts.open.clear();
@@ -435,10 +439,17 @@ double HostApp::cart_drop(int game, bool* landed) {
     return 1.0;
 }
 
+app::PlayRoute HostApp::route(int game) const {
+    if (game < 0 || game >= (int)m_games.size()) return app::PlayRoute::None;
+    const app::InstalledGame& g = m_games[game];
+    return app::play_route(g.game.platform, g.game.core, app::format_for_game(g.game.id) == app::SaveFormat::Gen1,
+                           !g.source.file.empty(), g.has_build());
+}
+
 String HostApp::cart_block_reason(int game) const {
     if (game < 0 || game >= (int)m_games.size()) return U"";
     if (m_games[game].folder_missing) return tr(Str::PlayFolderMissing);
-    if (!m_games[game].has_build()) return tr(Str::PlayNotYet);
+    if (route(game) == app::PlayRoute::None) return tr(Str::PlayNotYet);
     return play_block_reason();
 }
 
