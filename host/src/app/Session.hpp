@@ -3,6 +3,7 @@
 // state, so it never waits on a game.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -68,6 +69,16 @@ struct Frame {
     std::vector<uint8_t> rgba;
 };
 
+// How a game runs in the game runtime: the installed RetroArch, its core and the window.
+struct RuntimeGame {
+    fs::path install;  // the game runtime folder (read only)
+    fs::path exe;      // retroarch.exe
+    fs::path core;     // the core's DLL
+    void* owner = nullptr; // the host window (HWND)
+    int width = 480, height = 432; // the drawn screen's size when it starts (physical pixels)
+    std::array<int, 8> keys{};     // the player's keys for A, B, Select, Start, Right, Left, Up, Down
+};
+
 // A Game Boy cartridge in the Transfer Pak of one controller.
 struct PakCart {
     int port = 1; // 1-4
@@ -84,6 +95,7 @@ struct SessionSettings {
     uint64_t log_frame_hash_at = 0; // verification aid: log the hash of this frame, 0 = off
     LinkBroker* links = nullptr;    // link cables; must outlive the session
     uint64_t link_id = 0;           // this game's number there
+    std::optional<RuntimeGame> runtime; // set: the game runs in the game runtime, not on its build
 };
 
 class Session {
@@ -107,6 +119,11 @@ public:
     // Whether the game runs the motor of the controller in `port`.
     bool rumble(int port) const;
     void set_volume(int percent, bool muted);
+    // A game in the game runtime: where its window goes (the drawn screen in the host window's
+    // client area, physical pixels, for that client size) and whether it may be seen now.
+    void place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible);
+    bool on_runtime() const { return m_settings.runtime.has_value(); }
+    bool window_shown() const;
 
     SessionPhase phase() const { return m_phase.load(); }
     bool turn_off_requested() const { return m_turn_off.load(); }
@@ -131,6 +148,7 @@ public:
 private:
     struct Impl;
     void worker();
+    void runtime_worker();
 
     SaveLibrary& m_library;
     SessionSettings m_settings;

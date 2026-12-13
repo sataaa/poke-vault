@@ -1,11 +1,16 @@
 #include "Session.hpp"
 
 #include <chrono>
+#include <fstream>
+#include <set>
 #include <shared_mutex>
 
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
+#include "../platform/RetroArchProcess.hpp"
 #include "../platform/SpokeProcess.hpp"
+#include "../platform/Win32Util.hpp"
+#include "RetroArchConfig.hpp"
 #include "TransferPak.hpp"
 
 namespace pv::app {
@@ -63,6 +68,34 @@ private:
     HANDLE m_wake = NULL;
 };
 
+// Instance ids of the game runtime sessions that run now: each has its own session folder.
+std::mutex g_ids_mutex;
+std::set<std::string> g_ids;
+
+std::string claim_instance_id(const std::string& game_id) {
+    std::lock_guard<std::mutex> lock(g_ids_mutex);
+    for (int n = 1;; n++) {
+        std::string id = game_id + "-" + std::to_string(n);
+        if (g_ids.insert(id).second) return id;
+    }
+}
+
+void release_instance_id(const std::string& id) {
+    std::lock_guard<std::mutex> lock(g_ids_mutex);
+    g_ids.erase(id);
+}
+
+bool write_text(const fs::path& p, const std::string& text, std::string* err) {
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << text;
+    f.close();
+    if (!f) {
+        *err = "cannot write " + path_utf8(p);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 struct Session::Impl {
@@ -72,6 +105,7 @@ struct Session::Impl {
     std::mutex proc_mutex;        // guards proc for take_frame()
     std::unique_ptr<SpokeProcess> proc;
     std::shared_ptr<SessionPort> port; // guarded by proc_mutex
+    std::unique_ptr<platform::RetroArchProcess> ra; // a game in the game runtime
 };
 
 Session::Session(SaveLibrary& library, SessionSettings settings)
@@ -140,8 +174,32 @@ void Session::set_volume(int percent, bool muted) {
 
 double Session::seconds_since_start() const { return (double)(steady_ms() - m_start_ms.load()) / 1000.0; }
 
+void Session::place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible) {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    if (!m_impl->ra) return;
+    platform::GamePlacement p;
+    p.client = RECT{x, y, x + width, y + height};
+    p.layout_size = SIZE{layout_width, layout_height};
+    p.visible = visible;
+    m_impl->ra->place(p);
+}
+
+bool Session::window_shown() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->ra && m_impl->ra->window_shown();
+}
+
 bool Session::take_frame(Frame& out, uint64_t after_sequence) {
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    if (m_impl->ra) { // stills of the game window: drawn under it, and in its place while it is hidden
+        platform::GameStill st;
+        if (!m_impl->ra->take_still(st, after_sequence)) return false;
+        out.width = st.width;
+        out.height = st.height;
+        out.sequence = st.sequence;
+        out.rgba = std::move(st.rgba);
+        return true;
+    }
     if (!m_impl->proc) return false;
     platform::FrameCopy fc;
     if (!m_impl->proc->take_frame(fc, after_sequence)) return false;
@@ -187,6 +245,7 @@ bool Session::shutdown(int budget_ms) {
 }
 
 void Session::worker() {
+    if (m_settings.runtime) return runtime_worker();
     const InstalledGame& g = m_settings.game;
     const std::string& save_id = m_settings.save_id;
     SessionOutcome out;
@@ -438,6 +497,218 @@ void Session::worker() {
         return finish(turn_off_end(clean, commit_failed), clean ? SessionProblem::None : SessionProblem::ExitFailed, "");
     }
     return finish(turn_off_end(false, commit_failed), SessionProblem::ExitFailed, "");
+}
+
+} // namespace pv::app
+
+namespace pv::app {
+
+// A game in the game runtime: the session folder with its config and the save's working
+// copy, RetroArch with the ROM read in place from the ROMs folder, its window over the drawn
+// screen once its first frame is there, and at the end WM_CLOSE (RetroArch writes the save as
+// it quits) and the commit. A game that ends without being asked to is a crash: its working
+// copy is set aside.
+void Session::runtime_worker() {
+    const InstalledGame& g = m_settings.game;
+    const RuntimeGame& rt = *m_settings.runtime;
+    const std::string& save_id = m_settings.save_id;
+    SessionOutcome out;
+    fs::path session_dir;
+    std::unique_ptr<SessionSaves> saves;
+    std::string err;
+    const std::string instance = claim_instance_id(g.game.id);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_instance_id = instance;
+    }
+
+    auto finish = [&](SessionEnd end, SessionProblem problem, const std::string& technical) {
+        out.end = end;
+        out.problem = problem;
+        out.technical = technical;
+        std::unique_ptr<platform::RetroArchProcess> dead;
+        {
+            std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+            dead = std::move(m_impl->ra);
+        }
+        if (dead) {
+            // The game must not write a copy that is being moved.
+            if (!dead->process_exited()) dead->kill();
+            if (!out.has_exit_code && dead->process_exited()) {
+                out.has_exit_code = true;
+                out.exit_code = dead->exit_code();
+            }
+            dead->close();
+            dead.reset();
+        }
+        if (saves && saves->is_open() && should_quarantine(end, end == SessionEnd::BootFailed && saves->changed())) {
+            out.set_aside = saves->set_aside();
+            out.quarantine_error = saves->error();
+        }
+        if (saves) saves->close();
+        std::error_code ec;
+        if (!session_dir.empty()) {
+            // RetroArch's own log outlives the session folder, for Details.
+            const fs::path log = session_log_file(session_dir);
+            if (fs::exists(log, ec)) {
+                out.game_log = m_library.paths().logs() / platform::path_from_utf8(instance + "-retroarch.log");
+                fs::create_directories(out.game_log.parent_path(), ec);
+                fs::copy_file(log, out.game_log, fs::copy_options::overwrite_existing, ec);
+            }
+            if (out.quarantine_error.empty()) {
+                fs::remove_all(session_dir, ec);
+            } else {
+                fs::path kept = session_dir;
+                kept += "-" + platform::timestamp_compact();
+                fs::rename(session_dir, kept, ec);
+                if (!ec) out.quarantine_error += "; kept in " + path_utf8(kept);
+            }
+        }
+        for (const SetAside& s : out.set_aside)
+            PV_LOG("[%s] save '%s' set aside at %s", instance.c_str(), s.save_id.c_str(), path_utf8(s.file).c_str());
+        PV_LOG("[%s] session ended (%d, problem %d), committed=%d%s%s%s", instance.c_str(), (int)end, (int)problem,
+               out.committed ? 1 : 0, technical.empty() ? "" : (": " + technical).c_str(),
+               out.commit_error.empty() ? "" : ("; commit: " + out.commit_error).c_str(),
+               out.quarantine_error.empty() ? "" : ("; " + out.quarantine_error).c_str());
+        release_instance_id(instance);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_outcome = out;
+        }
+        m_phase = SessionPhase::Ended;
+    };
+
+    // 1. The ROM, read in place: a file in the ROMs folder, or a file inside a .zip there.
+    const RomSource& rom = g.source;
+    std::error_code ec;
+    if (rom.file.empty() || !fs::exists(rom.file, ec)) {
+        out.rom_problem = true;
+        return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, path_utf8(rom.file));
+    }
+    if (rt.exe.empty() || !fs::exists(rt.exe, ec) || rt.core.empty() || !fs::exists(rt.core, ec))
+        return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed,
+                      "the game runtime is incomplete: " + path_utf8(rt.exe) + ", core '" + path_utf8(rt.core) + "'");
+    std::wstring content = rom.file.wstring();
+    if (!rom.inner.empty()) content += L"#" + platform::path_from_utf8(rom.inner).wstring();
+    const fs::path content_name = save_content_name(rom.file, platform::path_from_utf8(rom.inner));
+
+    // 2. The session folder, its config and the save's working copy.
+    session_dir = m_library.paths().sessions() / platform::path_from_utf8(instance);
+    fs::remove_all(session_dir, ec);
+    if (ec) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, path_utf8(session_dir) + ": " + ec.message());
+    for (const std::string& sub : session_subfolders()) {
+        fs::create_directories(session_dir / sub, ec);
+        if (ec) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, path_utf8(session_dir / sub) + ": " + ec.message());
+    }
+    const fs::path working = session_save_file(session_dir, content_name);
+    PV_LOG("[%s] working copy %s", instance.c_str(), path_utf8(working).c_str());
+    saves = std::make_unique<SessionSaves>(m_library, instance, std::vector<SaveUse>{SaveUse{save_id, working, 0}});
+    const SessionSaves::Open opened = saves->open();
+    out.backup_error = saves->backup_error();
+    out.failed_save = saves->problem_save();
+    if (opened == SessionSaves::Open::InUse)
+        return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
+    if (opened != SessionSaves::Open::Ok)
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
+
+    RetroArchSession cfg;
+    cfg.runtime = rt.install;
+    cfg.dir = session_dir;
+    cfg.core = g.game.core;
+    cfg.width = rt.width;
+    cfg.height = rt.height;
+    // Created beyond the right edge of every screen (and fully transparent).
+    cfg.spawn_x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
+    cfg.spawn_y = 0;
+    // The level from Settings when Play was pressed (the UI's fade-in may already have written m_volume).
+    cfg.volume = m_settings.volume;
+    cfg.muted = m_settings.muted;
+    PV_LOG("[%s] audio: volume %d%%, muted %s", instance.c_str(), cfg.volume, cfg.muted ? "yes" : "no");
+    for (size_t i = 0; i < cfg.keys.size(); i++) cfg.keys[i] = rt.keys[i];
+    const fs::path config = session_config_file(session_dir);
+    if (!write_text(config, retroarch_cfg(cfg), &err) ||
+        !write_text(session_core_options_file(session_dir), core_options_cfg(cfg), &err))
+        return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+
+    // 3. RetroArch.
+    if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+    platform::RetroArchLaunch launch;
+    launch.instance_id = instance;
+    launch.exe = rt.exe;
+    launch.config = config;
+    launch.core = rt.core;
+    launch.content = content;
+    launch.session_dir = session_dir;
+    launch.owner = (HWND)rt.owner;
+    auto proc = std::make_unique<platform::RetroArchProcess>(launch);
+    platform::RetroArchProcess* ra = proc.get();
+    {
+        std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+        m_impl->ra = std::move(proc);
+    }
+    if (!ra->spawn(&err)) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+
+    // 4. Booting until the window has its first frame; Turn off ends it at once (nothing was played).
+    for (;;) {
+        HANDLE hs[2] = {m_impl->turn_off_event, ra->process()};
+        const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 20);
+        if (r == WAIT_OBJECT_0 || m_turn_off) {
+            PV_LOG("[%s] turned off while starting", instance.c_str());
+            return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+        }
+        if (r == WAIT_OBJECT_0 + 1 || ra->process_exited())
+            return finish(SessionEnd::BootFailed, SessionProblem::Exited, "");
+        if (ra->window_ready()) break;
+        if (seconds_since_start() * 1000.0 > kBootTimeoutMs)
+            return finish(SessionEnd::BootFailed, SessionProblem::NoPicture, "");
+    }
+    m_has_frame = true;
+    m_phase = SessionPhase::Running;
+    PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
+
+    // 5. Running: an exit nobody asked for is a crash.
+    for (;;) {
+        HANDLE hs[2] = {m_impl->turn_off_event, ra->process()};
+        const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 50);
+        if (r == WAIT_OBJECT_0 || m_turn_off) break;
+        if (r == WAIT_OBJECT_0 + 1 || ra->process_exited()) {
+            PV_LOG("[%s] RetroArch ended by itself (exit code %lu)", instance.c_str(), ra->exit_code());
+            return finish(SessionEnd::Crashed, SessionProblem::Exited, "");
+        }
+    }
+
+    // 6. Turn off: RetroArch quits (writing the save), then the save is stored. Killed only after the limit.
+    m_phase = SessionPhase::Saving;
+    const OffTimes times = off_times(false, m_closing);
+    const int64_t t0 = steady_ms();
+    bool exited = false;
+    DWORD code = 0;
+    if (!m_kill && ra->request_close()) {
+        const int64_t limit = times.flush + times.exit;
+        for (;;) {
+            if (ra->wait_exit(10, &code, m_impl->kill_event)) {
+                exited = ra->process_exited();
+                break;
+            }
+            if (m_kill || steady_ms() - t0 >= limit) break;
+        }
+    }
+    if (exited && exit_allows_commit(true, code)) {
+        const CommitResult c = saves->commit();
+        out.committed = c.ok;
+        out.commit_error = c.error;
+        out.failed_save = c.failed_save;
+        out.not_restored = c.not_restored;
+        PV_LOG("[%s] quit cleanly %lld ms after WM_CLOSE", instance.c_str(), (long long)(steady_ms() - t0));
+        return finish(turn_off_end(true, !c.ok), SessionProblem::None, "");
+    }
+    PV_LOG("[%s] %s", instance.c_str(),
+           exited ? "RetroArch quit with an error" : m_kill ? "ended without waiting" : "RetroArch did not quit in time");
+    if (exited) {
+        out.has_exit_code = true;
+        out.exit_code = code;
+    }
+    return finish(turn_off_end(false, false), SessionProblem::ExitFailed, "");
 }
 
 } // namespace pv::app

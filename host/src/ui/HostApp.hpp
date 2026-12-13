@@ -45,6 +45,8 @@ struct StartupOptions {
     std::string then_open; // --then-open <tab>@T: change to that tab (library|saves|settings) at T seconds of UI clock
     double then_open_at = 0;
     bool settings_walk = false; // --settings-walk: Settings focus walks the rows, host.log says what was visible
+    bool mute = false;          // --mute: every game is muted (checks and other runs without a listener)
+    double turn_off_at = -1;    // --turn-off-at S: turn every game off S seconds after the start (wall clock)
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
 };
 
@@ -96,6 +98,11 @@ private:
         uint64 log_seq = 0;         // frame-rate log baseline
         double log_time = -1;
         bool live() const;          // booting or running, not powering off
+        RectF screen;               // the drawn screen in this frame, empty when not drawn
+        bool screen_open = false;   // its power-on line has fully opened
+        bool settled = false;       // it is at its place and size on the stage
+        bool runtime = false;                // played by the game runtime (no link port)
+        mutable bool booting_logged = false; // host.log has said Booting… is shown
     };
 
     // One drawn link cable. The broker says which cables exist; this follows it
@@ -144,6 +151,7 @@ private:
     void start_arrival(); // the found carts drop onto the shelf one by one
     double cart_drop(int game, bool* landed); // 0..1 how far the cart has dropped in; 1 when it is not dropping
     String cart_block_reason(int game) const; // why this cart cannot start now, empty when it can
+    app::PlayRoute route(int game) const;     // the game runtime, its recompiled build, or not yet
     void apply_theme_and_sound_prefs();
     void save_config();
     std::filesystem::path install_root() const;
@@ -171,6 +179,8 @@ private:
     void draw_empty_state();
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, double scale, bool powered, double open, bool audible);
+    void place_game_windows(); // where the game runtime's windows go this frame, and whether they show
+    bool game_windows_covered() const; // something is drawn where the game windows are
     void draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_left);
     void click_running_game(int index, double boot_animation);
     // Pokémon Stadium (HostStadium.cpp)
@@ -424,6 +434,8 @@ private:
     double m_rt_copied_t = -1;
     bool m_rt_check_done = false; // Check files just finished without finding anything
     bool m_autostarting = false;  // --play: the recomp games start without the runtime
+    bool m_autostart_waiting = false; // --play waits for the ROMs folder scan
+    bool m_autostart_scanned = false; // ... once
 
     // firewall rule
     std::unique_ptr<app::FirewallSetup> m_fw;
