@@ -474,7 +474,7 @@ void HostApp::draw_stage() {
         else close_handheld_menu();
     }
     // While the cart menu is open, a click either lands in it or closes it.
-    const bool cart_menu_click = m_cart_menu >= 0 && MouseL.down();
+    const bool cart_menu_click = m_cart_menu >= 0 && mouse_down();
     int hover = -1;
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         if (m_hh[*it]->off_t < 0 && shells[*it].mouseOver()) {
@@ -556,7 +556,7 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
                                         Scene::Width(), Scene::Height(), g_ui.u);
     const RectF panel{room.x, room.y, room.w, room.h};
     if (!panel.w) {
-        if (MouseL.down() && !g_ui.mouse_consumed) close_volume();
+        if (mouse_down() && !g_ui.mouse_consumed) close_volume();
         return;
     }
     if (m_opts.mute && m_opts.data_dir && (clicked_badge >= 0 || m_last_volume_serial != m_volume_serial)) {
@@ -564,7 +564,7 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
         m_last_volume_serial = m_volume_serial;
     }
     const bool over = panel.mouseOver();
-    if (MouseL.down() && !over && !g_ui.mouse_consumed) {
+    if (mouse_down() && !over && !g_ui.mouse_consumed) {
         close_volume();
         g_ui.mouse_consumed = true;
         return;
@@ -581,9 +581,9 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
         Line{track.rightX() - px(5), tick_y, track.rightX(), tick_y}.draw(px(1), theme.ink_muted);
     }
     Circle{track.center().x, knob_y(), px(9)}.draw(theme.focus);
-    if (track.mouseOver() && MouseL.down() && !g_ui.mouse_consumed) m_volume_dragging = true;
+    if (track.mouseOver() && mouse_down() && !g_ui.mouse_consumed) m_volume_dragging = true;
     if (m_volume_dragging) {
-        if (MouseL.pressed()) set_app_volume((int)std::round((track.bottomY() - Cursor::PosF().y) * 100 / track.h));
+        if (mouse_held()) set_app_volume((int)std::round((track.bottomY() - Cursor::PosF().y) * 100 / track.h));
         else {
             m_volume_dragging = false;
             save_config();
@@ -793,6 +793,7 @@ void HostApp::open_handheld_menu(Handheld& h, int pad) {
     m_menu_pad_held = 0;
     m_menu_t = 0;
     m_cable_menu = 0;
+    m_menu_logged = false;
 }
 
 void HostApp::close_handheld_menu() {
@@ -860,6 +861,12 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     if ((keys && KeyDown.down()) || m_menu_nav > 0) m_menu_item = std::min(count - 1, m_menu_item + 1);
     int activate = (keys && KeyEnter.down()) || m_menu_confirm ? m_menu_item : -1;
 
+    // Checks: where each label was drawn, once the menu is fully open (one frame later, so the
+    // picture taken after the line shows it).
+    const bool log_now = m_opts.mute && m_opts.data_dir && open >= 1.0 && !m_menu_logged;
+    auto log_label = [&](const String& label, const RectF& r, double) {
+        if (log_now) PV_LOG("menu label '%s' at %.0f,%.0f,%.0fx%.0f", label.toUTF8().c_str(), r.x, r.y, r.w, r.h);
+    };
     double y = menu.y + pad;
     // Turn off: white pill outlined in danger red.
     const RectF off_r{menu.x + pad, y, menu.w - pad * 2, off_h};
@@ -870,7 +877,8 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const Vec2 ic{off_r.x + px(24 + 13), off_r.center().y};
         Circle{ic, px(10)}.drawArc(35_deg, 290_deg, px(1.3), px(1.3), t.danger);
         Line{ic + Vec2{0, -px(13)}, ic + Vec2{0, -px(3)}}.draw(LineStyle::RoundCap, px(2.6), t.danger);
-        text_left_center(items[0].label, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
+        const RectF lr = text_left_center(items[0].label, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
+        log_label(items[0].label, lr, open);
         const Feel f = feel(off_r);
         draw_feel(rr, f, false);
         if (m_menu_item == 0) focus_ring(rr);
@@ -911,11 +919,12 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             Circle{ir.x + px(28), ir.center().y, px(6)}.draw(t.accent);
         }
         tx += px(46);
-        text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink);
+        log_label(e.label, text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink), open);
         if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired) activate = i;
         y += item_h + gap;
     }
+    if (log_now) m_menu_logged = true;
     if (activate >= 0) {
         const MenuEntry& e = items[activate];
         switch (e.kind) {
@@ -970,9 +979,9 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         }
     }
     // A click outside closes the menu (and is not passed to the handheld).
-    if (MouseL.down() && !menu.mouseOver()) {
+    if (mouse_down() && !menu.mouseOver()) {
         if (!shell.mouseOver()) close_handheld_menu();
-    } else if (MouseL.down()) {
+    } else if (mouse_down()) {
         g_ui.mouse_consumed = true;
     }
 }
@@ -1185,7 +1194,10 @@ void HostApp::draw_cables() {
 
 // One pill at the pointer: a click on the cable never pulls it by itself.
 void HostApp::draw_cable_menu() {
-    if (m_cable_menu == 0) return;
+    if (m_cable_menu == 0) {
+        m_cable_menu_logged = false;
+        return;
+    }
     const Theme& t = T();
     const double open = g_ui.animations ? ease_out(m_cable_menu_t / 0.12) : 1.0;
     const String label = tr(Str::UnplugCable);
@@ -1202,7 +1214,11 @@ void HostApp::draw_cable_menu() {
     draw_pressed(rr, pressed);
     focus_ring(rr);
     cable_icon(Vec2{item.x + px(12 + 17), item.center().y}, px(1), t.link_cable);
-    text_left_center(label, 20, Vec2{item.x + px(12 + 46), item.center().y}, t.ink);
+    const RectF lr = text_left_center(label, 20, Vec2{item.x + px(12 + 46), item.center().y}, t.ink);
+    if (m_opts.mute && m_opts.data_dir && open >= 1.0 && !m_cable_menu_logged) {
+        m_cable_menu_logged = true;
+        PV_LOG("menu label '%s' at %.0f,%.0f,%.0fx%.0f", label.toUTF8().c_str(), lr.x, lr.y, lr.w, lr.h);
+    }
     if (hovered(item)) Cursor::RequestStyle(CursorStyle::Hand);
     const bool fresh = m_cable_menu_t <= 0; // the click that opened it
     const bool key = page_has_keys() && (KeyEnter.down() || KeySpace.down()); // not the Enter for a dialog above
@@ -1211,7 +1227,7 @@ void HostApp::draw_cable_menu() {
         m_cable_menu = 0;
         hide_held_input(-1);
         g_ui.mouse_consumed = true;
-    } else if (!fresh && MouseL.down()) {
+    } else if (!fresh && mouse_down()) {
         if (!menu.mouseOver()) m_cable_menu = 0;
         g_ui.mouse_consumed = true;
     }
@@ -1335,7 +1351,7 @@ void HostApp::draw_cart_menu() {
     }
     if (!note.isEmpty()) text_box(note, 17, RectF{menu.x + pad, y + px(10), menu.w - pad * 2, px(52)}, t.ink_muted);
 
-    if (MouseL.down() && menu.mouseOver()) g_ui.mouse_consumed = true;
+    if (mouse_down() && menu.mouseOver()) g_ui.mouse_consumed = true;
     if (hit && can_start) {
         start_game(m_cart_menu);
         hide_held_input(-1);
@@ -1347,7 +1363,7 @@ void HostApp::draw_cart_menu() {
         return;
     }
     // A click outside closes it (a click on another cart opens that one instead).
-    if (MouseL.down() && !menu.mouseOver() && m_cart_menu_t > 0 && !from.mouseOver()) m_cart_menu = -1;
+    if (mouse_down() && !menu.mouseOver() && m_cart_menu_t > 0 && !from.mouseOver()) m_cart_menu = -1;
 }
 
 } // namespace pv::ui

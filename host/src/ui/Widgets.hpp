@@ -21,6 +21,13 @@ struct Ui {
     // behind a pointer: set in Main() after start-up, released before it returns.
     std::unique_ptr<Font> font_ptr;
     std::unique_ptr<Font> fallback_ptr; // glyphs Kosugi Maru lacks (é, ·, —)
+    // The window background drawn once (see draw_background); released with the font.
+    struct BackgroundPicture {
+        MSRenderTexture picture;
+        double u = 0;
+        ColorF bg, stroke;
+    };
+    std::unique_ptr<BackgroundPicture> background;
     const Font& font() const { return *font_ptr; }
     bool animations = true;
     bool sounds = true;
@@ -34,6 +41,8 @@ struct Ui {
     // Focus rings show after keys and hide after the mouse moves or clicks (focus-visible).
     bool focus_visible = true;
     ix::PressMachine press; // the press of the left button, shared by every clickable
+    ix::PointerTracker pointer_tracker;
+    ix::Pointer pointer; // this frame's left button: read it through mouse_down/held/up
 
     double px(double v) const { return v * u; }
     // Animation length: the given seconds, or an instant cut when animations are off.
@@ -95,6 +104,11 @@ struct Feel {
 };
 // Starts a frame: the left button and the keys, for the press machine and focus-visible.
 void begin_frame_input();
+// The left button this frame. Unlike MouseL, it also counts the click that brought the window to
+// the front while a game window had it.
+inline bool mouse_down() { return g_ui.pointer.down; }
+inline bool mouse_held() { return g_ui.pointer.held; }
+inline bool mouse_up() { return g_ui.pointer.up; }
 uint64 key_of(const RectF& r);
 Feel feel(const RectF& r, bool enabled = true);
 Feel feel(uint64 key, bool over, bool enabled = true);

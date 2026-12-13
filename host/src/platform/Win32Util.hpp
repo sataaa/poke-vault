@@ -34,6 +34,13 @@ void set_quiet_error_mode();
 // Where the mouse pointer is on the screen, whatever the windows do (false when unknown).
 bool cursor_on_screen(long* x, long* y);
 
+// Counts the left-button messages `window` gets (it must belong to this thread); take them once
+// a frame. The engine drops a click that activates the window, the messages keep it.
+void watch_left_button(void* window);
+void take_left_button_messages(int* downs, int* ups);
+// The left (primary) button is down on the device now, whichever window has the focus.
+bool left_button_down_now();
+
 // Vendor (high 16 bits) and product of every connected controller that XInput handles.
 // Other interfaces list these controllers too.
 std::set<uint32_t> xinput_devices();

@@ -4315,6 +4315,7 @@ int main(int argc, char** argv) {
         {"runtime_real_folder", test_runtime_real_folder},
         {"runtime_real_download", test_runtime_real_download},
         {"press_release", interaction_tests::test_press_release},
+        {"pointer_sources", interaction_tests::test_pointer_sources},
         {"motion_tokens", interaction_tests::test_motion_tokens},
         {"animations_off", interaction_tests::test_animations_off},
         {"spring_and_fade", interaction_tests::test_spring_and_fade},

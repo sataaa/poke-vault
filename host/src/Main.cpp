@@ -23,7 +23,9 @@
 //                  moment every time
 // --ui-freeze      with --ui-step: the animations stop at T seconds
 // --then-open      test option: <tab>@T changes to that tab (library, saves, settings) when the UI clock
-//                  reaches T seconds, as a click on the tab does
+//                  reaches T seconds, as a click on the tab does; a comma list opens the next one 3 s
+//                  later; with --mute and --data-dir also menu-N (handheld N's menu), cable-menu (the
+//                  first cable's menu) and close-menu
 // --mute           every game is muted, whatever Settings say (checks and other unattended runs)
 // --turn-off-at    test option: every game is turned off S seconds after the app started (as Turn off in
 //                  its menu does)
@@ -164,6 +166,7 @@ void Main() {
         app.shutdown();
     }
     ui::g_ui.sfx.clear();
+    ui::g_ui.background.reset();
     ui::g_ui.font_ptr.reset();
     ui::g_ui.fallback_ptr.reset();
     PV_LOG("Poke Vault closed");

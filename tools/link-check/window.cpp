@@ -78,6 +78,10 @@ namespace {
 struct WindowOptions {
     std::string what;
     fs::path app, data, out, from, save_a, save_b, runtime, reference_app, roms;
+    // menus: the two games joined by the cable, and the window's inside (at this size the old
+    // background drawing turned the first glyphs of the menu labels into solid boxes)
+    std::string pair = "pokegold,pokecrystal";
+    int width = 1910, height = 1060;
     bool games = false;
     int seconds = 40;
     int block = 3; // interrupt: the file held open, 2 = port 1, 3 = port 2 (1 is Stadium's own save)
@@ -85,7 +89,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR]\n",
             why);
@@ -125,6 +129,7 @@ public:
             else if (o.what == "embed") embed();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
+            else if (o.what == "menus") menus();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -170,7 +175,7 @@ private:
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
-            o.what == "embed" || o.what == "stage" || o.what == "cable") {
+            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -382,12 +387,15 @@ private:
     void resize_client(HWND w, int width, int height) {
         ShowWindow(w, SW_RESTORE);
         Sleep(300);
-        RECT r = {0, 0, width, height};
-        AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(w, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
-        SetWindowPos(w, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        Sleep(800);
-        RECT c;
-        GetClientRect(w, &c);
+        RECT c{};
+        for (int attempt = 0; attempt < 3; attempt++) { // a window still settling may take the size late
+            RECT r = {0, 0, width, height};
+            AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(w, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
+            SetWindowPos(w, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            Sleep(800);
+            GetClientRect(w, &c);
+            if (c.right == width && c.bottom == height) break;
+        }
         say("window inside: %ldx%ld", c.right, c.bottom);
         require(c.right == width && c.bottom == height, "the window could not be made " + std::to_string(width) + "x" + std::to_string(height));
     }
@@ -1077,7 +1085,8 @@ private:
             require(library.import_save("pokeblue", o.save_b, &m_blue, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string());
             if (library.cartridge_save("pokeblue") != m_blue) library.swap("pokeblue", m_blue);
         }
-        const HWND w = start(L" --play pokered,pokeblue --link pokered,pokeblue --mute --test-pads --unplug-at 150");
+        const HWND w = start(L" --play pokered,pokeblue --link pokered,pokeblue --mute --test-pads --unplug-at 150"
+                             L" --then-open menu-2,cable-menu,close-menu@100");
         resize_client(w, 1280, 720);
         wait_live_games(w, 2, 30);
         auto log_has = [&](const std::string& text) { return text_of(paths.host_log()).find(text) != std::string::npos; };
@@ -1172,6 +1181,10 @@ private:
         const bool waited = after.find("link toast 'Waiting for") != std::string::npos;
         say("  Red waited 9 s for Blue at the receptionist: %s", waited ? "the cable named Blue" : "the games answered at once, nothing to name");
 
+        // The menus' labels: each glyph drawn as a glyph, never as a solid box in the text colour.
+        menu_labels(w, "menu of handheld 2 open", "cable-menu-handheld", 3);
+        menu_labels(w, "--then-open cable-menu: open", "cable-menu-cable", 1);
+
         // Unplugged by the test option, as the cable menu does; both games keep running.
         wait_log("--unplug-at: taking out 1 cable", 150);
         wait_log("link toast 'Link cable unplugged'", 10);
@@ -1193,6 +1206,71 @@ private:
             require(app::gen1::check(read_file(reader.canonical_path(id))) == app::gen1::Check::Ok, "a save is not valid after quit");
         say("PASS window cable: plugged in, the plug ends pulsed while connecting, one 'connected' toast once both games talked, "
             "every link toast clear of the game screens, unplugged with both games running on, both saves valid after quit");
+    }
+
+    // After `opened` is in host.log, waits for `count` new "menu label" lines, takes a picture and
+    // checks that the first glyph of each label is not a filled box: the ink of its box (the label's
+    // height square at its left) must stay well under a solid fill.
+    void menu_labels(HWND w, const std::string& opened, const std::string& picture, int count) {
+        size_t from = std::string::npos;
+        for (const auto until = Clock::now() + std::chrono::seconds(130);;) {
+            const std::string log = text_of(paths.host_log());
+            from = log.find(opened);
+            if (from != std::string::npos && count_of(log.substr(from), "menu label '") >= (size_t)count) break;
+            require(Clock::now() < until, "host.log never listed the labels after: " + opened);
+            Sleep(50);
+        }
+        Sleep(300);
+        require(capture(w, picture), "cannot capture " + picture);
+        const std::string log = text_of(paths.host_log()).substr(from);
+        size_t at = 0;
+        for (int k = 0; k < count; k++) {
+            at = log.find("menu label '", at);
+            const size_t q = log.find("' at ", at + 12);
+            const std::string label = log.substr(at + 12, q - at - 12);
+            double x = 0, y = 0, lw = 0, lh = 0;
+            require(sscanf(log.c_str() + q, "' at %lf,%lf,%lfx%lf", &x, &y, &lw, &lh) == 4, "cannot read a label box");
+            at = q;
+            // The background just left of the label; ink = clearly different from it.
+            auto px = [&](int X, int Y) { return &m_last[((size_t)Y * m_last_w + X) * 4]; };
+            const int by = (int)(y + lh / 2), bx = (int)x - 3;
+            require(bx > 0 && by > 0 && bx < m_last_w && by < m_last_h, "a label box is outside the picture");
+            const uint8_t* bg = px(bx, by);
+            // Over the label's whole height: a glyph leaves gaps, a filled quad does not.
+            auto ink = [&](double x0, double x1) {
+                int n = 0, hit = 0;
+                for (int Y = (int)y; Y < (int)(y + lh); Y++)
+                    for (int X = (int)x0; X < (int)x1; X++) {
+                        if (X < 0 || Y < 0 || X >= m_last_w || Y >= m_last_h) continue;
+                        const uint8_t* p = px(X, Y);
+                        n++;
+                        hit += std::abs(p[0] - bg[0]) + std::abs(p[1] - bg[1]) + std::abs(p[2] - bg[2]) > 90;
+                    }
+                return n ? (double)hit / n : 0.0;
+            };
+            const double first = ink(x, x + lh * 0.55), whole = ink(x, x + lw);
+            say("  label '%s': ink %.0f %% in its first glyph box, %.0f %% over the label", label.c_str(), first * 100,
+                whole * 100);
+            require(first < 0.7, "the label '" + label + "' starts with a solid box (ink " + std::to_string((int)(first * 100)) +
+                                     " %): its first glyphs are not drawn as text");
+        }
+    }
+
+    // Two games of --pair in the game runtime with a cable, the window at --size: the menus of the
+    // second handheld and of the cable, with every label drawn as text (no game is played).
+    void menus() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        const std::wstring pair = platform::path_from_utf8(o.pair).wstring();
+        const HWND w = start(L" --play " + pair + L" --link " + pair + L" --mute --then-open settings,saves,library,menu-2,cable-menu,close-menu@20");
+        resize_client(w, o.width, o.height);
+        wait_live_games(w, 2, 30);
+        menu_labels(w, "menu of handheld 2 open", "menus-handheld", 3);
+        menu_labels(w, "--then-open cable-menu: open", "menus-cable", 1);
+        close_normally(w, 40);
+        no_locks_left();
+        say("PASS window menus %s at %dx%d: every label of the handheld and cable menus drawn as text", o.pair.c_str(),
+            o.width, o.height);
     }
 
     void stage() {
@@ -1728,7 +1806,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -1748,6 +1826,11 @@ int window_main(int argc, char** argv) {
         else if (a == "--runtime-dir") o.runtime = argv[++i];
         else if (a == "--reference-app") o.reference_app = argv[++i];
         else if (a == "--roms") o.roms = argv[++i];
+        else if (a == "--pair") o.pair = argv[++i];
+        else if (a == "--size") {
+            const std::string v = argv[++i];
+            if (sscanf(v.c_str(), "%dx%d", &o.width, &o.height) != 2) return usage_window("--size is WxH");
+        }
         else return usage_window(("unknown option: " + a).c_str());
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
@@ -1757,7 +1840,7 @@ int window_main(int argc, char** argv) {
          (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
-    if ((o.what == "embed" || o.what == "stage" || o.what == "cable") && (o.save_a.empty() || o.runtime.empty()))
+    if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
     // The cable check: Blue's save beside Red's unless given.
     if (o.what == "cable" && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";

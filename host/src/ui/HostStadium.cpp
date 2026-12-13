@@ -158,7 +158,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
         if (m_menu_serial == h.serial && h.off_t < 0) draw_handheld_menu(h, tv, false);
         else close_handheld_menu();
     }
-    const bool cart_menu_click = m_cart_menu >= 0 && MouseL.down();
+    const bool cart_menu_click = m_cart_menu >= 0 && mouse_down();
     if (h.off_t < 0 && !g_ui.mouse_consumed && (tv.mouseOver() || console.mouseOver())) {
         Cursor::RequestStyle(CursorStyle::Hand);
         if (!cart_menu_click && feel(0x57AD1ull << 44, true).fired) click_running_game(m_focus, kTvIn + kPowerOn);

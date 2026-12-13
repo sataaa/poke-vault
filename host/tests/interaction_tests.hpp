@@ -85,6 +85,68 @@ inline void test_press_release() {
     CHECK(!pm.query(0, true).fired); // no key, no clickable
 }
 
+// The left button from the engine, the window messages and the device: one press and one release
+// per click, also for the click that brings the window to the front (the engine reports it late,
+// or not at all while the window lacks the keyboard focus).
+inline void test_pointer_sources() {
+    using pv::ui::ix::PointerTracker;
+    using pv::ui::ix::RawPointer;
+    auto clicks = [](const std::vector<RawPointer>& frames, std::vector<Pointer>* out = nullptr) {
+        PointerTracker t;
+        PressMachine pm;
+        int fired = 0, downs = 0, ups = 0;
+        for (const RawPointer& r : frames) {
+            const Pointer p = t.step(r);
+            if (out) out->push_back(p);
+            downs += p.down, ups += p.up;
+            pm.begin_frame(p);
+            fired += pm.query(kButton, true).fired;
+        }
+        CHECK(downs == ups);
+        return fired;
+    };
+    RawPointer idle_raw;
+    RawPointer engine_down{true, true, false, 1, 0, true}, engine_held{false, true, false, 0, 0, true};
+    RawPointer engine_up{false, false, true, 0, 1, false};
+    // An ordinary click: the engine and the messages agree, one press, one release, it fires once.
+    std::vector<Pointer> ps;
+    CHECK(clicks({engine_down, engine_held, engine_up, idle_raw}, &ps) == 1);
+    CHECK(ps[0].down && ps[0].held && ps[1].held && !ps[1].down && ps[2].up && !ps[2].held && !ps[3].held);
+    // The activating click: the messages and the device see it, the engine never does.
+    RawPointer msg_down{false, false, false, 1, 0, true}, dev_held{false, false, false, 0, 0, true};
+    RawPointer msg_up{false, false, false, 0, 1, false};
+    ps.clear();
+    CHECK(clicks({msg_down, dev_held, dev_held, msg_up, idle_raw}, &ps) == 1);
+    CHECK(ps[0].down && ps[1].held && ps[2].held && ps[3].up);
+    // The engine reports the same press a frame late (focus came in between): still one press.
+    RawPointer late_engine{true, true, false, 0, 0, true};
+    ps.clear();
+    CHECK(clicks({msg_down, late_engine, engine_held, engine_up, idle_raw}, &ps) == 1);
+    CHECK(ps[0].down && !ps[1].down && ps[3].up);
+    // The engine shows it held without ever reporting its down: the press is filled in.
+    PointerTracker t;
+    CHECK(t.step(engine_held).down && t.filled_in());
+    CHECK(!t.step(engine_held).down && !t.filled_in());
+    CHECK(t.step(engine_up).up);
+    // A whole click between two frames (messages only): pressed and released in one frame, it fires.
+    CHECK(clicks({RawPointer{false, false, false, 1, 1, false}, idle_raw}) == 1);
+    // The engine lags the release message: the release comes once, when the engine lets go.
+    RawPointer up_msg_engine_held{false, true, false, 0, 1, true}, engine_up_only{false, false, true, 0, 0, false};
+    ps.clear();
+    CHECK(clicks({engine_down, up_msg_engine_held, engine_up_only, idle_raw}, &ps) == 1);
+    CHECK(!ps[1].up && ps[2].up);
+    // The button is down in another program's window (no message, no engine report): nothing.
+    CHECK(clicks({dev_held, dev_held, idle_raw}) == 0);
+    t = PointerTracker{};
+    CHECK(!t.step(dev_held).down);
+    // A press of ours dragged out of the window: held while the device holds it, released after.
+    ps.clear();
+    CHECK(clicks({engine_down, RawPointer{false, false, true, 0, 0, true}, dev_held, idle_raw}, &ps) == 1);
+    CHECK(ps[1].held && !ps[1].up && ps[2].held && ps[3].up);
+    // A double click: the second press (a double-click message) is a press of its own.
+    CHECK(clicks({engine_down, engine_up, engine_down, engine_up}) == 2);
+}
+
 inline void test_motion_tokens() {
     // The approved physical motions keep their values.
     CHECK(m::kCartSeat == 0.18 && m::kPowerOnLine == 0.22 && m::kShelfCollapse == 0.24);

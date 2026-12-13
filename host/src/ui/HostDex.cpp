@@ -278,7 +278,7 @@ void HostApp::draw_dex() {
     }
     if (focused(DexFocus::List)) focus_ring(view.stretched(px(5)).rounded(px(20)));
 
-    if (live && MouseL.down() && !device.mouseOver() && Scene::FrameCount() != m_dex_open_frame) close = true;
+    if (live && mouse_down() && !device.mouseOver() && Scene::FrameCount() != m_dex_open_frame) close = true;
     g_ui.mouse_consumed = modal;
     if (close) close_dex();
 }

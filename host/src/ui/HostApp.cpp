@@ -78,6 +78,7 @@ HostApp::~HostApp() { stop_key_hook(); }
 
 void HostApp::start_key_hook() {
     host_window = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
+    platform::watch_left_button(host_window.load());
     std::promise<bool> ready;
     std::future<bool> installed = ready.get_future();
     m_key_thread = std::thread([this](std::promise<bool> ready) {
@@ -141,7 +142,7 @@ void HostApp::focus_game_or_host() {
     st.pending = h && m_pending_game_focus == h->serial;
     if (st.focused_foreground && st.pending) m_pending_game_focus = 0, st.pending = false;
     // Not while a button is held over the host (a press or a drag of its own).
-    if (st.host_foreground && (MouseL.pressed() || MouseR.pressed())) st.pending = false;
+    if (st.host_foreground && (mouse_held() || MouseR.pressed())) st.pending = false;
     switch (app::foreground_action(st)) {
     case app::ForegroundAction::ToHost: SetForegroundWindow(owner); break;
     case app::ForegroundAction::ToGame:
@@ -415,8 +416,42 @@ void HostApp::run_frame() {
     }
     handle_global_keys();
     if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
-        const std::string tab = std::exchange(m_opts.then_open, {});
-        if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
+        std::string tab = std::exchange(m_opts.then_open, {});
+        // A comma list: the next one 3 s later.
+        if (const size_t comma = tab.find(','); comma != std::string::npos) {
+            m_opts.then_open = tab.substr(comma + 1);
+            m_opts.then_open_at = g_ui.clock + 3.0;
+            tab.resize(comma);
+        }
+        const bool test = m_opts.mute && m_opts.data_dir.has_value();
+        if (test && tab.rfind("menu-", 0) == 0) {
+            // A handheld's menu (1-based), as a click on the focused handheld opens it.
+            const int n = std::atoi(tab.c_str() + 5) - 1;
+            if (n >= 0 && n < (int)m_hh.size()) {
+                set_focus(n);
+                open_handheld_menu(*m_hh[n], -1);
+                PV_LOG("--then-open %s: menu of handheld %d open", tab.c_str(), n + 1);
+            } else {
+                PV_LOG("--then-open %s: no such handheld", tab.c_str());
+            }
+        } else if (test && tab == "close-menu") {
+            close_handheld_menu();
+            m_cable_menu = 0;
+        } else if (test && tab == "cable-menu") {
+            // The menu of the first cable, at the middle of its line, as a click there opens it.
+            const DrawnCable* c = nullptr;
+            for (const DrawnCable& d : m_cables)
+                if (d.out_t < 0 && !d.points.empty()) c = &d;
+            if (c) {
+                close_handheld_menu();
+                m_cable_menu = c->id;
+                m_cable_menu_at = c->points[c->points.size() / 2];
+                m_cable_menu_t = 0;
+                PV_LOG("--then-open cable-menu: open at %.0f,%.0f", m_cable_menu_at.x, m_cable_menu_at.y);
+            } else {
+                PV_LOG("--then-open cable-menu: no cable");
+            }
+        } else if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
             open_dex();
             m_opts.then_open = "pokedex-close";
             m_opts.then_open_at = g_ui.clock + 3.0;
@@ -1277,7 +1312,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     RectF play_from{0, 0, 0, 0};
     m_shelf_carts.assign((size_t)n, RectF{0, 0, 0, 0});
     // Carts dropping onto the shelf (after the setup steps, or a ROM added to the folder); a click skips it.
-    if (!m_drop_at.empty() && live && MouseL.down()) m_drop_at.clear();
+    if (!m_drop_at.empty() && live && mouse_down()) m_drop_at.clear();
     for (int i = 0; i < n; i++) {
         const auto& g = m_games[i];
         const bool n64 = g.game.platform != "gb";

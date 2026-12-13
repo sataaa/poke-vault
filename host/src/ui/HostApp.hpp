@@ -444,6 +444,8 @@ private:
     String m_toast;
     String m_toast_games; // not empty: a link cable toast
     bool m_toast_logged = false;
+    bool m_menu_logged = false;       // checks: the open menu's label boxes are in host.log
+    bool m_cable_menu_logged = false;
     double m_toast_t = -1;
 
     // game runtime

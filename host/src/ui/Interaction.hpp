@@ -115,6 +115,40 @@ struct Pointer {
     bool up = false;   // went up this frame
 };
 
+// The left button as the sources see it in one frame. The engine reports the button only while
+// its window has the keyboard focus, so a click that activates the window (a game window had the
+// foreground) can reach it late or not at all; the window's own button messages and the device
+// state fill the gap.
+struct RawPointer {
+    bool down = false, held = false, up = false; // the engine's report
+    int message_downs = 0, message_ups = 0;      // button-down and button-up messages the window got
+    bool device_held = false;                    // the button is down on the device now
+};
+
+// One press and one release per click, whichever source saw it first; a source that reports the
+// same press later adds nothing.
+class PointerTracker {
+public:
+    Pointer step(const RawPointer& r) {
+        Pointer p;
+        p.down = !m_held && (r.down || r.held || r.message_downs > 0);
+        const bool was = m_held || p.down;
+        // The engine alone letting go is no release while the device holds the button (the window
+        // lost the focus mid-press).
+        const bool released = r.message_ups > 0 || !(r.held || r.device_held);
+        p.up = was && released && !r.held;
+        p.held = was && !p.up;
+        m_filled = p.down && !r.down;
+        m_held = p.held;
+        return p;
+    }
+    // This frame's press came from the window messages or a late engine report, not the engine's down.
+    bool filled_in() const { return m_filled; }
+
+private:
+    bool m_held = false, m_filled = false;
+};
+
 struct PressResult {
     bool held = false;  // show the pressed look
     bool fired = false; // activate now (once per press)

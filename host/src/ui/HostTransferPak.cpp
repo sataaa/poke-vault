@@ -197,7 +197,7 @@ void HostApp::draw_transfer_pak() {
     auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
     const bool fresh = m_modal_t > 0;
     const bool key = fresh && (KeyLeft.down() || KeyRight.down() || KeyUp.down() || KeyDown.down() || KeyEnter.down());
-    if (key || (fresh && (MouseL.down() || !Cursor::Delta().isZero()))) m_pak_device.reset();
+    if (key || (fresh && (mouse_down() || !Cursor::Delta().isZero()))) m_pak_device.reset();
     if (choosing && fresh && m_library->revision() != m_pak_rev) refresh_pak();
     if (choosing && fresh) {
         const int dx = (KeyRight.down() || pressed(app::GbButton::Right)) - (KeyLeft.down() || pressed(app::GbButton::Left));
@@ -404,7 +404,7 @@ void HostApp::draw_transfer_pak() {
         else if (back) leave_transfer_pak(false, false);
         return;
     }
-    const bool skip = m_pak_t > dt && (pad != 0 || MouseL.down() || KeyEnter.down() || KeySpace.down() || KeyEscape.down());
+    const bool skip = m_pak_t > dt && (pad != 0 || mouse_down() || KeyEnter.down() || KeySpace.down() || KeyEscape.down());
     if (!g_ui.animations || skip || m_pak_t >= (m_pak_phase == PakPhase::Loading ? kLoaded : kFly)) finish_transfer_pak();
 }
 
