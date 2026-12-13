@@ -120,21 +120,43 @@ void HostApp::follow_game_foreground() {
     }
 }
 
+// The foreground goes to a game only on an event: it started, F1-F4 or a click on its handheld
+// picked it, or an overlay opened over it closed. A click elsewhere on the host keeps the host
+// in front (keys drive the host UI, and the handheld loses its glow) until a game is picked.
 void HostApp::focus_game_or_host() {
     const HWND foreground = GetForegroundWindow();
     const HWND owner = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
-    const bool game_focused = is_game_window(foreground);
-    if (!game_focused && foreground != owner) return;
-    if (!game_has_keyboard() || game_windows_covered()) {
-        if (game_focused) SetForegroundWindow(owner);
-        return;
+    const bool keyboard = game_has_keyboard();
+    const Handheld* h = keyboard ? m_hh[m_focus].get() : nullptr;
+    const HWND window = h && h->session ? static_cast<HWND>(h->session->game_window()) : nullptr;
+    // An overlay over the game that had the keys closed: the keys go back to it.
+    if (keyboard && !m_keyboard_last && m_keys_were_with_game && h && h->runtime) m_pending_game_focus = h->serial;
+    app::ForegroundState st;
+    st.host_foreground = foreground == owner;
+    st.game_foreground = is_game_window(foreground);
+    st.focused_foreground = window && window == foreground;
+    st.keyboard = keyboard;
+    st.covered = game_windows_covered();
+    st.window_shown = window && h->session->window_shown();
+    st.pending = h && m_pending_game_focus == h->serial;
+    if (st.focused_foreground && st.pending) m_pending_game_focus = 0, st.pending = false;
+    // Not while a button is held over the host (a press or a drag of its own).
+    if (st.host_foreground && (MouseL.pressed() || MouseR.pressed())) st.pending = false;
+    switch (app::foreground_action(st)) {
+    case app::ForegroundAction::ToHost: SetForegroundWindow(owner); break;
+    case app::ForegroundAction::ToGame:
+        if (SetForegroundWindow(window)) {
+            m_pending_game_focus = 0;
+            st.focused_foreground = true;
+        }
+        break;
+    case app::ForegroundAction::None: break;
     }
-    if (MouseL.pressed() || MouseR.pressed()) return;
-    const auto& h = *m_hh[m_focus];
-    const HWND window = static_cast<HWND>(h.session->game_window());
-    if (window && h.session->window_shown()) {
-        if (window == foreground || SetForegroundWindow(window)) m_pending_game_focus = 0;
-    }
+    if (keyboard) m_keys_were_with_game = st.focused_foreground || m_pending_game_focus == h->serial;
+    m_keyboard_last = keyboard;
+    // The host kept the keys of a focused game in the game runtime: its handheld shows no glow.
+    m_host_has_game_keys = keyboard && h && h->runtime && st.host_foreground && !st.focused_foreground &&
+                           m_pending_game_focus != h->serial;
 }
 
 void HostApp::init() {

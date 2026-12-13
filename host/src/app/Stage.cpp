@@ -309,4 +309,14 @@ int free_controller_slot(const std::vector<int>& taken) {
     return -1;
 }
 
+// Never because a game merely "has the keyboard": a click on the host's own window activates
+// it, and handing the foreground back right away would swallow that click (and every next one).
+ForegroundAction foreground_action(const ForegroundState& s) {
+    if (!s.keyboard || s.covered) return s.game_foreground ? ForegroundAction::ToHost : ForegroundAction::None;
+    if (s.focused_foreground) return ForegroundAction::None;
+    // Another program has it, or the game cannot take it yet.
+    if (!(s.host_foreground || s.game_foreground) || !s.window_shown) return ForegroundAction::None;
+    return s.pending || s.overlay_closed ? ForegroundAction::ToGame : ForegroundAction::None;
+}
+
 } // namespace pv::app

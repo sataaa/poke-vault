@@ -310,7 +310,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
         const app::GameGain gain = app::game_gain(h.audio, m_cfg.app_volume, m_opts.mute);
         h.session->set_volume(gain.volume, gain.muted);
     }
-    const bool glow = focused && m_zone == Zone::Content && page_has_keys();
+    const bool glow = focused && m_zone == Zone::Content && page_has_keys() && !(h.runtime && m_host_has_game_keys);
     h.glow = app::fade_toward(h.glow, glow ? 1.0 : 0.0, dt, g_ui.animations ? kGlowFade : kQuickFade);
 
     if (h.session && h.session->finished() && h.off_t < 0) {

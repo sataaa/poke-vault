@@ -33,6 +33,20 @@ int focus_for_fkey(int key, int count, int focus);
 // What F1-F4 does: the key of another handheld focuses it, the key of the one that
 // already has the keyboard opens or closes its menu, like a click on it. `at_games`:
 // the stage is shown and the keyboard is with the games (or with that menu).
+// Who should be the foreground window this frame: the host keeps it unless an event hands it over.
+struct ForegroundState {
+    bool host_foreground = false;  // the host window is the OS foreground
+    bool game_foreground = false;  // a game window is (any game)
+    bool focused_foreground = false; // the focused game's own window is
+    bool keyboard = false;         // the focused game would get the keys (no host UI uses them)
+    bool covered = false;          // host overlays cover the game windows
+    bool window_shown = false;     // the focused game's window is shown and can take the foreground
+    bool pending = false;          // a start, F1-F4 or a click on its handheld picked the focused game
+    bool overlay_closed = false;   // an overlay opened over the focused game (which had the keys) closed
+};
+enum class ForegroundAction { None, ToHost, ToGame };
+ForegroundAction foreground_action(const ForegroundState& s);
+
 enum class FkeyAction { None, Focus, ToggleMenu };
 FkeyAction fkey_action(int key, int count, int focus, bool at_games);
 

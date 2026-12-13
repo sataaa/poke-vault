@@ -2049,6 +2049,43 @@ static void test_retroarch_session() {
 
 static void test_stage_focus() {
     using namespace app;
+    // The foreground: handed to a game only on an event, never because it merely has the keys.
+    {
+        ForegroundState s;
+        s.host_foreground = true;
+        s.keyboard = true;
+        s.window_shown = true;
+        CHECK(foreground_action(s) == ForegroundAction::None); // a click on the host keeps it there
+        ForegroundState pending = s;
+        pending.pending = true; // a start, F1-F4 or a click on the shell
+        CHECK(foreground_action(pending) == ForegroundAction::ToGame);
+        ForegroundState back = s;
+        back.overlay_closed = true; // a menu over the game closed
+        CHECK(foreground_action(back) == ForegroundAction::ToGame);
+        ForegroundState unshown = pending;
+        unshown.window_shown = false; // the game cannot take it yet: the event waits
+        CHECK(foreground_action(unshown) == ForegroundAction::None);
+        ForegroundState other = pending;
+        other.host_foreground = false; // another program is in front: never steal it
+        CHECK(foreground_action(other) == ForegroundAction::None);
+        ForegroundState from_game = pending;
+        from_game.host_foreground = false;
+        from_game.game_foreground = true; // F2 while game 1 has the keys
+        CHECK(foreground_action(from_game) == ForegroundAction::ToGame);
+        ForegroundState there = from_game;
+        there.focused_foreground = true; // Alt+Tab or a click on its window: already there
+        CHECK(foreground_action(there) == ForegroundAction::None);
+        ForegroundState overlay;
+        overlay.game_foreground = true;
+        overlay.keyboard = false; // a menu or modal opened over the game
+        CHECK(foreground_action(overlay) == ForegroundAction::ToHost);
+        overlay.keyboard = true;
+        overlay.covered = true;
+        CHECK(foreground_action(overlay) == ForegroundAction::ToHost);
+        ForegroundState idle;
+        idle.host_foreground = true; // host UI with the keys, no game in front
+        CHECK(foreground_action(idle) == ForegroundAction::None);
+    }
     // A new game goes to the right and takes focus.
     CHECK(focus_after_start(1) == 0);
     CHECK(focus_after_start(2) == 1);
