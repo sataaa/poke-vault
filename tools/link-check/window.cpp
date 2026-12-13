@@ -25,6 +25,17 @@
 //                game it resembles; the whole --roms folder at 1280x720 shows the leftmost carts with an
 //                edge fade on the right only. Nothing in --roms may change, and no file of a ROM's size
 //                may appear in the data folder
+//   embed        a profile, Red's cartridge holding --save-a, and the installed game runtime (--runtime-dir):
+//                Red plays in RetroArch inside the handheld screen. With --reference-app (a build that plays
+//                Red on its recompiled build) the start is pictured at 0.1 s steps in both and must match.
+//                A watch on this desktop (WinEvent hooks on RetroArch's windows and a look every 16 ms) sees
+//                no RetroArch window visible before the hand-over, and every visible one exactly on the drawn
+//                screen, borderless, owned by the app and with the game's picture; only the app and its game
+//                window are shown and only the app could have a taskbar button. Then: the save loads and comes
+//                back (bytes equal, a backup made), nothing written outside the data folder, the runtime and
+//                the ROMs unchanged; a start held for 3.5 s shows Booting… and still hands over; Turn off
+//                while starting ends cleanly with nothing stored; a RetroArch that ends by itself is a crash
+//                (copy set aside, dialog). Every run is muted.
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //                (link, stadium, interrupt and motion --games read the games from --roms)
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
@@ -44,6 +55,7 @@
 
 #include "StadiumSteps.hpp"
 #include "app/Json.hpp"
+#include "platform/FirstFrame.hpp"
 
 namespace {
 
@@ -57,7 +69,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR]\n",
             why);
@@ -94,6 +106,7 @@ public:
             else if (o.what == "motion") motion();
             else if (o.what == "settings") settings();
             else if (o.what == "roms") roms();
+            else if (o.what == "embed") embed();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -114,6 +127,8 @@ private:
     std::string m_red, m_blue, m_stadium; // save ids in the copied library
     std::vector<uint8_t> m_last;          // the last picture, BGRA
     int m_last_w = 0, m_last_h = 0;
+    std::vector<uint8_t> m_seed_library; // when set, each fresh profile starts with this library (a finished ROMs scan)
+    bool m_own_appdata = false;           // the app (and its games) get their own APPDATA under the data folder
 
     void say(const char* format, ...) {
         char buf[3000];
@@ -135,7 +150,8 @@ private:
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms") {
+        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
+            o.what == "embed") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -178,9 +194,11 @@ private:
         std::wstring env;
         wchar_t* all = GetEnvironmentStringsW();
         for (const wchar_t* p = all; *p; p += wcslen(p) + 1)
-            if (_wcsnicmp(p, L"LOCALAPPDATA=", 13) != 0) env += std::wstring(p) + L'\0';
+            if (_wcsnicmp(p, L"LOCALAPPDATA=", 13) != 0 && !(m_own_appdata && _wcsnicmp(p, L"APPDATA=", 8) == 0))
+                env += std::wstring(p) + L'\0';
         FreeEnvironmentStringsW(all);
         env += L"LOCALAPPDATA=" + o.data.wstring() + L'\0';
+        if (m_own_appdata) env += L"APPDATA=" + (o.data / "appdata").wstring() + L'\0';
         env += L'\0';
         std::wstring cmd = quoted((app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
         // The cases that start games read them from the ROMs folder.
@@ -466,6 +484,8 @@ private:
         std::error_code ec;
         fs::remove_all(paths.root, ec);
         fs::create_directories(paths.root);
+        if (!m_seed_library.empty())
+            std::ofstream(paths.library(), std::ios::binary).write((const char*)m_seed_library.data(), m_seed_library.size());
         std::ofstream(paths.config(), std::ios::binary)
             << "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,"
                "\"gameVolume\":0,\"stadiumVolume\":0,\"animations\":"
@@ -670,6 +690,510 @@ private:
             "no ROM bytes written");
     }
 
+    // ---------------------------------------------------------------- embed: one game in the game runtime
+
+    // Red's cartridge holds --save-a, in a fresh profile.
+    void profile_with_save_a() {
+        fresh_profile(true);
+        const auto text = read_file(o.app / "games.json");
+        std::string err;
+        const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+        app::InstalledGame red;
+        for (const auto& g : catalog)
+            if (g.id == "pokered") red.game = g;
+        require(red.game.id == "pokered", "games.json has no pokered");
+        app::SaveLibrary library(paths);
+        library.load(&err);
+        library.set_installed({red});
+        require(library.import_save("pokered", o.save_a, &m_red, &err) == app::SaveEdit::Ok, "cannot import " + o.save_a.string() + ": " + err);
+        if (library.cartridge_save("pokered") != m_red) library.swap("pokered", m_red);
+        require(library.cartridge_save("pokered") == m_red, "the imported save is not in Red's cartridge");
+    }
+
+    std::vector<DWORD> job_pids() const {
+        std::vector<uint8_t> buf(sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + 256 * sizeof(ULONG_PTR));
+        auto* list = (JOBOBJECT_BASIC_PROCESS_ID_LIST*)buf.data();
+        std::vector<DWORD> out;
+        if (m_job && QueryInformationJobObject(m_job, JobObjectBasicProcessIdList, list, (DWORD)buf.size(), NULL))
+            for (DWORD i = 0; i < list->NumberOfProcessIdsInList; i++) out.push_back((DWORD)list->ProcessIdList[i]);
+        return out;
+    }
+
+    static bool is_retroarch(DWORD pid) {
+        const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!h) return false;
+        wchar_t name[MAX_PATH] = {};
+        DWORD n = MAX_PATH;
+        const bool ok = QueryFullProcessImageNameW(h, 0, name, &n) != 0;
+        CloseHandle(h);
+        return ok && _wcsicmp(fs::path(name).filename().c_str(), L"retroarch.exe") == 0;
+    }
+
+    // The RetroArch the app started (it is in the app's job, so in this program's too).
+    DWORD retroarch_pid(int seconds, int poll_ms = 2) const {
+        const auto at = Clock::now();
+        for (;;) {
+            for (DWORD pid : job_pids())
+                if (pid != m_pid && is_retroarch(pid)) return pid;
+            if (seconds_since(at) > seconds) return 0;
+            Sleep(poll_ms);
+        }
+    }
+
+    static void suspend_process(DWORD pid, bool suspend) {
+        const HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (list == INVALID_HANDLE_VALUE) return;
+        THREADENTRY32 e = {sizeof e};
+        for (BOOL ok = Thread32First(list, &e); ok; ok = Thread32Next(list, &e)) {
+            if (e.th32OwnerProcessID != pid) continue;
+            if (const HANDLE t = OpenThread(THREAD_SUSPEND_RESUME, FALSE, e.th32ThreadID)) {
+                if (suspend) SuspendThread(t);
+                else ResumeThread(t);
+                CloseHandle(t);
+            }
+        }
+        CloseHandle(list);
+    }
+
+    struct WinState {
+        HWND w = NULL;
+        DWORD pid = 0;
+        RECT r{};
+        bool visible = false, iconic = false;
+        int alpha = 255;
+        LONG_PTR style = 0, ex = 0;
+        HWND owner = NULL;
+    };
+
+    static WinState state_of(HWND w) {
+        WinState s;
+        s.w = w;
+        GetWindowThreadProcessId(w, &s.pid);
+        GetWindowRect(w, &s.r);
+        s.visible = IsWindowVisible(w) != FALSE;
+        s.iconic = IsIconic(w) != FALSE;
+        s.style = GetWindowLongPtrW(w, GWL_STYLE);
+        s.ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
+        s.owner = GetWindow(w, GW_OWNER);
+        if (s.ex & WS_EX_LAYERED) {
+            BYTE a = 255;
+            DWORD flags = 0;
+            COLORREF key = 0;
+            if (GetLayeredWindowAttributes(w, &key, &a, &flags) && (flags & LWA_ALPHA)) s.alpha = a;
+        }
+        return s;
+    }
+
+    static RECT virtual_screen() {
+        const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        return RECT{x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN), y + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+    }
+
+    // Whether any of its pixels can be seen on a screen.
+    static bool can_be_seen(const WinState& s) {
+        RECT on{};
+        const RECT screen = virtual_screen();
+        return s.visible && !s.iconic && s.alpha > 0 && IntersectRect(&on, &s.r, &screen);
+    }
+
+    static std::string describe(const WinState& s) {
+        char buf[256];
+        snprintf(buf, sizeof buf, "%p %s rect %ld,%ld %ldx%ld alpha %d style %08llx ex %08llx owner %p", (void*)s.w,
+                 s.visible ? "visible" : "hidden", s.r.left, s.r.top, s.r.right - s.r.left, s.r.bottom - s.r.top, s.alpha,
+                 (unsigned long long)s.style, (unsigned long long)s.ex, (void*)s.owner);
+        return buf;
+    }
+
+    // A picture of one window (PrintWindow), BGRA.
+    static bool window_picture(HWND w, std::vector<uint8_t>* bgra, int* width, int* height) {
+        RECT r;
+        if (!GetClientRect(w, &r) || r.right <= 0 || r.bottom <= 0) return false;
+        *width = r.right;
+        *height = r.bottom;
+        HDC wdc = GetDC(w);
+        HDC mem = CreateCompatibleDC(wdc);
+        BITMAPINFO bi = {};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), *width, -*height, 1, 32, BI_RGB};
+        void* bits = nullptr;
+        HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        bool ok = false;
+        if (bmp && bits) {
+            HGDIOBJ old = SelectObject(mem, bmp);
+            ok = PrintWindow(w, mem, PW_CLIENTONLY | 2) != FALSE;
+            GdiFlush();
+            const uint8_t* px = (const uint8_t*)bits;
+            bgra->assign(px, px + (size_t)*width * *height * 4);
+            for (size_t i = 3; i < bgra->size(); i += 4) (*bgra)[i] = 255;
+            SelectObject(mem, old);
+        }
+        if (bmp) DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(w, wdc);
+        return ok;
+    }
+
+    // Watches RetroArch's windows on the check's desktop from the start of the app: every window
+    // event of a RetroArch process (WinEvent hooks), and every 16 ms each of its windows that can
+    // be seen, with a picture of the first one.
+    class FlashWatch {
+    public:
+        explicit FlashWatch(HDESK desk) : m_desk(desk) {}
+        ~FlashWatch() { stop(); }
+        void start() {
+            m_t0 = Clock::now();
+            m_thread = std::thread([this] { main(); });
+            while (!m_started.load()) Sleep(1);
+        }
+        void stop() {
+            m_stop = true;
+            if (m_thread.joinable()) m_thread.join();
+        }
+        struct Seen {
+            double t;
+            WinState s;
+            bool from_event;
+        };
+        std::vector<Seen> seen() {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_seen;
+        }
+        std::vector<std::string> events() {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_events;
+        }
+        int looks() const { return m_looks.load(); }
+        bool first_picture(std::vector<uint8_t>* bgra, int* w, int* h) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_first.empty()) return false;
+            *bgra = m_first;
+            *w = m_first_w;
+            *h = m_first_h;
+            return true;
+        }
+
+    private:
+        static thread_local FlashWatch* t_self;
+        HDESK m_desk;
+        std::thread m_thread;
+        std::atomic<bool> m_stop{false}, m_started{false};
+        std::atomic<int> m_looks{0};
+        Clock::time_point m_t0;
+        std::mutex m_mutex;
+        std::vector<Seen> m_seen;
+        std::vector<std::string> m_events;
+        std::vector<uint8_t> m_first;
+        int m_first_w = 0, m_first_h = 0;
+        std::map<DWORD, bool> m_ra;
+
+        bool retroarch(DWORD pid) {
+            auto it = m_ra.find(pid);
+            if (it != m_ra.end()) return it->second;
+            return m_ra[pid] = is_retroarch(pid);
+        }
+        void note(const WinState& s, bool from_event) {
+            if (!can_be_seen(s)) return;
+            const double t = seconds_since(m_t0);
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_seen.push_back({t, s, from_event});
+            if (m_first.empty()) window_picture(s.w, &m_first, &m_first_w, &m_first_h);
+        }
+        static void CALLBACK hook(HWINEVENTHOOK, DWORD event, HWND w, LONG obj, LONG child, DWORD, DWORD) {
+            if (!t_self || obj != OBJID_WINDOW || child != CHILDID_SELF || !w || GetAncestor(w, GA_PARENT) != GetDesktopWindow()) return;
+            DWORD pid = 0;
+            GetWindowThreadProcessId(w, &pid);
+            if (!t_self->retroarch(pid)) return;
+            const WinState s = state_of(w);
+            const char* name = event == EVENT_OBJECT_CREATE ? "create" : event == EVENT_OBJECT_SHOW ? "show" : event == EVENT_OBJECT_HIDE ? "hide"
+                             : event == EVENT_OBJECT_LOCATIONCHANGE ? "move" : event == EVENT_OBJECT_DESTROY ? "destroy" : "other";
+            if (event == EVENT_OBJECT_LOCATIONCHANGE || event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_HIDE) {
+                char line[400];
+                snprintf(line, sizeof line, "%7.3f s %-7s %s", seconds_since(t_self->m_t0), name, describe(s).c_str());
+                {
+                    std::lock_guard<std::mutex> lock(t_self->m_mutex);
+                    t_self->m_events.push_back(line);
+                }
+                t_self->note(s, true);
+            }
+        }
+        void main() {
+            t_self = this;
+            SetThreadDesktop(m_desk);
+            const HWINEVENTHOOK h = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, NULL, hook, 0, 0,
+                                                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            m_started = true;
+            while (!m_stop.load()) {
+                MsgWaitForMultipleObjects(0, NULL, FALSE, 16, QS_ALLINPUT);
+                MSG msg;
+                while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+                m_looks++;
+                EnumDesktopWindows(
+                    m_desk,
+                    [](HWND w, LPARAM p) -> BOOL {
+                        auto* self = (FlashWatch*)p;
+                        DWORD pid = 0;
+                        GetWindowThreadProcessId(w, &pid);
+                        if (self->retroarch(pid)) self->note(state_of(w), false);
+                        return TRUE;
+                    },
+                    (LPARAM)this);
+            }
+            if (h) UnhookWinEvent(h);
+            t_self = nullptr;
+        }
+    };
+
+    // The drawn screen's edge: just outside the rect the host draws the lens (one colour all around),
+    // just inside it does not.
+    bool fits_drawn_screen(const RECT& c) {
+        auto px = [&](int x, int y) -> uint32_t {
+            if (x < 0 || y < 0 || x >= m_last_w || y >= m_last_h) return 0xFFFFFFFFu;
+            const uint8_t* p = &m_last[((size_t)y * m_last_w + x) * 4];
+            return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
+        };
+        auto close_to = [](uint32_t a, uint32_t b) {
+            for (int sh = 0; sh < 24; sh += 8)
+                if (std::abs((int)((a >> sh) & 255) - (int)((b >> sh) & 255)) > 3) return false;
+            return true;
+        };
+        const uint32_t lens = px(c.left - 1, c.top - 1);
+        size_t ring = 0, ring_ok = 0, inner = 0, inner_lens = 0;
+        for (int x = c.left - 1; x <= c.right; x++)
+            for (int y : {(int)c.top - 1, (int)c.bottom}) ring++, ring_ok += close_to(px(x, y), lens);
+        for (int y = c.top; y < c.bottom; y++)
+            for (int x : {(int)c.left - 1, (int)c.right}) ring++, ring_ok += close_to(px(x, y), lens);
+        for (int x = c.left; x < c.right; x++)
+            for (int y : {(int)c.top, (int)c.bottom - 1}) inner++, inner_lens += close_to(px(x, y), lens);
+        say("  the drawn screen's edge: %zu of %zu pixels around the window are the lens colour %06x, %zu of %zu just inside",
+            ring_ok, ring, lens, inner_lens, inner);
+        return ring_ok == ring && inner_lens < inner / 4;
+    }
+
+    void embed() {
+        m_own_appdata = true;
+        const std::wstring play = L" --play pokered --mute";
+        // UX-E1: the start, pictured at 0.1 s steps with the UI clock stopped; the same pictures of
+        // the reference app (Red on its recompiled build) must match.
+        // The ROMs folder is looked through once first, so that each pictured start has its carts at once.
+        fresh_profile(true);
+        const HWND scan = start(L" --mute");
+        wait_log("cartridge(s) from ", 30);
+        close_normally(scan, 40);
+        m_seed_library = read_file(paths.library());
+        int compared = 0;
+        for (int step = 0; step <= 8; step++) {
+            const double t = step / 10.0;
+            char name[32];
+            snprintf(name, sizeof name, "embed-start-%03d", step * 100);
+            const auto now = frozen(play, t, name);
+            if (o.reference_app.empty()) continue;
+            const auto ref = frozen(play, t, std::string(name) + "-reference", true, o.reference_app);
+            const size_t d = differing(now, ref, 8), all = now.size() / 4;
+            say("  %s: %zu of %zu pixels differ from the reference app", name, d, all);
+            require(d <= all / 1000, std::string(name) + ": the start does not look as it did with the recompiled game");
+            compared++;
+        }
+
+        m_seed_library.clear();
+        // UX-E2b, E4, E1 (live), the saves: one start, watched from the first moment. The game
+        // volume is up in Settings here, so --mute alone must keep it silent.
+        profile_with_save_a();
+        {
+            std::string c = text_of(paths.config());
+            const size_t at = c.find("\"gameVolume\":0");
+            require(at != std::string::npos, "the profile has no game volume");
+            c.replace(at, 14, "\"gameVolume\":80");
+            std::ofstream(paths.config(), std::ios::binary) << c;
+        }
+        app::SaveLibrary reader(paths);
+        std::string err;
+        reader.load(&err);
+        const std::vector<uint8_t> save_a = read_file(reader.canonical_path(m_red));
+        require(save_a.size() == 32768, "save A is not 32 KiB");
+        const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
+        FlashWatch watch(m_desk ? m_desk : (m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL)));
+        watch.start();
+        HWND w = start(play);
+        std::string log = wait_log("game window shown", 30);
+        const DWORD ra = retroarch_pid(1);
+        require(ra != 0, "no RetroArch is running");
+        Sleep(1500);
+        // The game window as it is now: visible, where, and nothing else on this desktop.
+        struct All {
+            std::vector<WinState> v;
+        } all;
+        EnumDesktopWindows(
+            m_desk,
+            [](HWND h, LPARAM p) -> BOOL {
+                const WinState s = state_of(h);
+                if (s.visible) ((All*)p)->v.push_back(s);
+                return TRUE;
+            },
+            (LPARAM)&all);
+        HWND game = NULL;
+        int taskbar = 0;
+        for (const WinState& s : all.v) {
+            say("  visible window: pid %lu %s", s.pid, describe(s).c_str());
+            require(s.pid == m_pid || s.pid == ra, "a window of another program is visible");
+            // The taskbar's rule: an app window always; an unowned window unless it is a tool window or never activates.
+            const bool button = (s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)));
+            if (button) {
+                taskbar++;
+                require(s.w == w, "a window other than Poke Vault's could have a taskbar button");
+            }
+            if (s.pid == ra) {
+                require(!game, "RetroArch shows more than one window");
+                game = s.w;
+                require(s.owner == w && (s.ex & WS_EX_TOOLWINDOW) && !(s.ex & WS_EX_APPWINDOW), "the game window is not owned by the app");
+                require(!(s.style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)), "the game window has a border");
+                require(s.alpha == 255, "the game window is not fully shown");
+            }
+        }
+        require(game != NULL, "no game window is visible");
+        require(taskbar == 1, std::to_string(taskbar) + " windows could have a taskbar button");
+        const WinState gs = state_of(game);
+        const int gw = gs.r.right - gs.r.left, gh = gs.r.bottom - gs.r.top;
+        require(gw % 160 == 0 && gh % 144 == 0 && gw / 160 == gh / 144, "the game window is not an exact Game Boy scale");
+        POINT origin{0, 0};
+        ClientToScreen(w, &origin);
+        const RECT in_client{gs.r.left - origin.x, gs.r.top - origin.y, gs.r.right - origin.x, gs.r.bottom - origin.y};
+        // The live picture: the app's picture with the game window's on top, where it is.
+        require(capture(w, "embed-live-host"), "the app's picture is empty");
+        require(fits_drawn_screen(in_client), "the game window does not sit exactly on the drawn screen");
+        std::vector<uint8_t> gpx;
+        int pw = 0, ph = 0;
+        require(window_picture(game, &gpx, &pw, &ph) && platform::is_first_frame((const uint32_t*)gpx.data(), gpx.size() / 4),
+                "the game window shows no picture of the game");
+        std::vector<uint8_t> comp = m_last;
+        for (int y = 0; y < ph; y++)
+            for (int x = 0; x < pw; x++) {
+                const int cx = in_client.left + x, cy = in_client.top + y;
+                if (cx < 0 || cy < 0 || cx >= m_last_w || cy >= m_last_h) continue;
+                memcpy(&comp[((size_t)cy * m_last_w + cx) * 4], &gpx[((size_t)y * pw + x) * 4], 4);
+            }
+        stadium::write_png_bgra(o.out / "embed-live.png", comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
+        say("  the game window: %dx%d (%dx) at %ld,%ld in the app's window, on the drawn screen; picture embed-live.png", gw, gh,
+            gw / 160, in_client.left, in_client.top);
+        Sleep(2000);
+        close_normally(w, 40);
+        watch.stop();
+
+        // UX-E2b: from the start until now, a RetroArch window could be seen only where the game window
+        // is, only once it showed the game, and never with a border or unowned.
+        const auto seen = watch.seen();
+        const auto events = watch.events();
+        {
+            std::ofstream ev(o.out / "embed-window-events.txt");
+            for (const auto& e : events) ev << e << "\n";
+        }
+        require(!events.empty(), "the watch saw no event of RetroArch's windows");
+        require(!seen.empty(), "the watch never saw the game window visible");
+        const double first = seen.front().t;
+        for (const auto& v : seen) {
+            const bool same = EqualRect(&v.s.r, &gs.r) != FALSE;
+            if (!same || v.s.owner != w || !(v.s.ex & WS_EX_TOOLWINDOW) || (v.s.style & (WS_CAPTION | WS_THICKFRAME)))
+                throw Failure("a RetroArch window could be seen at " + std::to_string(v.t) + " s outside the drawn screen or not as the app's: " +
+                              describe(v.s));
+        }
+        std::vector<uint8_t> fp;
+        int fw = 0, fh = 0;
+        require(watch.first_picture(&fp, &fw, &fh), "no picture of the first visible moment");
+        stadium::write_png_bgra(o.out / "embed-first-visible.png", fp.data(), (uint32_t)fw, (uint32_t)fh, (uint32_t)fw * 4);
+        require(fw == gw && fh == gh && platform::is_first_frame((const uint32_t*)fp.data(), fp.size() / 4),
+                "the first time a RetroArch window could be seen it did not show the game at its size");
+        say("  UX-E2b: %d looks at 16 ms steps and %zu window events; a RetroArch window could be seen %zu times, the first at %.3f s, "
+            "always exactly on the drawn screen, owned, borderless; the first visible picture is the game's (embed-first-visible.png)",
+            watch.looks(), events.size(), seen.size(), first);
+
+        // The save came in and went back: RetroArch wrote what it loaded; a backup was made first.
+        log = text_of(paths.host_log());
+        require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the session did not end clean (see host.log)");
+        require(log.find("] audio: volume 80%, muted yes") != std::string::npos, "--mute did not mute the game (see host.log)");
+        // RetroArch used the working copy the session prepared (so it loaded save A from it).
+        {
+            const std::string tag = "] working copy ";
+            const size_t at = log.find(tag);
+            require(at != std::string::npos, "host.log names no working copy");
+            std::string working = log.substr(at + tag.size(), log.find('\n', at) - at - tag.size());
+            if (!working.empty() && working.back() == '\r') working.pop_back();
+            const std::string ra_log = text_of(paths.logs() / "pokered-1-retroarch.log");
+            require(ra_log.find("Redirecting save file to \"" + working + "\"") != std::string::npos,
+                    "RetroArch did not use the working copy " + working);
+            say("  RetroArch's save file was the session's working copy (%s)", fs::path(working).filename().string().c_str());
+        }
+        app::SaveLibrary after(paths);
+        after.load(&err);
+        require(read_file(after.canonical_path(m_red)) == save_a, "save A is not what it was: the game did not load it, or it came back changed");
+        require(!after.list_backups(m_red).empty(), "no backup of save A was made before the game started");
+        no_locks_left();
+        require(!fs::exists(o.data / "appdata" / "RetroArch"), "RetroArch wrote to APPDATA");
+        require(listing(o.runtime) == runtime_before, "something in the game runtime folder changed");
+        require(listing(o.roms) == roms_before, "something in the ROMs folder changed");
+        for (const char* top : {"retroarch", "RetroArch"}) require(!fs::exists(paths.root / top), std::string("a ") + top + " folder appeared in the data folder");
+        say("  saves: save A loaded and came back unchanged, backed up before; nothing in APPDATA, the runtime or the ROMs changed");
+
+        // UX-E3: a start held for 3.5 s (RetroArch's threads stopped) shows Booting… and still hands over.
+        profile_with_save_a();
+        w = start(play);
+        DWORD held = retroarch_pid(15);
+        require(held != 0, "RetroArch did not start");
+        suspend_process(held, true);
+        log = wait_log("Booting\xE2\x80\xA6 shown", 10);
+        Sleep(600);
+        require(capture(w, "embed-booting"), "the Booting picture is empty");
+        Sleep(800);
+        suspend_process(held, false);
+        log = wait_log("game window shown", 20);
+        require(log.find("Booting\xE2\x80\xA6 shown") < log.find("game window shown"), "Booting… was not shown before the game");
+        close_normally(w, 40);
+        log = text_of(paths.host_log());
+        require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the held start did not end clean");
+        say("  UX-E3: a start held for 3.5 s showed Booting… on the drawn screen (embed-booting.png), then the game");
+
+        // Turn off while it starts: ends at once, nothing stored, nothing set aside.
+        profile_with_save_a();
+        w = start(play + L" --turn-off-at 3");
+        held = retroarch_pid(15);
+        require(held != 0, "RetroArch did not start");
+        suspend_process(held, true);
+        log = wait_log("session ended", 15);
+        require(log.find("turned off while starting") != std::string::npos && log.find("session ended (1, problem 0), committed=0") != std::string::npos,
+                "Turn off while starting did not end the session cleanly");
+        for (int i = 0; i < 100 && retroarch_pid(0) != 0; i++) Sleep(50);
+        require(retroarch_pid(0) == 0, "RetroArch is still running after Turn off");
+        close_normally(w, 30);
+        no_locks_left();
+        say("  Turn off while starting: ended at once, RetroArch gone, nothing stored or set aside");
+
+        // A RetroArch that ends by itself: the handheld powers off, the copy is set aside, a dialog says so.
+        profile_with_save_a();
+        w = start(play);
+        wait_log("game window shown", 30);
+        const DWORD victim = retroarch_pid(1);
+        require(victim != 0, "no RetroArch is running");
+        const HANDLE vh = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, victim);
+        require(vh != NULL, "cannot end RetroArch");
+        TerminateProcess(vh, 3);
+        WaitForSingleObject(vh, 5000);
+        CloseHandle(vh);
+        log = wait_log("session ended (4", 10);
+        Sleep(1500);
+        require(capture(w, "embed-crash"), "the crash picture is empty");
+        close_normally(w, 30);
+        std::error_code ec;
+        require(fs::exists(paths.quarantine()) && !fs::is_empty(paths.quarantine(), ec), "the working copy was not set aside");
+        app::SaveLibrary crashed(paths);
+        crashed.load(&err);
+        require(read_file(crashed.canonical_path(m_red)) == save_a, "save A changed after the crash");
+        say("  crash: RetroArch ended by itself, the session ended as a crash, the working copy set aside, save A untouched "
+            "(embed-crash.png)");
+
+        say("PASS window embed: %s; no RetroArch window could be seen before the hand-over or outside the drawn screen; only the app "
+            "and its owned game window shown, one taskbar button; save A loaded and came back with a backup; nothing written outside "
+            "the data folder; Booting… on a slow start; Turn off while starting; a crash set the copy aside",
+            compared ? ("the start matches the reference app at " + std::to_string(compared) + " moments").c_str()
+                     : "the start pictured at 0.1 s steps");
+    }
+
     void plain() {
         std::wstring options;
         int sessions = 0;
@@ -799,6 +1323,8 @@ private:
     }
 };
 
+thread_local WindowCheck::FlashWatch* WindowCheck::FlashWatch::t_self = nullptr;
+
 } // namespace
 
 int window_main(int argc, char** argv) {
@@ -806,7 +1332,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -831,9 +1357,12 @@ int window_main(int argc, char** argv) {
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
     if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
-    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || (o.what == "motion" && o.games)) &&
+    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || o.what == "embed" ||
+         (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
+    if (o.what == "embed" && (o.save_a.empty() || o.runtime.empty()))
+        return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
     if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))
         return usage_window("--from, or --save-a and --save-b, are needed");
     o.data = fs::absolute(o.data);
