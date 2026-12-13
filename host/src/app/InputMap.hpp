@@ -37,6 +37,28 @@ constexpr int DpadUp = 0, DpadDown = 1, DpadLeft = 2, DpadRight = 3, Start = 4, 
 
 bool is_reserved_key(int vk_code);
 
+// --- the host's keys while a game window is in front
+//
+// A game window in front gets the keyboard from Windows, so the host watches the keys.
+// F1-F4 and Esc pressed there never reach the game: the host takes them. With Ctrl, Alt or
+// Win held they stay Windows' (Ctrl+Esc, Alt+Esc...), but Alt+F4 closes the app, as it does
+// over the app's own window. A key taken on its press is taken on its release too.
+
+constexpr int kHostKeyEsc = 4; // bit of Esc; F1-F4 are bits 0-3
+int host_key_bit(int vk_code); // -1 for keys that are not the host's
+
+enum class HostKeyRoute { Pass, Take, Close };
+struct HostKeyEvent {
+    int vk = 0;
+    bool down = false;
+    bool ctrl = false, alt = false, win = false;
+    bool game_in_front = false; // a game window has the keyboard
+    bool host_in_front = false; // the app's own window has it
+};
+// `held`: the keys taken and not released yet. `pressed` gets the bit of a key the host takes
+// on its press (the app acts on it on its next frame).
+HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pressed);
+
 enum class ControllerKind { XInput, Generic };
 
 struct Bindings {

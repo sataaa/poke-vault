@@ -248,7 +248,7 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"input_menu_toggle_gamepad_combo", "0"},
         {"input_quit_gamepad_combo", "0"},
         {"input_driver", "raw"},
-        {"input_joypad_driver", "xinput"},
+        {"input_joypad_driver", s.controller_index >= 0 ? "xinput" : "null"},
         {"input_autodetect_enable", "true"},
         {"input_auto_game_focus", "0"},
         {"keyboard_gamepad_enable", "true"},
@@ -286,6 +286,8 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"wifi_enabled", "false"},
         {"core_info_cache_enable", "false"},
     };
+    if (s.controller_index > 0)
+        o.emplace_back("input_player1_joypad_index", std::to_string(s.controller_index));
     if (s.command_port) o.emplace_back("network_cmd_port", std::to_string(s.command_port));
     if (test_pad) o.emplace_back("network_remote_base_port", std::to_string(s.test_pad_port));
     // On the keyboard and on any controller (the autoconfig profiles may bind a button to the menu).

@@ -59,7 +59,9 @@ HostApp::Handheld* HostApp::handheld_by_serial(uint64 serial) {
 bool HostApp::at_cap() const { return !app::can_start_another((int)m_hh.size()); }
 
 void HostApp::set_focus(int index) {
-    if (index < 0 || index >= (int)m_hh.size() || index == m_focus) return;
+    if (index < 0 || index >= (int)m_hh.size()) return;
+    m_pending_game_focus = m_hh[index]->runtime ? m_hh[index]->serial : 0;
+    if (index == m_focus) return;
     m_focus = index;
     g_ui.play(Sfx::Tick);
 }
@@ -175,9 +177,14 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
             const int key = m_cfg.bindings.key[b];
             rt.keys[b] = key == app::kNoBinding ? 0 : key;
         }
+        std::vector<int> taken;
+        for (const auto& h : m_hh) taken.push_back(h->controller_index);
+        rt.controller_index = app::free_controller_slot(taken);
+        rt.force_mute = m_opts.mute;
         s.runtime = rt;
-        s.volume = m_cfg.game_volume;
-        s.muted = m_opts.mute || m_cfg.game_volume <= 0;
+        const app::GameGain gain = app::game_gain(1.0, m_cfg.app_volume, m_opts.mute); // a new game takes focus
+        s.volume = m_cfg.app_volume;
+        s.muted = gain.muted;
     }
     s.log_frame_hash_at = m_opts.log_frame_hash_at;
     auto h = std::make_unique<Handheld>();
@@ -185,6 +192,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     h->game = index;
     // A game in the game runtime has no link port yet: it is never offered a cable.
     h->runtime = s.runtime.has_value();
+    if (s.runtime) h->controller_index = s.runtime->controller_index;
     if (!h->runtime) {
         s.links = &m_links;
         s.link_id = h->serial;
@@ -201,6 +209,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     }
     m_hh.push_back(std::move(h));
     m_focus = app::focus_after_start((int)m_hh.size()); // a newly started game takes focus
+    m_pending_game_focus = m_hh.back()->runtime ? m_hh.back()->serial : 0;
     if (m_tab != Tab::Library) switch_tab(Tab::Library);
     m_zone = Zone::Content;
     close_handheld_menu();
@@ -252,6 +261,7 @@ void HostApp::update_handhelds() {
         if (h.ended && !cleanly) m_endings.emplace_back(h.game, *h.ended);
         else if (h.ended && !h.ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
         if (m_menu_serial == h.serial) close_handheld_menu();
+        if (m_volume_serial == h.serial) close_volume();
         m_hh.erase(m_hh.begin() + i);
         m_focus = app::focus_after_stop(m_focus, i, (int)m_hh.size());
         if (m_hh.empty()) {
@@ -292,8 +302,8 @@ void HostApp::update_handheld(Handheld& h, int index) {
     const bool focused = app::is_audible(index, m_focus, h.off_t >= 0);
     h.audio = app::fade_toward(h.audio, focused ? 1.0 : 0.0, dt, kAudioFade);
     if (h.session) {
-        const int vol = app::faded_volume(h.audio, is_n64(h.game) ? m_cfg.stadium_volume : m_cfg.game_volume);
-        h.session->set_volume(m_opts.mute ? 0 : vol, m_opts.mute || vol == 0);
+        const app::GameGain gain = app::game_gain(h.audio, m_cfg.app_volume, m_opts.mute);
+        h.session->set_volume(gain.volume, gain.muted);
     }
     const bool glow = focused && m_zone == Zone::Content && page_has_keys();
     h.glow = app::fade_toward(h.glow, glow ? 1.0 : 0.0, dt, g_ui.animations ? kGlowFade : kQuickFade);
@@ -301,6 +311,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
     if (h.session && h.session->finished() && h.off_t < 0) {
         h.ended = h.session->outcome();
         h.off_t = 0;
+        if (m_pending_game_focus == h.serial) m_pending_game_focus = 0;
         if (m_menu_serial == h.serial) close_handheld_menu();
         if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) m_modal = Modal::None;
         g_ui.play(Sfx::PowerOff);
@@ -420,7 +431,7 @@ void HostApp::draw_stage() {
         const bool powered = h.play_t >= g_ui.dur(kSeat) && off_line < 1.0;
         double open = g_ui.animations ? clamp01((h.play_t - kSeat) / kPowerOn) : 1.0;
         if (h.off_t >= 0) open = 1.0 - off_line;
-        const bool audible = app::is_audible(i, m_focus, h.off_t >= 0) && m_cfg.game_volume > 0;
+        const bool audible = app::is_audible(i, m_focus, h.off_t >= 0) && m_cfg.app_volume > 0;
         draw_handheld(h, shells[i], hs, powered, open, audible);
         // Where a game in the game runtime shows its own window this frame (see place_game_windows).
         h.screen = RectF{std::round(shells[i].x + 50 * hs), std::round(shells[i].y + 50 * hs), std::round(480 * hs),
@@ -446,6 +457,8 @@ void HostApp::draw_stage() {
     draw_cables();
     draw_cable_menu();
 
+    draw_stage_volume(shells, order);
+
     // Menu beside its handheld, then clicks on the handhelds themselves.
     if (m_menu_open) {
         Handheld* mh = handheld_by_serial(m_menu_serial);
@@ -466,6 +479,124 @@ void HostApp::draw_stage() {
     }
     if (!cart_menu_click && hover >= 0 && feel(shells[hover]).fired) click_running_game(hover, kSeat + kPowerOn);
     if (hover >= 0 && !g_ui.mouse_consumed) Cursor::RequestStyle(CursorStyle::Hand);
+}
+
+void HostApp::close_volume() {
+    if (m_volume_dragging) save_config();
+    m_volume_dragging = false;
+    m_volume_serial = 0;
+}
+
+void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vector<int>& order) {
+    if (!page_has_keys() || m_cable_menu || m_cart_menu >= 0) {
+        close_volume();
+        return;
+    }
+
+    const Theme& theme = T();
+    const auto badge = [&](int i) {
+        const double hs = m_hh[i]->k / 3.0;
+        return Circle{shells[i].pos + Vec2{562, -4} * hs, 32 * hs};
+    };
+    int clicked_badge = -1, hovered_badge = -1;
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const int i = *it;
+        if (!m_hh[i]->live()) continue;
+        const Circle speaker = badge(i);
+        const bool over = speaker.mouseOver();
+        const Feel press = feel((0xAB05ull << 48) | m_hh[i]->serial, over);
+        if (press.hover > 0) speaker.drawFrame(px(2), 0, with_alpha(theme.focus, press.hover));
+        if (press.press > 0) speaker.draw(with_alpha(theme.focus, 0.15 * press.press));
+        if (press.fired) clicked_badge = i;
+        if (over && !g_ui.mouse_consumed) {
+            hovered_badge = i;
+            Cursor::RequestStyle(CursorStyle::Hand);
+            g_ui.mouse_consumed = true;
+        }
+    }
+    if (clicked_badge >= 0) {
+        const uint64 serial = m_hh[clicked_badge]->serial;
+        const bool reopen = m_volume_serial != serial;
+        close_volume();
+        if (reopen) {
+            close_handheld_menu();
+            m_volume_serial = serial;
+        }
+    }
+    if (!m_volume_serial) {
+        if (hovered_badge >= 0) {
+            const auto speaker = badge(hovered_badge);
+            const double w = px(150), h = px(32);
+            const double x = std::clamp(speaker.center.x - w / 2, 0.0, Scene::Width() - w);
+            const double y = std::max(0.0, speaker.center.y - speaker.r - h - px(4));
+            const RectF tip{x, y, w, h};
+            if (std::none_of(m_hh.begin(), m_hh.end(), [&](const auto& hh) { return hh->screen.intersects(tip); })) {
+                tip.rounded(px(14)).draw(theme.toast_bg);
+                text_center(tr(Str::VolumeTooltip), 16, tip.center(), theme.toast_ink);
+            }
+        }
+        return;
+    }
+
+    const auto it = std::find_if(order.begin(), order.end(), [&](int i) { return m_hh[i]->serial == m_volume_serial; });
+    if (it == order.end() || !m_hh[*it]->live()) {
+        close_volume();
+        return;
+    }
+
+    const RectF shell = shells[*it];
+    std::vector<app::StageRect> screens;
+    for (const auto& hh : m_hh) screens.push_back({hh->screen.x, hh->screen.y, hh->screen.w, hh->screen.h});
+    const auto room = app::volume_panel({shell.x, shell.y, shell.w, shell.h}, screens, *it,
+                                        Scene::Width(), Scene::Height(), g_ui.u);
+    const RectF panel{room.x, room.y, room.w, room.h};
+    if (!panel.w) {
+        if (MouseL.down() && !g_ui.mouse_consumed) close_volume();
+        return;
+    }
+    if (m_opts.mute && m_opts.data_dir && (clicked_badge >= 0 || m_last_volume_serial != m_volume_serial)) {
+        PV_LOG("volume popup %.0f,%.0f %.0fx%.0f clear of %zu screens", panel.x, panel.y, panel.w, panel.h, m_hh.size());
+        m_last_volume_serial = m_volume_serial;
+    }
+    const bool over = panel.mouseOver();
+    if (MouseL.down() && !over && !g_ui.mouse_consumed) {
+        close_volume();
+        g_ui.mouse_consumed = true;
+        return;
+    }
+    panel.rounded(px(18)).draw(theme.surface);
+    panel.rounded(px(18)).drawFrame(px(2), 0, theme.focus_edge);
+    text_center(Format(m_cfg.app_volume) + U"%", 20, Vec2{panel.center().x, panel.y + px(22)}, theme.ink);
+    const RectF track{panel.center().x - px(20), panel.y + px(39), px(40), panel.h - px(87)};
+    const auto knob_y = [&] { return track.bottomY() - track.h * m_cfg.app_volume / 100.0; };
+    const RectF guide{track.center().x - px(3), track.y, px(6), track.h};
+    guide.rounded(px(3)).draw(theme.surface_alt);
+    for (int step = 0; step <= 10; ++step) {
+        const double tick_y = track.y + step * track.h / 10;
+        Line{track.rightX() - px(5), tick_y, track.rightX(), tick_y}.draw(px(1), theme.ink_muted);
+    }
+    Circle{track.center().x, knob_y(), px(9)}.draw(theme.focus);
+    if (track.mouseOver() && MouseL.down() && !g_ui.mouse_consumed) m_volume_dragging = true;
+    if (m_volume_dragging) {
+        if (MouseL.pressed()) set_app_volume((int)std::round((track.bottomY() - Cursor::PosF().y) * 100 / track.h));
+        else {
+            m_volume_dragging = false;
+            save_config();
+        }
+    }
+    const int delta = (KeyUp.down() || KeyRight.down() ? 10 : 0) - (KeyDown.down() || KeyLeft.down() ? 10 : 0) -
+                      (over ? 10 * (int)Mouse::Wheel() : 0);
+    if (delta) {
+        set_app_volume(m_cfg.app_volume + delta);
+        save_config();
+    }
+
+    const RectF mute{panel.x + px(8), panel.bottomY() - px(39), panel.w - px(16), px(31)};
+    if (pill_button(mute, tr(m_cfg.app_volume ? Str::VolumeMute : Str::VolumeUnmute), ButtonKind::Secondary, false, true, 18)) {
+        set_app_volume(m_cfg.app_volume ? 0 : m_cfg.last_app_volume);
+        save_config();
+    }
+    if (over || m_volume_dragging) g_ui.mouse_consumed = true;
 }
 
 void HostApp::click_running_game(int index, double boot_animation) {
@@ -503,6 +634,10 @@ bool HostApp::game_windows_covered() const {
 // of the host is drawn over that place. Otherwise the host draws its last still there.
 void HostApp::place_game_windows() {
     const bool covered = game_windows_covered();
+    if (covered != m_last_windows_covered && running() && m_opts.mute && m_opts.data_dir) {
+        PV_LOG("game windows %s; focused game %d", covered ? "covered by host overlay" : "uncovered", m_focus + 1);
+    }
+    m_last_windows_covered = covered;
     const Size client = Scene::Size();
     for (auto& hp : m_hh) {
         Handheld& h = *hp;
@@ -510,6 +645,9 @@ void HostApp::place_game_windows() {
         const RectF& r = h.screen;
         const bool visible = !covered && r.w > 0 && h.screen_open && h.settled && h.off_t < 0 &&
                              !h.session->turn_off_requested() && m_opts.ui_step <= 0;
+        const bool was_shown = h.session->window_shown();
+        if (was_shown && !visible && m_opts.mute && m_opts.data_dir)
+            PV_LOG("game screen showing still: %s", h.session->instance_id().c_str());
         h.session->place_window((int)r.x, (int)r.y, (int)r.w, (int)r.h, client.x, client.y, visible);
         h.screen = RectF{0, 0, 0, 0};
     }
@@ -624,12 +762,13 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
     spk.draw(audible ? t.surface : t.bg);
     if (audible) spk.drawFrame(0, px(3), t.focus);
     else spk.drawFrame(2 * hs, 0, with_alpha(t.ink_muted, 0.35));
-    const ColorF ic = audible ? t.ink : t.ink_muted;
+    const bool volume_on = m_cfg.app_volume > 0;
+    const ColorF ic = volume_on ? t.ink : t.ink_muted;
     const Vec2 c = spk.center;
     const double s = hs * 0.75;
     Quad{c + Vec2{-14, -5} * s, c + Vec2{-7, -5} * s, c + Vec2{-7, 5} * s, c + Vec2{-14, 5} * s}.draw(ic);
     Quad{c + Vec2{-7, -5} * s, c + Vec2{2, -12} * s, c + Vec2{2, 12} * s, c + Vec2{-7, 5} * s}.draw(ic);
-    if (audible) {
+    if (volume_on) {
         Circle{c + Vec2{2, 0} * s, 7 * s}.drawArc(30_deg, 120_deg, 1.5 * s, 1.5 * s, ic);
         Circle{c + Vec2{2, 0} * s, 13 * s}.drawArc(30_deg, 120_deg, 1.5 * s, 1.5 * s, ic);
     } else {

@@ -1555,8 +1555,9 @@ static void test_config() {
     c.profile_name = "\xE3\x82\xB5\xE3\x82\xBF"; // サタ
     c.theme = "ultraball";
     c.ui_sounds = false;
-    CHECK(c.game_volume == 80 && c.stadium_volume == 80);
-    c.stadium_volume = 35;
+    CHECK(c.app_volume == 80 && c.last_app_volume == 80);
+    c.app_volume = 0;
+    c.last_app_volume = 35;
     c.bindings.key[(int)app::GbButton::A] = 'K';
     c.saves_dir = "E:\\\xE3\x82\xBB\xE3\x83\xBC\xE3\x83\x96"; // E:\セーブ
     CHECK(app::save_config(d / "config.json", c, &err));
@@ -1567,16 +1568,16 @@ static void test_config() {
     CHECK(!back.ui_sounds);
     CHECK(back.bindings.key[(int)app::GbButton::A] == 'K');
     CHECK(back.saves_dir == c.saves_dir);
-    CHECK(back.game_volume == 80 && back.stadium_volume == 35);
+    CHECK(back.app_volume == 0 && back.last_app_volume == 35);
 
     // A hand-edited config cannot bind reserved keys.
     write_file(d / "config.json",
-               "{\"profileName\":\"Sata\",\"bindings\":{\"keyboard\":{\"a\":112,\"b\":27,\"start\":13}}}");
+               "{\"profileName\":\"Sata\",\"gameVolume\":37,\"stadiumVolume\":52,\"bindings\":{\"keyboard\":{\"a\":112,\"b\":27,\"start\":13}}}");
     CHECK(app::load_config(d / "config.json", &back, &err));
     CHECK(back.bindings.key[(int)app::GbButton::A] == app::kNoBinding);
     CHECK(back.bindings.key[(int)app::GbButton::B] == app::kNoBinding);
     CHECK(back.bindings.key[(int)app::GbButton::Start] == app::vk::Enter);
-    CHECK(back.stadium_volume == 80); // a config from before there was one
+    CHECK(back.app_volume == 37 && back.last_app_volume == 37); // legacy Game Boy level
 
     std::string t;
     CHECK(app::check_profile_name("   ", &t) == app::NameCheck::Empty);
@@ -1613,7 +1614,7 @@ static void test_config_hand_edited() {
     CHECK(c.bindings.xinput[(int)app::GbButton::B] == app::kNoBinding);
     CHECK(c.bindings.xinput[(int)app::GbButton::Start] == app::kNoBinding);
     CHECK(c.controller.index == -1);
-    CHECK(c.game_volume == 80); // 1e300 is not an int: default kept
+    CHECK(c.app_volume == 80); // 1e300 is not an int: default kept
 
     write_file(d / "config.json", "{\"profileName\":\"Sata\",\"controller\":{\"kind\":\"generic\",\"index\":7}}");
     CHECK(app::load_config(d / "config.json", &c, &err));
@@ -1703,6 +1704,71 @@ static void test_session_save_policy() {
 }
 
 // --- input ------------------------------------------------------------------
+
+// F1-F4 and Esc over a game window: taken by the host, Alt+F4 closes, other modifiers pass.
+static void test_host_keys() {
+    using namespace app;
+    CHECK(host_key_bit(vk::F1) == 0 && host_key_bit(vk::F4) == 3 && host_key_bit(vk::Escape) == kHostKeyEsc);
+    CHECK(host_key_bit(vk::Enter) == -1 && host_key_bit(0x74 /*F5*/) == -1);
+    unsigned held = 0, pressed = 0;
+    const auto key = [&](int code, bool down, bool game, bool host = false) {
+        HostKeyEvent e;
+        e.vk = code;
+        e.down = down;
+        e.game_in_front = game;
+        e.host_in_front = host;
+        return e;
+    };
+    // Not over a game: every key passes (the app's own window reads its keys itself).
+    CHECK(route_host_key(key(vk::F2, true, false, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(route_host_key(key(vk::F2, false, false, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(held == 0 && pressed == 0);
+    // Other keys reach the game.
+    CHECK(route_host_key(key('X', true, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(route_host_key(key(vk::Enter, true, true), held, pressed) == HostKeyRoute::Pass);
+    // F2 over a game: taken once on its press, its repeat and release taken too.
+    CHECK(route_host_key(key(vk::F2, true, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == 0x2u && held == 0x2u);
+    pressed = 0;
+    CHECK(route_host_key(key(vk::F2, true, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == 0); // a repeat is not a second press
+    CHECK(route_host_key(key(vk::F2, false, false, true), held, pressed) == HostKeyRoute::Take); // focus moved to the app
+    CHECK(held == 0);
+    // Released over some other program: that program gets the release.
+    CHECK(route_host_key(key(vk::Escape, true, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == (1u << kHostKeyEsc));
+    CHECK(route_host_key(key(vk::Escape, false, false), held, pressed) == HostKeyRoute::Pass);
+    CHECK(held == 0);
+    // With Ctrl, Alt or Win held, F1-F4 and Esc are Windows' (Ctrl+Esc, Alt+Esc, Win+...).
+    pressed = 0;
+    for (int code : {vk::F1, vk::F3, vk::Escape}) {
+        HostKeyEvent e = key(code, true, true);
+        e.ctrl = true;
+        CHECK(route_host_key(e, held, pressed) == HostKeyRoute::Pass);
+        e.ctrl = false, e.alt = true;
+        CHECK(route_host_key(e, held, pressed) == HostKeyRoute::Pass);
+        e.alt = false, e.win = true;
+        CHECK(route_host_key(e, held, pressed) == HostKeyRoute::Pass);
+    }
+    CHECK(held == 0 && pressed == 0);
+    // Alt+F4 over a game closes the app (never "focus handheld 4"); its release is taken.
+    HostKeyEvent alt_f4 = key(vk::F4, true, true);
+    alt_f4.alt = true;
+    CHECK(route_host_key(alt_f4, held, pressed) == HostKeyRoute::Close);
+    CHECK(pressed == 0 && held == 0x8u);
+    CHECK(route_host_key(alt_f4, held, pressed) == HostKeyRoute::Take); // a repeat closes nothing more
+    CHECK(route_host_key(key(vk::F4, false, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(held == 0 && pressed == 0);
+    // Ctrl+Alt+F4 or Win+Alt+F4 stay Windows'.
+    alt_f4.ctrl = true;
+    CHECK(route_host_key(alt_f4, held, pressed) == HostKeyRoute::Pass);
+    alt_f4.ctrl = false, alt_f4.win = true;
+    CHECK(route_host_key(alt_f4, held, pressed) == HostKeyRoute::Pass);
+    // Alt+F4 over the app's own window is the app's: the hook leaves it to Windows.
+    alt_f4.win = false, alt_f4.game_in_front = false, alt_f4.host_in_front = true;
+    CHECK(route_host_key(alt_f4, held, pressed) == HostKeyRoute::Pass);
+    CHECK(held == 0 && pressed == 0);
+}
 
 static void test_input_mapping() {
     using app::GbButton;
@@ -1897,9 +1963,27 @@ static void test_stage_layout() {
     auto narrow = stage_layout(3, 0, 1280, 1000);
     CHECK(narrow[0].scale == 2 && narrow[1].scale == 2 && narrow[2].scale == 2);
     CHECK(fits(narrow, 1280));
-    // Four at 2x cannot fit 1280 px: they overlap but stay inside the window.
-    auto crowded = stage_layout(4, 0, 1280, 720);
-    CHECK(crowded.front().x >= 0 && crowded.back().x + crowded.back().w <= 1280);
+    // The pictures fit edge-to-edge at 1280x720, even when the shells overlap.
+    const auto crowded = stage_layout(4, 0, 1280, 720);
+    std::vector<StageRect> shells, screens;
+    constexpr double short_scale = 2.0 / 3.0;
+    for (const auto& slot : crowded) {
+        const double top = std::round(124 * short_scale);
+        const double shell_y = std::round(top + (720 - top - shell_height(slot.scale)) / 2 + 26 * short_scale);
+        shells.push_back({slot.x, shell_y, slot.w, shell_height(slot.scale)});
+        screens.push_back({std::round(slot.x + 50 * short_scale), std::round(shell_y + 50 * short_scale), 320, 288});
+    }
+    CHECK(screens.front().x == 0 && screens.back().x + screens.back().w == 1280);
+    for (int i = 0; i < 4; ++i) {
+        if (i > 0) CHECK(screens[i - 1].x + screens[i - 1].w <= screens[i].x);
+        const auto panel = volume_panel(shells[i], screens, i, 1280, 720, short_scale);
+        CHECK(panel.w > 0 && panel.h > 0);
+        CHECK(panel.x >= 0 && panel.y >= 0 && panel.x + panel.w <= 1280 && panel.y + panel.h <= 720);
+        for (const auto& picture : screens) {
+            CHECK(panel.x + panel.w <= picture.x || picture.x + picture.w <= panel.x ||
+                  panel.y + panel.h <= picture.y || picture.y + picture.h <= panel.y);
+        }
+    }
     CHECK(stage_layout(0, -1, 1920, 1080).empty());
 }
 
@@ -1989,6 +2073,41 @@ static void test_stage_routing_and_volume() {
     CHECK(faded_volume(1.0, 80) == 80);
     CHECK(faded_volume(0.0, 80) == 0);
     CHECK(faded_volume(2.0, 80) == 80);
+
+    // One app level: the focused game plays at it, the others are muted, a muted run mutes all.
+    const auto level = [](int focus, int index, int app_volume, bool force_mute) {
+        return game_gain(is_audible(index, focus, false) ? 1.0 : 0.0, app_volume, force_mute);
+    };
+    for (int i = 0; i < 4; ++i) {
+        const GameGain g = level(2, i, 65, false);
+        CHECK(g.muted == (i != 2));
+        CHECK(g.volume == (i == 2 ? 65 : 0));
+        const GameGain forced = level(2, i, 65, true);
+        CHECK(forced.muted && forced.volume == 0);
+    }
+    CHECK(game_gain(1.0, 0, false).muted && game_gain(1.0, 0, false).volume == 0);
+    CHECK(game_gain(0.5, 80, false).volume == 40 && !game_gain(0.5, 80, false).muted); // mid crossfade
+    // A game started later takes focus and plays at the same level the focused one had.
+    const GameGain first = level(0, 0, 55, false);
+    const int later_focus = focus_after_start(2);
+    const GameGain later = level(later_focus, 1, 55, false);
+    CHECK(later.volume == first.volume && later.muted == first.muted && later.volume == 55);
+    CHECK(level(later_focus, 0, 55, false).muted); // the first is muted now
+
+    // XInput slots: the lowest free one in start order, freed when a handheld closes.
+    CHECK(free_controller_slot({}) == 0);
+    CHECK(free_controller_slot({0}) == 1);
+    CHECK(free_controller_slot({0, 1, 2}) == 3);
+    CHECK(free_controller_slot({0, 1, 2, 3}) == -1);
+    CHECK(free_controller_slot({0, 2}) == 1);      // the second game stopped: its slot is reused
+    CHECK(free_controller_slot({1, 2, 3}) == 0);   // the first stopped
+    CHECK(free_controller_slot({-1, 0}) == 1);     // a handheld without a slot holds none
+    std::vector<int> slots;
+    for (int start = 0; start < 4; ++start) slots.push_back(free_controller_slot(slots));
+    CHECK((slots == std::vector<int>{0, 1, 2, 3}));
+    slots.erase(slots.begin() + 1);
+    slots.push_back(free_controller_slot(slots));
+    CHECK((slots == std::vector<int>{0, 2, 3, 1}));
 }
 
 // --- Pokédex ----------------------------------------------------------------
@@ -3906,6 +4025,7 @@ int main(int argc, char** argv) {
         {"config_broken_moved_aside", test_config_broken_moved_aside},
         {"library_broken_moved_aside", test_library_broken_moved_aside},
         {"session_save_policy", test_session_save_policy},
+        {"host_keys", test_host_keys},
         {"input_mapping", test_input_mapping},
         {"stage_focus", test_stage_focus},
         {"stage_layout", test_stage_layout},

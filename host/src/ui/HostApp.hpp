@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../app/Config.hpp"
@@ -44,6 +45,8 @@ struct StartupOptions {
     double ui_freeze = -1; // --ui-freeze T: with --ui-step, the UI clock stops at T seconds
     std::string then_open; // --then-open <tab>@T: change to that tab (library|saves|settings) at T seconds of UI clock
     double then_open_at = 0;
+    bool confirm_close = false; // available to muted runs with isolated data only
+    std::deque<std::string> answer_close; // --answer-close: esc|close for each close confirmation, in turn
     bool settings_walk = false; // --settings-walk: Settings focus walks the rows, host.log says what was visible
     bool mute = false;          // --mute: every game is muted (checks and other runs without a listener)
     double turn_off_at = -1;    // --turn-off-at S: turn every game off S seconds after the start (wall clock)
@@ -61,18 +64,19 @@ String pad_label(app::ControllerKind kind, int code);
 
 class HostApp {
 public:
-    static constexpr int kSettingsRuntimeRow = 9; // the Game runtime row on the Settings page
+    static constexpr int kSettingsRuntimeRow = 7; // the Game runtime row on the Settings page
     explicit HostApp(StartupOptions opts);
     ~HostApp();
 
     void init();
     void autostart();
     void frame();    // one UI frame: input, then drawing
+    void request_close();
     void shutdown(); // the window is closing: turn every game off within a bounded time
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, TransferPak, NotRecognised, ConfirmRoms };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms };
     enum class Zone { Content, Tabs, Row }; // Row: the top-row cartridges (keyboard)
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -101,6 +105,7 @@ private:
         RectF screen;               // the drawn screen in this frame, empty when not drawn
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
+        int controller_index = -1;
         bool runtime = false;                // played by the game runtime (no link port)
         mutable bool booting_logged = false; // host.log has said Booting… is shown
     };
@@ -274,6 +279,13 @@ private:
     void show_link_toast(const String& message, const String& games);
     void request_turn_off(Handheld& h);
     void set_focus(int index);
+    void start_key_hook();
+    void stop_key_hook();
+    void follow_game_foreground();
+    void focus_game_or_host();
+    void close_volume();
+    void draw_stage_volume(const std::vector<RectF>& shells, const std::vector<int>& order);
+    void set_app_volume(int value);
     void open_cart_menu(int game);
     void open_error(int game, const app::SessionOutcome& o);
     void open_notice(const String& kicker, const String& title, const String& body);
@@ -474,7 +486,14 @@ private:
     String m_set_message;
     double m_set_message_t = -1;
     bool m_set_message_ok = false;
-    bool m_drag_game_vol = false, m_drag_stadium_vol = false, m_drag_ui_vol = false;
+    bool m_drag_app_volume = false;
+    uint64 m_volume_serial = 0, m_last_volume_serial = 0;
+    bool m_last_windows_covered = false;
+    bool m_volume_dragging = false;
+    std::thread m_key_thread; // holds the low-level keyboard hook and its message loop
+    unsigned long m_key_thread_id = 0;
+    uint64 m_pending_game_focus = 0;
+    bool m_close_enter = false; // --answer-close: Enter on the close confirmation this frame
     std::vector<DetectedController> m_controllers;
     double m_controllers_t = -1;
 

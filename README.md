@@ -90,12 +90,12 @@ On first launch Poke Vault asks for a profile name, then offers the game runtime
 
 Up to four games run at once, side by side in the order they were started. Click a cartridge in the top row for its details and **Start on its own** (or connected by a [link cable](#link-cable)); a fifth can start once one is turned off. Each cartridge can run only once at a time; clicking a cart that is already playing focuses its handheld.
 
-- **Focus.** One handheld has focus: it gets the keyboard and it is the only one you hear. Click a handheld, or press F1–F4 for handheld 1–4 from the left, to focus it. A newly started game takes focus. The others keep running, muted.
-- **Handheld menu.** Click the focused handheld, press its F key again, or press the right stick in on its controller (button 11 on controllers that are not XInput, unless you use that button in the game). It has **Turn off**, **Use another controller** and, for Red, Blue and Yellow, the link cable. Up, Down and Enter work it, or the controller's Up, Down and A; Esc, B or the right stick close it. While it is open, the keyboard and that controller do not reach the games. Turning one off, or a crash, ends only that game.
-- **Controllers.** The controller chosen in Settings (or every controller, when none is chosen) plays the focused game along with the keyboard. **Use another controller** gives a controller to one handheld: it then plays only that game, focused or not, until it is unplugged or Poke Vault closes.
-- Esc moves keyboard focus to the tabs (Left from the first tab reaches the top-row cartridges); F1–F4 give it back to the games. F1–F4 and Esc never reach a game, and no game gets input while the window is in the background.
+- **Focus.** Click a game screen or press F1–F4 to focus the corresponding handheld from left to right. The focused game gets the keyboard and sound. A newly started game takes focus. F1–F4 and Esc belong to Poke Vault and never reach a game, even while a game window has the keyboard; with Ctrl, Alt or Win held they are left to Windows, and Alt+F4 closes Poke Vault as it does over its own window.
+- **Handheld menu.** Click the shell around the focused game. Use Up, Down and Enter to select an item, or Esc to close the menu. Esc on the stage gives the host keyboard focus. With older recompiled games, pressing the focused handheld's F key again or pressing the right stick opens its menu too.
+- **Volume.** Poke Vault has one volume for everything: every game, Stadium and its own sounds. It replaces the separate game, Stadium and UI sliders of earlier versions. Click any speaker badge, or use the volume row in Settings, to change it. Use the gauge, arrow keys or wheel. The speaker control restores the last audible level after muting. Only the focused game is heard.
+- **Controllers.** Each handheld in the game runtime gets its own XInput controller slot, in the order the games started: the first game slot 1, the next the lowest free one. A slot is free again once its handheld is turned off. The controller chosen in Settings does not apply to games in the game runtime. The older recompiled games use the controller routing in Settings and the handheld menu.
 
-Closing the window saves and turns off every running game.
+When the Pokédex or a dialog covers the stage, game windows give way to stills and the games continue running. Closing the app with games running asks for confirmation and then turns them off together so their saves can finish.
 
 ### Game runtime
 
@@ -126,7 +126,7 @@ Stadium plays on a TV with a Nintendo 64 below it, and always alone. Starting it
 - **Buttons.** On controllers, the buttons you chose in Settings for A, B, Start, Select and the directions work as A, B, Start, Z and the D-pad. The left stick is the stick. On Xbox-style controllers the right stick is the C buttons, the shoulder buttons are L and R, and either trigger is Z; other controllers have no C buttons, L and R yet. On the keyboard, A, B, Start and the directions are as in Settings. Select or left Shift is Z, W A S D is the stick, I J K L are the C buttons, Q is L and E is R. Keys you chose in Settings go first.
 - **Save.** Stadium has one save of its own, 128 KiB as emulators store it, with the last 10 backups next to it. It does not appear in the **Saves** tab. To go back to a backup, turn Stadium off and copy the one you want from `%LOCALAPPDATA%\PokeVault\gamedata\pokestadium\backups\` over `pokestadium.sav` in the folder above it. A copy set aside after a crash is in `%LOCALAPPDATA%\PokeVault\quarantine\` and goes to the same place.
 
-Stadium has its own volume in Settings.
+Stadium follows the one app volume.
 
 ### Transfer Pak
 

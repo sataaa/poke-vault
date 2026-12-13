@@ -71,6 +71,14 @@ inline void run(const fs::path& golden_dir) {
     std::set<std::string> keys;
     for (const auto& [k, v] : cfg) CHECK(keys.insert(k).second);
 
+    auto assigned = s;
+    assigned.controller_index = 2;
+    const auto assigned_cfg = app::retroarch_settings(assigned);
+    CHECK(value_of(assigned_cfg, "input_joypad_driver") == "xinput");
+    CHECK(value_of(assigned_cfg, "input_player1_joypad_index") == "2");
+    assigned.controller_index = -1;
+    CHECK(value_of(app::retroarch_settings(assigned), "input_joypad_driver") == "null");
+
     CHECK(value_of(cfg, "network_cmd_enable") == "true");
     CHECK(value_of(cfg, "network_cmd_port") == "53124");
     CHECK(value_of(cfg, "network_remote_base_port") == "<missing>");

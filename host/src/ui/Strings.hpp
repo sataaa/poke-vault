@@ -102,9 +102,7 @@ enum class Str : int {
     ThemeUltraBall,
     SetUiSounds,
     SetAnimations,
-    SetGameVolume,
-    SetStadiumVolume,
-    SetUiVolume,
+    SetAppVolume,
     SetSavesFolder,
     SetController,
     SetNoControllers,
@@ -432,6 +430,12 @@ enum class Str : int {
     SetRomsFolder,
     SetChoose,
     RomsNotChosen,
+    CloseGamesTitle,
+    CloseGamesBody,
+    CloseGamesConfirm,
+    VolumeMute,
+    VolumeUnmute,
+    VolumeTooltip,
     Count
 };
 

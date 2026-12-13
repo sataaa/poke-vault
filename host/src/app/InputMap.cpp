@@ -33,6 +33,30 @@ const char* gb_button_id(GbButton b) {
 
 bool is_reserved_key(int c) { return c == vk::Escape || (c >= vk::F1 && c <= vk::F4); }
 
+int host_key_bit(int c) {
+    if (c == vk::Escape) return kHostKeyEsc;
+    return c >= vk::F1 && c <= vk::F4 ? c - vk::F1 : -1;
+}
+
+HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pressed) {
+    const int index = host_key_bit(e.vk);
+    if (index < 0) return HostKeyRoute::Pass;
+    const unsigned bit = 1u << index;
+    if (held & bit) { // its release, or a repeat while it is held
+        if (!e.down) held &= ~bit;
+        return e.game_in_front || e.host_in_front ? HostKeyRoute::Take : HostKeyRoute::Pass;
+    }
+    if (!e.down || !e.game_in_front) return HostKeyRoute::Pass;
+    if (e.alt && e.vk == vk::F4 && !e.ctrl && !e.win) {
+        held |= bit;
+        return HostKeyRoute::Close;
+    }
+    if (e.ctrl || e.alt || e.win) return HostKeyRoute::Pass;
+    held |= bit;
+    pressed |= bit;
+    return HostKeyRoute::Take;
+}
+
 Bindings default_bindings() {
     Bindings b;
     // Keyboard: X/Z for A/B (A on the right, as on the handheld), Enter/Backspace for Start/Select.

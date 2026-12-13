@@ -107,9 +107,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Ultra Ball",
     U"UI sounds",
     U"Animations",
-    U"Game Boy volume",
-    U"Stadium volume",
-    U"UI volume",
+    U"App volume",
     U"Saves folder",
     U"Controller",
     U"No controllers found. Plug one in any time.",
@@ -447,6 +445,12 @@ constexpr const char32_t* kEnglish[] = {
     U"ROMs folder",
     U"Choose…",
     U"Not chosen yet",
+    U"Close Poke Vault?",
+    U"Your games are still running. Turn them off and store their saves before closing.",
+    U"Turn off and close",
+    U"Mute",
+    U"Unmute",
+    U"音量 / Volume",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

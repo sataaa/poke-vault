@@ -26,6 +26,19 @@ std::vector<StageSlot> place(const std::vector<int>& scales, double window_w, in
     // Equal spaces between the handhelds and at both edges, at most kGap between them.
     double gap = std::min(kGap * unit(window_h), (window_w - total) / (n + 1));
     if (gap < kMinGap && n > 1) gap = (window_w - 2 * kEdge - total) / (n - 1); // may be negative: overlap
+    // At the minimum width four 2x pictures fit edge-to-edge. The shell
+    // margins may overlap or hang off the edge to keep the pictures intact.
+    double pictures = 0;
+    for (int scale : scales) pictures += 160 * scale;
+    if (n > 1 && pictures <= window_w && gap < -(total - pictures) / n) {
+        const double picture_gap = (window_w - pictures) / (n - 1);
+        double left = 0;
+        for (int i = 0; i < n; ++i) {
+            out[i].x = std::round(left) - std::round(50.0 * scales[i] / 3);
+            left += 160 * scales[i] + picture_gap;
+        }
+        return out;
+    }
     const double span = total + gap * (n - 1);
     double x = std::round((window_w - span) / 2);
     for (int i = 0; i < n; i++) {
@@ -102,6 +115,30 @@ StartAction start_action(bool is_n64, const RunningGames& r) {
     if (!is_n64 && r.stadium) return StartAction::ReplaceStadium;
     if (r.leaving) return StartAction::StartWhenEmpty;
     return is_n64 || can_start_another(r.handhelds) ? StartAction::Start : StartAction::Full;
+}
+
+StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, int selected,
+                       double width, double height, double ui_scale) {
+    if (selected < 0 || selected >= (int)screens.size()) return {};
+    const auto& picture = screens[selected];
+    const double w = 144 * ui_scale, h = 225 * ui_scale, margin = 8 * ui_scale;
+    const double top = 124 * ui_scale, y_limit = height - h - margin;
+    if (y_limit < top || width < w + 2 * margin) return {};
+    const double y = std::clamp(shell.y, top, y_limit);
+    const auto fits = [&](const StageRect& r) {
+        if (r.x < margin || r.x + r.w > width - margin || r.y < top || r.y + r.h > height - margin) return false;
+        return std::none_of(screens.begin(), screens.end(), [&](const StageRect& other) {
+            return r.x < other.x + other.w && other.x < r.x + r.w &&
+                   r.y < other.y + other.h && other.y < r.y + r.h;
+        });
+    };
+    const double below = picture.y + picture.h + margin;
+    const double inset = std::clamp(shell.x + (shell.w - w) / 2, margin, width - w - margin);
+    for (const auto& r : {StageRect{shell.x + shell.w + margin, y, w, h}, StageRect{shell.x - margin - w, y, w, h},
+                          StageRect{inset, below, w, std::min(h, height - below - margin)}}) {
+        if (r.h >= 118 * ui_scale && fits(r)) return r;
+    }
+    return {};
 }
 
 TvLayout tv_layout(double window_w, int window_h, double top) {
@@ -258,6 +295,18 @@ double fade_toward(double level, double target, double dt, double seconds) {
 
 int faded_volume(double level, int game_volume) {
     return (int)std::lround(std::clamp(level, 0.0, 1.0) * std::clamp(game_volume, 0, 100));
+}
+
+GameGain game_gain(double focus_fade, int app_volume, bool force_mute) {
+    if (force_mute) return {0, true};
+    const int volume = faded_volume(focus_fade, app_volume);
+    return {volume, volume == 0};
+}
+
+int free_controller_slot(const std::vector<int>& taken) {
+    for (int slot = 0; slot < kMaxHandhelds; ++slot)
+        if (std::find(taken.begin(), taken.end(), slot) == taken.end()) return slot;
+    return -1;
 }
 
 } // namespace pv::app

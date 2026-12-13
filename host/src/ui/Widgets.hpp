@@ -156,9 +156,9 @@ bool chip(const RectF& r, const String& label, bool active, bool focused);
 RectF pokedex_dock_rect();
 void pokedex_dock(int owned, int total, bool focused);
 
-void toast(const String& message, double alpha);
+void toast(const String& message, double alpha, bool top);
 // Link cable toast: an icon disc, the message and the two games in muted text.
-void link_toast(const String& message, const String& games, double alpha);
+void link_toast(const String& message, const String& games, double alpha, bool top);
 // The little cable with a plug at each end, centred on `c`.
 void cable_icon(const Vec2& c, double scale, const ColorF& color);
 

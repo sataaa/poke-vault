@@ -36,6 +36,11 @@
 //                the ROMs unchanged; a start held for 3.5 s shows Booting… and still hands over; Turn off
 //                while starting ends cleanly with nothing stored; a RetroArch that ends by itself is a crash
 //                (copy set aside, dialog). Every run is muted.
+//   stage        a profile, Red's cartridge holding --save-a, the installed game runtime: two games under the
+//                Pokédex (stills that are not blank, the live windows back within 250 ms of the uncovered stage),
+//                a third game sliding in, Red, Blue, Yellow and Gold on their own controller slots (Gold only once
+//                it plays in the game runtime; the app says when it cannot), the
+//                volume control, and the close box asking first: Esc keeps the games, Turn off and close ends all
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //                (link, stadium, interrupt and motion --games read the games from --roms)
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
@@ -54,6 +59,7 @@
 #include "platform/Fs.hpp"
 
 #include <cstdarg>
+#include <set>
 
 #include "StadiumSteps.hpp"
 #include "app/Json.hpp"
@@ -71,7 +77,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR]\n",
             why);
@@ -109,6 +115,7 @@ public:
             else if (o.what == "settings") settings();
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
+            else if (o.what == "stage") stage();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -131,6 +138,7 @@ private:
     int m_last_w = 0, m_last_h = 0;
     std::vector<uint8_t> m_seed_library; // when set, each fresh profile starts with this library (a finished ROMs scan)
     bool m_own_appdata = false;           // the app (and its games) get their own APPDATA under the data folder
+    bool m_confirm_close = true;          // muted runs close without the confirmation (stage turns it on once)
 
     void say(const char* format, ...) {
         char buf[3000];
@@ -153,7 +161,7 @@ private:
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
-            o.what == "embed") {
+            o.what == "embed" || o.what == "stage") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -203,6 +211,8 @@ private:
         if (m_own_appdata) env += L"APPDATA=" + (o.data / "appdata").wstring() + L'\0';
         env += L'\0';
         std::wstring cmd = quoted((app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
+        if (options.find(L"--mute") != std::wstring::npos)
+            cmd += (m_confirm_close ? L" --confirm-close" : L"") + std::wstring(L" --data-dir ") + quoted(paths.root.wstring());
         // The cases that start games read them from the ROMs folder.
         if (!o.roms.empty() && o.what != "roms") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = L"pokevault-check";
@@ -303,6 +313,11 @@ private:
     // Closes the window as its close box does and waits until every process of it ended.
     void close_normally(HWND w, int seconds) {
         PostMessageW(w, WM_CLOSE, 0, 0);
+        wait_app_ended(seconds);
+    }
+
+    // Waits until the app ended by itself with code 0 and every process of it is gone.
+    void wait_app_ended(int seconds) {
         require(WaitForSingleObject(m_process, seconds * 1000) == WAIT_OBJECT_0, "PokeVault.exe did not end after the close message");
         DWORD code = 1;
         GetExitCodeProcess(m_process, &code);
@@ -425,8 +440,8 @@ private:
             }
             if (rounds >= 2) break;
         }
-        require(rows.size() >= 20, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 20");
-        require(rows.count(8) && rows.count(9), size + ": the ROMs folder row (8) or the Game runtime row (9) was not reached");
+        require(rows.size() >= 18, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 18");
+        require(rows.count(6) && rows.count(7), size + ": the ROMs folder row (6) or the Game runtime row (7) was not reached");
         for (const auto& [row, line] : rows) {
             say("  %s", line.c_str());
             require(line.find("fully visible") != std::string::npos, size + ": a focused row was cut off: " + line);
@@ -441,7 +456,7 @@ private:
         settings_walk(w, 1920, 720); // wide and low
         close_normally(w, 30);
         const std::string log = text_of(paths.host_log());
-        require(log.find("settings row 8: ROMs folder") != std::string::npos && log.find("settings row 9: Game runtime") != std::string::npos,
+        require(log.find("settings row 6: ROMs folder") != std::string::npos && log.find("settings row 7: Game runtime") != std::string::npos,
                 "host.log does not name the ROMs folder and Game runtime rows");
         say("PASS window settings: every Settings row (ROMs folder and Game runtime among them) reached by the keys and fully "
             "visible at 1280x720 and 1920x720");
@@ -970,6 +985,224 @@ private:
         return ring_ok == ring && inner_lens < inner / 4;
     }
 
+    std::vector<WinState> live_games(HWND owner) const {
+        struct Result {
+            HWND owner;
+            std::vector<WinState> windows;
+        } result{owner, {}};
+        EnumDesktopWindows(m_desk, [](HWND w, LPARAM param) -> BOOL {
+            auto& found = *reinterpret_cast<Result*>(param);
+            const auto state = state_of(w);
+            if (state.owner == found.owner && state.visible && state.alpha > 0 && is_retroarch(state.pid))
+                found.windows.push_back(state);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&result));
+        return result.windows;
+    }
+
+    void wait_live_games(HWND owner, size_t count, int seconds) const {
+        const auto until = Clock::now() + std::chrono::seconds(seconds);
+        while (live_games(owner).size() != count) {
+            require(Clock::now() < until, "expected " + std::to_string(count) + " visible game windows");
+            Sleep(15);
+        }
+    }
+
+    static size_t count_of(const std::string& text, const std::string& what) {
+        size_t n = 0;
+        for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) n++;
+        return n;
+    }
+
+    void wait_log_count(const std::string& what, size_t count, int seconds) {
+        const auto at = Clock::now();
+        while (count_of(text_of(paths.host_log()), what) < count) {
+            require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" " + std::to_string(count) + " times after " +
+                                                     std::to_string(seconds) + " s");
+            Sleep(15);
+        }
+    }
+
+    // Whether the part of the last picture inside `r` (window coordinates) is more than one flat colour.
+    bool picture_in(const RECT& r) const {
+        const int left = std::max(0L, r.left), top = std::max(0L, r.top);
+        const int right = std::min((long)m_last_w, r.right), bottom = std::min((long)m_last_h, r.bottom);
+        if (right <= left || bottom <= top) return false;
+        const uint8_t* first = &m_last[((size_t)top * m_last_w + left) * 4];
+        size_t differ = 0;
+        for (int y = top; y < bottom; y++)
+            for (int x = left; x < right; x++) {
+                const uint8_t* p = &m_last[((size_t)y * m_last_w + x) * 4];
+                differ += std::abs(p[0] - first[0]) + std::abs(p[1] - first[1]) + std::abs(p[2] - first[2]) > 24;
+            }
+        return differ > (size_t)(right - left) * (bottom - top) / 100;
+    }
+
+    // The XInput slot a session's retroarch.cfg gives player 1, -1 without a controller.
+    int joypad_slot(const std::string& game) const {
+        const std::string cfg = text_of(paths.sessions() / game / "retroarch.cfg");
+        if (cfg.find("input_joypad_driver = \"xinput\"") == std::string::npos) return -1;
+        const std::string key = "input_player1_joypad_index = \"";
+        const size_t at = cfg.find(key);
+        return at == std::string::npos ? 0 : atoi(cfg.c_str() + at + key.size()); // slot 0 is RetroArch's default
+    }
+
+    void stage() {
+        m_own_appdata = true;
+        const auto two = std::wstring(L" --play pokered,pokeblue --mute");
+
+        // The Pokédex over two games: stills of both screens, then the live windows again at once.
+        profile_with_save_a();
+        HWND w = start(two + L" --then-open pokedex@8");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 2, 7);
+        POINT origin{};
+        ClientToScreen(w, &origin);
+        std::vector<RECT> screens;
+        for (const auto until = Clock::now() + std::chrono::seconds(10);;) {
+            const auto games = live_games(w);
+            if (games.empty()) break;
+            if (games.size() == 2) {
+                screens.clear();
+                for (const auto& g : games) {
+                    RECT r = g.r;
+                    OffsetRect(&r, -origin.x, -origin.y);
+                    screens.push_back(r);
+                }
+            }
+            require(Clock::now() < until, "the Pokédex did not hide the game windows");
+            Sleep(15);
+        }
+        require(capture(w, "stage-pokedex"), "cannot capture the Pokédex over the stills");
+        require(screens.size() == 2, "the two game screens were not seen before the Pokédex");
+        for (const auto& r : screens)
+            require(picture_in(r), "a game screen under the Pokédex is blank (" + std::to_string(r.left) + "," +
+                                       std::to_string(r.top) + "): no still of its last picture");
+        for (auto game : {"pokered-1", "pokeblue-1"})
+            require(fs::exists(paths.sessions() / game / "retroarch.cfg"), "a game stopped under the Pokédex");
+        // The host logs the frame it uncovers the stage; the live windows must be back right after.
+        const std::string uncovered = "game windows uncovered";
+        const size_t before = count_of(text_of(paths.host_log()), uncovered);
+        auto said = Clock::time_point{}, shown = Clock::time_point{};
+        for (const auto until = Clock::now() + std::chrono::seconds(10); said == Clock::time_point{} || shown == Clock::time_point{};) {
+            require(Clock::now() < until, "the live windows did not come back after the Pokédex");
+            if (shown == Clock::time_point{} && live_games(w).size() == 2) shown = Clock::now();
+            if (said == Clock::time_point{} && count_of(text_of(paths.host_log()), uncovered) > before) said = Clock::now();
+            Sleep(15);
+        }
+        const long long restore = shown <= said ? 0 : std::chrono::duration_cast<std::chrono::milliseconds>(shown - said).count();
+        require(restore <= 250, "the live windows came back " + std::to_string(restore) + " ms after the stage was uncovered, not within 250 ms");
+        close_normally(w, 35);
+        sessions_in_log(2);
+        no_locks_left();
+        say("  Pokédex hid both live windows over stills that are not blank, restored them %lld ms after the stage was "
+            "uncovered (polled every 15 ms), both games saved on close", restore);
+
+        // A third game: the shells slide, no live picture outside the stage.
+        profile_with_save_a();
+        w = start(two + L" --then-open play-pokeyellow@8");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 2, 7);
+        RECT client{};
+        GetClientRect(w, &client);
+        origin = {};
+        ClientToScreen(w, &origin);
+        OffsetRect(&client, origin.x, origin.y);
+        bool three = false;
+        const auto until = Clock::now() + std::chrono::seconds(20);
+        while (Clock::now() < until) {
+            const auto games = live_games(w);
+            for (const auto& game : games) {
+                require(game.r.left >= client.left && game.r.top >= client.top &&
+                        game.r.right <= client.right && game.r.bottom <= client.bottom,
+                        "a moving game window showed outside the stage");
+            }
+            if (games.size() == 3) { three = true; break; }
+            Sleep(15);
+        }
+        require(three, "third game never showed");
+        require(capture(w, "stage-three-games"), "cannot capture three games");
+        require(joypad_slot("pokered-1") == 0 && joypad_slot("pokeblue-1") == 1 && joypad_slot("pokeyellow-1") == 2,
+                "controller slots were not assigned in order");
+        close_normally(w, 35);
+        sessions_in_log(3);
+        no_locks_left();
+        say("  a third game slid in with every live window inside the stage; slots 0, 1, 2");
+
+        // Four Game Boy games at once: Red, Blue, Yellow and Gold, each on its own controller slot. Gold
+        // plays in the game runtime only once its clock is kept; until then the app says it cannot be
+        // played now, and the three others must still run together.
+        profile_with_save_a();
+        w = start(L" --play pokered,pokeblue,pokeyellow,pokegold --mute");
+        resize_client(w, 1280, 720);
+        std::string started;
+        for (const auto at = Clock::now();;) {
+            started = text_of(paths.host_log());
+            if (started.find("Play: pokegold") != std::string::npos || started.find("--play pokegold:") != std::string::npos) break;
+            require(seconds_since(at) < 40, "host.log does not say whether Gold started");
+            Sleep(100);
+        }
+        const bool gold = started.find("Play: pokegold") != std::string::npos;
+        std::vector<std::string> sessions = {"pokered-1", "pokeblue-1", "pokeyellow-1"};
+        if (gold) sessions.push_back("pokegold-1");
+        wait_live_games(w, sessions.size(), 40);
+        require(capture(w, "stage-four-games"), "cannot capture the games");
+        std::set<int> slots;
+        for (const auto& game : sessions) {
+            const int slot = joypad_slot(game);
+            require(slot >= 0 && slot <= 3, game + " has no controller slot");
+            slots.insert(slot);
+        }
+        require(slots.size() == sessions.size(), "the games do not hold different controller slots");
+        close_normally(w, 45);
+        sessions_in_log((int)sessions.size());
+        no_locks_left();
+        if (gold) say("  four games live together (Red, Blue, Yellow, Gold), slots 0-3, all saved on close");
+        else say("  NOT CHECKED: four games together. Gold cannot be played in the game runtime yet (the app says so); "
+                 "Red, Blue and Yellow ran together on slots 0-2 and were saved on close");
+
+        // The volume control beside a handheld, clear of both screens.
+        profile_with_save_a();
+        w = start(two + L" --then-open volume@8");
+        resize_client(w, 1280, 720);
+        const auto log = wait_log("clear of 2 screens", 20);
+        require(log.find("volume popup ") != std::string::npos, "no volume control positions");
+        wait_live_games(w, 2, 3);
+        require(capture(w, "stage-volume"), "cannot capture the volume control");
+        close_normally(w, 35);
+        sessions_in_log(2);
+        no_locks_left();
+
+        // Closing with games running asks first: Esc keeps both games, Turn off and close ends everything.
+        profile_with_save_a();
+        m_confirm_close = false;
+        w = start(two + L" --answer-close esc,close");
+        m_confirm_close = true;
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 2, 20);
+        const std::string opened = "close confirmation opened with Cancel focused";
+        PostMessageW(w, WM_CLOSE, 0, 0);
+        wait_log_count(opened, 1, 10);
+        require(WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT, "the app closed without asking");
+        wait_live_games(w, 0, 3); // the dialog covers the stage
+        require(capture(w, "stage-close-confirm"), "cannot capture the close confirmation");
+        wait_log("close confirmation answered: Cancel", 5); // Esc, as the keyboard hook hands it over
+        wait_live_games(w, 2, 5);
+        require(WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT, "Esc on the close confirmation closed the app");
+        for (auto game : {"pokered-1", "pokeblue-1"})
+            require(fs::exists(paths.sessions() / game / "retroarch.cfg"), "a game stopped after Cancel");
+        PostMessageW(w, WM_CLOSE, 0, 0);
+        wait_log_count(opened, 2, 10);
+        wait_log("close confirmation answered: Turn off and close", 5);
+        wait_app_ended(35);
+        sessions_in_log(2);
+        no_locks_left();
+        say("  the close box with two games asked first (Cancel focused); Esc kept both games live; "
+            "Turn off and close ended the app and its games, both saved, no lock left");
+        say("PASS window stage: the Pokédex, three%s games on separate controller slots, the volume control and the close "
+            "confirmation", gold ? " and four" : "");
+    }
+
     void embed() {
         m_own_appdata = true;
         const std::wstring play = L" --play pokered --mute";
@@ -1114,7 +1347,7 @@ private:
         // The save came in and went back: RetroArch wrote what it loaded; a backup was made first.
         log = text_of(paths.host_log());
         require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the session did not end clean (see host.log)");
-        require(log.find("] audio: volume 80%, muted yes") != std::string::npos, "--mute did not mute the game (see host.log)");
+        require(log.find("] audio: volume ") != std::string::npos && log.find("%, muted yes") != std::string::npos, "--mute did not mute the game (see host.log)");
         if (commands)
             require(log.find("SAVE_FILES before WM_CLOSE: status received") != std::string::npos,
                     "no command reply before shutdown");
@@ -1359,7 +1592,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -1384,11 +1617,11 @@ int window_main(int argc, char** argv) {
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
     if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
-    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || o.what == "embed" ||
+    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || o.what == "embed" || o.what == "stage" ||
          (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
-    if (o.what == "embed" && (o.save_a.empty() || o.runtime.empty()))
+    if ((o.what == "embed" || o.what == "stage") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
     if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))
         return usage_window("--from, or --save-a and --save-b, are needed");

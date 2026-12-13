@@ -486,11 +486,11 @@ void pokedex_dock(int owned, int total, bool focused) {
     text(label, size, pivot, ball::white);
 }
 
-void toast(const String& message, double alpha) {
+void toast(const String& message, double alpha, bool top) {
     if (alpha <= 0) return;
     const Theme& t = T();
     const double w = text_width(message, 24) + px(60), h = px(64);
-    const RectF r{Scene::Width() / 2.0 - w / 2, Scene::Height() - px(110), w, h};
+    const RectF r{Scene::Width() / 2.0 - w / 2, top ? px(16) : Scene::Height() - px(110), w, h};
     RoundRect rr = r.rounded(h / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));
@@ -503,12 +503,12 @@ void cable_icon(const Vec2& c, double k, const ColorF& color) {
     RectF{Arg::center = c + Vec2{11 * k, 0}, 8 * k, 13 * k}.rounded(2 * k).draw(color);
 }
 
-void link_toast(const String& message, const String& games, double alpha) {
+void link_toast(const String& message, const String& games, double alpha, bool top) {
     if (alpha <= 0) return;
     const Theme& t = T();
     const double tw = std::max(text_width(message, 24), text_width(games, 20));
     const double w = px(14 + 44 + 14 + 34) + tw, h = px(88);
-    const RectF r{Scene::Width() / 2.0 - w / 2, Scene::Height() - px(122), w, h};
+    const RectF r{Scene::Width() / 2.0 - w / 2, top ? px(16) : Scene::Height() - px(122), w, h};
     RoundRect rr = r.rounded(h / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));

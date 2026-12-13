@@ -24,9 +24,8 @@ struct Config {
     std::string theme = "pokeball"; // "pokeball" | "ultraball"
     bool ui_sounds = true;
     bool animations = true;
-    int game_volume = 80;    // 0..100, Game Boy games
-    int stadium_volume = 80; // 0..100
-    int ui_volume = 60;   // 0..100
+    int app_volume = 80; // 0..100, games and interface sounds
+    int last_app_volume = 80; // restored after unmuting
     ControllerChoice controller;
     Bindings bindings = default_bindings();
     std::string saves_dir; // empty: the default saves folder under the data root
