@@ -98,11 +98,18 @@ struct SavesMove {
     std::vector<fs::path> left_behind; // originals that were copied but could not be deleted
 };
 
+// The form of the clock file a game with a clock reads beside its working copy.
+enum class ClockFile {
+    Engine,   // the recompiled engine's 40-byte state
+    Gambatte, // Gambatte's 8-byte time base
+};
+
 // One save of a running session and where its working copy is.
 struct SaveUse {
     std::string save_id;
     fs::path working;
     int port = 0; // 1-4: in the Transfer Pak of this port, 0: the save of the game itself
+    ClockFile clock = ClockFile::Engine;
 };
 
 // Result of storing the saves of a session.
@@ -203,12 +210,14 @@ public:
 
     // Puts a copy of the canonical save at `working`. With no canonical save,
     // makes sure no file is there, so the game starts fresh. A Gen 2 save is
-    // split into what the engine reads: the 32 KiB .sav and the .rtc beside it.
-    bool prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err);
+    // split into what the game reads: the 32 KiB save RAM and, when the save has
+    // a clock, the .rtc beside it in the form `clock`.
+    bool prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err,
+                              ClockFile clock = ClockFile::Engine);
     // True if `working` exists and its bytes differ from the canonical save (clock aside).
     bool differs_from_canonical(const std::string& save_id, const fs::path& working) const;
     // Atomically replaces the canonical save with the working copy, with the
-    // clock from its .rtc appended for a Gen 2 save.
+    // clock from its .rtc (either form) appended for a Gen 2 save.
     bool commit(const std::string& save_id, const fs::path& working, std::string* err);
     // The same for every save of a session, all or none: a trade changes two of them. Nothing is
     // written before every copy was read and checked, and no save keeps new bytes when one fails.
@@ -232,6 +241,10 @@ public:
 
     // The data root and its fixed folders. The saves folder can change: ask saves_folder().
     const DataPaths& paths() const { return m_paths; }
+
+    // The Unix time the clock conversions use (the system clock unless set, for tests).
+    void set_unix_clock(std::function<int64_t()> now) { m_now = std::move(now); }
+    int64_t unix_now() const;
 
 private:
     bool persist_locked(std::string* err = nullptr);
@@ -261,6 +274,7 @@ private:
     std::map<std::string, std::string> m_cartridges; // game id -> save id
     std::map<std::string, SaveLock> m_locks;         // save id -> lock
     std::atomic<uint64_t> m_revision{1};
+    std::function<int64_t()> m_now;
 };
 
 } // namespace pv::app

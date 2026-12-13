@@ -620,7 +620,9 @@ void Session::runtime_worker() {
     }
     const fs::path working = session_save_file(session_dir, content_name);
     PV_LOG("[%s] working copy %s", instance.c_str(), path_utf8(working).c_str());
-    saves = std::make_unique<SessionSaves>(m_library, instance, std::vector<SaveUse>{SaveUse{save_id, working, 0}});
+    // Gold, Silver and Crystal keep their clock in Gambatte's own .rtc beside the working copy.
+    saves = std::make_unique<SessionSaves>(m_library, instance,
+                                           std::vector<SaveUse>{SaveUse{save_id, working, 0, session_clock_file(true)}});
     const SessionSaves::Open opened = saves->open();
     out.backup_error = saves->backup_error();
     out.failed_save = saves->problem_save();

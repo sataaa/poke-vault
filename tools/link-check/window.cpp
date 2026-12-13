@@ -38,8 +38,7 @@
 //                (copy set aside, dialog). Every run is muted.
 //   stage        a profile, Red's cartridge holding --save-a, the installed game runtime: two games under the
 //                Pokédex (stills that are not blank, the live windows back within 250 ms of the uncovered stage),
-//                a third game sliding in, Red, Blue, Yellow and Gold on their own controller slots (Gold only once
-//                it plays in the game runtime; the app says when it cannot), the
+//                a third game sliding in, Red, Blue, Yellow and Gold together on controller slots 0-3, the
 //                volume control, and the close box asking first: Esc keeps the games, Turn off and close ends all
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //                (link, stadium, interrupt and motion --games read the games from --roms)
@@ -1129,23 +1128,13 @@ private:
         no_locks_left();
         say("  a third game slid in with every live window inside the stage; slots 0, 1, 2");
 
-        // Four Game Boy games at once: Red, Blue, Yellow and Gold, each on its own controller slot. Gold
-        // plays in the game runtime only once its clock is kept; until then the app says it cannot be
-        // played now, and the three others must still run together.
+        // Four Game Boy games at once: Red, Blue, Yellow and Gold, each on its own controller slot.
         profile_with_save_a();
         w = start(L" --play pokered,pokeblue,pokeyellow,pokegold --mute");
         resize_client(w, 1280, 720);
-        std::string started;
-        for (const auto at = Clock::now();;) {
-            started = text_of(paths.host_log());
-            if (started.find("Play: pokegold") != std::string::npos || started.find("--play pokegold:") != std::string::npos) break;
-            require(seconds_since(at) < 40, "host.log does not say whether Gold started");
-            Sleep(100);
-        }
-        const bool gold = started.find("Play: pokegold") != std::string::npos;
-        std::vector<std::string> sessions = {"pokered-1", "pokeblue-1", "pokeyellow-1"};
-        if (gold) sessions.push_back("pokegold-1");
+        const std::vector<std::string> sessions = {"pokered-1", "pokeblue-1", "pokeyellow-1", "pokegold-1"};
         wait_live_games(w, sessions.size(), 40);
+        require(text_of(paths.host_log()).find("--play pokegold:") == std::string::npos, "the app refused to play Gold");
         require(capture(w, "stage-four-games"), "cannot capture the games");
         std::set<int> slots;
         for (const auto& game : sessions) {
@@ -1153,13 +1142,11 @@ private:
             require(slot >= 0 && slot <= 3, game + " has no controller slot");
             slots.insert(slot);
         }
-        require(slots.size() == sessions.size(), "the games do not hold different controller slots");
+        require(slots == std::set<int>{0, 1, 2, 3}, "the four games do not hold controller slots 0-3");
         close_normally(w, 45);
         sessions_in_log((int)sessions.size());
         no_locks_left();
-        if (gold) say("  four games live together (Red, Blue, Yellow, Gold), slots 0-3, all saved on close");
-        else say("  NOT CHECKED: four games together. Gold cannot be played in the game runtime yet (the app says so); "
-                 "Red, Blue and Yellow ran together on slots 0-2 and were saved on close");
+        say("  four games live together (Red, Blue, Yellow, Gold), slots 0-3, all saved on close");
 
         // The volume control beside a handheld, clear of both screens.
         profile_with_save_a();
@@ -1199,8 +1186,8 @@ private:
         no_locks_left();
         say("  the close box with two games asked first (Cancel focused); Esc kept both games live; "
             "Turn off and close ended the app and its games, both saved, no lock left");
-        say("PASS window stage: the Pokédex, three%s games on separate controller slots, the volume control and the close "
-            "confirmation", gold ? " and four" : "");
+        say("PASS window stage: the Pokédex, three and four games on separate controller slots, the volume control and the "
+            "close confirmation");
     }
 
     void embed() {

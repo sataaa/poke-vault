@@ -232,12 +232,19 @@ inline void run(const fs::path& golden_dir) {
     using app::PlayRoute;
     CHECK(app::play_route("gb", "gambatte", true, true, false) == PlayRoute::Runtime);
     CHECK(app::play_route("gb", "gambatte", true, true, true) == PlayRoute::Runtime);   // the runtime replaces the build
-    CHECK(app::play_route("gb", "gambatte", false, true, true) == PlayRoute::Build);    // a clock in the save: later
+    CHECK(app::play_route("gb", "gambatte", false, true, true) == PlayRoute::Build);    // no session layout for its save
     CHECK(app::play_route("gb", "gambatte", false, true, false) == PlayRoute::None);
     CHECK(app::play_route("gb", "gambatte", true, false, true) == PlayRoute::Build);    // no ROM in the folder (tests, tools)
     CHECK(app::play_route("n64", "mupen64plus_next", false, true, true) == PlayRoute::Build);
     CHECK(app::play_route("n64", "mupen64plus_next", false, true, false) == PlayRoute::None);
     CHECK(app::play_route("gb", "mgba", true, true, false) == PlayRoute::None);
+    for (const char* game : {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"}) {
+        CHECK(app::has_session_layout(game));
+        CHECK(app::play_route("gb", "gambatte", app::has_session_layout(game), true, false) == PlayRoute::Runtime);
+    }
+    CHECK(!app::has_session_layout("pokestadium") && !app::has_session_layout("other"));
+    CHECK(app::session_clock_file(true) == app::ClockFile::Gambatte);
+    CHECK(app::session_clock_file(false) == app::ClockFile::Engine);
 
     g_test = "command ports";
     app::LoopbackPort first, second;

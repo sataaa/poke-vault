@@ -594,6 +594,16 @@ static std::vector<uint8_t> operator+(std::vector<uint8_t> a, const std::vector<
     a.insert(a.end(), b.begin(), b.end());
     return a;
 }
+// Gambatte's clock file: a signed 64-bit little-endian time base.
+static void write_le(std::vector<uint8_t>& rtc, int64_t base) {
+    rtc.assign(8, 0);
+    for (int i = 0; i < 8; i++) rtc[i] = (uint8_t)((uint64_t)base >> (8 * i));
+}
+static void write_le_file(const fs::path& p, int64_t base) {
+    std::vector<uint8_t> v;
+    write_le(v, base);
+    write_bytes(p, v);
+}
 
 static void test_gen2_known_answer() {
     // "GOLD" in Gold: sum of 0x86+0x8E+0x8B+0x83+0x50 + 0+1+24 = 0x028B, as a real save would store it.
@@ -694,6 +704,155 @@ static void test_gen2_clock_conversion() {
     CHECK(split(d + short_block, &sram, &block) && sram == d && block == clock_block());
     CHECK(!split(std::vector<uint8_t>(0x8000 + 40, 0), &sram, &block));
     CHECK(!split(std::vector<uint8_t>(100, 0), &sram, &block));
+}
+
+// Gambatte's clock file: the conversion both ways, with the vectors the session layout is defined by.
+static void test_gambatte_clock_conversion() {
+    using namespace app::gen2;
+    const int64_t now = 1800000000;
+    auto base_of = [](const std::vector<uint8_t>& rtc) {
+        int64_t v = 0;
+        for (int i = 0; i < 8; i++) v |= (int64_t)rtc[i] << (8 * i);
+        return v;
+    };
+    auto hms = [](int64_t d, int64_t h, int64_t m, int64_t s) { return d * kDay + h * 3600 + m * 60 + s; };
+    std::vector<uint8_t> rtc, block;
+    BlockClock c;
+
+    // Saved at day 3 10:00:00 two hours ago: the game sees 12:00:00, and it comes back as that.
+    const std::vector<uint8_t> ten = make_block(hms(3, 10, 0, 0), false, (uint64_t)(now - 7200));
+    CHECK(read_block(ten, &c) && c.seconds == hms(3, 10, 0, 0) && !c.halted && !c.carry && c.timestamp == (uint64_t)(now - 7200));
+    CHECK(ten[8] == 10 && ten[28] == 10 && ten[12] == 3 && ten[32] == 3); // both register sets
+    CHECK(gambatte_from_block(ten, now, &rtc) && rtc.size() == kGambatteClockSize);
+    CHECK(base_of(rtc) == now - hms(3, 12, 0, 0));
+    CHECK(block_from_gambatte(rtc, now, &block) && read_block(block, &c));
+    CHECK(c.seconds == hms(3, 12, 0, 0) && !c.halted && !c.carry && c.timestamp == (uint64_t)now);
+    CHECK(block[0] == 0 && block[4] == 0 && block[8] == 12 && block[12] == 3 && block[16] == 0);
+    // Played for 61 s: the block says so.
+    CHECK(block_from_gambatte(rtc, now + 61, &block) && read_block(block, &c) && c.seconds == hms(3, 12, 1, 1));
+
+    // Halted: the clock did not run while the game was off; the halt itself is not kept.
+    std::vector<uint8_t> halted = ten;
+    halted[16] |= 0x40;
+    CHECK(gambatte_from_block(halted, now, &rtc) && base_of(rtc) == now - hms(3, 10, 0, 0));
+    CHECK(block_from_gambatte(rtc, now, &block) && read_block(block, &c) && !c.halted && c.seconds == hms(3, 10, 0, 0));
+
+    // Day carry: 512 days more, so the game sees it; back, the carry is set again and the days wrap.
+    const std::vector<uint8_t> carry = make_block(hms(5 + 512, 0, 0, 0), false, (uint64_t)now);
+    CHECK(carry[16] == 0x80 && carry[12] == 5);
+    CHECK(gambatte_from_block(carry, now, &rtc) && base_of(rtc) == now - hms(517, 0, 0, 0));
+    CHECK(block_from_gambatte(rtc, now, &block) && block == carry);
+    // A clock 600 days old: day 88, carry set. Day 511 is the last day without it.
+    write_le(rtc, now - hms(600, 0, 0, 0));
+    CHECK(block_from_gambatte(rtc, now, &block) && block[12] == 88 && block[16] == 0x80);
+    write_le(rtc, now - hms(511, 23, 59, 59));
+    CHECK(block_from_gambatte(rtc, now, &block) && block[12] == 0xFF && block[16] == 0x01 && block[8] == 23);
+    write_le(rtc, now - hms(512, 0, 0, 0));
+    CHECK(block_from_gambatte(rtc, now, &block) && block[12] == 0 && block[16] == 0x80);
+    // The emulators' block with day high bit and carry set (day 261).
+    CHECK(gambatte_from_block(clock_block(), 0x6B104FD4, &rtc) && base_of(rtc) == 0x6B104FD4 - hms(261 + 512, 4, 3, 2));
+
+    // A timestamp of 0, or older than 2^40 s: not advanced; the largest u64 is in the future.
+    for (uint64_t stamp : {(uint64_t)0, (uint64_t)(now - ((int64_t)1 << 40) - 1), ~(uint64_t)0, (uint64_t)1 << 63})
+        CHECK(gambatte_from_block(make_block(hms(1, 2, 3, 4), false, stamp), now, &rtc) && base_of(rtc) == now - hms(1, 2, 3, 4));
+    // A timestamp just within 2^40 s still counts.
+    CHECK(gambatte_from_block(make_block(0, false, (uint64_t)(now - 1000)), now, &rtc) && base_of(rtc) == now - 1000);
+    // Extreme bases: valid blocks, no overflow.
+    write_le(rtc, 0);
+    CHECK(block_from_gambatte(rtc, now, &block) && read_block(block, &c) && c.seconds == now % (512 * kDay) &&
+          c.carry && c.timestamp == (uint64_t)now);
+    write_le(rtc, INT64_MIN);
+    CHECK(block_from_gambatte(rtc, now, &block) && read_block(block, &c) && c.carry && c.timestamp == (uint64_t)now);
+    write_le(rtc, INT64_MAX);
+    CHECK(block_from_gambatte(rtc, now, &block) && read_block(block, &c) && c.seconds == 0);
+    // A timestamp in the future: not advanced. A base after now: the clock reads 0.
+    CHECK(gambatte_from_block(make_block(hms(1, 2, 3, 4), false, (uint64_t)(now + 999)), now, &rtc) &&
+          base_of(rtc) == now - hms(1, 2, 3, 4));
+    write_le(rtc, now + 50);
+    CHECK(block_from_gambatte(rtc, now, &block) && read_block(block, &c) && c.seconds == 0);
+    // Registers out of range count as the cartridge would read their bits.
+    std::vector<uint8_t> odd = make_block(0, false, (uint64_t)now);
+    odd[0] = 0xFF; // 63 s
+    CHECK(gambatte_from_block(odd, now, &rtc) && base_of(rtc) == now - 63);
+
+    // The 44-byte form (a u32 time) is widened on import and converts the same.
+    std::vector<uint8_t> short_block = ten, sram, widened;
+    short_block.resize(kShortClockBlockSize);
+    const std::vector<uint8_t> d = make_gen2(false);
+    CHECK(split(d + short_block, &sram, &widened) && sram == d && widened == ten);
+    CHECK(gambatte_from_block(widened, now, &rtc) && base_of(rtc) == now - hms(3, 12, 0, 0));
+
+    // Either clock file a session leaves; nothing else is one.
+    CHECK(block_from_clock_file(engine_clock(), now, &block) && block == clock_block());
+    write_le(rtc, now - 10);
+    CHECK(block_from_clock_file(rtc, now, &block) && read_block(block, &c) && c.seconds == 10);
+    CHECK(!block_from_clock_file({1, 2, 3}, now, &block));
+    CHECK(!block_from_clock_file({}, now, &block));
+    CHECK(!block_from_gambatte(engine_clock(), now, &block));
+    CHECK(!gambatte_from_block({}, now, &rtc));
+    CHECK(!read_block(std::vector<uint8_t>(44, 0), &c));
+}
+
+// A Gold session in the game runtime: the library's block becomes Gambatte's clock file and back.
+static void test_gambatte_session_round_trip() {
+    app::DataPaths paths{fresh_dir("lib-gambatte-session")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    int64_t now = 1800000000;
+    lib.set_unix_clock([&] { return now; });
+    lib.load(&err);
+    lib.set_installed({fake_game("pokegold")});
+    const std::string sid = lib.cartridge_save("pokegold");
+    const fs::path canonical = lib.canonical_path(sid);
+    const fs::path working = paths.sessions() / "pokegold-1" / "saves" / "Pokemon - Gold Version.srm";
+    const fs::path rtc = app::rtc_companion(working);
+    CHECK(rtc.filename() == "Pokemon - Gold Version.rtc");
+    const std::vector<uint8_t> sram = make_gen2(false, 7);
+    const std::vector<uint8_t> ten = app::gen2::make_block(3 * 86400 + 10 * 3600, false, (uint64_t)(now - 7200));
+    write_bytes(canonical, sram + ten);
+    const std::vector<app::SaveUse> uses = {app::SaveUse{sid, working, 0, app::ClockFile::Gambatte}};
+
+    // Start: the save RAM byte for byte, and the clock two hours on.
+    app::SessionSaves first(lib, "pokegold-1", uses);
+    CHECK(first.open() == app::SessionSaves::Open::Ok);
+    CHECK(platform::read_bytes(working) == sram);
+    CHECK(platform::read_bytes(rtc).size() == 8);
+    CHECK(!first.changed());
+    // No play, quit an hour later: the same save RAM, the clock an hour further.
+    now += 3600;
+    CHECK(first.commit().ok);
+    first.close();
+    std::vector<uint8_t> stored = platform::read_bytes(canonical), back, block;
+    CHECK(app::gen2::split(stored, &back, &block) && back == sram);
+    app::gen2::BlockClock c;
+    CHECK(app::gen2::read_block(block, &c) && c.seconds == 3 * 86400 + 13 * 3600 && c.timestamp == (uint64_t)now);
+
+    // A clock without a block yet: none is written, and the game's own clock is kept at the end.
+    write_bytes(canonical, sram);
+    fs::remove_all(working.parent_path());
+    CHECK(lib.prepare_working_copy(sid, working, &err, app::ClockFile::Gambatte));
+    CHECK(platform::read_bytes(working) == sram && !fs::exists(rtc));
+    write_le_file(rtc, now - 42);
+    CHECK(lib.commit_all(uses).ok);
+    stored = platform::read_bytes(canonical);
+    CHECK(stored.size() == 0x8000 + 48 && app::gen2::split(stored, &back, &block) && back == sram);
+    CHECK(app::gen2::read_block(block, &c) && c.seconds == 42);
+
+    // The recompiled engine's sessions still get its own form.
+    write_bytes(canonical, sram + clock_block());
+    CHECK(lib.prepare_working_copy(sid, working, &err));
+    CHECK(platform::read_bytes(rtc) == engine_clock());
+
+    // A crash: the pair is set aside, and recovering it rebuilds the block at that time.
+    write_bytes(working, sram);
+    write_le_file(rtc, now - 100);
+    const fs::path q = lib.quarantine(sid, "pokegold-1", working, &err);
+    CHECK(!q.empty() && fs::exists(app::rtc_companion(q)));
+    now += 5;
+    CHECK(lib.recover_quarantined(q.parent_path(), &id, &err) == app::SaveEdit::Ok);
+    stored = platform::read_bytes(lib.canonical_path(id));
+    CHECK(app::gen2::split(stored, &back, &block) && back == sram);
+    CHECK(app::gen2::read_block(block, &c) && c.seconds == 105 && c.timestamp == (uint64_t)now);
 }
 
 static void test_gen2_summary() {
@@ -3997,6 +4156,8 @@ int main(int argc, char** argv) {
         {"gen2_known_answer", test_gen2_known_answer},
         {"gen2_formats", test_gen2_formats},
         {"gen2_clock_conversion", test_gen2_clock_conversion},
+        {"gambatte_clock_conversion", test_gambatte_clock_conversion},
+        {"gambatte_session_round_trip", test_gambatte_session_round_trip},
         {"gen2_summary", test_gen2_summary},
         {"gen2_import", test_gen2_import},
         {"gen2_session_round_trip", test_gen2_session_round_trip},

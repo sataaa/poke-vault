@@ -442,8 +442,8 @@ double HostApp::cart_drop(int game, bool* landed) {
 app::PlayRoute HostApp::route(int game) const {
     if (game < 0 || game >= (int)m_games.size()) return app::PlayRoute::None;
     const app::InstalledGame& g = m_games[game];
-    return app::play_route(g.game.platform, g.game.core, app::format_for_game(g.game.id) == app::SaveFormat::Gen1,
-                           !g.source.file.empty(), g.has_build());
+    return app::play_route(g.game.platform, g.game.core, app::has_session_layout(g.game.id), !g.source.file.empty(),
+                           g.has_build());
 }
 
 String HostApp::cart_block_reason(int game) const {

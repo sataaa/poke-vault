@@ -6,6 +6,7 @@
 //              [--phase counter|menu|block|animation|battle|alone|replug|off|kill|stall]
 //   link-check journey ...   one save through trade, battle, Stadium and back (journey.cpp)
 //   link-check window ...    PokeVault.exe itself on a desktop nobody sees (window.cpp)
+//   link-check clock ...     Gold's clock through the save library and the game runtime (clock.cpp)
 //
 //   --games   folder of installed games (one folder per game id)
 //   --saves   folder with the starting saves (<game>_viridian_pc_pokedex.sav with
@@ -592,6 +593,7 @@ int journey_main(int argc, char** argv); // journey.cpp
 int window_main(int argc, char** argv);  // window.cpp
 
 int runtime_journey(int argc, char** argv, bool save_game);
+int clock_main(int argc, char** argv); // clock.cpp
 
 int main(int argc, char** argv) {
     // Inherited by the games: a crash is an exit code, not a dialog on the desktop.
@@ -599,6 +601,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "runtime") return runtime_journey(argc, argv, true);
     if (argc >= 2 && std::string(argv[1]) == "journey") return journey_main(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "window") return window_main(argc, argv);
+    if (argc >= 2 && std::string(argv[1]) == "clock") return clock_main(argc, argv);
     Options o;
     if (argc < 3) return usage("missing arguments");
     o.mode = argv[1];

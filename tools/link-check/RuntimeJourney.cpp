@@ -1,7 +1,7 @@
 #include <algorithm>
 // A muted run from power on through CONTINUE. The longer check also saves in
 // the game and compares the flushed SRAM with what remains after shutdown.
-#include "Gen1Player.hpp"
+#include "RuntimePad.hpp"
 #include "app/FirewallSetup.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/RetroArchConfig.hpp"
@@ -21,43 +21,6 @@ using namespace std::chrono_literals;
 void check(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);
 }
-
-class Game : public linkplay::Game {
-    platform::RetroArchCommands& channel;
-    const linkplay::Clock::time_point start = linkplay::Clock::now();
-    std::atomic<uint32_t> buttons{0};
-    std::jthread sender;
-
-    // The remote consumes one button per frame. Send changes before repeats.
-    void send_pad(std::stop_token stop) {
-        const int ids[] = {8, 0, 2, 3, 7, 6, 4, 5};
-        uint32_t sent = 0;
-        unsigned next = 0;
-        auto tick = start;
-        while (!stop.stop_requested()) {
-            const uint32_t wanted = buttons.load(), changed = sent ^ wanted;
-            const uint32_t mask = changed ? changed : wanted;
-            if (mask) {
-                while (!(mask & (1u << next))) next = (next + 1) % 8;
-                const uint32_t bit = 1u << next;
-                if (channel.button(ids[next], (wanted & bit) != 0)) sent = (sent & ~bit) | (wanted & bit);
-                next = (next + 1) % 8;
-            }
-            tick = std::max(tick + 16530us, linkplay::Clock::now());
-            std::this_thread::sleep_until(tick);
-        }
-    }
-
-public:
-    explicit Game(platform::RetroArchCommands& c) : channel(c), sender([this](std::stop_token s) { send_pad(s); }) {}
-    void hold(uint32_t b) override { buttons = b; }
-    bool read(uint32_t address, uint32_t length, std::vector<uint8_t>* out) override {
-        return channel.read(address, length, out);
-    }
-    uint64_t frame() override {
-        return uint64_t(std::chrono::duration<double>(linkplay::Clock::now() - start).count() * 59.7275);
-    }
-};
 
 void run(int argc, char** argv, bool save_game) {
     fs::path runtime, rom, save, work;
@@ -130,7 +93,7 @@ void run(int argc, char** argv, bool save_game) {
     std::vector<uint8_t> party;
     constexpr size_t party_offset = 0x2F2C;
     {
-        Game game(channel);
+        linkplay::RuntimePad game(channel);
         linkplay::Player player(game, id, 1);
         player.boot();
         party = player.bytes(linkplay::Ram::of(id).party, linkplay::kPartyBytes);

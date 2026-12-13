@@ -93,6 +93,7 @@ Up to four games run at once, side by side in the order they were started. Click
 - **Focus.** Click a game screen or press F1–F4 to focus the corresponding handheld from left to right. The focused game gets the keyboard and sound. A newly started game takes focus. F1–F4 and Esc belong to Poke Vault and never reach a game, even while a game window has the keyboard; with Ctrl, Alt or Win held they are left to Windows, and Alt+F4 closes Poke Vault as it does over its own window.
 - **Handheld menu.** Click the shell around the focused game. Use Up, Down and Enter to select an item, or Esc to close the menu. Esc on the stage gives the host keyboard focus. With older recompiled games, pressing the focused handheld's F key again or pressing the right stick opens its menu too.
 - **Volume.** Poke Vault has one volume for everything: every game, Stadium and its own sounds. It replaces the separate game, Stadium and UI sliders of earlier versions. Click any speaker badge, or use the volume row in Settings, to change it. Use the gauge, arrow keys or wheel. The speaker control restores the last audible level after muting. Only the focused game is heard.
+- **Clock.** Gold, Silver and Crystal keep their cartridge clock with the save. While a game is off its clock runs on, as a cartridge's battery would keep it: started two hours after you saved at 10:00, the game reads 12:00.
 - **Controllers.** Each handheld in the game runtime gets its own XInput controller slot, in the order the games started: the first game slot 1, the next the lowest free one. A slot is free again once its handheld is turned off. The controller chosen in Settings does not apply to games in the game runtime. The older recompiled games use the controller routing in Settings and the handheld menu.
 
 When the Pokédex or a dialog covers the stage, game windows give way to stills and the games continue running. Closing the app with games running asks for confirmation and then turns them off together so their saves can finish.
@@ -154,7 +155,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `saves\` holds the saves, one file per save, as emulators store them: the raw 32 KiB of cartridge RAM and, for Gold, Silver and Crystal once their clock exists, the 48-byte clock block that BGB, VBA-M and mGBA append (32,816 bytes in all). A cartridge's first save is `<gameId>.sav`; later ones are `<gameId>-<n>.sav`. A save belongs to one game for good. Backups and exports are copies of the same file, so they carry the clock too. Restoring an older backup that has no clock keeps the save's current one. A `<saveId>.rtc` clock file from an earlier version is moved into its save when Poke Vault starts.
 - `gamedata\pokestadium\` holds Stadium's own save, `pokestadium.sav`, and its `backups\`. They stay there when you move the saves folder.
 - `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. If only the clock has moved on, the newest backup is updated instead. The last 10 per save are kept.
-- `sessions\` holds the working copy a running game writes to: a 32 KiB `.sav` and, for Gold, Silver and Crystal, the game engine's `.rtc` clock file, which becomes the clock block of the save. It is committed to `saves\` after the game confirms its save, and when you turn the game off.
+- `sessions\` holds the working copy a running game writes to: the 32 KiB cartridge RAM (`saves\<content>.srm` for a game in the game runtime, a `.sav` for a recompiled game) and, for Gold, Silver and Crystal, the `.rtc` clock file beside it. It is committed to `saves\` after the game confirms its save, and when you turn the game off. Gambatte's `.rtc` holds only the time at which the clock read zero. When a game starts, the save's clock block becomes that time: the block's clock moved on by the time since the block was written, or not moved on if the block's clock is halted. A block with the day carry gets 512 more days, so the game sees the carry. Gambatte then moves its clock on by 511 days, not 512, and keeps the carry only while the game runs. So the game sees the carry and one day more than a cartridge would show, and the block stored after that session is one day later without the carry. The game asks for the clock to be set again either way. At the end the block is rebuilt from that time and the current time: days past 511 wrap and set the carry, the halt bit is clear. A save with no block gets no `.rtc`, and the game's clock starts at zero. The cartridge RAM is copied byte for byte both ways.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
 - `logs\host.log` is the log.
 
@@ -208,6 +209,21 @@ link-check\link-check runtime --mute --runtime-dir "%RUNTIME%" --rom "%ROM%" --s
 ```
 
 Each run creates a new folder under `--work`, copies the save there, disables achievements and starts a muted game. Both tools press buttons to continue and compare the party in memory with the save. The second also saves from the game's menu, waits for the changed file before closing the window and compares it again after exit. Only the checks turn on RetroArch's network gamepad.
+
+### Checking Gold's clock
+
+```bat
+link-check\link-check clock --mute --runtime-dir "%RUNTIME%" --rom "%GOLD%" --work "%CD%\clock-1"
+```
+
+`%GOLD%` is the Gold ROM (loose or zipped); `--work` must be a new or empty folder. Each game runs muted and without achievements, through the app's own save library in a data folder under `--work`. Without `--save FILE` (a 32 KiB Gold save), a new game is played first: the clock is set as offered, the name is GOLD, and the game is saved in the bedroom. The save RAM is kept as `gold-new-game.sav` in `--work` for later runs. Then the check reads the game's clock from its memory on the main menu:
+
+- **later:** the save is imported with a clock of day 3 10:00:00, stored two hours ago. The game must read day 3 12:00. It is continued and saved, and the stored clock must be the one it ran on.
+- **reboot:** the stored clock is moved three hours into the past, as if the game had been off for three hours. The game must read three hours more. It quits without saving, and the save RAM must be unchanged.
+- **halted:** a halted clock must not be moved on.
+- **carry:** a clock of day 5 10:00 with the day carry set. The game must read day 6 with the carry, and the stored clock must come back as day 6 without it (see the clock in `sessions\` below).
+
+The time shown must be the clock plus the offset the game keeps.
 
 ### Testing a spoke with pvprobe
 
