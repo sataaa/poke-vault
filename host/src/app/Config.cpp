@@ -77,9 +77,9 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->theme = (theme == "ultraball") ? "ultraball" : "pokeball";
     out->ui_sounds = j["uiSounds"].as_bool(true);
     out->animations = j["animations"].as_bool(true);
-    out->game_volume = std::clamp(j["gameVolume"].as_int(80), 0, 100);
-    out->stadium_volume = std::clamp(j["stadiumVolume"].as_int(80), 0, 100);
-    out->ui_volume = std::clamp(j["uiVolume"].as_int(60), 0, 100);
+    // Existing profiles keep their Game Boy level as the shared default.
+    out->app_volume = std::clamp(j["appVolume"].as_int(j["gameVolume"].as_int(80)), 0, 100);
+    out->last_app_volume = std::clamp(j["lastAppVolume"].as_int(out->app_volume ? out->app_volume : 80), 1, 100);
     const Json& c = j["controller"];
     if (c.is_object()) {
         out->controller.kind = c["kind"].as_string("xinput") == "generic" ? ControllerKind::Generic : ControllerKind::XInput;
@@ -112,9 +112,8 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("theme", c.theme);
     j.set("uiSounds", c.ui_sounds);
     j.set("animations", c.animations);
-    j.set("gameVolume", c.game_volume);
-    j.set("stadiumVolume", c.stadium_volume);
-    j.set("uiVolume", c.ui_volume);
+    j.set("appVolume", c.app_volume);
+    j.set("lastAppVolume", c.last_app_volume);
     Json ctl = Json::object();
     ctl.set("kind", c.controller.kind == ControllerKind::Generic ? "generic" : "xinput");
     ctl.set("index", c.controller.index);

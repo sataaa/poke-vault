@@ -18,8 +18,8 @@ String fill_first(const String& pattern, const String& arg) {
     return pattern.substr(0, at) + arg + pattern.substr(at + 2);
 }
 
-constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowGameVol = 4, kRowStadiumVol = 5,
-              kRowUiVol = 6, kRowSaves = 7, kRowRoms = 8, kRowRuntime = 9, kRowController = 10, kRowMapFirst = 11,
+constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowAppVolume = 4,
+              kRowSaves = 5, kRowRoms = 6, kRowRuntime = 7, kRowController = 8, kRowMapFirst = 9,
               kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
 static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
 
@@ -402,35 +402,22 @@ void HostApp::draw_settings() {
         y += row_h + gap;
     }
     // Volumes
-    struct VolumeRow {
-        int id;
-        Str label;
-        int& value;
-        bool& drag;
-    };
-    for (const VolumeRow& v : {VolumeRow{kRowGameVol, Str::SetGameVolume, m_cfg.game_volume, m_drag_game_vol},
-                               VolumeRow{kRowStadiumVol, Str::SetStadiumVolume, m_cfg.stadium_volume, m_drag_stadium_vol},
-                               VolumeRow{kRowUiVol, Str::SetUiVolume, m_cfg.ui_volume, m_drag_ui_vol}}) {
-        const int id = v.id;
-        int& value = v.value;
-        bool& drag = v.drag;
-        const RectF r = row(y, tr(v.label), id);
+    {
+        const RectF r = row(y, tr(Str::SetAppVolume), kRowAppVolume);
         const RectF sr{r.x + r.w - px(24 + 56 + 260), r.y, px(260), r.h};
-        text_right_center(Format(value), 22, Vec2{r.x + r.w - px(24), r.center().y}, t.ink);
-        const bool was_drag = drag;
-        bool moved = slider(sr, value, focus(id), drag);
-        if (focus(id) && adjust != 0) {
-            value = std::clamp(value + adjust * 5, 0, 100);
-            moved = true;
-        }
-        if (moved) apply_theme_and_sound_prefs();
-        if ((was_drag && !drag) || (focus(id) && adjust != 0)) {
+        text_right_center(Format(m_cfg.app_volume), 22, Vec2{r.x + r.w - px(24), r.center().y}, t.ink);
+        const bool was_drag = m_drag_app_volume;
+        int value = m_cfg.app_volume;
+        if (slider(sr, value, focus(kRowAppVolume), m_drag_app_volume)) set_app_volume(value);
+        if (focus(kRowAppVolume) && adjust != 0) {
+            set_app_volume(value + adjust * 5);
             save_config();
-            if (id == kRowUiVol) g_ui.play(Sfx::Tick); // let the player hear the new UI level
+            g_ui.play(Sfx::Tick);
         }
+        if (was_drag && !m_drag_app_volume) save_config();
+        if (m_drag_app_volume) m_set_sc.disarm();
         y += row_h + gap;
     }
-    if (m_drag_game_vol || m_drag_stadium_vol || m_drag_ui_vol) m_set_sc.disarm(); // a slider took the press
     // Saves folder: changing it moves the saves there
     {
         const RectF r = row(y, tr(Str::SetSavesFolder), kRowSaves);

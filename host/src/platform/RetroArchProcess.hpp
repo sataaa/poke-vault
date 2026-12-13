@@ -88,6 +88,7 @@ public:
     bool window_ready() const { return m_ready.load(); } // owned, and its first frame is there
     bool window_shown() const { return m_alpha_on.load(); }
     HWND window() const { return m_hwnd.load(); }
+    void set_audio(int percent, bool muted);
     void place(const GamePlacement& p); // any thread
     bool take_still(GameStill& out, uint64_t after_sequence);
 
@@ -133,7 +134,7 @@ private:
     SIZE m_owner_size{0, 0};
     int64_t m_owner_size_ms = 0;
     int64_t m_still_ms = 0;
-    bool m_focused_once = false;
+    std::atomic<int> m_audio{-1}; // gain percent, or -1 when muted
 };
 
 } // namespace pv::platform

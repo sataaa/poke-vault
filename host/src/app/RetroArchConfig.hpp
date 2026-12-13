@@ -25,6 +25,7 @@ struct RetroArchSession {
     std::string video_driver = "d3d11";
     int width = 480, height = 432;    // the window, as big as the drawn screen (physical pixels)
     int spawn_x = 0, spawn_y = 0;     // where it is created: beyond every screen
+    int controller_index = 0;         // XInput slot, -1 disables controller input
     int volume = 80;                  // 0..100, from Settings
     bool muted = false;
     uint16_t command_port = 0;        // 0 when the firewall rule is absent

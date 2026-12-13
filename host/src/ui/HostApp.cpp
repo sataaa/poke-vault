@@ -8,6 +8,14 @@
 #include "../platform/Win32Util.hpp"
 #include "Strings.hpp"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <atomic>
+#include <future>
+
 namespace pv::ui {
 
 using platform::path_from_utf8;
@@ -16,6 +24,42 @@ using platform::path_utf8;
 namespace {
 
 constexpr double kToast = 2.6;
+
+// The keyboard hook runs on a thread of its own, so a slow frame never makes Windows drop
+// it. The frame loop gives it the game windows; it hands back the keys it took.
+std::array<std::atomic<HWND>, app::kMaxHandhelds> game_windows{};
+std::atomic<HWND> host_window{nullptr};
+std::atomic<unsigned> host_key_presses{0};
+std::atomic<bool> host_close_key{false};
+unsigned held_host_keys = 0; // only the hook thread uses it
+
+bool is_game_window(HWND w) {
+    return w && std::any_of(game_windows.begin(), game_windows.end(), [w](const auto& g) { return g.load() == w; });
+}
+
+LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
+    if (code == HC_ACTION) {
+        const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+        if (app::host_key_bit((int)key->vkCode) >= 0) {
+            const HWND foreground = GetForegroundWindow();
+            app::HostKeyEvent e;
+            e.vk = (int)key->vkCode;
+            e.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            e.alt = (key->flags & LLKHF_ALTDOWN) != 0;
+            e.ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+            e.win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+            e.game_in_front = is_game_window(foreground);
+            e.host_in_front = foreground && foreground == host_window.load();
+            unsigned pressed = 0;
+            const app::HostKeyRoute route = app::route_host_key(e, held_host_keys, pressed);
+            if (pressed) host_key_presses.fetch_or(pressed);
+            if (route == app::HostKeyRoute::Close) host_close_key = true;
+            if (route != app::HostKeyRoute::Pass) return 1;
+        }
+    }
+    return CallNextHookEx(nullptr, code, message, data);
+}
+
 // Press keys of the carts, by their place in the row (they move while pressed).
 constexpr uint64 kShelfCartKey = 0x9B01ull << 48, kRowCartKey = 0x9B02ull << 48;
 
@@ -30,9 +74,71 @@ HostApp::HostApp(StartupOptions opts) : m_opts(std::move(opts)) {
     m_paths = m_opts.data_dir ? app::DataPaths{*m_opts.data_dir} : app::DataPaths::standard();
 }
 
-HostApp::~HostApp() = default;
+HostApp::~HostApp() { stop_key_hook(); }
+
+void HostApp::start_key_hook() {
+    host_window = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
+    std::promise<bool> ready;
+    std::future<bool> installed = ready.get_future();
+    m_key_thread = std::thread([this](std::promise<bool> ready) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        MSG msg;
+        PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE); // its queue exists before anyone posts to it
+        m_key_thread_id = GetCurrentThreadId();
+        held_host_keys = 0;
+        const HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, host_keyboard_hook, GetModuleHandleW(nullptr), 0);
+        ready.set_value(hook != nullptr);
+        if (!hook) return;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        }
+        UnhookWindowsHookEx(hook);
+    }, std::move(ready));
+    if (!installed.get()) PV_LOG("could not reserve host keys while a game has focus");
+}
+
+void HostApp::stop_key_hook() {
+    if (!m_key_thread.joinable()) return;
+    PostThreadMessageW(m_key_thread_id, WM_QUIT, 0, 0);
+    m_key_thread.join();
+    for (auto& w : game_windows) w = nullptr;
+    host_window = nullptr;
+    host_key_presses = 0;
+    host_close_key = false;
+}
+
+void HostApp::follow_game_foreground() {
+    const HWND foreground = GetForegroundWindow();
+    if (m_pending_game_focus && !handheld_by_serial(m_pending_game_focus)) m_pending_game_focus = 0;
+    for (size_t i = 0; i < game_windows.size(); ++i) {
+        const HWND window = i < m_hh.size() && m_hh[i]->session ? static_cast<HWND>(m_hh[i]->session->game_window()) : nullptr;
+        game_windows[i] = window;
+        if (!window) continue;
+        auto& handheld = *m_hh[i];
+        if (!foreground || window != foreground || !handheld.live()) continue;
+        if (m_pending_game_focus == handheld.serial) m_pending_game_focus = 0;
+        if (!m_pending_game_focus && game_has_keyboard()) m_focus = (int)i;
+    }
+}
+
+void HostApp::focus_game_or_host() {
+    const HWND foreground = GetForegroundWindow();
+    const HWND owner = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
+    const bool game_focused = is_game_window(foreground);
+    if (!game_focused && foreground != owner) return;
+    if (!game_has_keyboard() || game_windows_covered()) {
+        if (game_focused) SetForegroundWindow(owner);
+        return;
+    }
+    if (MouseL.pressed() || MouseR.pressed()) return;
+    const auto& h = *m_hh[m_focus];
+    const HWND window = static_cast<HWND>(h.session->game_window());
+    if (window && h.session->window_shown()) {
+        if (window == foreground || SetForegroundWindow(window)) m_pending_game_focus = 0;
+    }
+}
 
 void HostApp::init() {
+    start_key_hook();
     std::string err;
     const bool have_profile = app::load_config(m_paths.config(), &m_cfg, &err);
     if (!err.empty()) PV_LOG("%s (defaults used)", err.c_str());
@@ -143,8 +249,14 @@ int HostApp::game_index(const std::string& id) const {
 void HostApp::apply_theme_and_sound_prefs() {
     g_ui.t = &theme_by_id(u8(m_cfg.theme));
     g_ui.animations = m_cfg.animations;
-    g_ui.sounds = m_cfg.ui_sounds;
-    g_ui.ui_volume = m_cfg.ui_volume / 100.0;
+    g_ui.sounds = m_cfg.ui_sounds && !m_opts.mute;
+    g_ui.ui_volume = m_cfg.app_volume / 100.0;
+}
+
+void HostApp::set_app_volume(int value) {
+    m_cfg.app_volume = std::clamp(value, 0, 100);
+    if (m_cfg.app_volume > 0) m_cfg.last_app_volume = m_cfg.app_volume;
+    apply_theme_and_sound_prefs();
 }
 
 void HostApp::save_config() {
@@ -165,6 +277,7 @@ void HostApp::show_link_toast(const String& message, const String& games) {
 }
 
 void HostApp::switch_tab(Tab t) {
+    close_volume();
     if (m_tab != t) {
         begin_page_change((int)t > (int)m_tab ? 1 : -1);
         m_tab = t;
@@ -188,7 +301,7 @@ RectF HostApp::content_area() const {
 // Whether the focused game gets the keyboard: the stage is shown and no host UI uses the keys.
 bool HostApp::game_has_keyboard() const {
     if (m_focus < 0 || m_focus >= (int)m_hh.size() || !m_hh[m_focus]->live()) return false;
-    return m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys() && !m_menu_open && m_cart_menu < 0 &&
+    return m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys() && !m_volume_serial && !m_menu_open && m_cart_menu < 0 &&
            m_cable_menu == 0;
 }
 
@@ -260,6 +373,7 @@ void HostApp::run_frame() {
         return;
     }
 
+    follow_game_foreground();
     update_handhelds();
     update_cables();
     if (m_opts.turn_off_at >= 0 && Scene::Time() >= m_opts.turn_off_at) {
@@ -270,7 +384,17 @@ void HostApp::run_frame() {
     handle_global_keys();
     if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
         const std::string tab = std::exchange(m_opts.then_open, {});
-        if (tab == "library") switch_tab(Tab::Library);
+        if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
+            open_dex();
+            m_opts.then_open = "pokedex-close";
+            m_opts.then_open_at = g_ui.clock + 3.0;
+        } else if (tab == "pokedex-close" && m_opts.mute && m_opts.data_dir) close_dex();
+        else if (tab == "volume" && m_opts.mute && m_opts.data_dir && !m_hh.empty()) m_volume_serial = m_hh.back()->serial;
+        else if (tab == "play-pokeyellow" && m_opts.mute && m_opts.data_dir) {
+            if (const int yellow = game_index("pokeyellow"); yellow >= 0) start_game(yellow);
+            else PV_LOG("--then-open play-pokeyellow: no Yellow cartridge on the shelf");
+        }
+        else if (tab == "library") switch_tab(Tab::Library);
         else if (tab == "saves") switch_tab(Tab::Saves);
         else if (tab == "settings") switch_tab(Tab::Settings);
         else PV_LOG("--then-open %s: no such tab", tab.c_str());
@@ -315,6 +439,7 @@ void HostApp::run_frame() {
         open_error(game, outcome);
     }
     place_game_windows();
+    focus_game_or_host();
 }
 
 void HostApp::draw_current_page(bool stage) {
@@ -371,7 +496,27 @@ void HostApp::begin_page_change(int dir) {
     m_page_dir = dir;
 }
 
+void HostApp::request_close() {
+    if (m_opts.confirm_close || std::none_of(m_hh.begin(), m_hh.end(), [](const auto& h) {
+            return h->session && !h->session->finished();
+        })) {
+        System::Exit();
+        return;
+    }
+    // Another dialog is answered first; the close box works again once it is gone.
+    if (m_modal != Modal::None) return;
+    close_volume();
+    m_modal = Modal::ConfirmClose;
+    m_modal_focus = 0;
+    m_modal_t = 0;
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("close confirmation opened with Cancel focused");
+}
+
 void HostApp::shutdown() {
+    stop_key_hook();
+    close_volume();
+    if (m_drag_app_volume) save_config();
     m_closing = true;
     m_runtime.reset(); // stops a download; its partial file waits for the next start
     m_fw.reset();      // waits for a status read (or for Windows' prompt, if one is up)
@@ -523,19 +668,29 @@ void HostApp::open_notice(const String& kicker, const String& title, const Strin
 // ---------------------------------------------------------------------------
 
 void HostApp::handle_global_keys() {
+    // Alt+F4 over a game window closes the app as it does over the app's own window.
+    if (host_close_key.exchange(false)) request_close();
+    if (m_modal == Modal::ConfirmClose && !m_opts.answer_close.empty() && m_modal_t >= 1.0) {
+        const std::string answer = m_opts.answer_close.front();
+        m_opts.answer_close.pop_front();
+        PV_LOG("--answer-close: %s", answer.c_str());
+        if (answer == "esc") host_key_presses.fetch_or(1u << app::kHostKeyEsc); // as the hook hands Esc over
+        else if (answer == "close") m_modal_focus = 1, m_close_enter = true;    // Right, then Enter
+    }
+    const unsigned game_keys = host_key_presses.exchange(0u);
     const bool editing = m_edit != Edit::None || m_capture_row >= 0;
     // While a Settings capture or text edit is active, F1-F4 belong to it (the capture
     // answers with the reserved-key message).
     const Input fkeys[app::kMaxHandhelds] = {KeyF1, KeyF2, KeyF3, KeyF4};
     for (int key = 0; key < app::kMaxHandhelds; key++) {
-        if (!fkeys[key].down() || !running() || m_modal != Modal::None || editing) continue;
+        if ((!fkeys[key].down() && !(game_keys & (1u << key))) || !running() || m_modal != Modal::None || editing) continue;
         // F1-F4 focus handheld 1-4 and give the keyboard back to the games; the key of the
         // handheld that has it opens or closes its menu; a key with no handheld does nothing.
         const bool at_games = m_tab == Tab::Library && m_zone == Zone::Content && !m_dex_open && m_cart_menu < 0 &&
                               m_cable_menu == 0;
         const app::FkeyAction action = app::fkey_action(key, (int)m_hh.size(), m_focus, at_games);
         if (action == app::FkeyAction::None || m_hh[key]->off_t >= 0) continue;
-        if (action == app::FkeyAction::ToggleMenu) {
+        if (action == app::FkeyAction::ToggleMenu && !m_hh[key]->runtime) {
             Handheld& h = *m_hh[key];
             if (h.session && h.session->turn_off_requested()) request_turn_off(h); // still saving: offer Turn off anyway
             else if (m_menu_open && m_menu_serial == h.serial) close_handheld_menu();
@@ -543,6 +698,7 @@ void HostApp::handle_global_keys() {
             g_ui.play(Sfx::Tick);
             continue;
         }
+        close_volume();
         close_dex();
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
         m_zone = Zone::Content;
@@ -551,8 +707,14 @@ void HostApp::handle_global_keys() {
         m_cart_menu = -1;
         set_focus(key);
     }
-    if (KeyEscape.down() && !editing) {
-        if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
+    if ((KeyEscape.down() || (game_keys & (1u << app::kHostKeyEsc))) &&
+        (!editing || m_modal == Modal::ConfirmClose)) {
+        if (m_modal == Modal::ConfirmClose) {
+            m_modal = Modal::None;
+            PV_LOG("close confirmation answered: Cancel");
+        } else if (m_volume_serial) {
+            close_volume();
+        } else if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
             m_modal == Modal::ConfirmRoms) { // Esc = Cancel
             m_modal = Modal::None;
@@ -583,7 +745,7 @@ void HostApp::handle_global_keys() {
         }
         return;
     }
-    if (m_modal != Modal::None || editing) return;
+    if (m_modal != Modal::None || editing || m_volume_serial) return;
     if (m_dex_open) {
         handle_dex_keys();
         return;
@@ -841,7 +1003,7 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
         const double w = pill_width(label, 20, padx);
         const RectF r{x, lc.y - h / 2, w, h};
         const bool on = (int)m_tab == i;
-        RoundRect rr = r.rounded(h / 2);
+        s3d::RoundRect rr = r.rounded(h / 2);
         const Feel f = feel(r);
         const Transformer2D squeeze{press_squeeze(f, r.center())};
         if (on) {
@@ -902,7 +1064,7 @@ void HostApp::draw_top_row(double reveal) {
     const double h = px(124);
     const double y0 = -h * (1.0 - reveal);
     const RectF row{0, y0, (double)Scene::Width(), h};
-    const RoundRect shape{row.x, row.y - px(28), row.w, row.h + px(28), px(28)};
+    const s3d::RoundRect shape{row.x, row.y - px(28), row.w, row.h + px(28), px(28)};
     shape.drawShadow(Vec2{0, px(6)}, px(18), 0, t.shadow);
     // Opaque base under the translucent surface so the stage never shows through text.
     shape.draw(t.bg);
@@ -960,8 +1122,8 @@ void HostApp::draw_top_row(double reveal) {
             if (playing || port > 0)
                 text_center(playing ? tr(Str::Playing) : fill(tr(Str::PakTag), Format(port)), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
             const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && page_has_keys();
-            if (m_cart_menu == (int)i) selection_ring(RoundRect{cr, px(6)});
-            else if (kb) focus_ring(RoundRect{cr, px(6)});
+            if (m_cart_menu == (int)i) selection_ring(s3d::RoundRect{cr, px(6)});
+            else if (kb) focus_ring(s3d::RoundRect{cr, px(6)});
             // A playing cart focuses its handheld; any other opens its menu.
             if (f.fired) open_cart_menu((int)i);
             if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
@@ -1113,12 +1275,12 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             if (g.folder_missing) art.line1 = tr(Str::RomsFolderNotFound), art.line2 = tr(Str::RomsReconnect);
             const Transformer2D lean{Mat3x2::Rotate(Math::ToRadians(m_shelf_lean.x), Vec2{cr.center().x, base.y + base.h})};
             if (i == m_selected) {
-                RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
+                s3d::RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
             } else if (feel_i.hover > 0) { // a larger shadow, never the glow
-                RoundRect{cr, px(18)}.drawShadow(Vec2{0, px(16)}, px(30), 0, with_alpha(t.shadow, feel_i.hover));
+                s3d::RoundRect{cr, px(18)}.drawShadow(Vec2{0, px(16)}, px(30), 0, with_alpha(t.shadow, feel_i.hover));
             }
             if (!pak_holds(i) && pak_port(i) == 0) draw_cartridge(cr, art, false); // else it has left the shelf
-            if (i == m_selected) selection_ring(RoundRect{cr, px(18)});
+            if (i == m_selected) selection_ring(s3d::RoundRect{cr, px(18)});
         }
         if (feel_i.over) Cursor::RequestStyle(CursorStyle::Hand);
         if (feel_i.fired) {
@@ -1157,7 +1319,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const bool gb = g.game.platform == "gb";
     const app::SaveSummary& sum = summary(sid);
     const RectF card{x0, top + px(586), px(1344), px(236)};
-    RoundRect cr = card.rounded(px(24));
+    s3d::RoundRect cr = card.rounded(px(24));
     cr.drawShadow(Vec2{0, px(8)}, px(28), 0, t.shadow);
     cr.draw(t.surface);
     ball_icon(Vec2{card.x + px(40 + 28), card.center().y}, px(28), game_color(g.game.id));
@@ -1205,6 +1367,29 @@ void HostApp::draw_modal() {
     const double scale = 0.96 + 0.04 * k;
     const ScopedColorMul2D fade{ColorF{1, g_ui.animations ? k : 1.0}};
 
+    if (m_modal == Modal::ConfirmClose) {
+        const RectF box{Arg::center = Scene::Center(), px(670) * scale, px(270) * scale};
+        box.rounded(px(26)).draw(T().surface);
+        text_center(tr(Str::CloseGamesTitle), 34, Vec2{box.center().x, box.y + box.h * 0.22}, T().ink);
+        text_box(tr(Str::CloseGamesBody), 22,
+                 RectF{box.x + px(32), box.y + box.h * 0.36, box.w - px(64), px(74)}, T().ink);
+        const double y = box.bottomY() - px(76);
+        if (KeyLeft.down()) m_modal_focus = 0;
+        if (KeyRight.down()) m_modal_focus = 1;
+        const bool enter = m_modal_t > 0 && (KeyEnter.down() || std::exchange(m_close_enter, false));
+        const bool cancel = pill_button(RectF{box.x + px(32), y, px(150), px(50)}, tr(Str::Cancel),
+                                        ButtonKind::Secondary, m_modal_focus == 0);
+        const bool close = pill_button(RectF{box.rightX() - px(292), y, px(260), px(50)}, tr(Str::CloseGamesConfirm),
+                                       ButtonKind::DangerFilled, m_modal_focus == 1);
+        if (cancel || (enter && m_modal_focus == 0)) {
+            m_modal = Modal::None;
+            PV_LOG("close confirmation answered: Cancel");
+        } else if (close || (enter && m_modal_focus == 1)) {
+            PV_LOG("close confirmation answered: Turn off and close");
+            System::Exit();
+        }
+        return;
+    }
     if (m_modal == Modal::Backups) return draw_backups_modal(scale);
     if (m_modal == Modal::ConfirmDelete) return draw_delete_modal(scale);
     if (m_modal == Modal::ConfirmStadium) return draw_stadium_modal(scale);
@@ -1214,7 +1399,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::MidSave) {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};
         const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
-        RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+        s3d::RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
         // The kicker names the game the warning is about (several may be running).
         String kicker = tr(Str::MidSaveKicker);
         if (Handheld* h = handheld_by_serial(m_midsave_serial); h && h->game >= 0)
@@ -1242,7 +1427,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::Notice) {
         const RectF card{W / 2 - px(460), H / 2 - px(250), px(920), px(500)};
         const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
-        RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+        s3d::RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
         const RectF body = card_with_header(card, m_note_kicker, m_note_title, t.accent);
         text_box(m_note_body, 24, RectF{body.x + px(40), body.y + px(28), body.w - px(80), px(230)}, t.ink);
         const String ok = tr(Str::Ok);
@@ -1262,7 +1447,7 @@ void HostApp::draw_modal() {
     const double card_h = px(330) + body_h + details_h;
     const RectF card{W / 2 - px(460), H / 2 - card_h / 2, px(920), card_h};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
-    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    s3d::RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::ErrorKicker), m_err_title, t.accent);
     text_box(m_err_body, 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), body_h}, t.ink);
     const double row_y = body.y + px(40) + body_h;
@@ -1309,8 +1494,8 @@ void HostApp::draw_toast() {
     double a = 1.0;
     if (m_toast_t < 0.12) a = m_toast_t / 0.12;
     if (m_toast_t > kToast - 0.3) a = (kToast - m_toast_t) / 0.3;
-    if (m_toast_games.isEmpty()) toast(m_toast, clamp01(a));
-    else link_toast(m_toast, m_toast_games, clamp01(a));
+    if (m_toast_games.isEmpty()) toast(m_toast, clamp01(a), running());
+    else link_toast(m_toast, m_toast_games, clamp01(a), running());
 }
 
 } // namespace pv::ui

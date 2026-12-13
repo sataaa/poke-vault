@@ -104,6 +104,11 @@ private:
 struct StageRect {
     double x = 0, y = 0, w = 0, h = 0;
 };
+// Places a vertical volume control beside the shell or beneath its screen.
+// An empty rectangle means there is no room clear of every game picture.
+StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, int selected,
+                       double width, double height, double ui_scale);
+
 struct TvLayout {
     double scale = 1;         // of everything belonging to the TV: 1 = the 800 x 600 screen
     double console_scale = 1; // of the console, which gives way when the window is short
@@ -203,5 +208,20 @@ bool is_audible(int index, int focus, bool powering_off);
 double fade_toward(double level, double target, double dt, double seconds);
 // The volume sent to a game at a given fade level.
 int faded_volume(double level, int game_volume);
+
+// What one handheld's game is sent: the one app level scaled by its focus fade (1 = focused,
+// 0 = not). A muted run, a level of 0 or an unfocused handheld are muted. A game that starts
+// takes focus, so it starts at fade 1: the same level as every other focused game.
+struct GameGain {
+    int volume = 0;
+    bool muted = true;
+};
+GameGain game_gain(double focus_fade, int app_volume, bool force_mute);
+
+// --- controllers
+
+// The XInput slot (0-3) for a game that starts: the lowest one no running handheld holds.
+// `taken` lists the slots of the running handhelds (-1 for none). -1 when all four are held.
+int free_controller_slot(const std::vector<int>& taken);
 
 } // namespace pv::app

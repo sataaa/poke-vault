@@ -1,6 +1,13 @@
 #include "RetroArchProcess.hpp"
 
 #include <shobjidl.h>
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+
+#pragma comment(lib, "ole32.lib")
 
 #include <chrono>
 #include <cstring>
@@ -21,6 +28,70 @@ int64_t now_ms() {
 std::wstring in_quotes(const std::wstring& s) { return L"\"" + s + L"\""; }
 
 thread_local RetroArchProcess* t_self = nullptr;
+using Microsoft::WRL::ComPtr;
+
+// Inspect the render sessions for this game's PID, including endpoints chosen
+// in Windows' per-app audio settings. Refresh as streams or devices change.
+class GameAudio {
+public:
+    void update(DWORD pid, int gain, int64_t now) {
+        if (now >= m_refresh) {
+            m_refresh = now + (m_sessions.empty() ? 32 : 500);
+            refresh(pid);
+            m_applied = -2;
+        }
+        if (gain == m_applied) return;
+        bool applied = !m_sessions.empty();
+        for (auto& volume : m_sessions) {
+            if (gain < 0) {
+                if (FAILED(volume->SetMute(TRUE, nullptr))) applied = false;
+            } else if (FAILED(volume->SetMasterVolume(gain / 100.0f, nullptr)) ||
+                       FAILED(volume->SetMute(FALSE, nullptr))) {
+                applied = false;
+            }
+        }
+        if (!applied) return;
+        if (m_previous != gain) {
+            PV_LOG("game audio pid %lu: %s, level %d", pid, gain < 0 ? "muted" : "audible", std::max(0, gain));
+            m_previous = gain;
+        }
+        m_applied = gain;
+    }
+
+private:
+    void refresh(DWORD pid) {
+        m_sessions.clear();
+        if (!m_devices && FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                                IID_PPV_ARGS(m_devices.GetAddressOf())))) return;
+        ComPtr<IMMDeviceCollection> devices;
+        if (FAILED(m_devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, devices.GetAddressOf()))) return;
+        UINT count = 0;
+        if (FAILED(devices->GetCount(&count))) return;
+        for (UINT i = 0; i < count; ++i) {
+            ComPtr<IMMDevice> device;
+            ComPtr<IAudioSessionManager2> manager;
+            ComPtr<IAudioSessionEnumerator> sessions;
+            int n = 0;
+            if (FAILED(devices->Item(i, device.GetAddressOf())) ||
+                FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_INPROC_SERVER, nullptr,
+                                        reinterpret_cast<void**>(manager.GetAddressOf()))) ||
+                FAILED(manager->GetSessionEnumerator(sessions.GetAddressOf())) || FAILED(sessions->GetCount(&n))) continue;
+            for (int j = 0; j < n; ++j) {
+                ComPtr<IAudioSessionControl> control;
+                ComPtr<IAudioSessionControl2> process;
+                ComPtr<ISimpleAudioVolume> volume;
+                DWORD owner = 0;
+                if (SUCCEEDED(sessions->GetSession(j, control.GetAddressOf())) &&
+                    SUCCEEDED(control.As(&process)) && process->GetProcessId(&owner) == S_OK && owner == pid &&
+                    SUCCEEDED(control.As(&volume))) m_sessions.push_back(std::move(volume));
+            }
+        }
+    }
+    ComPtr<IMMDeviceEnumerator> m_devices;
+    std::vector<ComPtr<ISimpleAudioVolume>> m_sessions;
+    int64_t m_refresh = 0;
+    int m_applied = -2, m_previous = -2;
+};
 
 bool is_top_level(HWND w) { return GetAncestor(w, GA_PARENT) == GetDesktopWindow(); }
 
@@ -103,15 +174,19 @@ void RetroArchProcess::window_main() {
                     : NULL;
     if (!game_hook) PV_LOG("[%s] window watch: SetWinEventHook failed (%s)", id(), win_error(GetLastError()).c_str());
     SetEvent(m_hooked);
-    for (;;) {
-        const DWORD r = MsgWaitForMultipleObjects(1, &m_stop, FALSE, 8, QS_ALLINPUT);
-        if (r == WAIT_OBJECT_0) break;
-        MSG msg;
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    {
+        GameAudio audio;
+        for (;;) {
+            const DWORD r = MsgWaitForMultipleObjects(1, &m_stop, FALSE, 8, QS_ALLINPUT);
+            if (r == WAIT_OBJECT_0) break;
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            audio.update(m_pi.dwProcessId, m_audio.load(), now_ms());
+            tick();
         }
-        tick();
     }
     if (game_hook) UnhookWinEvent(game_hook);
     if (host_hook) UnhookWinEvent(host_hook);
@@ -166,6 +241,10 @@ void RetroArchProcess::take_window(HWND w) {
            (long long)(now_ms() - t0), owner_err ? win_error(owner_err).c_str() : "set", r.left, r.top, r.right - r.left,
            r.bottom - r.top, IsWindowVisible(w) ? "shown, transparent" : "not shown yet");
     if (IsWindowVisible(w) && !m_shown_ms) m_shown_ms = now_ms();
+}
+
+void RetroArchProcess::set_audio(int percent, bool muted) {
+    m_audio = muted ? -1 : std::clamp(percent, 0, 100);
 }
 
 void RetroArchProcess::place(const GamePlacement& p) {
@@ -290,7 +369,8 @@ void RetroArchProcess::apply(bool from_move) {
     const bool show = want.visible && m_ready.load() && !m_close_requested.load() && width > 0 && height > 0 &&
                       laid_out && settled && !IsIconic(owner);
     // A resize, a layout that does not fit the window, or the UI's wish: a still takes its place.
-    if (!show && m_alpha_on.load()) {
+    if ((!show || !EqualRect(&target, &m_applied)) && m_alpha_on.load()) {
+        set_alpha(false);
         GameStill s;
         if (capture(&s, nullptr)) {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -298,7 +378,6 @@ void RetroArchProcess::apply(bool from_move) {
             m_still = std::move(s);
         }
         m_still_ms = now;
-        set_alpha(false);
     }
     if (width > 0 && height > 0 && laid_out && !EqualRect(&target, &m_applied)) {
         SetWindowPos(w, NULL, target.left, target.top, width, height,
@@ -313,15 +392,6 @@ void RetroArchProcess::apply(bool from_move) {
         set_alpha(true);
         PV_LOG("[%s] game window shown at %ld,%ld %dx%d (client %ld,%ld)", id(), target.left, target.top, width, height,
                want.client.left, want.client.top);
-        if (!m_focused_once) {
-            m_focused_once = true;
-            // The new game takes the keyboard, unless the player has gone to another program.
-            DWORD fg_pid = 0;
-            const HWND fg = GetForegroundWindow();
-            GetWindowThreadProcessId(fg, &fg_pid);
-            if (fg == w || fg == owner || fg_pid == m_pi.dwProcessId || fg_pid == GetCurrentProcessId())
-                SetForegroundWindow(w);
-        }
     }
 }
 

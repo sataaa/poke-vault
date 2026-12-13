@@ -172,7 +172,12 @@ bool Session::rumble(int port) const {
 void Session::set_volume(int percent, bool muted) {
     bool changed = m_volume.exchange(percent) != percent;
     changed = (m_muted.exchange(muted) != muted) || changed;
-    if (changed) SetEvent(m_impl->wake_event);
+    if (!changed) return;
+    if (on_runtime()) {
+        std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+        if (m_impl->ra) m_impl->ra->set_audio(percent, muted);
+    }
+    SetEvent(m_impl->wake_event);
 }
 
 double Session::seconds_since_start() const { return (double)(steady_ms() - m_start_ms.load()) / 1000.0; }
@@ -185,6 +190,11 @@ void Session::place_window(int x, int y, int width, int height, int layout_width
     p.layout_size = SIZE{layout_width, layout_height};
     p.visible = visible;
     m_impl->ra->place(p);
+}
+
+void* Session::game_window() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->ra ? m_impl->ra->window() : nullptr;
 }
 
 bool Session::window_shown() const {
@@ -628,10 +638,11 @@ void Session::runtime_worker() {
     // Created beyond the right edge of every screen (and fully transparent).
     cfg.spawn_x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
     cfg.spawn_y = 0;
-    // The level from Settings when Play was pressed (the UI's fade-in may already have written m_volume).
-    cfg.volume = m_settings.volume;
-    cfg.muted = m_settings.muted;
-    PV_LOG("[%s] audio: volume %d%%, muted %s", instance.c_str(), cfg.volume, cfg.muted ? "yes" : "no");
+    // Start with unity gain so the Windows session mixer can adjust the full range.
+    cfg.volume = 100; // Windows applies the live level to this process's audio session.
+    cfg.muted = rt.force_mute;
+    cfg.controller_index = rt.controller_index;
+    PV_LOG("[%s] audio: volume %d%%, muted %s", instance.c_str(), m_settings.volume, cfg.muted ? "yes" : "no");
     for (size_t i = 0; i < cfg.keys.size(); i++) cfg.keys[i] = rt.keys[i];
     const fs::path config = session_config_file(session_dir);
     if (!write_text(session_core_options_file(session_dir), core_options_cfg(cfg), &err))
@@ -672,6 +683,7 @@ void Session::runtime_worker() {
             std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
             m_impl->ra = std::move(proc);
         }
+        ra->set_audio(m_volume.load(), rt.force_mute || m_muted.load());
         if (!ra->spawn(&err)) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
 
         // 4. Booting until the first frame. The game must own the port before we talk to it.

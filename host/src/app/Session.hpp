@@ -74,6 +74,8 @@ struct RuntimeGame {
     fs::path install;  // the game runtime folder (read only)
     fs::path exe;      // retroarch.exe
     fs::path core;     // the core's DLL
+    int controller_index = -1; // an exclusive XInput slot, or no controller
+    bool force_mute = false;    // for unattended runs
     void* owner = nullptr; // the host window (HWND)
     int width = 480, height = 432; // the drawn screen's size when it starts (physical pixels)
     std::array<int, 8> keys{};     // the player's keys for A, B, Select, Start, Right, Left, Up, Down
@@ -124,6 +126,7 @@ public:
     void place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible);
     bool on_runtime() const { return m_settings.runtime.has_value(); }
     bool window_shown() const;
+    void* game_window() const;
 
     SessionPhase phase() const { return m_phase.load(); }
     bool turn_off_requested() const { return m_turn_off.load(); }

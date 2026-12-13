@@ -29,6 +29,10 @@
 //                  its menu does)
 // --settings-walk  test option: on Settings the keyboard focus goes through every row, one every
 //                  0.4 s, and host.log says whether each row was fully visible
+// --confirm-close  test option (with --mute and --data-dir): the close box closes without asking
+// --answer-close   test option (with --mute and --data-dir): esc,close,... answers each close confirmation
+//                  in turn, 1 s after it opened: esc as Esc handed over by the keyboard hook, close as
+//                  Right and Enter on Turn off and close
 #include <Siv3D.hpp>
 
 #include "app/Paths.hpp"
@@ -67,6 +71,11 @@ ui::StartupOptions parse_args() {
         else if (a == U"--open" && has_value) o.open = args[++i].toUTF8();
         else if (a == U"--firewall-stub" && has_value) o.firewall_stub = args[++i].toUTF8();
         else if (a == U"--ui-step" && has_value) o.ui_step = std::max(0.0, ParseOr<double>(args[++i], 0.0));
+        else if (a == U"--confirm-close") o.confirm_close = true;
+        else if (a == U"--answer-close" && has_value) {
+            for (const String& answer : args[++i].split(U','))
+                if (!answer.trimmed().isEmpty()) o.answer_close.push_back(answer.trimmed().toUTF8());
+        }
         else if (a == U"--settings-walk") o.settings_walk = true;
         else if (a == U"--mute") o.mute = true;
         else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
@@ -77,6 +86,8 @@ ui::StartupOptions parse_args() {
             o.then_open_at = parts.size() > 1 ? ParseOr<double>(parts[1], 0.0) : 0.0;
         }
     }
+    o.confirm_close = o.confirm_close && o.mute && o.data_dir.has_value();
+    if (!o.mute || !o.data_dir) o.answer_close.clear();
     return o;
 }
 
@@ -127,7 +138,7 @@ void Main() {
     DragDrop::AcceptFilePaths(true); // a folder dropped onto the window can become the ROMs folder
     Window::Maximize();
     // Only the window's close button ends the app; Esc belongs to the host menu.
-    System::SetTerminationTriggers(UserAction::CloseButtonClicked);
+    System::SetTerminationTriggers(UserAction::NoAction);
     Graphics::SetVSyncEnabled(true);
     // F1-F4 belong to the host: no built-in licence page on F1, no screenshot keys.
     LicenseManager::DisableDefaultTrigger();
@@ -139,6 +150,7 @@ void Main() {
         ui::HostApp app{opts};
         app.init();
         while (System::Update()) {
+            if (System::GetUserActions() & UserAction::CloseButtonClicked) app.request_close();
             app.frame();
         }
         app.shutdown();

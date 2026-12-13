@@ -96,8 +96,9 @@ void HostApp::open_dex() {
     m_cart_menu = -1;
     m_edit = Edit::None;
     m_capture_row = -1;
-    if (m_drag_game_vol || m_drag_ui_vol) {
-        m_drag_game_vol = m_drag_ui_vol = false;
+    close_volume();
+    if (m_drag_app_volume) {
+        m_drag_app_volume = false;
         save_config();
     }
     g_ui.play(Sfx::Seat);
