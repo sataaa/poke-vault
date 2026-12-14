@@ -76,8 +76,11 @@ void HostApp::open_transfer_pak(int game) {
     m_pak_rev = m_library->revision();
     // The game runtime's core takes one cartridge, in controller 1's Transfer Pak.
     m_pak_runtime = route(game) == app::PlayRoute::Runtime;
-    m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games, m_pak_runtime),
-                             m_pak_runtime ? app::pak::kRuntimePorts : app::pak::kPorts);
+    // The games its Transfer Pak takes, from the catalogue; an entry without any offers nothing.
+    m_pak_takes = m_games[game].game.transfer_pak_games;
+    if (m_pak_takes.empty()) PV_LOG("Transfer Pak: %s takes no Game Boy game in games.json", m_games[game].game.id.c_str());
+    m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games, m_pak_runtime, m_pak_takes),
+                             app::pak::picker_shape(m_pak_runtime, m_pak_takes).ports);
     m_pak_phase = PakPhase::Choose;
     m_pak_t = 0;
     m_pak_sc = ScrollArea{};
@@ -100,7 +103,8 @@ bool HostApp::pak_holds(int game) const {
 int HostApp::pak_port(int game) const {
     const Handheld* h = stadium();
     if (!h || !h->session || h->off_t >= 0 || game < 0 || game >= (int)m_games.size()) return 0;
-    if (app::format_for_game(m_games[game].game.id) != app::SaveFormat::Gen1) return 0;
+    // Only a game the running Stadium's Transfer Pak takes can be in one of its ports.
+    if (!app::pak::takes_game(m_games[h->game].game.transfer_pak_games, m_games[game].game.id)) return 0;
     const std::string save = m_library->cartridge_save(m_games[game].game.id);
     for (const app::PakCart& p : h->session->paks())
         if (p.save_id == save) return p.port;
@@ -111,7 +115,7 @@ int HostApp::pak_port(int game) const {
 bool HostApp::refresh_pak() {
     m_pak_rev = m_library->revision();
     const app::pak::Picker before = m_pak;
-    const std::vector<std::string> out = m_pak.refresh(app::pak::offered(*m_library, m_games, m_pak_runtime));
+    const std::vector<std::string> out = m_pak.refresh(app::pak::offered(*m_library, m_games, m_pak_runtime, m_pak_takes));
     if (out.empty()) return true;
     for (const std::string& id : out) PV_LOG("Transfer Pak: save '%s' can no longer be used", id.c_str());
     // The player's name can't be read from a damaged or deleted save; its cartridge's can.
@@ -255,7 +259,10 @@ void HostApp::draw_transfer_pak() {
         RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
         const String kicker = m_pak_game >= 0 ? fill(tr(Str::PakKicker), u8(m_games[m_pak_game].game.title)) : String();
         const RectF body = card_with_header(card, kicker, tr(Str::PakTitle), m_pak_game >= 0 ? game_color(m_games[m_pak_game].game.id) : t.accent);
-        text(tr(!m_pak.any_ready() ? Str::PakNothing : m_pak.port_count() == 1 ? Str::PakLeadOne : Str::PakLead), 26, Vec2{x0, body.y + px(22)}, t.ink);
+        const Str nothing = app::pak::picker_shape(m_pak_runtime, m_pak_takes).nothing == app::pak::NothingText::AnyGameBoy
+                                ? Str::PakNothingAny
+                                : Str::PakNothing;
+        text(tr(!m_pak.any_ready() ? nothing : m_pak.port_count() == 1 ? Str::PakLeadOne : Str::PakLead), 26, Vec2{x0, body.y + px(22)}, t.ink);
 
         // Captions, rings and port tags of the carts.
         {

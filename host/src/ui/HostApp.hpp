@@ -39,7 +39,7 @@ struct StartupOptions {
     uint64 log_frame_hash_at = 0;                   // --log-frame-hash N: log the host's copy of frame N
     std::vector<std::string> autoplay;              // --play <gameId>[,<gameId>...]: start those carts at start
     std::vector<std::string> autolink;              // --link <gameA>,<gameB>: with --play, join those two
-    std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play pokestadium, its ports (- = empty)
+    std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play pokestadium or pokestadium2, its ports (- = empty)
     std::optional<std::filesystem::path> runtime_dir; // --runtime-dir: the game runtime folder (default <exe dir>\..\retroarch)
     std::string open;                               // --open setup-runtime | setup-firewall[-continue] | game-runtime | settings
     std::string firewall_stub; // --firewall-stub <rule>,<answer>: no real prompt or rule (rule ok|missing|stale, answer accept|decline|refuse)
@@ -405,6 +405,7 @@ private:
     // Transfer Pak picker
     app::pak::Picker m_pak;
     int m_pak_game = -1;                   // the game it starts
+    std::vector<std::string> m_pak_takes;  // the games that game's Transfer Pak takes (catalogue)
     bool m_pak_runtime = false;            // that game runs in the game runtime: its offers and ports
     PakPhase m_pak_phase = PakPhase::Choose;
     double m_pak_t = 0;                    // time in this phase

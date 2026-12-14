@@ -11,9 +11,9 @@ PlayRoute play_route(const std::string& system, const std::string& core, bool ha
 
 bool has_session_layout(const std::string& game_id) {
     const SaveFormat f = format_for_game(game_id);
-    // Stadium: its own save as the core's .srm, one Gen 1 cartridge beside its ROM. Stadium 2's
-    // Gen 2 cartridges need their clock block kept out of the stage first.
-    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || game_id == "pokestadium";
+    // Stadium and Stadium 2: their own save as the core's .srm, one cartridge beside the ROM (a Gen 2
+    // cartridge without its clock block, which stays in the library).
+    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || f == SaveFormat::Stadium;
 }
 
 ClockFile session_clock_file(bool runtime) { return runtime ? ClockFile::Gambatte : ClockFile::Engine; }

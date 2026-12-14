@@ -70,6 +70,12 @@ Stage stage_plan(const fs::path& session_dir, const std::string& game_id);
 // A hard link at `to` to `from`; a copy when the volume has no hard links. `*linked` says which.
 bool link_or_copy(const fs::path& from, const fs::path& to, bool* linked, std::string* err);
 
+// Whether `working` is a stage's copy of a Transfer Pak cartridge: the cart_save of stage_plan()
+// for its session folder and game. The core
+// reads and writes only its 32 KiB of RAM: a Gen 2 cartridge's clock block stays in the library and
+// goes back unchanged, and no clock file is made for it.
+bool staged_cart(const fs::path& working);
+
 // The save id written beside a staged cartridge copy, or empty.
 std::string staged_cart_save_id(const Stage& s);
 

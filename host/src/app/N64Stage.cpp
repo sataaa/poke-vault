@@ -173,6 +173,13 @@ bool link_or_copy(const fs::path& from, const fs::path& to, bool* linked, std::s
     return true;
 }
 
+bool staged_cart(const fs::path& working) {
+    // Made by stage_plan itself, so the two cannot drift apart: <session>\stage\<gameId>.z64.sav.
+    const fs::path session = working.parent_path().parent_path();
+    const std::string game = platform::path_utf8(working.stem().stem());
+    return !game.empty() && !session.empty() && working == stage_plan(session, game).cart_save;
+}
+
 std::string staged_cart_save_id(const Stage& s) {
     std::string id = platform::read_text(s.cart_note);
     while (!id.empty() && (id.back() == '\n' || id.back() == '\r' || id.back() == ' ')) id.pop_back();

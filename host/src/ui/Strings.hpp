@@ -298,6 +298,7 @@ enum class Str : int {
     PakDamaged,
     PakInUse,
     PakNothing,
+    PakNothingAny,
     PakFull,
     PakFullOne,
     PakInCartridge,

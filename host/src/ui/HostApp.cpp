@@ -234,8 +234,8 @@ void HostApp::autostart() {
         bool& flag;
         ~Done() { flag = false; }
     } done{m_autostarting};
-    if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || m_opts.autoplay[0] != "pokestadium"))
-        PV_LOG("--pak needs --play pokestadium");
+    if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || !is_n64(game_index(m_opts.autoplay[0]))))
+        PV_LOG("--pak needs --play pokestadium or pokestadium2");
     for (const std::string& id : m_opts.autoplay) {
         int i = game_index(id);
         if (i < 0) {
@@ -246,7 +246,10 @@ void HostApp::autostart() {
             std::vector<app::PakCart> paks;
             std::string why;
             const bool runtime = route(i) == app::PlayRoute::Runtime;
-            if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why, runtime)) start_session(i, std::move(paks));
+            if (m_games[i].game.transfer_pak_games.empty() && !m_opts.pak.empty())
+                PV_LOG("--pak: %s takes no Game Boy game in games.json", id.c_str());
+            if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why, runtime, m_games[i].game.transfer_pak_games))
+                start_session(i, std::move(paks));
             else PV_LOG("--pak: %s", why.c_str());
         } else {
             start_game(i);
