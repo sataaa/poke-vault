@@ -439,11 +439,15 @@ inline void test_transfer_pak_needs_a_build() {
     app::SaveLibrary lib(paths);
     std::string err;
     lib.load(&err);
-    std::vector<app::InstalledGame> games = {fake_game("pokered"), fake_game("pokeblue")};
-    games[0].rom = "roms/pokered.gb"; // Blue has no build: its cartridge cannot go into a Stadium build
+    std::vector<app::InstalledGame> games = {fake_game("pokered"), fake_game("pokeblue"), fake_game("pokeyellow")};
+    games[0].rom = "roms/pokered.gb"; // a build's copy
+    games[2].source = app::RomSource{"roms/yellow.zip", "yellow.gbc", std::string(40, 'b')}; // in the ROMs folder
     lib.set_installed(games);
-    const auto carts = app::pak::offered(lib, games);
-    CHECK(carts.size() == 1 && carts[0].game_id == "pokered");
+    // A build of Stadium is given a build's copy, the game runtime a known dump; Blue's ROM is nowhere.
+    const auto build = app::pak::offered(lib, games);
+    CHECK(build.size() == 1 && build[0].game_id == "pokered");
+    const auto runtime = app::pak::offered(lib, games, true);
+    CHECK(runtime.size() == 1 && runtime[0].game_id == "pokeyellow");
 }
 
 // The player's own dumps, when their folder is given: only read.

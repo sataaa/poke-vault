@@ -15,6 +15,7 @@
 #include "../platform/SpokeProcess.hpp"
 #include "../platform/Win32Util.hpp"
 #include "FirewallSetup.hpp"
+#include "N64Stage.hpp"
 #include "RetroArchConfig.hpp"
 #include "TransferPak.hpp"
 
@@ -331,6 +332,12 @@ void Session::worker() {
         m_phase = SessionPhase::Ended;
     };
 
+    // A Transfer Pak cartridge on a build is read from that build's own copy of its ROM.
+    for (const PakCart& c : m_settings.paks)
+        if (c.rom.empty()) {
+            out.rom_problem = true;
+            return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, "no build of " + c.game_id + " to read its ROM from");
+        }
     // 1. Pick a free instance id and create its IPC objects before spawning.
     platform::SpokeLaunch launch;
     launch.game_id = g.game.id;
@@ -622,7 +629,30 @@ void Session::runtime_worker() {
                       "the game runtime is incomplete: " + path_utf8(rt.exe) + ", core '" + path_utf8(rt.core) + "'");
     std::wstring content = rom.file.wstring();
     if (!rom.inner.empty()) content += L"#" + platform::path_from_utf8(rom.inner).wstring();
-    const fs::path content_name = save_content_name(rom.file, platform::path_from_utf8(rom.inner));
+    fs::path content_name = save_content_name(rom.file, platform::path_from_utf8(rom.inner));
+    // A Nintendo 64 game: its loose ROM from the cache, and at most one Transfer Pak cartridge.
+    const bool n64 = is_n64_core(g.game.core);
+    out.paks = (int)m_settings.paks.size();
+    fs::path n64_rom, cart_rom;
+    n64::Stage stage;
+    if (n64) {
+        if (m_settings.paks.size() > 1 || (!m_settings.paks.empty() && m_settings.paks[0].port != 1))
+            return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed,
+                          "the game runtime takes one Transfer Pak cartridge, in controller 1's pak");
+        bool made = false;
+        if (!n64::cache_rom(m_library.paths(), rom, &n64_rom, &made, &err)) {
+            out.rom_problem = true;
+            return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, err);
+        }
+        PV_LOG("[%s] ROM cache: %s%s", instance.c_str(), path_utf8(n64_rom.filename()).c_str(), made ? " (unpacked now)" : "");
+        if (!m_settings.paks.empty()) {
+            if (!n64::cache_rom(m_library.paths(), m_settings.paks[0].source, &cart_rom, &made, &err)) {
+                out.rom_problem = true;
+                return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, err);
+            }
+            PV_LOG("[%s] ROM cache: %s%s", instance.c_str(), path_utf8(cart_rom.filename()).c_str(), made ? " (unpacked now)" : "");
+        }
+    }
 
     // 2. The session folder, its config and the save's working copy.
     if (!clear_session_slot(m_library, g.game.id, instance, &err))
@@ -632,11 +662,32 @@ void Session::runtime_worker() {
         fs::create_directories(session_dir / sub, ec);
         if (ec) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, path_utf8(session_dir / sub) + ": " + ec.message());
     }
+    std::vector<SaveUse> uses;
+    if (n64) {
+        // The stage: the ROMs as hard links into the cache, the cartridge's save as a copy.
+        stage = n64::stage_plan(session_dir, g.game.id);
+        fs::create_directories(stage.dir, ec);
+        bool linked = false;
+        if (!n64::link_or_copy(n64_rom, stage.content, &linked, &err))
+            return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+        PV_LOG("[%s] stage: %s %s", instance.c_str(), path_utf8(stage.content.filename()).c_str(), linked ? "linked" : "copied");
+        if (!cart_rom.empty()) {
+            if (!n64::link_or_copy(cart_rom, stage.cart_rom, &linked, &err))
+                return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+            if (!platform::write_text_atomic(stage.cart_note, m_settings.paks[0].save_id + "\n", &err))
+                return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+            PV_LOG("[%s] stage: Transfer Pak cartridge %s (save %s) %s", instance.c_str(), m_settings.paks[0].game_id.c_str(),
+                   m_settings.paks[0].save_id.c_str(), linked ? "linked" : "copied");
+        }
+        content = stage.content.wstring();
+        content_name = stage.content;
+    }
     const fs::path working = session_save_file(session_dir, content_name);
     PV_LOG("[%s] working copy %s", instance.c_str(), path_utf8(working).c_str());
     // Gold, Silver and Crystal keep their clock in Gambatte's own .rtc beside the working copy.
-    saves = std::make_unique<SessionSaves>(m_library, instance,
-                                           std::vector<SaveUse>{SaveUse{save_id, working, 0, session_clock_file(true)}});
+    uses.push_back(SaveUse{save_id, working, 0, session_clock_file(true)});
+    if (n64 && !m_settings.paks.empty()) uses.push_back(SaveUse{m_settings.paks[0].save_id, stage.cart_save, 1});
+    saves = std::make_unique<SessionSaves>(m_library, instance, uses);
     const SessionSaves::Open opened = saves->open();
     out.backup_error = saves->backup_error();
     out.failed_save = saves->problem_save();
@@ -644,11 +695,17 @@ void Session::runtime_worker() {
         return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
     if (opened != SessionSaves::Open::Ok)
         return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
+    // The core writes the cartridge only into a file that is there: never start without one. A
+    // cartridge in a Transfer Pak always has a save, so its copy must be there now.
+    if (n64 && !m_settings.paks.empty() && !fs::is_regular_file(stage.cart_save, ec))
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed,
+                      "the copy of save '" + m_settings.paks[0].save_id + "' is not in " + path_utf8(stage.dir));
 
     RetroArchSession cfg;
     cfg.runtime = rt.install;
     cfg.dir = session_dir;
     cfg.core = g.game.core;
+    cfg.transfer_pak = n64 && !m_settings.paks.empty();
     cfg.width = rt.width;
     cfg.height = rt.height;
     // Created beyond the right edge of every screen (and fully transparent).

@@ -46,6 +46,8 @@
 #include "app/Catalogue.hpp"
 #include "app/Config.hpp"
 #include "app/DexPictures.hpp"
+#include "app/N64Stage.hpp"
+#include "platform/Sha1.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
 #include "app/InputMap.hpp"
@@ -4293,6 +4295,19 @@ static void test_pak_offered() {
     for (const std::vector<std::string>& bad :
          {std::vector<std::string>{red2, red2}, {"pokegold"}, {"pokeyellow"}, {"pokestadium"}, {"nope"}, {"", "", "", "", red2}})
         CHECK(!app::pak::carts_for(bad, lib, games, &paks, &err));
+    CHECK(!app::pak::carts_for({"-", "-", "-", "-", "-"}, lib, games, &paks, &err)); // five ports, even empty
+    // The game runtime: one cartridge, in port 1, of a known dump in the ROMs folder.
+    CHECK(!app::pak::carts_for({red2}, lib, games, &paks, &err, true)); // only a build's copy
+    for (auto& g : games) g.source = app::RomSource{fs::path("roms") / (g.game.id + ".zip"), "", std::string(40, 'a')};
+    CHECK(app::pak::carts_for({red2}, lib, games, &paks, &err, true) && paks.size() == 1 && paks[0].port == 1 &&
+          paks[0].source.sha1.size() == 40);
+    CHECK(app::pak::carts_for({red2, "-"}, lib, games, &paks, &err, true));
+    CHECK(!app::pak::carts_for({"-", red2}, lib, games, &paks, &err, true));
+    CHECK(err.find("port 1 only") != std::string::npos && err.find("port 2") != std::string::npos);
+    games[2].source.sha1.clear(); // Red's dump is not known: not offered
+    CHECK(app::pak::offered(lib, games, true).size() == 1);
+    for (auto& g : games) g.rom.clear(); // no builds: nothing for a build of Stadium
+    CHECK(app::pak::offered(lib, games).empty());
 }
 
 // Each port gets the ROM and the copy of its own save, and the copy is what gets stored.
@@ -4381,6 +4396,286 @@ static void test_pak_picker() {
     CHECK(empty.row() == Picker::Row::Buttons && !empty.move(0, -1) && !empty.move(1, 0) && !empty.move(0, 1));
     CHECK(empty.refresh({cart("x")}).empty() && empty.focused_cart() == 0);
     CHECK(empty.move(0, -1) && empty.refresh({}).empty() && empty.row() == Picker::Row::Buttons);
+
+    // The game runtime's core takes one cartridge: a second pick is refused, a swap goes through.
+    Picker one(carts, app::pak::kRuntimePorts);
+    CHECK(one.port_count() == 1);
+    CHECK(one.toggle(1) == Pick::Picked && one.in_port(0) == carts[1].save_id);
+    CHECK(one.toggle(2) == Pick::Full && one.port_of(carts[2].save_id) == -1);
+    CHECK(one.toggle(1) == Pick::Unpicked && one.toggle(2) == Pick::Picked && one.port_of(carts[2].save_id) == 0);
+    CHECK(Picker(carts, 0).port_count() == 1 && Picker(carts, 9).port_count() == app::pak::kPorts);
+}
+
+// Stadium in the game runtime: the core's .srm, the cartridge beside the ROM, the loose ROM cache.
+static void test_n64_stage() {
+    namespace n64 = app::n64;
+    const fs::path dir = fresh_dir("n64-stage");
+    // The FlashRAM goes into the .srm word-swapped and comes back as it was.
+    std::vector<uint8_t> flash(n64::kFlashSize);
+    for (size_t i = 0; i < flash.size(); i++) flash[i] = (uint8_t)(i * 7 + 3);
+    const auto srm = n64::srm_from_flash(flash);
+    CHECK(srm.size() == 296960 && n64::kFlashOffset == 0x28800);
+    CHECK(srm[n64::kFlashOffset] == flash[3] && srm[n64::kFlashOffset + 3] == flash[0]);
+    CHECK(srm[0] == 0xFF && srm[0x20800] == 0xFF); // EEPROM and SRAM unused
+    // The Controller Paks formatted as the core formats them: the ID blocks, a free index table.
+    for (size_t pak = 0; pak < 4; pak++) {
+        const size_t at = 0x800 + pak * n64::kControllerPakSize;
+        CHECK(srm[at + 0x38] == 0x00 && srm[at + 0x39] == 0x01 && srm[at + 0x3E] == 0xFE && srm[at + 0x3F] == 0xF1);
+        CHECK(srm[at + 0xDE] == 0xFE && srm[at + 0x101] == 0x71 && srm[at + 0x10B] == 0x03 && srm[at + 0x1FF] == 0x03);
+        CHECK(srm[at + 0x109] == 0x00 && srm[at + 0x201] == 0x71 && srm[at + 0x300] == 0x00);
+    }
+    std::vector<uint8_t> back;
+    CHECK(n64::flash_from_srm(srm, &back) && back == flash);
+    CHECK(!n64::flash_from_srm(flash, &back));
+    const auto blank = n64::srm_from_flash({});
+    CHECK(blank.size() == n64::kSrmSize && blank[n64::kFlashOffset] == 0xFF && blank.back() == 0xFF);
+
+    // A cartridge counts as changed by anything but Stadium's boot scratch bytes.
+    const auto save = make_sram(kRed, 1, 1, 1, 1);
+    auto scratch = save;
+    for (size_t i = 0; i < n64::kBootScratchEnd; i++) scratch[i] ^= 0x5A;
+    CHECK(!n64::cart_changed(save, save) && !n64::cart_changed(save, scratch));
+    auto box = save;
+    box[0x4100] ^= 1; // a PC box (bank 2)
+    CHECK(n64::cart_changed(save, box));
+    auto main = save;
+    main[0x2600] ^= 1;
+    CHECK(n64::cart_changed(save, main));
+    CHECK(n64::cart_changed(save, std::vector<uint8_t>(save.begin(), save.begin() + 100)));
+    // Too short to have scratch bytes: every byte counts.
+    CHECK(n64::cart_changed({1, 2, 3}, {1, 2, 4}) && !n64::cart_changed({1, 2, 3}, {1, 2, 3}) && !n64::cart_changed({}, {}));
+
+    // The stage's names follow the content's full file name.
+    const auto st = n64::stage_plan(dir / "pokestadium-1", "pokestadium");
+    CHECK(st.content.filename() == "pokestadium.z64" && st.cart_rom.filename() == "pokestadium.z64.gb" &&
+          st.cart_save.filename() == "pokestadium.z64.sav" && st.dir.filename() == "stage");
+    CHECK(app::session_save_file(dir, st.content).filename() == "pokestadium.srm");
+
+    // The cache: unpacked once from the ROMs folder, checked by its SHA-1, reused, made again when damaged.
+    app::DataPaths paths{dir / "data"};
+    const std::vector<uint8_t> rom(4096, 0x37);
+    write_bytes(dir / "roms" / "Game.Z64", rom);
+    app::RomSource src{dir / "roms" / "Game.Z64", "", platform::sha1_hex(rom.data(), rom.size())};
+    fs::path cached;
+    bool made = false;
+    std::string err;
+    CHECK(n64::cache_rom(paths, src, &cached, &made, &err) && made);
+    CHECK(cached == paths.root / "romcache" / (src.sha1 + ".z64") && platform::read_bytes(cached) == rom);
+    CHECK(n64::cache_rom(paths, src, &cached, &made, &err) && !made);
+    write_bytes(cached, std::vector<uint8_t>(10, 0));
+    CHECK(n64::cache_rom(paths, src, &cached, &made, &err) && made && platform::read_bytes(cached) == rom);
+    app::RomSource wrong = src;
+    wrong.sha1 = std::string(40, '0');
+    CHECK(!n64::cache_rom(paths, wrong, &cached, &made, &err) && !err.empty());
+    app::RomSource odd = src;
+    write_bytes(dir / "roms" / "game.txt", rom);
+    odd.file = dir / "roms" / "game.txt";
+    CHECK(!n64::cache_rom(paths, odd, &cached, &made, &err) && err.find("no Nintendo 64 or Game Boy ROM") != std::string::npos);
+    CHECK(platform::read_bytes(src.file) == rom); // the ROMs folder is only read
+    // Hard links on one volume; the same bytes either way.
+    bool linked = false;
+    fs::create_directories(st.dir);
+    // (A volume without hard links gets a copy.)
+    CHECK(n64::link_or_copy(cached, st.content, &linked, &err) && platform::read_bytes(st.content) == rom);
+    CHECK(fs::hard_link_count(cached) == (linked ? 2u : 1u));
+    CHECK(!n64::link_or_copy(dir / "missing.z64", st.cart_rom, &linked, &err));
+}
+
+// The saves of a Stadium session in the game runtime: what is stored and what is not.
+static void test_n64_saves() {
+    namespace n64 = app::n64;
+    app::DataPaths paths{fresh_dir("n64-saves")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokestadium"), fake_game("pokered")});
+    const auto red = make_sram(kRed, 1, 1, 1, 1);
+    write_bytes(lib.canonical_path("pokered"), red);
+    std::vector<uint8_t> flash(n64::kFlashSize, 0xFF);
+    flash[0x8001] = 0x50;
+    write_bytes(lib.canonical_path("pokestadium"), flash);
+    const fs::path sdir = paths.sessions() / "pokestadium-1";
+    const auto st = n64::stage_plan(sdir, "pokestadium");
+    const fs::path srm = sdir / "saves" / "pokestadium.srm";
+    std::vector<app::SaveUse> uses = {{"pokestadium", srm, 0}, {"pokered", st.cart_save, 1}};
+    auto open = [&] {
+        auto s = std::make_unique<app::SessionSaves>(lib, "pokestadium-1", uses);
+        CHECK(s->open() == app::SessionSaves::Open::Ok);
+        return s;
+    };
+    auto s = open();
+    CHECK(platform::read_bytes(st.cart_save) == red);
+    const auto staged = platform::read_bytes(srm);
+    std::vector<uint8_t> got;
+    CHECK(staged.size() == n64::kSrmSize && n64::flash_from_srm(staged, &got) && got == flash);
+    CHECK(staged[n64::kFlashOffset + 0x8002] == 0x50); // the core's byte order
+    CHECK(!s->changed());
+    // A look at the game: scratch bytes in the cartridge, the .srm written back as it was.
+    auto boot = red;
+    for (size_t i = 0; i < n64::kBootScratchEnd; i++) boot[i] = 0xA5;
+    write_bytes(st.cart_save, boot);
+    const auto stamp_red = fs::last_write_time(lib.canonical_path("pokered"));
+    const auto stamp_own = fs::last_write_time(lib.canonical_path("pokestadium"));
+    CHECK(s->commit().ok);
+    CHECK(platform::read_bytes(lib.canonical_path("pokered")) == red);
+    CHECK(fs::last_write_time(lib.canonical_path("pokered")) == stamp_red);
+    CHECK(platform::read_bytes(lib.canonical_path("pokestadium")) == flash);
+    CHECK(fs::last_write_time(lib.canonical_path("pokestadium")) == stamp_own); // not rewritten either
+    s->close();
+
+    // A change in the Lab (a PC box) and in Stadium's own save: both stored, Stadium's in the library's form.
+    s = open();
+    auto lab = red;
+    lab[0x4123] ^= 0x10;
+    for (size_t i = 0; i < n64::kBootScratchEnd; i++) lab[i] = 0xA5;
+    write_bytes(st.cart_save, lab);
+    auto newer = flash;
+    newer[0x9000] = 0x12;
+    write_bytes(srm, n64::srm_from_flash(newer));
+    CHECK(s->changed());
+    CHECK(s->commit().ok);
+    CHECK(platform::read_bytes(lib.canonical_path("pokered")) == lab);
+    CHECK(platform::read_bytes(lib.canonical_path("pokestadium")) == newer);
+    s->close();
+
+    // A half-written cartridge: nothing at all is stored.
+    s = open();
+    auto torn = lab;
+    torn[0x2600] ^= 1;
+    write_bytes(st.cart_save, torn);
+    write_bytes(srm, n64::srm_from_flash(flash));
+    CHECK(!s->commit().ok);
+    CHECK(platform::read_bytes(lib.canonical_path("pokered")) == lab);
+    CHECK(platform::read_bytes(lib.canonical_path("pokestadium")) == newer);
+    // A crash: both copies are set aside, Stadium's as a save the library can keep.
+    const auto aside = s->set_aside();
+    CHECK(aside.size() == 2);
+    for (const auto& a : aside) {
+        if (a.save_id == "pokestadium") CHECK(a.file.filename() == "pokestadium.sav" && platform::read_bytes(a.file) == flash);
+        else CHECK(a.save_id == "pokered" && platform::read_bytes(a.file) == torn);
+    }
+    s->close();
+
+    // A stage left behind: its cartridge copy goes back to the save it came from.
+    fs::create_directories(st.dir);
+    write_bytes(st.cart_save, lab);
+    write_file(st.cart_note, "pokered\n");
+    CHECK(n64::staged_cart_save_id(st) == "pokered");
+    CHECK(app::clear_session_slot(lib, "pokestadium", "pokestadium-1", &err));
+    CHECK(!fs::exists(sdir));
+    bool found = false;
+    for (const auto& q : lib.list_quarantined("pokered")) found = found || q.save_id == "pokered";
+    CHECK(found);
+    // With no note, or one naming no save here, the copy is still kept, never removed; so is a
+    // .srm of an odd size, as it is.
+    auto aside_count = [&] {
+        size_t n = 0;
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(paths.quarantine(), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+            n += it->path().filename() == "pokestadium.z64.sav" || it->path().filename() == "pokestadium.srm";
+        return n;
+    };
+    const size_t had = aside_count();
+    for (const char* note : {"", "pokered-77\n"}) {
+        fs::create_directories(st.dir);
+        write_bytes(st.cart_save, lab);
+        if (*note) write_file(st.cart_note, note);
+        CHECK(app::clear_session_slot(lib, "pokestadium", "pokestadium-1", &err));
+        CHECK(!fs::exists(sdir));
+    }
+    CHECK(aside_count() == had + 2);
+    fs::create_directories(srm.parent_path());
+    write_bytes(srm, std::vector<uint8_t>(1000, 0x11));
+    CHECK(app::clear_session_slot(lib, "pokestadium", "pokestadium-1", &err));
+    CHECK(aside_count() == had + 3);
+}
+
+// Stadium's first session in the game runtime: a FlashRAM it never wrote makes no save.
+static void test_n64_first_look() {
+    namespace n64 = app::n64;
+    app::DataPaths paths{fresh_dir("n64-first")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokestadium")});
+    const fs::path srm = paths.sessions() / "pokestadium-1" / "saves" / "pokestadium.srm";
+    app::SessionSaves s(lib, "pokestadium-1", {{"pokestadium", srm, 0}});
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    write_bytes(srm, n64::srm_from_flash({}));
+    CHECK(s.commit().ok);
+    CHECK(!fs::exists(lib.canonical_path("pokestadium")));
+    s.close();
+}
+
+// The app ended while it stored Stadium's save and the cartridge's: the next start finishes it,
+// Stadium's in the library's form.
+static void test_n64_interrupted_store() {
+    namespace n64 = app::n64;
+    app::DataPaths paths{fresh_dir("n64-interrupted")};
+    std::string err;
+    std::vector<uint8_t> flash(n64::kFlashSize, 0xFF), newer, red, lab;
+    std::vector<app::SaveUse> uses;
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        lib.set_installed({fake_game("pokestadium"), fake_game("pokered")});
+        red = make_sram(kRed, 1, 1, 1, 1);
+        write_bytes(lib.canonical_path("pokered"), red);
+        write_bytes(lib.canonical_path("pokestadium"), flash);
+        const fs::path sdir = paths.sessions() / "pokestadium-1";
+        uses = {{"pokestadium", sdir / "saves" / "pokestadium.srm", 0},
+                {"pokered", n64::stage_plan(sdir, "pokestadium").cart_save, 1}};
+        app::SessionSaves s(lib, "pokestadium-1", uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        newer = flash;
+        newer[0x100] = 0x42;
+        write_bytes(uses[0].working, n64::srm_from_flash(newer));
+        lab = red;
+        lab[0x4123] ^= 0x10;
+        write_bytes(uses[1].working, lab);
+        const fs::path crashed = paths.root / "crashed.json";
+        int calls = 0;
+        CHECK(lib.commit_all(uses, [&](const fs::path& target, std::string* e) {
+                     if (++calls == 2) fs::copy_file(paths.library(), crashed); // one of two replaced
+                     return platform::replace_with_temporary(target, e);
+                 }).ok);
+        // As the app left it: library.json says "storing", Stadium's save new, Red's still old.
+        write_bytes(lib.canonical_path("pokered"), red);
+        fs::copy_file(crashed, paths.library(), fs::copy_options::overwrite_existing);
+    }
+    app::SaveLibrary again(paths);
+    CHECK(again.load(&err).empty());
+    CHECK(platform::read_bytes(again.canonical_path("pokestadium")) == newer); // 128 KiB, not the core's .srm
+    CHECK(platform::read_bytes(again.canonical_path("pokered")) == lab);
+    CHECK(!again.is_locked("pokestadium") && !again.is_locked("pokered"));
+    // A torn cartridge copy is not finished: nothing is stored then, the copies are set aside.
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        app::SessionSaves s(lib, "pokestadium-1", uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        auto more = newer;
+        more[0x200] = 0x43;
+        write_bytes(uses[0].working, n64::srm_from_flash(more));
+        auto lab2 = lab;
+        lab2[0x4124] ^= 0x10;
+        write_bytes(uses[1].working, lab2);
+        const fs::path crashed = paths.root / "crashed2.json";
+        int calls = 0;
+        CHECK(lib.commit_all(uses, [&](const fs::path& target, std::string* e) {
+                     if (++calls == 2) fs::copy_file(paths.library(), crashed);
+                     return platform::replace_with_temporary(target, e);
+                 }).ok);
+        write_bytes(lib.canonical_path("pokered"), lab);
+        write_bytes(lib.canonical_path("pokestadium"), newer);
+        fs::copy_file(crashed, paths.library(), fs::copy_options::overwrite_existing);
+        lab2[0x2600] ^= 1; // the copy is no longer whole
+        write_bytes(uses[1].working, lab2);
+    }
+    app::SaveLibrary third(paths);
+    CHECK(third.load(&err).size() == 2); // both set aside
+    CHECK(platform::read_bytes(third.canonical_path("pokered")) == lab);
+    CHECK(platform::read_bytes(third.canonical_path("pokestadium")) == newer);
 }
 
 #include "rom_tests.hpp"
@@ -4470,6 +4765,10 @@ int main(int argc, char** argv) {
         {"pak_offered", test_pak_offered},
         {"pak_load", test_pak_load},
         {"pak_picker", test_pak_picker},
+        {"n64_stage", test_n64_stage},
+        {"n64_saves", test_n64_saves},
+        {"n64_first_look", test_n64_first_look},
+        {"n64_interrupted_store", test_n64_interrupted_store},
         {"stage_cable_input", test_stage_cable_input},
         {"stage_cable_shape", test_stage_cable_shape},
         {"link_plug", test_link_plug},

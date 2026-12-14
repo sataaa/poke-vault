@@ -8,8 +8,9 @@
 #                                           recompiled games, which nothing else needs); --update works with it
 #   tools/fresh-check.sh journey [SEED]     link-check journey three times in a row, with the fresh install
 #                                           (needs build --recomp)
-#   tools/fresh-check.sh window             PokeVault.exe itself: first start, two linked games, Stadium, an end
-#                                           in the middle of storing (needs build --recomp)
+#   tools/fresh-check.sh window             PokeVault.exe itself: first start, two linked games, Stadium, and
+#                                           Stadium in the game runtime with an end in the middle of storing
+#                                           (needs build --recomp)
 #   tools/fresh-check.sh verify-untouched   your own app, saves and ROMs are as they were before `build`
 #
 # Environment (all optional):
@@ -20,6 +21,8 @@
 #                   Pokédex and one Charmander, Blue's at level 6, Red's bag empty and one Potion
 #                   in its item PC
 #                   (default $PV_USER_ROOT/build/reference/saves/{red,blue}_viridian_pc_pokedex.sav)
+#   PV_ROMS         your ROMs folder, only read   (default $PV_USER_ROOT/roms)
+#   PV_RUNTIME      the game runtime folder, only read (default $PV_USER_ROOT/retroarch)
 #
 # `build` runs in a shell with an empty home folder and only the programs of a bare Ubuntu and
 # of the packages that the README names. Without --recomp it never builds a recompiled game. That is not a new PC: libraries, headers and the
@@ -35,6 +38,8 @@ FRESH_HOME="$FRESH/home"
 CLONE="$FRESH_HOME/poke-vault"
 SAVE_A="${PV_SAVE_A:-$USER_ROOT/build/reference/saves/red_viridian_pc_pokedex.sav}"
 SAVE_B="${PV_SAVE_B:-$USER_ROOT/build/reference/saves/blue_viridian_pc_pokedex.sav}"
+ROMS="${PV_ROMS:-$USER_ROOT/roms}"
+RUNTIME="${PV_RUNTIME:-$USER_ROOT/retroarch}"
 cd / # cmd.exe cannot start in a Linux folder it has no drive letter for, and says so every time
 
 log() { printf '\n[fresh-check] %s\n' "$*"; }
@@ -97,13 +102,12 @@ window() { # the real PokeVault.exe on a desktop nobody sees, with copies of the
             | tr -d '\r' || { log "FAIL: window $*, see $out"; return 1; }
     }
     check onboarding onboarding
-    check link link --from "$(win "$from")"
-    check stadium stadium --from "$(win "$from")"
-    # Only Red's and Blue's saves are stored (Stadium did not save): the app is ended between them.
-    check interrupt-carts interrupt --block 3 --save-a "$(win "$SAVE_A")" --save-b "$(win "$SAVE_B")"
-    # Stadium's own save, Red's and Blue's: ended between the first and the second, then between the second and the third.
-    check interrupt-2 interrupt --block 2 --from "$(win "$from")"
-    check interrupt-3 interrupt --block 3 --from "$(win "$from")"
+    check link link --from "$(win "$from")" --roms "$(win "$ROMS")"
+    check stadium stadium --from "$(win "$from")" --roms "$(win "$ROMS")" --runtime-dir "$(win "$RUNTIME")"
+    # Stadium in the game runtime; then the app ended between storing Stadium's own save and Red's.
+    local rt=(--save-a "$(win "$SAVE_A")" --save-b "$(win "$SAVE_B")" --runtime-dir "$(win "$RUNTIME")" --roms "$(win "$ROMS")")
+    check n64 n64 "${rt[@]}"
+    check n64-interrupt n64-interrupt "${rt[@]}"
     log "PASS: window checks; pictures in $out"
     play_test "$from"
 }

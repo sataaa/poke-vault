@@ -294,7 +294,9 @@ constexpr const char32_t* kEnglish[] = {
     U"{} · Transfer Pak",
     U"Put a cartridge in the Transfer Pak?",
     U"Pick the cartridges Stadium can use, then press Start.",
+    U"Pick the cartridge Stadium can use, then press Start.",
     U"Transfer Pak ports",
+    U"Transfer Pak",
     U"Port {}",
     U"Empty",
     U"No thanks",
@@ -304,6 +306,7 @@ constexpr const char32_t* kEnglish[] = {
     U"In a running game",
     U"No Red, Blue or Yellow save to use yet.",
     U"All four ports are full. Take one out first.",
+    U"The Transfer Pak holds one cartridge. Take it out first.",
     U"In the {} cartridge",
     U"From your saves",
     U"{} can't be used any more, so it was taken out.",
@@ -314,6 +317,8 @@ constexpr const char32_t* kEnglish[] = {
     U"PORT {}",
     U"Stadium couldn't read a ROM: its own, or that of a cartridge in the Transfer Pak. The details below "
     U"say which. Build and install that game again, then try again.",
+    U"Stadium couldn't read a ROM: its own, or that of the cartridge in the Transfer Pak. The details below "
+    U"say which. Check that the dump is still in your ROMs folder, then try again.",
     U"The game stopped on its own, so nothing from this session was stored. Your saves are as they were "
     U"before. What the session did to {} was set aside: you can keep it from the Saves tab. Recover them "
     U"together if you traded.",

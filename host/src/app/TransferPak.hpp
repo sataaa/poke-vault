@@ -15,7 +15,8 @@
 
 namespace pv::app::pak {
 
-constexpr int kPorts = 4;
+constexpr int kPorts = 4;        // controller ports of a Nintendo 64
+constexpr int kRuntimePorts = 1; // Transfer Pak cartridges the game runtime's core takes: one
 
 enum class CartState {
     Ready,
@@ -33,8 +34,10 @@ struct Cart {
 };
 
 // The save in each Red, Blue and Yellow cartridge in shelf order, then the other saves of
-// those games, oldest first. Decided by the game a save belongs to, never by its bytes.
-std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games);
+// those games, oldest first. Decided by the game a save belongs to, never by its bytes. Only games
+// whose ROM the Stadium that runs can be given: a known dump in the ROMs folder for the game
+// runtime (`runtime`), a build's own copy for a build.
+std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games, bool runtime = false);
 
 enum class Pick { Picked, Unpicked, Full, Unusable };
 
@@ -43,7 +46,9 @@ public:
     enum class Row { Carts, Buttons };
     static constexpr int kNoThanks = 0, kStart = 1;
 
-    explicit Picker(std::vector<Cart> carts = {});
+    // `ports`: how many Transfer Paks can hold a cartridge (1 to kPorts).
+    explicit Picker(std::vector<Cart> carts = {}, int ports = kPorts);
+    int port_count() const { return m_port_count; }
 
     const std::vector<Cart>& carts() const { return m_carts; }
     // The save in a port (0-3), empty when there is none.
@@ -76,12 +81,14 @@ private:
     std::array<std::string, kPorts> m_ports;
     Row m_row = Row::Carts;
     int m_cart = -1, m_button = kNoThanks;
+    int m_port_count = kPorts;
 };
 
 // Ports as given on the command line: save ids, "" or "-" for an empty port. False with the
-// reason when one of them is not a usable save; more than four are refused.
+// reason when one of them is not a usable save. More than four are refused, and in the game
+// runtime (`runtime`) any save beyond port 1.
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,
-               std::vector<PakCart>* out, std::string* why);
+               std::vector<PakCart>* out, std::string* why, bool runtime = false);
 
 // What Stadium is told about its Transfer Paks: for each cart the ROM and the session's copy of
 // the save, which is added to `uses`.

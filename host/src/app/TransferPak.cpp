@@ -19,13 +19,16 @@ CartState state_of(const SaveLibrary& library, const std::string& save_id) {
 
 } // namespace
 
-std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games) {
+std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games, bool runtime) {
     std::vector<Cart> carts, others;
     std::map<std::string, std::string> created;
     for (int i = 0; i < (int)games.size(); i++) {
         const std::string& game = games[(size_t)i].game.id;
-        // Only Gen 1 cartridges whose ROM a Stadium build can be given (its build's own copy).
-        if (format_for_game(game) != SaveFormat::Gen1 || games[(size_t)i].rom.empty()) continue;
+        // Only Gen 1 cartridges whose ROM Stadium can be given: a known dump in the ROMs folder for the
+        // game runtime, a build's own copy for a build of Stadium.
+        const InstalledGame& g = games[(size_t)i];
+        const bool rom = runtime ? !g.source.file.empty() && g.source.sha1.size() == 40 : !g.rom.empty();
+        if (format_for_game(game) != SaveFormat::Gen1 || !rom) continue;
         const std::string here = library.cartridge_save(game);
         for (const SaveRecord& r : library.saves_for_game(game)) {
             Cart c{r.id, game, i, r.id == here, state_of(library, r.id)};
@@ -39,7 +42,7 @@ std::vector<Cart> offered(const SaveLibrary& library, const std::vector<Installe
     return carts;
 }
 
-Picker::Picker(std::vector<Cart> carts) : m_carts(std::move(carts)) {
+Picker::Picker(std::vector<Cart> carts, int ports) : m_carts(std::move(carts)), m_port_count(std::clamp(ports, 1, kPorts)) {
     for (int i = 0; i < (int)m_carts.size() && m_cart < 0; i++)
         if (m_carts[(size_t)i].state == CartState::Ready) m_cart = i;
     if (m_cart < 0) {
@@ -76,8 +79,9 @@ Pick Picker::toggle(int index) {
         return Pick::Unpicked;
     }
     if (c.state != CartState::Ready) return Pick::Unusable;
-    const auto free = std::find(m_ports.begin(), m_ports.end(), std::string());
-    if (free == m_ports.end()) return Pick::Full;
+    const auto end = m_ports.begin() + m_port_count;
+    const auto free = std::find(m_ports.begin(), end, std::string());
+    if (free == end) return Pick::Full;
     *free = c.save_id;
     return Pick::Picked;
 }
@@ -142,18 +146,26 @@ std::vector<PakCart> Picker::session_carts(const std::vector<InstalledGame>& gam
     std::vector<PakCart> out;
     for (int port = 0; port < kPorts; port++)
         if (const Cart* c = cart(m_ports[(size_t)port]))
-            out.push_back(PakCart{port + 1, c->save_id, c->game_id, games[(size_t)c->game].rom});
+            out.push_back(PakCart{port + 1, c->save_id, c->game_id, games[(size_t)c->game].rom, games[(size_t)c->game].source});
     return out;
 }
 
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,
-               std::vector<PakCart>* out, std::string* why) {
+               std::vector<PakCart>* out, std::string* why, bool runtime) {
     out->clear();
     if (ports.size() > (size_t)kPorts) {
         *why = "there are only four ports";
         return false;
     }
-    const std::vector<Cart> carts = offered(library, games);
+    const int usable = runtime ? kRuntimePorts : kPorts;
+    for (size_t i = (size_t)usable; i < ports.size(); i++)
+        if (!ports[i].empty() && ports[i] != "-") {
+            *why = usable == 1 ? "the game runtime has a Transfer Pak in port 1 only, and '" + ports[i] + "' is for port " +
+                                     std::to_string(i + 1)
+                               : "there are only " + std::to_string(usable) + " ports";
+            return false;
+        }
+    const std::vector<Cart> carts = offered(library, games, runtime);
     for (size_t i = 0; i < ports.size(); i++) {
         const std::string& id = ports[i];
         if (id.empty() || id == "-") continue;
@@ -163,7 +175,7 @@ bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library
             *why = "save '" + id + "' " + (twice ? "is given twice" : it == carts.end() ? "is no Red, Blue or Yellow save here" : "cannot be used now");
             return false;
         }
-        out->push_back(PakCart{(int)i + 1, id, it->game_id, games[(size_t)it->game].rom});
+        out->push_back(PakCart{(int)i + 1, id, it->game_id, games[(size_t)it->game].rom, games[(size_t)it->game].source});
     }
     return true;
 }

@@ -405,6 +405,7 @@ private:
     // Transfer Pak picker
     app::pak::Picker m_pak;
     int m_pak_game = -1;                   // the game it starts
+    bool m_pak_runtime = false;            // that game runs in the game runtime: its offers and ports
     PakPhase m_pak_phase = PakPhase::Choose;
     double m_pak_t = 0;                    // time in this phase
     bool m_pak_start = false;              // after Leaving: start without cartridges

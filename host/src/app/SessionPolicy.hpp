@@ -13,12 +13,12 @@ namespace pv::app {
 // recompiled build, or not yet. The runtime takes a game when this version has a session
 // layout for its system, core and save, and the ROM is in the ROMs folder: a Game Boy game on
 // Gambatte whose save is the cartridge RAM (Red, Blue, Yellow) or the RAM and its clock (Gold,
-// Silver, Crystal).
+// Silver, Crystal), and Stadium on Mupen64Plus-Next with one Gen 1 Transfer Pak cartridge.
 enum class PlayRoute { Runtime, Build, None };
 PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom,
                      bool has_build);
 // Whether this version has a session layout for the game's save: Red, Blue and Yellow (the
-// cartridge RAM), Gold, Silver and Crystal (the RAM and its clock).
+// cartridge RAM), Gold, Silver and Crystal (the RAM and its clock), Stadium (its .srm).
 bool has_session_layout(const std::string& game_id);
 // The clock file a session writes beside the working copy: Gambatte's in the game runtime,
 // the recompiled engine's otherwise.
