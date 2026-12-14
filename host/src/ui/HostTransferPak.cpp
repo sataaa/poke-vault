@@ -184,7 +184,7 @@ void HostApp::draw_transfer_pak() {
     using app::pak::CartState;
     using app::pak::Picker;
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height(), dt = g_ui.dt;
+    const double W = page_w(), H = page_h(), dt = g_ui.dt;
     m_pak_t += dt;
     const bool choosing = m_pak_phase == PakPhase::Choose;
 
@@ -406,7 +406,7 @@ void HostApp::draw_transfer_pak() {
 
 // Every picked cart drops into a Pak, the Pak clicks into its controller, and they slide off.
 void HostApp::draw_pak_loading(const std::vector<RectF>& from, double t) {
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     std::vector<int> ports;
     for (int port = 0; port < app::pak::kPorts; port++)
         if (!m_pak.in_port(port).empty()) ports.push_back(port);

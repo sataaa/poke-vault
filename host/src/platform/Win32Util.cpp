@@ -1,6 +1,5 @@
 #include "Win32Util.hpp"
 
-#include <atomic>
 #include <vector>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -81,27 +80,7 @@ std::set<uint32_t> xinput_devices() {
 
 void set_quiet_error_mode() { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX); }
 
-namespace {
-WNDPROC g_button_proc_before = nullptr;
-std::atomic<int> g_button_downs{0}, g_button_ups{0};
-
-LRESULT CALLBACK button_proc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
-    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) g_button_downs++;
-    else if (message == WM_LBUTTONUP) g_button_ups++;
-    return CallWindowProcW(g_button_proc_before, w, message, wp, lp);
-}
-} // namespace
-
-void watch_left_button(void* window) {
-    if (g_button_proc_before || !window) return;
-    g_button_proc_before =
-        reinterpret_cast<WNDPROC>(SetWindowLongPtrW(static_cast<HWND>(window), GWLP_WNDPROC, (LONG_PTR)button_proc));
-}
-
-void take_left_button_messages(int* downs, int* ups) {
-    *downs = g_button_downs.exchange(0);
-    *ups = g_button_ups.exchange(0);
-}
+// watch_left_button and take_left_button_messages: see HostWindow.cpp (one window procedure).
 
 bool left_button_down_now() {
     // The device state is of the physical buttons; the primary one is the right when they are swapped.

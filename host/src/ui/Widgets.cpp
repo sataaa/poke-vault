@@ -491,7 +491,7 @@ bool chip(const RectF& r, const String& label, bool active, bool focused) {
 
 RectF pokedex_dock_rect() {
     const double w = px(58), h = px(230);
-    return RectF{Scene::Width() - w, Scene::Height() - px(30) - h, w, h};
+    return RectF{page_w() - w, page_h() - px(30) - h, w, h};
 }
 
 void pokedex_dock(int owned, int total, bool focused) {
@@ -526,7 +526,7 @@ void toast(const String& message, double alpha, bool top) {
     if (alpha <= 0) return;
     const Theme& t = T();
     const double w = text_width(message, 24) + px(60), h = px(64);
-    const RectF r{Scene::Width() / 2.0 - w / 2, top ? px(16) : Scene::Height() - px(110), w, h};
+    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(110), w, h};
     RoundRect rr = r.rounded(h / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));
@@ -544,7 +544,7 @@ RectF link_toast(const String& message, const String& games, double alpha, bool 
     const Theme& t = T();
     const double tw = std::max(text_width(message, 24), text_width(games, 20));
     const double w = px(14 + 44 + 14 + 34) + tw, h = px(88);
-    const RectF r{Scene::Width() / 2.0 - w / 2, top ? px(16) : Scene::Height() - px(122), w, h};
+    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(122), w, h};
     RoundRect rr = r.rounded(h / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));
@@ -568,7 +568,7 @@ double action_pill_w(const String& action) { return pill_width(action, 20, 20); 
 RectF action_toast_button(const String& message, const String& action, bool top) {
     const double aw = action_pill_w(action), h = px(64);
     const double w = px(30) + text_width(message, 24) + px(kToastActionGap) + aw + px(12);
-    const RectF r{Scene::Width() / 2.0 - w / 2, top ? px(16) : Scene::Height() - px(110), w, h};
+    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(110), w, h};
     return RectF{r.x + r.w - px(12) - aw, r.y + px(12), aw, h - px(24)};
 }
 
@@ -608,8 +608,8 @@ bool draw_tooltip(const std::vector<RectF>& avoid) {
     const double w = text_width(o.text, 17) + px(28), h = px(17 * 1.3 + 16);
     std::vector<ix::Box> boxes;
     for (const RectF& a : avoid) boxes.push_back({a.x, a.y, a.w, a.h});
-    const ix::TipPlace at = ix::place_tooltip({o.anchor.x, o.anchor.y, o.anchor.w, o.anchor.h}, w, h, px(8), Scene::Width(),
-                                              Scene::Height(), boxes);
+    const ix::TipPlace at = ix::place_tooltip({o.anchor.x, o.anchor.y, o.anchor.w, o.anchor.h}, w, h, px(8), page_w(),
+                                              page_h(), boxes);
     static String logged;
     if (!at.ok) {
         if (logged != U"none " + o.text) {
@@ -635,7 +635,7 @@ bool draw_tooltip(const std::vector<RectF>& avoid) {
 RectF hint_bar(const std::vector<Hint>& hints) {
     const Theme& t = T();
     const bool pad = g_ui.pad_last;
-    const double h = px(34), y = Scene::Height() - px(24) - h;
+    const double h = px(34), y = page_h() - px(24) - h;
     double x = px(24);
     const double x0 = x;
     bool any = false;

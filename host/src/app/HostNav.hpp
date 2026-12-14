@@ -75,7 +75,7 @@ uint32_t dialog_gb_buttons(uint32_t nav);
 // --- the hint bar
 enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo };
 struct HintItem {
-    Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, others none) or printed button
+    Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, others none) or printed button
     HintLabel label;
 };
 struct HintPage {
@@ -86,6 +86,7 @@ struct HintPage {
     bool shelf = false;  // the shelf: Enter plays
     bool manage = false; // X opens the selected cart's saves (a Game Boy cart on the shelf)
     bool undo = false;   // Undo is offered and acts (no dialog open)
+    bool frame = false;  // the keys are on the title strip's buttons: Choose, Back, Down to the tabs
 };
 std::vector<HintItem> hint_items(const HintPage& p);
 // Whose names the bar shows: the keyboard's after a key press, a controller's after its press.

@@ -178,7 +178,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
         for (const auto& [core, rel] : pins.cores)
             if (core == g.game.core) rt.core = rt.install / platform::path_from_utf8(rel);
         rt.owner = s3d::Platform::Windows::Window::GetHWND();
-        const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), Scene::Width(), Scene::Height());
+        const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), page_w(), page_h());
         const double k = slot.empty() ? 3.0 : slot.back().scale;
         rt.width = (int)std::round(480 * k / 3.0);
         rt.height = (int)std::round(432 * k / 3.0);
@@ -388,7 +388,7 @@ void HostApp::draw_stage() {
         draw_stadium_stage(*h);
         return;
     }
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const double dt = g_ui.dt;
     const double top = px(124);
     const int n = (int)m_hh.size();
@@ -559,7 +559,7 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
     std::vector<app::StageRect> screens;
     for (const auto& hh : m_hh) screens.push_back({hh->screen.x, hh->screen.y, hh->screen.w, hh->screen.h});
     const auto room = app::volume_panel({shell.x, shell.y, shell.w, shell.h}, screens, *it,
-                                        Scene::Width(), Scene::Height(), g_ui.u);
+                                        page_w(), page_h(), g_ui.u);
     const RectF panel{room.x, room.y, room.w, room.h};
     if (!panel.w) {
         if (mouse_down() && !g_ui.mouse_consumed) close_volume();
@@ -652,7 +652,13 @@ void HostApp::place_game_windows() {
                m_focus + 1, sound);
     }
     m_last_windows_covered = covered;
+    // The game window is placed in the window's inside, where the page starts below the title strip.
+    // The size handed on is the one this frame was laid out for (the engine's picture), not the
+    // window's inside now: the game's window thread compares the two and shows the still in its
+    // place while they differ (a resize, maximise, fullscreen), so a layout a frame late never
+    // puts the game window in the wrong place.
     const Size client = Scene::Size();
+    const int top = g_ui.page_top;
     for (auto& hp : m_hh) {
         Handheld& h = *hp;
         if (!h.session || !h.session->on_runtime()) continue;
@@ -662,7 +668,7 @@ void HostApp::place_game_windows() {
         const bool was_shown = h.session->window_shown();
         if (was_shown && !visible && m_opts.mute && m_opts.data_dir)
             PV_LOG("game screen showing still: %s", h.session->instance_id().c_str());
-        h.session->place_window((int)r.x, (int)r.y, (int)r.w, (int)r.h, client.x, client.y, visible);
+        h.session->place_window((int)r.x, (int)r.y + top, (int)r.w, (int)r.h, client.x, client.y, visible);
         h.screen = RectF{0, 0, 0, 0};
     }
 }
@@ -853,7 +859,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         slide = px(24) * (1.0 - open);
     } else {
         x = shell.x + shell.w + px(36);
-        if (x + w > Scene::Width() - px(70)) x = Scene::Width() - px(70) - w;
+        if (x + w > page_w() - px(70)) x = page_w() - px(70) - w;
         slide = -px(24) * (1.0 - open);
     }
     const RectF menu{x + slide, shell.y + px(30), w, h_menu};
@@ -1211,8 +1217,8 @@ void HostApp::draw_cable_menu() {
     const double open = g_ui.animations ? ease_out(m_cable_menu_t / 0.12) : 1.0;
     const String label = tr(Str::UnplugCable);
     const double pad = px(12), w = text_width(label, 20) + px(12 + 46 + 18) + pad * 2, h = px(52) + pad * 2;
-    const RectF menu{std::clamp(m_cable_menu_at.x - w / 2, px(24), Scene::Width() - px(24) - w),
-                     std::min(m_cable_menu_at.y + px(18), Scene::Height() - px(24) - h) - px(8) * (1.0 - open), w, h};
+    const RectF menu{std::clamp(m_cable_menu_at.x - w / 2, px(24), page_w() - px(24) - w),
+                     std::min(m_cable_menu_at.y + px(18), page_h() - px(24) - h) - px(8) * (1.0 - open), w, h};
     const ScopedColorMul2D fade{ColorF{1, open}};
     menu.rounded(px(18)).drawShadow(Vec2{0, px(14)}, px(40), 0, t.modal_shadow);
     menu.rounded(px(18)).draw(t.surface);
@@ -1309,7 +1315,7 @@ void HostApp::draw_cart_menu() {
     const double w = px(480), pad = px(24);
     const double note_h = note.isEmpty() ? 0 : px(10 + 52);
     const double h = pad + px(36) + (gb ? px(34 + 28) : 0) + px(18) + px(60) + (link ? px(12 + 60) : 0) + note_h + pad;
-    const double x = std::clamp(from.x, px(24), Scene::Width() - px(24) - w);
+    const double x = std::clamp(from.x, px(24), page_w() - px(24) - w);
     const RectF menu{x, from.y + from.h + px(30) - px(12) * (1.0 - open), w, h};
     const ScopedColorMul2D fade{ColorF{1, open}};
     RoundRect mr = menu.rounded(px(18));
@@ -1447,7 +1453,7 @@ void HostApp::update_cart_drag() {
     // What a drop here would do.
     const bool replace = gb && stadium() != nullptr;
     const bool can_start = !m_pending.waiting() && (!gb || replace || !at_cap());
-    const bool on_stage = p.y > m_row_band.bottomY() && Scene::Rect().contains(p.asPoint());
+    const bool on_stage = p.y > m_row_band.bottomY() && page_rect().contains(p.asPoint());
     int over = -1;
     for (int i = 0; i < (int)m_shells.size() && i < (int)m_hh.size(); i++)
         if (m_hh[i]->live() && m_shells[i].contains(p)) over = i;

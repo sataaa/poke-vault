@@ -47,6 +47,17 @@
 //                most one every 2 s while open. Turned off, Red's stored save still lacks Pikachu. With
 //                --gen2-saves DIR (gold_cable.sav and crystal_cable.sav, as link-check cable leaves them) the
 //                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060
+//   frame        the app's own title strip (--save-a, --runtime-dir, --roms): what the window answers at each point
+//                (strip, top edge and corners, the system's edges, the three buttons, the page), restored and
+//                maximised; a window asked to be smaller than the smallest; the maximised inside equal to the
+//                work area; one taskbar button; the other theme's strip; the strip the same with Red's window
+//                in front as with the app in front, dimmed for another program (told by --then-open front-...:
+//                this desktop has no foreground window; a real SetForegroundWindow is tried and reported);
+//                presses released elsewhere act on nothing, two clicks in one go both act; Alt alone opens no
+//                menu mode; Red's window over its drawn screen and owned after a move, the left half (as
+//                snapping), maximise, restore, minimise and restore by the taskbar; Alt+Space's system menu at
+//                the strip; Up from the top-row carts by a second controller; its Close and the close button
+//                asking first; the buttons by controller with tooltips and hints; fullscreen without the strip
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //                (link, stadium, interrupt and motion --games read the games from --roms)
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
@@ -65,6 +76,7 @@
 #include "platform/Fs.hpp"
 
 #include <cstdarg>
+#include <shellapi.h>
 #include <set>
 
 #include "StadiumSteps.hpp"
@@ -99,7 +111,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR]\n",
             why);
@@ -142,6 +154,7 @@ public:
             else if (o.what == "menus") menus();
             else if (o.what == "dex") dex();
             else if (o.what == "pad") pad();
+            else if (o.what == "frame") frame();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -165,6 +178,9 @@ private:
     std::vector<uint8_t> m_seed_library; // when set, each fresh profile starts with this library (a finished ROMs scan)
     bool m_own_appdata = false;           // the app (and its games) get their own APPDATA under the data folder
     bool m_confirm_close = true;          // muted runs close without the confirmation (stage turns it on once)
+    size_t m_log_from = 0;                // how long host.log was when the app last started: its lines come after
+    int m_strip = -1;                     // the title strip of the app last started, in pixels (-1: not known yet)
+    int m_frozen_strip = 0;               // the title strip of the app of the last frozen() picture
 
     void say(const char* format, ...) {
         char buf[3000];
@@ -187,7 +203,8 @@ private:
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
-            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex" || o.what == "pad") {
+            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex" || o.what == "pad" ||
+            o.what == "frame") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -242,6 +259,11 @@ private:
         // The cases that start games read them from the ROMs folder.
         if (!o.roms.empty() && o.what != "roms") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = L"pokevault-check";
+        {
+            std::error_code ec;
+            const auto size = fs::file_size(paths.host_log(), ec);
+            m_log_from = ec ? 0 : (size_t)size;
+        }
         STARTUPINFOW si = {sizeof si};
         si.lpDesktop = desk.data();
         PROCESS_INFORMATION pi = {};
@@ -258,6 +280,7 @@ private:
         CloseHandle(pi.hThread);
         m_process = pi.hProcess;
         m_pid = pi.dwProcessId;
+        m_strip = -1;
         std::string narrow;
         for (wchar_t c : options) narrow += (char)c; // ASCII
         say("started PokeVault.exe%s (pid %lu)", narrow.c_str(), m_pid);
@@ -395,21 +418,57 @@ private:
     // The game runtime folder this check gives the app: its own, unless --runtime-dir names one.
     fs::path runtime_dir() const { return o.runtime.empty() ? o.data / "retroarch" : o.runtime; }
 
-    // Makes the window's inside exactly w x h pixels.
+    // What the app last started wrote to host.log (not the lines of an earlier start).
+    std::string log_since_start() const {
+        const std::string t = text_of(paths.host_log());
+        return m_log_from <= t.size() ? t.substr(m_log_from) : t;
+    }
+
+    // The app's title strip in pixels, as host.log gave it since the app started (0: an app without
+    // one). Waited for once per start, 15 s at most.
+    int strip_px() {
+        if (m_strip >= 0) return m_strip;
+        const auto t0 = Clock::now();
+        for (;;) {
+            const std::string t = log_since_start();
+            const size_t at = t.rfind("window frame: inside ");
+            if (at != std::string::npos) {
+                const size_t strip = t.find("title strip ", at);
+                if (strip != std::string::npos) return m_strip = atoi(t.c_str() + strip + 12);
+            }
+            // An app without a strip of its own shows its shelf without ever describing one.
+            if (seconds_since(t0) > 15 || (seconds_since(t0) > 3 && t.find("shelf:") != std::string::npos)) {
+                say("  (host.log describes no title strip: none)");
+                return m_strip = 0;
+            }
+            Sleep(200);
+        }
+    }
+
+    // Makes the page (the window's inside below the app's title strip) exactly w x h pixels.
     void resize_client(HWND w, int width, int height) {
         ShowWindow(w, SW_RESTORE);
         Sleep(300);
         RECT c{};
-        for (int attempt = 0; attempt < 3; attempt++) { // a window still settling may take the size late
-            RECT r = {0, 0, width, height};
-            AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(w, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
-            SetWindowPos(w, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        int strip = 0;
+        for (int attempt = 0; attempt < 4; attempt++) { // a window still settling may take the size late
+            strip = strip_px();
+            if (IsZoomed(w) || IsIconic(w)) { // the app may maximise itself late in its start
+                ShowWindow(w, SW_RESTORE);
+                Sleep(300);
+            }
+            RECT wr{};
+            GetWindowRect(w, &wr);
+            GetClientRect(w, &c);
+            // The frame the system keeps around the inside (the app's own strip is in it).
+            const int fx = (wr.right - wr.left) - c.right, fy = (wr.bottom - wr.top) - c.bottom;
+            SetWindowPos(w, NULL, 0, 0, width + fx, height + strip + fy, SWP_NOZORDER | SWP_NOACTIVATE);
             Sleep(800);
             GetClientRect(w, &c);
-            if (c.right == width && c.bottom == height) break;
+            if (c.right == width && c.bottom == height + strip) break;
         }
-        say("window inside: %ldx%ld", c.right, c.bottom);
-        require(c.right == width && c.bottom == height, "the window could not be made " + std::to_string(width) + "x" + std::to_string(height));
+        say("window inside: %ldx%ld (page %ldx%ld below a %d px title strip)", c.right, c.bottom, c.right, c.bottom - strip, strip);
+        require(c.right == width && c.bottom == height + strip, "the window could not be made " + std::to_string(width) + "x" + std::to_string(height));
     }
 
     void runtime() {
@@ -548,8 +607,26 @@ private:
         // Taken before a game screen with no picture yet starts pulsing "Booting..." (after 2 s, on the wall clock).
         Sleep(1800);
         require(capture(w, name), "the picture " + name + " is empty");
+        m_frozen_strip = logged_strip();
         close_normally(w, 40);
         return m_last;
+    }
+
+    // The title strip host.log gave since the app started, without waiting (0: none described).
+    int logged_strip() const {
+        const std::string t = log_since_start();
+        const size_t at = t.rfind("window frame: inside ");
+        const size_t strip = at == std::string::npos ? at : t.find("title strip ", at);
+        return strip == std::string::npos ? 0 : atoi(t.c_str() + strip + 12);
+    }
+
+    // A reference app without the title strip (a build from before it) draws its page 32 px higher
+    // and taller: its pictures cannot be compared with this app's. Says so, and the caller skips them.
+    bool same_strip_as_reference(int app_strip, const std::string& name) {
+        if (app_strip == m_frozen_strip) return true;
+        say("  %s: the reference app has a %d px title strip, this app %d px: the pages differ in place and size, "
+            "the pictures are not compared", name.c_str(), m_frozen_strip, app_strip);
+        return false;
     }
 
     // Pixels (of 3 channels) that differ by more than `tolerance` in any channel.
@@ -619,7 +696,9 @@ private:
                 snprintf(name, sizeof name, "games-%03d", (int)std::lround(t * 1000));
                 const auto now = frozen(play, t, name);
                 if (o.reference_app.empty()) continue;
+                const int app_strip = m_frozen_strip;
                 const auto ref = frozen(play, t, std::string(name) + "-reference", true, o.reference_app);
+                if (!same_strip_as_reference(app_strip, name)) continue;
                 // The selected cart on the collapsing shelf now rises on a spring instead of a straight
                 // ramp: the only change allowed, inside one cart-sized box. Everything else must match.
                 const size_t d = differing(now, ref, 8);
@@ -1789,6 +1868,633 @@ private:
             "close confirmation");
     }
 
+
+    // ---------------------------------------------------------------- frame: the app's own title strip
+
+    struct FrameLog {
+        int strip = 0, button_w = 0, min_x = 0, page_w = 0, page_h = 0;
+        std::string line;
+    };
+
+    // The last "window frame: inside ..." line of host.log since the app started.
+    FrameLog frame_log() const {
+        FrameLog f;
+        const std::string t = log_since_start();
+        const size_t at = t.rfind("window frame: inside ");
+        if (at == std::string::npos) return f;
+        f.line = t.substr(at, t.find('\n', at) - at);
+        const size_t s = f.line.find("title strip "), b = f.line.find("buttons "), x = f.line.find(" px from x ");
+        if (s != std::string::npos) f.strip = atoi(f.line.c_str() + s + 12);
+        if (b != std::string::npos) f.button_w = atoi(f.line.c_str() + b + 8);
+        if (x != std::string::npos) f.min_x = atoi(f.line.c_str() + x + 11);
+        if (const size_t pg = f.line.find(", page "); pg != std::string::npos) sscanf(f.line.c_str() + pg + 7, "%dx%d", &f.page_w, &f.page_h);
+        return f;
+    }
+
+    // Waits until host.log describes the frame with `what` in it (after a change of size or state).
+    FrameLog wait_frame(const std::string& what, int seconds) const {
+        const auto at = Clock::now();
+        for (;;) {
+            const FrameLog f = frame_log();
+            if (f.line.find(what) != std::string::npos) return f;
+            require(seconds_since(at) < seconds, "host.log does not describe the frame as \"" + what + "\" after " +
+                                                    std::to_string(seconds) + " s (last: " + f.line + ")");
+            Sleep(100);
+        }
+    }
+
+    static const char* ht_name(LRESULT h) {
+        switch (h) {
+        case HTCLIENT: return "client";
+        case HTCAPTION: return "caption";
+        case HTTOP: return "top";
+        case HTTOPLEFT: return "top-left";
+        case HTTOPRIGHT: return "top-right";
+        case HTLEFT: return "left";
+        case HTRIGHT: return "right";
+        case HTBOTTOM: return "bottom";
+        case HTBOTTOMLEFT: return "bottom-left";
+        case HTBOTTOMRIGHT: return "bottom-right";
+        case HTMINBUTTON: return "minimise button";
+        case HTMAXBUTTON: return "maximise button";
+        case HTCLOSE: return "close button";
+        case HTSYSMENU: return "system menu";
+        case HTNOWHERE: return "nowhere";
+        default: return "other";
+        }
+    }
+
+    struct HitPoint {
+        const char* what;
+        POINT screen;
+        LRESULT want;
+    };
+
+    // Asks the window what each point is, as the system does when the pointer is there, and logs a table.
+    void hit_table(HWND w, const char* state, const std::vector<HitPoint>& points) {
+        say("  what the window answers at each point (%s):", state);
+        int bad = 0;
+        for (const HitPoint& p : points) {
+            DWORD_PTR got = 0;
+            SendMessageTimeoutW(w, WM_NCHITTEST, 0, MAKELPARAM(p.screen.x, p.screen.y), SMTO_ABORTIFHUNG, 2000, &got);
+            const bool ok = (LRESULT)got == p.want;
+            bad += !ok;
+            say("    %-34s at %5ld,%5ld  %-16s %s", p.what, p.screen.x, p.screen.y, ht_name((LRESULT)got),
+                ok ? "ok" : (std::string("WRONG, expected ") + ht_name(p.want)).c_str());
+        }
+        require(bad == 0, std::to_string(bad) + " point(s) of the window answered wrong (" + state + ")");
+    }
+
+    static POINT on_screen(HWND w, int x, int y) {
+        POINT p{x, y};
+        ClientToScreen(w, &p);
+        return p;
+    }
+
+    std::vector<HitPoint> frame_points(HWND w, const FrameLog& f, bool maximized) {
+        RECT c{}, wr{};
+        GetClientRect(w, &c);
+        GetWindowRect(w, &wr);
+        const int W = c.right, H = c.bottom, mid = f.strip / 2;
+        std::vector<HitPoint> v = {
+            {"title strip, middle", on_screen(w, W / 2, mid), HTCAPTION},
+            {"title strip, left end", on_screen(w, 40, mid), HTCAPTION},
+            {"title strip, just left of minimise", on_screen(w, f.min_x - 2, mid), HTCAPTION},
+            {"minimise button", on_screen(w, f.min_x + f.button_w / 2, mid), HTMINBUTTON},
+            {"maximise button", on_screen(w, f.min_x + f.button_w + f.button_w / 2, mid), HTMAXBUTTON},
+            {"close button", on_screen(w, f.min_x + 2 * f.button_w + f.button_w / 2, mid), HTCLOSE},
+            {"page, just below the strip", on_screen(w, W / 2, f.strip), HTCLIENT},
+            {"page, middle", on_screen(w, W / 2, H / 2), HTCLIENT},
+            {"page, bottom right inside", on_screen(w, W - 2, H - 2), HTCLIENT},
+        };
+        if (maximized) {
+            v.push_back({"top edge (maximised: the strip)", on_screen(w, W / 2, 0), HTCAPTION});
+            v.push_back({"top right corner (maximised: close)", on_screen(w, W - 1, 0), HTCLOSE});
+        } else {
+            v.push_back({"top edge", on_screen(w, W / 2, 1), HTTOP});
+            v.push_back({"top edge over the maximise button", on_screen(w, f.min_x + f.button_w + f.button_w / 2, 1), HTTOP});
+            v.push_back({"top left corner", on_screen(w, 2, 1), HTTOPLEFT});
+            v.push_back({"top right corner", on_screen(w, W - 3, 1), HTTOPRIGHT});
+            // The system's own frame around the inside (outside it, invisible).
+            const POINT o = on_screen(w, 0, 0);
+            const int left = (o.x + wr.left) / 2, right = (o.x + W + wr.right) / 2, bottom = (o.y + H + wr.bottom) / 2;
+            v.push_back({"left edge", POINT{left, o.y + H / 2}, HTLEFT});
+            v.push_back({"right edge", POINT{right, o.y + H / 2}, HTRIGHT});
+            v.push_back({"bottom edge", POINT{o.x + W / 2, bottom}, HTBOTTOM});
+            v.push_back({"bottom left corner", POINT{left, bottom}, HTBOTTOMLEFT});
+            v.push_back({"bottom right corner", POINT{right, bottom}, HTBOTTOMRIGHT});
+        }
+        return v;
+    }
+
+    // A click on a button of the strip, as the system sends it: down and up over it.
+    void strip_click(HWND w, const FrameLog& f, LRESULT code) {
+        const int i = code == HTMINBUTTON ? 0 : code == HTMAXBUTTON ? 1 : 2;
+        const POINT p = on_screen(w, f.min_x + i * f.button_w + f.button_w / 2, f.strip / 2);
+        PostMessageW(w, WM_NCLBUTTONDOWN, (WPARAM)code, MAKELPARAM(p.x, p.y));
+        PostMessageW(w, WM_NCLBUTTONUP, (WPARAM)code, MAKELPARAM(p.x, p.y));
+        say("  a click on the %s (button messages at %ld,%ld)", ht_name(code), p.x, p.y);
+    }
+
+    // The rows of the strip in the last picture.
+    std::vector<uint8_t> strip_pixels(int strip) const {
+        return std::vector<uint8_t>(m_last.begin(), m_last.begin() + (size_t)m_last_w * std::min(strip, m_last_h) * 4);
+    }
+
+    static size_t pixels_differ(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        if (a.size() != b.size()) return std::max(a.size(), b.size()) / 4;
+        size_t n = 0;
+        for (size_t i = 0; i + 3 < a.size(); i += 4)
+            n += std::abs(a[i] - b[i]) + std::abs(a[i + 1] - b[i + 1]) + std::abs(a[i + 2] - b[i + 2]) > 6;
+        return n;
+    }
+
+    // Windows that could have a taskbar button: only the app's own.
+    void one_taskbar_button(HWND w) {
+        struct All {
+            std::vector<WinState> v;
+        } all;
+        EnumDesktopWindows(m_desk, [](HWND h, LPARAM p) -> BOOL {
+            const WinState s = state_of(h);
+            if (s.visible) ((All*)p)->v.push_back(s);
+            return TRUE;
+        }, (LPARAM)&all);
+        int taskbar = 0;
+        for (const WinState& s : all.v) {
+            const bool button = (s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)));
+            if (!button || s.pid == 0) continue;
+            bool ours = s.pid == m_pid;
+            for (DWORD pid : job_pids()) ours = ours || pid == s.pid;
+            if (!ours) continue;
+            taskbar++;
+            require(s.w == w, "a window other than Poke Vault's could have a taskbar button: " + describe(s));
+        }
+        require(taskbar == 1, std::to_string(taskbar) + " windows could have a taskbar button");
+        say("  one window could have a taskbar button: the app's");
+    }
+
+    // The monitor's work area, and the inside a maximised window must have on it.
+    struct WorkArea {
+        RECT work{}, monitor{};
+        unsigned autohide = 0;
+        RECT expected{};
+    };
+    static WorkArea work_area(HWND w) {
+        WorkArea a;
+        MONITORINFO mi = {sizeof mi};
+        GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
+        a.work = mi.rcWork;
+        a.monitor = mi.rcMonitor;
+        APPBARDATA abd = {sizeof abd};
+        if (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) {
+            const UINT edges[] = {ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM};
+            for (int i = 0; i < 4; i++) {
+                APPBARDATA q = {sizeof q};
+                q.uEdge = edges[i];
+                q.rc = mi.rcMonitor;
+                if (SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &q)) a.autohide |= 1u << i;
+            }
+        }
+        a.expected = a.work; // a hidden taskbar's edge keeps a 2 px line free, so it can still be shown
+        if (a.autohide & 1) a.expected.left += 2;
+        if (a.autohide & 2) a.expected.top += 2;
+        if (a.autohide & 4) a.expected.right -= 2;
+        if (a.autohide & 8) a.expected.bottom -= 2;
+        return a;
+    }
+
+    void maximized_bounds(HWND w) {
+        const WorkArea a = work_area(w);
+        RECT c{};
+        GetClientRect(w, &c);
+        const POINT o = on_screen(w, 0, 0);
+        const RECT in{o.x, o.y, o.x + c.right, o.y + c.bottom};
+        say("  maximised: inside %ld,%ld-%ld,%ld; work area %ld,%ld-%ld,%ld; monitor %ld,%ld-%ld,%ld; taskbar hidden on edges %u",
+            in.left, in.top, in.right, in.bottom, a.work.left, a.work.top, a.work.right, a.work.bottom, a.monitor.left,
+            a.monitor.top, a.monitor.right, a.monitor.bottom, a.autohide);
+        require(EqualRect(&in, &a.expected), "the maximised window's inside is not the monitor's work area");
+    }
+
+    // The system menu (a "#32768" window of the app) shown on the desktop, or NULL.
+    HWND system_menu_window() const {
+        struct Find {
+            DWORD pid;
+            HWND found = NULL;
+        } f{m_pid};
+        EnumDesktopWindows(m_desk, [](HWND h, LPARAM p) -> BOOL {
+            auto* f = (Find*)p;
+            wchar_t cls[32] = L"";
+            GetClassNameW(h, cls, 32);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            if (pid == f->pid && wcscmp(cls, L"#32768") == 0 && IsWindowVisible(h)) f->found = h;
+            return TRUE;
+        }, (LPARAM)&f);
+        return f.found;
+    }
+
+    // The zones the host UI logged after each controller press since the app started, in order.
+    std::vector<std::string> zones_logged() const {
+        std::vector<std::string> v;
+        std::istringstream log(log_since_start());
+        for (std::string line; std::getline(log, line);) {
+            const size_t at = line.find("host UI: tab ");
+            const size_t z = at == std::string::npos ? at : line.find(", zone ", at);
+            if (z != std::string::npos) v.push_back(line.substr(z + 7, line.find(',', z + 7) - z - 7));
+        }
+        return v;
+    }
+
+    // Lines of host.log since the app started that hold `what` and not `but_not`.
+    size_t lines_with(const std::string& what, const std::string& but_not = "") const {
+        size_t n = 0;
+        std::istringstream log(log_since_start());
+        for (std::string line; std::getline(log, line);)
+            n += line.find(what) != std::string::npos && (but_not.empty() || line.find(but_not) == std::string::npos);
+        return n;
+    }
+
+    // Presses and releases on the strip that are not clicks: none of them may act.
+    void no_click(HWND w, const FrameLog& f, const char* what, LRESULT down, LRESULT up, bool up_arrives) {
+        const auto at = [&](LRESULT code) {
+            const int i = code == HTMINBUTTON ? 0 : code == HTMAXBUTTON ? 1 : code == HTCLOSE ? 2 : -1;
+            return i < 0 ? on_screen(w, 300, f.strip / 2) : on_screen(w, f.min_x + i * f.button_w + f.button_w / 2, f.strip / 2);
+        };
+        const size_t clicks = lines_with(" by click"), asks = lines_with("close confirmation opened");
+        const bool zoomed = IsZoomed(w) != FALSE;
+        const POINT d = at(down), u = at(up);
+        PostMessageW(w, WM_NCLBUTTONDOWN, (WPARAM)down, MAKELPARAM(d.x, d.y));
+        if (up_arrives) PostMessageW(w, WM_NCLBUTTONUP, (WPARAM)up, MAKELPARAM(u.x, u.y)); // at once: no time out helps
+        Sleep(700);
+        require(WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT, std::string(what) + ": the app ended");
+        require(lines_with(" by click") == clicks, std::string(what) + ": a button acted");
+        require(lines_with("close confirmation opened") == asks, std::string(what) + ": the close confirmation opened");
+        require((IsZoomed(w) != FALSE) == zoomed && !IsIconic(w), std::string(what) + ": the window changed");
+        say("  %s: no click, the window and the app as they were", what);
+    }
+
+    void frame() {
+        m_own_appdata = true;
+
+        // 1. The shelf: what each point of the window is, restored and maximised; pictures; one taskbar button.
+        fresh_profile(true);
+        HWND w = start(L" --mute");
+        resize_client(w, 1280, 720);
+        FrameLog f = wait_frame("restored", 10);
+        say("  %s", f.line.c_str());
+        require(f.strip > 0 && f.button_w > 0, "host.log does not describe the title strip");
+        one_taskbar_button(w);
+        hit_table(w, "restored, 1280x720 page", frame_points(w, f, false));
+        Sleep(500);
+        require(capture(w, "frame-shelf-1280"), "cannot capture the shelf");
+        require(picture_in(RECT{0, 0, (LONG)m_last_w, (LONG)f.strip}), "the title strip is one flat colour");
+        {
+            // Smaller than the smallest window: the system keeps the inside at 1280 x (720 + the strip).
+            SetWindowPos(w, NULL, 0, 0, 800, 500, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            Sleep(800);
+            RECT c{};
+            GetClientRect(w, &c);
+            const int min_w = 1280, min_h = 720 + f.strip;
+            for (const auto t0 = Clock::now(); (f = frame_log()).page_w != c.right || f.page_h != c.bottom - f.strip;) {
+                require(seconds_since(t0) < 5, "host.log does not describe the page after a resize below the smallest window");
+                Sleep(100);
+            }
+            say("  asked for an 800x500 window: inside %ldx%ld (at least %dx%d), page %dx%d", c.right, c.bottom, min_w, min_h, f.page_w,
+                f.page_h);
+            require(c.right >= min_w && c.bottom >= min_h, "the window became smaller than the smallest one");
+            require(f.page_w >= 1280 && f.page_h >= 720, "the page became smaller than 1280x720");
+        }
+        resize_client(w, 1910, 1060);
+        Sleep(700);
+        require(capture(w, "frame-shelf-1910"), "cannot capture the shelf at 1910x1060");
+        PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+        f = wait_frame("maximised", 10);
+        Sleep(700);
+        say("  %s", f.line.c_str());
+        maximized_bounds(w);
+        hit_table(w, "maximised", frame_points(w, f, true));
+        require(capture(w, "frame-shelf-maximised"), "cannot capture the maximised shelf");
+        PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+        f = wait_frame("restored", 10);
+        close_normally(w, 20);
+        // The other theme: its strip, and the same strip dimmed.
+        fresh_profile(true);
+        std::ofstream(paths.config(), std::ios::binary)
+            << "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,"
+               "\"gameVolume\":0,\"stadiumVolume\":0,\"animations\":true,\"theme\":\"ultraball\"}";
+        w = start(L" --mute --then-open front-app,front-other@2");
+        resize_client(w, 1280, 720);
+        f = frame_log();
+        wait_log("window frame: in front: the app (title strip as for the app) [as set", 10);
+        Sleep(500);
+        require(capture(w, "frame-ultraball"), "cannot capture the other theme");
+        const std::vector<uint8_t> ultra = strip_pixels(f.strip);
+        wait_log("window frame: in front: another program (title strip dimmed) [as set", 6);
+        Sleep(600);
+        require(capture(w, "frame-ultraball-dimmed"), "cannot capture the other theme dimmed");
+        require(pixels_differ(ultra, strip_pixels(f.strip)) > 0, "the other theme's strip does not dim");
+        require(picture_in(RECT{0, 0, (LONG)m_last_w, (LONG)f.strip}), "the other theme's strip is one flat colour");
+        say("  the other theme (Ultra Ball): its strip pictured, and dimmed for another program");
+        close_normally(w, 20);
+
+        // 2. Red running: the strip looks the same with the game in front as with the app in front,
+        //    and dims for another program; the game follows every move, snap, maximise, minimise and
+        //    restore; the system menu; its Close and the close button ask first.
+        profile_with_save_a();
+        m_confirm_close = false;
+        // This desktop has no foreground window (nobody works on it): the app is told who is in front
+        // (--then-open front-...), and the strip is pictured for each.
+        w = start(L" --play pokered --mute --answer-close esc,close --then-open "
+                  L"front-game,front-app,front-other,front-real,wait-6,pad-2-menu,pad-2-left,pad-2-up,pad-2-down,pad-2-left,pad-2-down@12");
+        m_confirm_close = true;
+        resize_client(w, 1280, 720);
+        f = frame_log();
+        wait_live_games(w, 1, 30);
+        wait_log("window frame: in front: nobody (title strip as for the app)", 5);
+        wait_log("window frame: in front: a game window (title strip as for the app) [as set", 25);
+        Sleep(600);
+        require(capture(w, "frame-game-in-front"), "cannot capture the app with the game in front");
+        const std::vector<uint8_t> game_front = strip_pixels(f.strip);
+        wait_log("window frame: in front: the app (title strip as for the app) [as set", 6);
+        Sleep(600);
+        require(capture(w, "frame-app-in-front"), "cannot capture the app in front");
+        const std::vector<uint8_t> app_front = strip_pixels(f.strip);
+        const size_t same = pixels_differ(game_front, app_front);
+        say("  the title strip with the game in front and with the app in front: %zu pixel(s) differ", same);
+        require(same == 0, "the title strip changes when the game window has the foreground");
+        wait_log("window frame: in front: another program (title strip dimmed) [as set", 6);
+        Sleep(600);
+        require(capture(w, "frame-other-in-front"), "cannot capture the app behind another program");
+        const size_t dimmed = pixels_differ(app_front, strip_pixels(f.strip));
+        say("  another program in front: the title strip dimmed (%zu pixel(s) differ)", dimmed);
+        require(dimmed > 0, "the title strip does not dim for another program");
+        wait_log_count("window frame: in front: nobody (title strip as for the app)", 2, 6);
+        {
+            // The real foreground, with no override: the game window put in front of this desktop.
+            const auto games = live_games(w);
+            require(games.size() == 1, "Red's window is not shown");
+            const HWND game = games[0].w;
+            BOOL set = FALSE;
+            HWND front = NULL;
+            DWORD err = 0;
+            std::thread([&] { // a thread of this desktop (the check's own thread is on the user's)
+                if (!SetThreadDesktop(m_desk)) {
+                    err = GetLastError();
+                    return;
+                }
+                set = SetForegroundWindow(game);
+                err = GetLastError();
+                Sleep(200);
+                front = GetForegroundWindow();
+            }).join();
+            if (front == game) {
+                for (const auto t0 = Clock::now(); !lines_with("window frame: in front: a game window (title strip as for the app)", "[as set");) {
+                    require(seconds_since(t0) < 5, "the game window in front (for real) is not seen as a game window");
+                    Sleep(100);
+                }
+                say("  the game window really in front: the app logged \"in front: a game window\" with no override");
+            } else {
+                say("  this desktop cannot give the foreground to a window (SetForegroundWindow %s, error %lu, foreground %p): "
+                    "the real foreground is not checked here; the classification has its own unit test",
+                    set ? "returned TRUE" : "returned FALSE", err, (void*)front);
+            }
+        }
+        // Every step: the game window over its drawn screen, owned by the app.
+        auto placed = [&](const std::string& label) {
+            const auto t0 = Clock::now();
+            for (;;) {
+                const auto games = live_games(w);
+                if (games.size() == 1) {
+                    require(games[0].owner == w, label + ": the game window is no longer owned by the app");
+                    require(capture(w, "frame-" + label), "cannot capture " + label);
+                    const POINT o = on_screen(w, 0, 0);
+                    const RECT in{games[0].r.left - o.x, games[0].r.top - o.y, games[0].r.right - o.x, games[0].r.bottom - o.y};
+                    if (fits_drawn_screen(in)) {
+                        RECT wr{};
+                        GetWindowRect(w, &wr);
+                        say("  %-24s window %ld,%ld %ldx%ld; game window at %ld,%ld in the inside, %ldx%ld, over its drawn screen, owned",
+                            label.c_str(), wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top, in.left, in.top, in.right - in.left,
+                            in.bottom - in.top);
+                        return;
+                    }
+                }
+                require(seconds_since(t0) < 8, label + ": the game window is not over its drawn screen after 8 s");
+                Sleep(250);
+            }
+        };
+        placed("restored");
+        // Presses that are not clicks; then two clicks in one go: both act, in order.
+        no_click(w, f, "down on close, up on the strip", HTCLOSE, HTCAPTION, true);
+        no_click(w, f, "down on maximise, up on close", HTMAXBUTTON, HTCLOSE, true);
+        no_click(w, f, "down on minimise, up outside the window", HTMINBUTTON, HTMINBUTTON, false);
+        {
+            const size_t clicks = lines_with("maximise/restore by click");
+            RECT before{}, after{};
+            GetWindowRect(w, &before);
+            strip_click(w, f, HTMAXBUTTON);
+            strip_click(w, f, HTMAXBUTTON);
+            for (const auto t0 = Clock::now(); lines_with("maximise/restore by click") < clicks + 2;) {
+                require(seconds_since(t0) < 5, "two clicks on maximise in one go did not both act");
+                Sleep(50);
+            }
+            Sleep(1200);
+            GetWindowRect(w, &after);
+            require(!IsZoomed(w) && EqualRect(&before, &after), "two clicks on maximise in one go did not leave the window as it was");
+            say("  two clicks on maximise in one go: both acted (maximised, restored), the window as before at %ld,%ld %ldx%ld",
+                after.left, after.top, after.right - after.left, after.bottom - after.top);
+        }
+        // Alt or F10 alone: no menu mode with nothing to show (the keys would seem dead).
+        {
+            PostMessageW(w, WM_SYSCOMMAND, SC_KEYMENU, 0);
+            Sleep(500);
+            GUITHREADINFO gi = {sizeof gi};
+            GetGUIThreadInfo(GetWindowThreadProcessId(w, NULL), &gi);
+            say("  Alt alone: the app's thread %s menu mode", (gi.flags & GUI_INMENUMODE) ? "IS IN" : "is not in");
+            require(!(gi.flags & GUI_INMENUMODE) && !system_menu_window(), "Alt alone put the window in a menu mode");
+        }
+        {
+            RECT r{};
+            GetWindowRect(w, &r);
+            SetWindowPos(w, NULL, r.left + 160, r.top + 90, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            placed("moved");
+            // Win+Left cannot be pressed on this desktop: the window is put where snapping puts it (the
+            // left half of the work area; no smaller than the smallest window).
+            const WorkArea a = work_area(w);
+            SetWindowPos(w, NULL, a.work.left, a.work.top, (a.work.right - a.work.left) / 2, a.work.bottom - a.work.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            placed("left-half");
+        }
+        strip_click(w, f, HTMAXBUTTON);
+        wait_frame("maximised", 10);
+        placed("maximised");
+        maximized_bounds(w);
+        strip_click(w, f = frame_log(), HTMAXBUTTON);
+        wait_frame("restored", 10);
+        placed("restored-again");
+        strip_click(w, f = frame_log(), HTMINBUTTON);
+        for (const auto t0 = Clock::now(); !IsIconic(w);) {
+            require(seconds_since(t0) < 5, "the minimise button did not minimise the window");
+            Sleep(50);
+        }
+        wait_live_games(w, 0, 3);
+        say("  minimised: no game window shows");
+        PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0); // as a click on the taskbar button does
+        for (const auto t0 = Clock::now(); IsIconic(w);) {
+            require(seconds_since(t0) < 5, "the window did not come back");
+            Sleep(50);
+        }
+        placed("restored-from-taskbar");
+        one_taskbar_button(w);
+
+        // The system menu by Alt+Space, under the left end of the strip.
+        PostMessageW(w, WM_SYSCOMMAND, SC_KEYMENU, ' ');
+        HWND menu = NULL;
+        for (const auto t0 = Clock::now(); !(menu = system_menu_window());) {
+            require(seconds_since(t0) < 5, "Alt+Space did not open the system menu");
+            Sleep(50);
+        }
+        RECT mr{};
+        GetWindowRect(menu, &mr);
+        const POINT strip_left = on_screen(w, 0, f.strip);
+        say("  Alt+Space: the system menu at %ld,%ld %ldx%ld (the strip's left end below is at %ld,%ld)", mr.left, mr.top,
+            mr.right - mr.left, mr.bottom - mr.top, strip_left.x, strip_left.y);
+        {
+            // Whether the app's frames go on while the menu is open (the frame loop writes this line).
+            const auto t0 = Clock::now();
+            while (!lines_with("window frame: system menu opened by Alt+Space") && seconds_since(t0) < 1.5) Sleep(50);
+            say("  while the menu is open the app's frames %s (window thread %lu, menu's thread the same)",
+                lines_with("window frame: system menu opened by Alt+Space") ? "go on" : "wait for it to close",
+                GetWindowThreadProcessId(w, NULL));
+        }
+        require(std::abs(mr.left - strip_left.x) <= 8 && std::abs(mr.top - strip_left.y) <= 8, "the system menu is not at the title strip");
+        PostMessageW(w, WM_CANCELMODE, 0, 0);
+        for (const auto t0 = Clock::now(); system_menu_window();) {
+            require(seconds_since(t0) < 5, "the system menu did not close");
+            Sleep(50);
+        }
+        wait_log("window frame: system menu opened by Alt+Space", 5);
+        // The same from the key itself (Alt+Space arrives as a system character).
+        PostMessageW(w, WM_SYSCHAR, ' ', 1 << 29);
+        for (const auto t0 = Clock::now(); !system_menu_window();) {
+            require(seconds_since(t0) < 5, "Alt+Space's key message did not open the system menu");
+            Sleep(50);
+        }
+        PostMessageW(w, WM_CANCELMODE, 0, 0);
+        for (const auto t0 = Clock::now(); system_menu_window();) {
+            require(seconds_since(t0) < 5, "the system menu did not close");
+            Sleep(50);
+        }
+        wait_log_count("window frame: system menu opened by Alt+Space", 2, 5);
+        say("  Alt+Space's key message opened it too");
+        // A right click on the strip: the menu where the pointer is.
+        const POINT rc = on_screen(w, 300, f.strip / 2);
+        PostMessageW(w, WM_NCRBUTTONUP, HTCAPTION, MAKELPARAM(rc.x, rc.y));
+        for (const auto t0 = Clock::now(); !(menu = system_menu_window());) {
+            require(seconds_since(t0) < 5, "a right click on the strip did not open the system menu");
+            Sleep(50);
+        }
+        GetWindowRect(menu, &mr);
+        PostMessageW(w, WM_CANCELMODE, 0, 0);
+        for (const auto t0 = Clock::now(); system_menu_window();) {
+            require(seconds_since(t0) < 5, "the system menu did not close");
+            Sleep(50);
+        }
+        wait_log("window frame: system menu opened by a right click", 5);
+        say("  a right click on the strip at %ld,%ld: the system menu at %ld,%ld", rc.x, rc.y, mr.left, mr.top);
+        require(std::abs(mr.left - rc.x) <= 8 && std::abs(mr.top - rc.y) <= 8, "the right-click menu is not at the pointer");
+        // Up from the top-row carts reaches the strip's buttons, Down goes back to the tabs (a second
+        // controller: the first is Red's).
+        {
+            wait_log_count("--then-open pad-2-down: controller 2 down: host UI", 2, 40);
+            Sleep(800);
+            const std::vector<std::string> want = {"tabs", "row", "frame", "tabs", "row", "content"};
+            const std::vector<std::string> got = zones_logged();
+            std::string seen;
+            for (const auto& z : got) seen += " " + z;
+            require(got.size() >= want.size() && std::equal(want.begin(), want.end(), got.end() - want.size()),
+                    "with Red running, Menu, Left, Up, Down, Left, Down did not go tabs, row, frame, tabs, row, content:" + seen);
+            say("  with Red running, by a second controller: Menu, Left, Up, Down, Left, Down went%s", seen.c_str());
+        }
+        // Its Close, with a game running: the confirmation, Cancel focused; Esc keeps the game.
+        const std::string opened = "close confirmation opened with Cancel focused";
+        PostMessageW(w, WM_SYSCOMMAND, SC_CLOSE, 0);
+        wait_log_count(opened, 1, 10);
+        require(WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT, "the system menu's Close closed the app without asking");
+        wait_log("close confirmation answered: Cancel", 5);
+        wait_live_games(w, 1, 5);
+        say("  the system menu's Close asked first (Cancel focused); Esc kept the game");
+        // The close button: the same confirmation; Turn off and close ends the app and the game.
+        strip_click(w, f = frame_log(), HTCLOSE);
+        wait_log_count(opened, 2, 10);
+        wait_log("close confirmation answered: Turn off and close", 5);
+        wait_app_ended(35);
+        sessions_in_log(1);
+        no_locks_left();
+        say("  the close button asked the same; Turn off and close ended the app and its game, saved, no lock left");
+
+        // 3. The buttons by controller, with their tooltips; fullscreen has no strip.
+        fresh_profile(true);
+        const std::vector<std::string> steps = {"pad-1-menu", "pad-1-up", "pad-1-right", "pad-1-right", "pad-1-left",
+                                                "pad-1-a", "wait-2", "pad-1-b", "fullscreen", "wait-3", "fullscreen"};
+        std::wstring list;
+        for (const auto& st : steps) list += (list.empty() ? L"" : L",") + std::wstring(st.begin(), st.end());
+        w = start(L" --mute --then-open " + list + L"@4");
+        resize_client(w, 1280, 720);
+        f = frame_log();
+        wait_log("--then-open pad-1-up: controller 1 up: host UI", 20);
+        wait_log("zone frame", 5);
+        wait_log("tooltip 'Minimise' at", 5);
+        wait_log("tooltip 'Close' at", 10);
+        wait_log("hint bar: Choose, Back, Tabs", 5);
+        wait_log("window frame: maximise/restore by controller", 10);
+        for (const auto t0 = Clock::now(); !IsZoomed(w);) {
+            require(seconds_since(t0) < 5, "A on the maximise button did not maximise the window");
+            Sleep(50);
+        }
+        wait_log("--then-open pad-1-b", 10);
+        for (const auto t0 = Clock::now(); zones_logged().empty() || zones_logged().back() != "tabs";) {
+            require(seconds_since(t0) < 5, "B on the strip's buttons did not go back to the tabs");
+            Sleep(100);
+        }
+        say("  by controller: Up from the tabs reached the strip's buttons (tooltips Minimise, Maximise, Close on focus; the "
+            "hint bar Choose, Back, Tabs), A on maximise maximised the window, B went back to the tabs");
+        wait_log("fullscreen on", 15);
+        f = wait_frame("fullscreen", 5);
+        say("  %s", f.line.c_str());
+        require(f.strip == 0, "fullscreen still has a title strip");
+        {
+            RECT c{};
+            GetClientRect(w, &c);
+            DWORD_PTR got = 0;
+            const POINT corner = on_screen(w, c.right - 3, 2);
+            SendMessageTimeoutW(w, WM_NCHITTEST, 0, MAKELPARAM(corner.x, corner.y), SMTO_ABORTIFHUNG, 2000, &got);
+            const WorkArea a = work_area(w);
+            const POINT o = on_screen(w, 0, 0);
+            const RECT in{o.x, o.y, o.x + c.right, o.y + c.bottom};
+            say("  fullscreen: inside %ld,%ld-%ld,%ld, monitor %ld,%ld-%ld,%ld; the top right corner is %s", in.left, in.top, in.right,
+                in.bottom, a.monitor.left, a.monitor.top, a.monitor.right, a.monitor.bottom, ht_name((LRESULT)got));
+            require(EqualRect(&in, &a.monitor), "fullscreen does not fill the monitor");
+            require((LRESULT)got == HTCLIENT, "fullscreen's top right corner is not the app's");
+        }
+        require(capture(w, "frame-fullscreen"), "cannot capture fullscreen");
+        wait_log("fullscreen off", 10);
+        for (const auto t0 = Clock::now(); (f = frame_log()).strip == 0;) {
+            require(seconds_since(t0) < 5, "the title strip did not come back after fullscreen");
+            Sleep(100);
+        }
+        for (const auto t0 = Clock::now(); (f = frame_log()).line.find("maximised") == std::string::npos;) {
+            require(seconds_since(t0) < 5, "the window was maximised before fullscreen but is not after it");
+            Sleep(100);
+        }
+        say("  after fullscreen, maximised again as before: %s", f.line.c_str());
+        close_normally(w, 20);
+        say("PASS window frame: the window's points (strip, edges, corners, buttons, page), the smallest window, maximised bounds "
+            "on the work area, one taskbar button, both themes, the strip the same with the game in front, presses that are not "
+            "clicks, two clicks in one go, Alt alone, the game window over its screen through move, snap, maximise, minimise and "
+            "restore, the system menu at the strip, the strip's buttons from the top-row carts, Close and the close button asking "
+            "first, the buttons by controller with tooltips and hints, and fullscreen without the strip (maximised again after it)");
+    }
+
     void embed() {
         m_own_appdata = true;
         const std::wstring play = L" --play pokered --mute";
@@ -1807,7 +2513,9 @@ private:
             snprintf(name, sizeof name, "embed-start-%03d", step * 100);
             const auto now = frozen(play, t, name);
             if (o.reference_app.empty()) continue;
+            const int app_strip = m_frozen_strip;
             const auto ref = frozen(play, t, std::string(name) + "-reference", true, o.reference_app);
+            if (!same_strip_as_reference(app_strip, name)) continue;
             const size_t d = differing(now, ref, 8), all = now.size() / 4;
             say("  %s: %zu of %zu pixels differ from the reference app", name, d, all);
             require(d <= all / 1000, std::string(name) + ": the start does not look as it did with the recompiled game");
@@ -2178,7 +2886,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -2215,8 +2923,8 @@ int window_main(int argc, char** argv) {
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
-    if (o.what == "pad" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
-        return usage_window("pad needs --save-a (Red's save), --runtime-dir (an installed game runtime) and --roms");
+    if ((o.what == "pad" || o.what == "frame") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+        return usage_window("pad and frame need --save-a (Red's save), --runtime-dir (an installed game runtime) and --roms");
     if (o.what == "dex" && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("dex needs --save-a (Red's save) and --runtime-dir (an installed game runtime); "
                             "--gen2-saves DIR adds Gold and Crystal");

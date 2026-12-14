@@ -26,8 +26,9 @@
 //                  reaches T seconds, as a click on the tab does; a comma list opens the next one 3 s
 //                  later; with --mute and --data-dir also menu-N (handheld N's menu), cable-menu (the
 //                  first cable's menu), close-menu, pokedex (open for 3 s), pokedex-open (stays open) and
-//                  pokedex-close, turn-off-N (handheld N); wait-S in the list waits S seconds more before
-//                  the next one
+//                  pokedex-close, turn-off-N (handheld N), front-app|game|other (the title strip as if
+//                  that were in front; front-real: as it is); wait-S in the list waits S seconds more
+//                  before the next one
 // --mute           every game is muted, whatever Settings say (checks and other unattended runs)
 // --turn-off-at    test option: every game is turned off S seconds after the app started (as Turn off in
 //                  its menu does)
@@ -47,6 +48,7 @@
 #include "platform/Fs.hpp"
 #include "platform/Log.hpp"
 #include "platform/Win32Util.hpp"
+#include "platform/HostWindow.hpp"
 #include "ui/HostApp.hpp"
 #include "ui/Strings.hpp"
 #include "ui/Widgets.hpp"
@@ -144,9 +146,17 @@ void Main() {
     }
 
     Window::SetTitle(ui::tr(ui::Str::AppName));
+    void* const hwnd = s3d::Platform::Windows::Window::GetHWND();
+    // A sizable window keeps what the system gives such a window (snap, snap layouts, the system
+    // menu, the taskbar button); the app draws its own title strip in it (platform/HostWindow).
     Window::SetStyle(WindowStyle::Sizable);
+    platform::frame::install(hwnd);
     Scene::SetResizeMode(ResizeMode::Actual);
-    Window::SetMinimumFrameBufferSize(Size{1280, 720});
+    {
+        // The smallest window keeps a page of 1280 x 720 below the title strip.
+        const app::frame::Size min = app::frame::min_inside(platform::frame::dpi(hwnd));
+        Window::SetMinimumFrameBufferSize(Size{min.w, min.h});
+    }
     DragDrop::AcceptFilePaths(true); // a folder dropped onto the window can become the ROMs folder
     Window::Maximize();
     // F11 and Alt+Enter toggle fullscreen through the host (also while a game window has the keys).

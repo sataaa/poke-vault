@@ -268,7 +268,7 @@ void HostApp::draw_dock() {
 void HostApp::draw_dex() {
     if (m_dex_k <= 0) return;
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const double grown = ease_out(m_dex_k);
     const bool at_rest = m_dex_k >= 1;
     RectF{0, 0, W, H}.draw(with_alpha(t.scrim, grown));

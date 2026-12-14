@@ -19,6 +19,7 @@ struct Theme {
     ColorF bg, texture, surface, surface_alt, ink, ink_muted;
     ColorF accent, accent_ink, accent_text;
     ColorF band, band_ink, band_muted, band_texture, h_bar;
+    ColorF band_hover, band_press; // over a button of the title strip (on the band) under the pointer, pressed
     ColorF focus, focus_edge, glow;
     ColorF success, success_text, warning, warning_text;
     ColorF danger, danger_fill, danger_ink;

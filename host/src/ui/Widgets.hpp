@@ -19,6 +19,10 @@ enum class Sfx { Tick, Seat, PowerOn, PowerOff, Prompt, Chime, Error, Count };
 struct Ui {
     const Theme* t = &theme_pokeball();
     double u = 1.0; // layout scale
+    // The page: the window's inside below the app's own title strip, where every screen is laid
+    // out and drawn (its top left is 0,0 while drawing). page_top: where it starts in the window.
+    Size page{1280, 720};
+    int page_top = 0;
     // Engine objects can exist only while the engine runs, so the font lives
     // behind a pointer: set in Main() after start-up, released before it returns.
     std::unique_ptr<Font> font_ptr;
@@ -73,6 +77,11 @@ struct Ui {
 extern Ui g_ui;
 
 inline double px(double v) { return g_ui.px(v); }
+// The page's size, for layout (never the window's: the title strip is above the page).
+inline int page_w() { return g_ui.page.x; }
+inline int page_h() { return g_ui.page.y; }
+inline Size page_size() { return g_ui.page; }
+inline Rect page_rect() { return Rect{0, 0, g_ui.page}; }
 inline const Theme& T() { return *g_ui.t; }
 
 // The motion tokens' cubic ease-out (Interaction.hpp).

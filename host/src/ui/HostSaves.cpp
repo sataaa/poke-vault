@@ -115,7 +115,7 @@ void HostApp::saves_edit_failed(app::SaveEdit r, const std::string& err) {
 void HostApp::draw_saves() {
     const Theme& t = T();
     const RectF area = content_area();
-    const double W = Scene::Width();
+    const double W = page_w();
     m_sv_open_t += g_ui.dt;
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
 
@@ -306,7 +306,7 @@ void HostApp::draw_saves() {
     // Right: the open cartridge, sliding open when it changes.
     const double open_k = g_ui.animations ? ease_out(clamp01(m_sv_open_t / 0.16)) : 1.0;
     const ScopedColorMul2D fade{ColorF{1, open_k}};
-    const double bottom = Scene::Height() - px(40);
+    const double bottom = page_h() - px(40);
     const RectF panel{right_x - px(18) * (1.0 - open_k), top, right_w, std::max(px(400), bottom - top)};
     const RectF body = card_with_header(panel, u8(game.game.title), tr(Str::SvTitle), game_color(gid));
     const RectF view{body.x + px(32), body.y + px(24), body.w - px(64), body.h - px(24 + 24)};
@@ -598,7 +598,7 @@ void HostApp::draw_saves() {
 
 void HostApp::draw_backups_modal(double scale) {
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const int n = std::min((int)m_sv_backups.size(), app::SaveLibrary::kBackupsKept);
     const bool locked = !m_sv_target_deleted && m_library->is_locked(m_sv_target);
     const double row_h = px(56), gap = px(8);
@@ -684,7 +684,7 @@ void HostApp::draw_backups_modal(double scale) {
 
 void HostApp::draw_delete_modal(double scale) {
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
