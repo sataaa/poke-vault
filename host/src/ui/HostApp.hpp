@@ -229,6 +229,12 @@ private:
     void hide_held_input(int pad);
     void handle_pad_menu();
     void draw_cart_menu();
+    // A top-row cart dragged down onto the stage (HostStage.cpp).
+    void begin_cart_drag(int game, const RectF& cart);
+    void update_cart_drag();
+    void cancel_cart_drag(); // Esc: the dragged cart flies back
+    void ask_turn_off_for(int index); // the confirm before Stadium turns the running games off
+    String link_refusal_note(int game, const Handheld* target) const; // why it cannot start joined to `target`
     double stage_reveal() const;
     void draw_saves();
     void draw_backups_modal(double scale);
@@ -303,6 +309,24 @@ private:
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
     String outcome_details(const app::SessionOutcome& o) const;
     void show_toast(const String& s);
+    // A toast that offers Undo for 6 s (a save put in a cartridge, a save deleted).
+    enum class UndoKind { None, Swap, Delete };
+    void show_undo_toast(const String& s, UndoKind kind, const std::string& game_id, const std::string& save_id,
+                         const std::string& previous, const std::filesystem::path& backup = {});
+    bool undo_offered() const; // its toast shows and the change can still be taken back
+    bool undo_acts() const;    // ... and no dialog is open (keys, Y, the pill and its hint)
+    double toast_alpha() const;
+    void undo_last();
+    // Controllers that may move the host UI, and what they pressed this frame (g_ui.pad_nav).
+    void update_pad_nav();
+    app::nav::Gate pad_gate() const;
+    void inject_pad(const std::string& what); // --then-open pad-<slot>-<button> (checks)
+    void log_pad_state();                     // what the host UI shows after a simulated press (checks)
+    void toggle_fullscreen();
+    void toggle_ui_sounds();
+    RectF draw_quick_mute(double right, double cy); // returns its rectangle
+    void draw_hint_bar();
+    void draw_tooltips();
     // What a save says about itself, read again only when the library changes.
     const app::SaveSummary& summary(const std::string& save_id) const;
     const app::SaveSummary& file_summary(const std::filesystem::path& file);
@@ -366,7 +390,6 @@ private:
     std::vector<int> m_n64_keys_hidden;    // keys held since the game could not see them, until released
     std::map<int, platform::pad::Port> m_n64_pads_hidden; // the same per controller
     int m_confirm_start = -1;              // the game the confirm dialog is about
-    app::pak::DialogPads m_dialog_pads;
 
     // Transfer Pak picker
     app::pak::Picker m_pak;
@@ -433,6 +456,14 @@ private:
     double m_cart_menu_t = 0;
     int m_cart_item = 0; // 0 on its own, 1 connected
     int m_row_focus = 0;
+    int m_drag_cart = -1;          // the top-row cart being dragged onto the stage, -1: none
+    Vec2 m_drag_grab{0, 0};        // where the pointer holds it, from its corner
+    RectF m_drag_home;             // its place in the row
+    int m_drag_back = -1;          // a dropped cart flying back to the row
+    RectF m_drag_back_from;
+    double m_drag_back_t = 0;
+    std::vector<RectF> m_shells;   // each handheld's shell as last drawn
+    RectF m_row_band;              // the top row as last drawn (a drag leaves it downward onto the stage)
 
     // modal
     Modal m_modal = Modal::None;
@@ -445,7 +476,24 @@ private:
     int m_modal_focus = 0;
     double m_copied_t = -1;
 
+    // undo
+    UndoKind m_undo = UndoKind::None;
+    std::string m_undo_game, m_undo_save, m_undo_previous;
+    std::filesystem::path m_undo_backup; // the deleted save's bytes (empty: it had none)
+    int m_click_undo = 0;                // checks: frames left of a simulated click on the Undo pill
+    bool m_click_undo_now = false;
+    Feel m_undo_feel; // the toast's Undo pill this frame
+
+    // controllers in the host UI
+    std::map<int, app::nav::PadState> m_pads;     // per pad key
+    int m_pad_modal = 0;                          // the dialog open when the controllers were last read
+    uint32 m_pad_injected = 0;                    // --then-open pad-...: this frame's simulated presses
+    bool m_pad_state_log = false;
+    bool m_shell_tip_showing = false;             // the tip beside a handheld shows now (counted when it goes)
+    bool m_save_config_later = false;             // the config changed while drawing: stored at the frame's end
+
     // toast
+    double m_toast_len = 0; // seconds it shows
     String m_toast;
     String m_toast_games; // not empty: a link cable toast
     bool m_toast_logged = false;

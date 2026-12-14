@@ -1,6 +1,7 @@
 #include "TransferPak.hpp"
 
 #include <algorithm>
+#include <map>
 
 #include "../platform/Fs.hpp"
 #include "../platform/PadBits.hpp"
@@ -176,25 +177,6 @@ platform::GameVariables load(const std::vector<PakCart>& carts, const fs::path& 
         const std::wstring name = L"PSR_TRANSFER_PAK_P" + std::to_wstring(c.port);
         out.push_back({name + L"_ROM", fs::absolute(c.rom).wstring()});
         out.push_back({name + L"_SAVE", fs::absolute(copy).wstring()});
-    }
-    return out;
-}
-
-uint32_t DialogPads::pressed(int pad, uint32_t held, double now) {
-    using namespace platform;
-    constexpr uint32_t kDirections = pad::Left | pad::Right | pad::Up | pad::Down;
-    const auto [it, is_new] = m_pads.try_emplace(pad);
-    Pad& p = it->second;
-    if (is_new) p.ignored = held;
-    p.ignored &= held;
-    held &= ~p.ignored;
-    uint32_t out = held & ~p.held;
-    p.held = held;
-    if (out & kDirections) {
-        p.repeat_at = now + kRepeatAfter;
-    } else if ((held & kDirections) && now >= p.repeat_at) {
-        out |= held & kDirections;
-        p.repeat_at = now + kRepeatEvery;
     }
     return out;
 }

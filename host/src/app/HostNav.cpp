@@ -1,0 +1,172 @@
+#include "HostNav.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace pv::app::nav {
+
+namespace {
+
+bool has(const std::vector<int>& v, int x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+
+// Directions of a stick, with a lower threshold to let go than to press, so a stick resting
+// near the edge does not flicker.
+uint32_t stick_directions(double x, double y, uint32_t& stick) {
+    auto axis = [&](double v, Button neg, Button pos) {
+        uint32_t m = 0;
+        const bool had_neg = stick & bit(neg), had_pos = stick & bit(pos);
+        if (v <= -(had_neg ? kStickRelease : kStickPress)) m |= bit(neg);
+        if (v >= (had_pos ? kStickRelease : kStickPress)) m |= bit(pos);
+        return m;
+    };
+    const uint32_t h = axis(x, Button::Left, Button::Right), v = axis(y, Button::Up, Button::Down);
+    // Slanted: the larger axis only.
+    stick = h && v ? (std::abs(x) >= std::abs(y) ? h : v) : (h | v);
+    return stick;
+}
+
+} // namespace
+
+int xinput_code(Button b) {
+    switch (b) {
+    case Button::Up: return xi::DpadUp;
+    case Button::Down: return xi::DpadDown;
+    case Button::Left: return xi::DpadLeft;
+    case Button::Right: return xi::DpadRight;
+    case Button::Confirm: return xi::A;
+    case Button::Back: return xi::B;
+    case Button::TabPrev: return xi::LShoulder;
+    case Button::TabNext: return xi::RShoulder;
+    case Button::Menu: return xi::Start;
+    case Button::Extra: return xi::X;
+    case Button::Undo: return xi::Y;
+    default: return -1;
+    }
+}
+
+int generic_code(const Bindings& b, Button button) {
+    switch (button) {
+    case Button::Confirm: return b.generic[(int)GbButton::A];
+    case Button::Back: return b.generic[(int)GbButton::B];
+    case Button::Menu: return b.generic[(int)GbButton::Start];
+    default: return -1;
+    }
+}
+
+uint32_t from_xinput(const std::vector<int>& held, double x, double y, uint32_t& stick) {
+    uint32_t m = stick_directions(x, y, stick);
+    for (int i = 0; i < (int)Button::Count; i++)
+        if (const int code = xinput_code((Button)i); code >= 0 && has(held, code)) m |= bit((Button)i);
+    return m;
+}
+
+uint32_t from_generic(const Bindings& b, const std::vector<int>& held, double x, double y, uint32_t hat, uint32_t& stick) {
+    uint32_t m = stick_directions(x, y, stick);
+    if (hat & gb_button_bit(GbButton::Up)) m |= bit(Button::Up);
+    if (hat & gb_button_bit(GbButton::Down)) m |= bit(Button::Down);
+    if (hat & gb_button_bit(GbButton::Left)) m |= bit(Button::Left);
+    if (hat & gb_button_bit(GbButton::Right)) m |= bit(Button::Right);
+    // Directions the player bound to buttons count too.
+    const std::pair<GbButton, Button> dirs[] = {
+        {GbButton::Up, Button::Up}, {GbButton::Down, Button::Down}, {GbButton::Left, Button::Left}, {GbButton::Right, Button::Right}};
+    for (const auto& [gb, nav] : dirs)
+        if (b.generic[(int)gb] != kNoBinding && has(held, b.generic[(int)gb])) m |= bit(nav);
+    for (Button nav : {Button::Confirm, Button::Back, Button::Menu})
+        if (const int code = generic_code(b, nav); code != kNoBinding && has(held, code)) m |= bit(nav);
+    return m;
+}
+
+uint32_t Repeat::step(uint32_t held, double now) {
+    blocked &= held; // let go: no longer held back
+    const uint32_t live = held & ~blocked;
+    uint32_t pressed = live & ~last;
+    const uint32_t dirs = live & kDirections;
+    if ((pressed & kDirections) || dirs != (last & kDirections)) {
+        next = now + kRepeatDelay;
+    } else if (dirs && now >= next) {
+        pressed |= dirs;
+        next = now + kRepeatRate;
+    }
+    last = live;
+    return pressed;
+}
+
+uint32_t presses(PadState& p, uint32_t held, bool host, double now) {
+    if (!p.seen || !host) {
+        p.seen = true;
+        p.repeat.reset(held);
+        p.repeat.step(held, now);
+        return 0;
+    }
+    return p.repeat.step(held, now);
+}
+
+void keep_connected(std::map<int, PadState>& pads, const std::vector<int>& keys) {
+    for (auto it = pads.begin(); it != pads.end();)
+        it = has(keys, it->first) ? std::next(it) : pads.erase(it);
+}
+
+uint32_t dialog_gb_buttons(uint32_t nav) {
+    const std::pair<Button, GbButton> map[] = {{Button::Up, GbButton::Up},     {Button::Down, GbButton::Down},
+                                               {Button::Left, GbButton::Left}, {Button::Right, GbButton::Right},
+                                               {Button::Confirm, GbButton::A}, {Button::Back, GbButton::B},
+                                               {Button::Menu, GbButton::Start}};
+    uint32_t out = 0;
+    for (const auto& [b, gb] : map)
+        if (nav & bit(b)) out |= gb_button_bit(gb);
+    return out;
+}
+
+std::vector<HintItem> hint_items(const HintPage& p) {
+    if (p.onboarding || p.transfer_pak) return {};
+    if (p.stage && !p.modal && !p.dex) return {};
+    std::vector<HintItem> h;
+    if (p.modal) {
+        h = {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}};
+        return h; // nothing of the page under a dialog, Undo neither
+    }
+    if (p.dex) {
+        h = {{Button::TabNext, HintLabel::Filter}, {Button::Back, HintLabel::Close}};
+    } else {
+        h.push_back({Button::Confirm, p.shelf ? HintLabel::Play : HintLabel::Choose});
+        if (p.shelf && p.manage) h.push_back({Button::Extra, HintLabel::Manage});
+        h.push_back({Button::TabNext, HintLabel::Tabs});
+        h.push_back({Button::Menu, HintLabel::Menu});
+    }
+    if (p.undo) h.push_back({Button::Undo, HintLabel::Undo});
+    return h;
+}
+
+HintDevice hint_device(HintDevice before, bool key_pressed, bool pad_pressed, ControllerKind pad_kind) {
+    if (pad_pressed) return pad_kind == ControllerKind::XInput ? HintDevice::XInput : HintDevice::Generic;
+    if (key_pressed) return HintDevice::Keys;
+    return before;
+}
+
+Use pad_use(const Gate& g, ControllerKind kind, int index, int key) {
+    if (!g.window_active || g.capturing) return Use::Off;
+    if (key == g.menu_pad || has(g.game_pads, key)) return Use::Game;
+    const bool runtime = std::any_of(g.runtime_slots.begin(), g.runtime_slots.end(), [](int s) { return s >= 0; });
+    if (runtime && (kind == ControllerKind::Generic || g.generic_connected)) return Use::Game;
+    if (kind == ControllerKind::XInput && has(g.runtime_slots, index)) return Use::Game;
+    return Use::Host;
+}
+
+void add_routed_pads(Gate& g, const InputRouting& r, const std::vector<int>& keys) {
+    for (int key : keys)
+        if (pad_game(r, key) >= 0 && !has(g.game_pads, key)) g.game_pads.push_back(key);
+}
+
+int next_game(const std::vector<bool>& live, int focus, int dir) {
+    const int n = (int)live.size();
+    if (n == 0 || (dir != 1 && dir != -1)) return -1;
+    int at = focus >= 0 && focus < n ? focus : (dir > 0 ? -1 : n);
+    for (int step = 0; step < n; step++) {
+        at = ((at + dir) % n + n) % n;
+        if (at == focus) return -1;
+        if (live[at]) return at;
+    }
+    return -1;
+}
+
+} // namespace pv::app::nav

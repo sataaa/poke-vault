@@ -169,13 +169,13 @@ int HostApp::run_buttons(const std::vector<UiButton>& buttons, int& focus, bool 
     }
     int pressed = -1;
     if (keys && !usable.empty()) {
-        const bool back = KeyLeft.down() || KeyUp.down() || (KeyTab.down() && (KeyShift.pressed()));
-        const bool next = KeyRight.down() || KeyDown.down() || (KeyTab.down() && !KeyShift.pressed());
+        const bool back = nav_left() || nav_up() || (key_tab() && KeyShift.pressed());
+        const bool next = nav_right() || nav_down() || (key_tab() && !KeyShift.pressed());
         if (back) pos = (pos + (int)usable.size() - 1) % (int)usable.size();
         if (next) pos = (pos + 1) % (int)usable.size();
         if (back || next) g_ui.play(Sfx::Tick);
         focus = buttons[usable[pos]].id;
-        if (KeyEnter.down() || KeySpace.down()) pressed = focus;
+        if (nav_enter() || key_space()) pressed = focus;
     }
     for (const UiButton& b : buttons)
         if (pill_button(b.r, b.label, b.kind, keys && b.id == focus, b.enabled, b.font)) pressed = b.id;
@@ -422,7 +422,7 @@ void HostApp::draw_runtime_page() {
     }
 
     // Up from the first button goes to the tabs, as on the Settings page.
-    if (keys && m_rt_focus == kBack && KeyUp.down()) {
+    if (keys && m_rt_focus == kBack && nav_up()) {
         m_zone = Zone::Tabs;
         m_tab_focus = (int)m_tab;
         m_keys_used_frame = Scene::FrameCount();
@@ -474,7 +474,10 @@ double HostApp::draw_runtime_top_pill(double right) {
     const double k = m_rt.total ? std::clamp((double)m_rt.done / (double)m_rt.total, 0.0, 1.0) : 0.0;
     RectF{r.x + px(14), r.y + r.h - px(9), (r.w - px(28)) * k, px(3)}.draw(t.band_ink);
     text_center(label, 17, r.center() - Vec2{0, px(2)}, t.band_ink);
-    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+    if (f.over) {
+        Cursor::RequestStyle(CursorStyle::Hand);
+        tooltip_offer(key_of(r), r, tr(Str::TipRuntimePill), false);
+    }
     if (f.fired) open_runtime_page();
     return r.x;
 }

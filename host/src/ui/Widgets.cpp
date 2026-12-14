@@ -171,6 +171,7 @@ void begin_frame_input() {
     platform::take_left_button_messages(&raw.message_downs, &raw.message_ups);
     raw.device_held = platform::left_button_down_now();
     g_ui.pointer = g_ui.pointer_tracker.step(raw);
+    if (g_ui.test_pointer) g_ui.pointer = *std::exchange(g_ui.test_pointer, std::nullopt);
     if (g_ui.pointer_tracker.filled_in())
         PV_LOG("left button: a press the engine did not report (%d down and %d up messages, engine %s, window %s)",
                raw.message_downs, raw.message_ups, raw.held ? "held" : "not held",
@@ -187,8 +188,11 @@ void begin_frame_input() {
     const bool moved = known && now_known && (x != last_x || y != last_y);
     known = now_known;
     last_x = x, last_y = y;
-    if (keys) g_ui.focus_visible = true;
+    g_ui.hint_device = app::nav::hint_device(g_ui.hint_device, keys, g_ui.pad_nav != 0, g_ui.pad_last_kind);
+    g_ui.pad_last = g_ui.hint_device != app::nav::HintDevice::Keys;
+    if (keys || g_ui.pad_nav) g_ui.focus_visible = true;
     else if (mouse_down() || MouseR.down() || moved) g_ui.focus_visible = false;
+    g_ui.tip = {}; // offered again by this frame's controls
     // Forget the clickables that were not drawn lately.
     const uint64 now = Scene::FrameCount();
     std::erase_if(g_feel, [&](const auto& kv) { return kv.second.frame + 2 < now; });
@@ -551,6 +555,109 @@ RectF link_toast(const String& message, const String& games, double alpha, bool 
     text_left_center(message, 24, Vec2{x, r.center().y - px(15)}, with_alpha(t.toast_ink, alpha));
     text_left_center(games, 20, Vec2{x, r.center().y + px(17)}, with_alpha(t.toast_muted, alpha));
     return r;
+}
+
+namespace {
+
+constexpr double kToastActionGap = 18;
+
+double action_pill_w(const String& action) { return pill_width(action, 20, 20); }
+
+} // namespace
+
+RectF action_toast_button(const String& message, const String& action, bool top) {
+    const double aw = action_pill_w(action), h = px(64);
+    const double w = px(30) + text_width(message, 24) + px(kToastActionGap) + aw + px(12);
+    const RectF r{Scene::Width() / 2.0 - w / 2, top ? px(16) : Scene::Height() - px(110), w, h};
+    return RectF{r.x + r.w - px(12) - aw, r.y + px(12), aw, h - px(24)};
+}
+
+RectF action_toast(const String& message, const String& action, double alpha, bool top, bool focused, const Feel* f) {
+    if (alpha <= 0) return {};
+    const Theme& t = T();
+    const RectF ar = action_toast_button(message, action, top);
+    const double h = px(64);
+    const double w = px(30) + text_width(message, 24) + px(kToastActionGap) + ar.w + px(12);
+    const RectF r{ar.x + ar.w + px(12) - w, ar.y - px(12), w, h};
+    RoundRect rr = r.rounded(h / 2);
+    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
+    rr.draw(with_alpha(t.toast_bg, alpha));
+    text_left_center(message, 24, Vec2{r.x + px(30), r.center().y}, with_alpha(t.toast_ink, alpha));
+    const RoundRect pill = ar.rounded(ar.h / 2);
+    pill.drawFrame(px(2), 0, with_alpha(t.toast_ink, 0.55 * alpha));
+    if (f) {
+        if (f->hover > 0) pill.draw(with_alpha(t.toast_ink, 0.12 * f->hover * alpha));
+        if (f->press > 0) pill.draw(with_alpha(t.toast_ink, 0.18 * f->press * alpha));
+    }
+    text_center(action, 20, ar.center(), with_alpha(t.toast_ink, alpha));
+    if (focused) focus_ring(pill);
+    return ar;
+}
+
+void tooltip_offer(uint64 key, const RectF& anchor, const String& text, bool focused, double delay) {
+    if (!key || text.isEmpty()) return;
+    // The pointer's control wins over a focused one; otherwise the last offer of the frame.
+    if (g_ui.tip.key && !g_ui.tip.focused && focused) return;
+    g_ui.tip = {key, anchor, text, focused, delay};
+}
+
+bool draw_tooltip(const std::vector<RectF>& avoid) {
+    const auto& o = g_ui.tip;
+    if (!g_ui.tip_clock.step(o.key, o.focused, g_ui.dt, o.delay)) return false;
+    const Theme& t = T();
+    const double w = text_width(o.text, 17) + px(28), h = px(17 * 1.3 + 16);
+    std::vector<ix::Box> boxes;
+    for (const RectF& a : avoid) boxes.push_back({a.x, a.y, a.w, a.h});
+    const ix::TipPlace at = ix::place_tooltip({o.anchor.x, o.anchor.y, o.anchor.w, o.anchor.h}, w, h, px(8), Scene::Width(),
+                                              Scene::Height(), boxes);
+    static String logged;
+    if (!at.ok) {
+        if (logged != U"none " + o.text) {
+            logged = U"none " + o.text;
+            PV_LOG("tooltip '%s' not shown: no room clear of the game screens", o.text.toUTF8().c_str());
+        }
+        return false;
+    }
+    const RectF r{at.at.x, at.at.y, at.at.w, at.at.h};
+    r.rounded(h / 2).drawShadow(Vec2{0, px(4)}, px(12), 0, t.shadow);
+    r.rounded(h / 2).draw(t.band);
+    text_center(o.text, 17, r.center(), t.band_ink);
+    if (logged != o.text) {
+        logged = o.text;
+        bool covers = false;
+        for (const RectF& a : avoid) covers = covers || a.intersects(r);
+        PV_LOG("tooltip '%s' at %.0f,%.0f,%.0fx%.0f (%s); %zu game screen(s), %s", o.text.toUTF8().c_str(), r.x, r.y, r.w, r.h,
+               o.focused ? "focus" : "hover", avoid.size(), covers ? "COVERS A SCREEN" : "clear of every screen");
+    }
+    return true;
+}
+
+RectF hint_bar(const std::vector<Hint>& hints) {
+    const Theme& t = T();
+    const bool pad = g_ui.pad_last;
+    const double h = px(34), y = Scene::Height() - px(24) - h;
+    double x = px(24);
+    const double x0 = x;
+    bool any = false;
+    for (const Hint& hint : hints) {
+        const String& glyph = pad ? hint.pad : hint.key;
+        if (glyph.isEmpty()) continue;
+        if (any) {
+            text_left_center(U"·", 17, Vec2{x, y + h / 2}, t.ink_muted);
+            x += px(18);
+        }
+        any = true;
+        // A key cap or a controller glyph in a surface-alt disc (a pill for longer names).
+        const double gw = std::max(h, text_width(glyph, 15) + px(18));
+        const RectF g{x, y, gw, h};
+        g.rounded(h / 2).draw(t.surface_alt);
+        g.rounded(h / 2).drawFrame(px(1.5), 0, with_alpha(t.ink_muted, 0.35));
+        text_center(glyph, 15, g.center(), t.ink);
+        x += gw + px(8);
+        const RectF l = text_left_center(hint.label, 17, Vec2{x, y + h / 2}, t.ink_muted);
+        x = l.x + l.w + px(14);
+    }
+    return any ? RectF{x0, y, x - x0, h} : RectF{};
 }
 
 } // namespace pv::ui

@@ -1,0 +1,117 @@
+// Moving through the host's own pages with a controller: which buttons mean what, held
+// directions that repeat, and which controllers may do it at all.
+//
+// The game runtime reads controllers itself, in the background too, each game from its own
+// XInput slot. A press on a controller that a running game reads reaches that game whatever
+// the host does, so the host never uses such a controller for its pages.
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <vector>
+
+#include "InputMap.hpp"
+#include "Stage.hpp"
+
+namespace pv::app::nav {
+
+// What a press means in the host UI. Buttons are named as they are printed on an
+// Xbox-style controller: A confirms, B goes back, LB/RB change tabs, Menu opens the tabs.
+enum class Button : int { Up, Down, Left, Right, Confirm, Back, TabPrev, TabNext, Menu, Extra, Undo, Count };
+constexpr uint32_t bit(Button b) { return 1u << (int)b; }
+constexpr uint32_t kDirections = bit(Button::Up) | bit(Button::Down) | bit(Button::Left) | bit(Button::Right);
+
+// The stick counts as a direction beyond this (and stops counting below kStickRelease). Held
+// slanted, it is the direction of its larger axis only.
+constexpr double kStickPress = 0.5, kStickRelease = 0.35;
+
+// What an XInput controller holds, by its printed buttons (`held`: XInput button codes).
+// Stick: x right-positive, y down-positive, -1..1. `stick` keeps the stick's directions
+// between frames, for the release threshold.
+uint32_t from_xinput(const std::vector<int>& held, double x, double y, uint32_t& stick);
+// A generic controller has no known printed names: its Game Boy A, B and Start buttons as the
+// player bound them confirm, go back and open the tabs; the hat or stick moves.
+uint32_t from_generic(const Bindings& b, const std::vector<int>& held, double x, double y, uint32_t hat_gb_bits,
+                      uint32_t& stick);
+
+// The XInput code of a button (for its printed name), -1 when it has none.
+int xinput_code(Button b);
+// The generic controller code of a button for these bindings, -1 when unbound.
+int generic_code(const Bindings& b, Button b2);
+
+// Presses from what is held: a button counts on the frame it goes down; a held direction
+// repeats after kRepeatDelay, every kRepeatRate. When the held directions change without a new
+// one (one of two let go), the rest wait kRepeatDelay again.
+constexpr double kRepeatDelay = 0.40, kRepeatRate = 0.09;
+struct Repeat {
+    uint32_t last = 0;    // held in the previous step, apart from what is held back
+    uint32_t blocked = 0; // held back until released
+    double next = 0;      // when the held directions fire again
+    uint32_t step(uint32_t held, double now);
+    // What is held now does nothing until it is released (a dialog opened, a controller came back).
+    void hold_back() { blocked |= last; }
+    void reset(uint32_t held) { blocked |= held, last = 0; }
+};
+
+// One controller as the host follows it.
+struct PadState {
+    Repeat repeat;
+    uint32_t stick = 0; // stick directions as last read
+    int use = -1;       // (int)Use as last logged, -1: not yet
+    bool seen = false;  // read in an earlier frame
+};
+// Its presses this frame. None on the frame it is first seen (a button held through a plug-in or
+// wake-up does nothing until released), none while it is not the host's (what it holds then waits
+// for its release too).
+uint32_t presses(PadState& p, uint32_t held, bool host, double now);
+// Forgets controllers that are no longer connected (`keys`: the connected ones).
+void keep_connected(std::map<int, PadState>& pads, const std::vector<int>& keys);
+
+// The Game Boy buttons a dialog that answers like the games (the Transfer Pak picker, the
+// Stadium confirm) reads from printed buttons: A confirms (GB A), B goes back (GB B), Menu is
+// Start, the directions are the directions.
+uint32_t dialog_gb_buttons(uint32_t nav);
+
+// --- the hint bar
+enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo };
+struct HintItem {
+    Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, others none) or printed button
+    HintLabel label;
+};
+struct HintPage {
+    bool onboarding = false, transfer_pak = false; // no bar (the picker has its own guide)
+    bool modal = false;  // a dialog is open
+    bool dex = false;    // the Pokédex is open
+    bool stage = false;  // games run and the stage is shown: no bar
+    bool shelf = false;  // the shelf: Enter plays
+    bool manage = false; // X opens the selected cart's saves (a Game Boy cart on the shelf)
+    bool undo = false;   // Undo is offered and acts (no dialog open)
+};
+std::vector<HintItem> hint_items(const HintPage& p);
+// Whose names the bar shows: the keyboard's after a key press, a controller's after its press.
+enum class HintDevice { Keys, XInput, Generic };
+HintDevice hint_device(HintDevice before, bool key_pressed, bool pad_pressed, ControllerKind pad_kind);
+
+// Whether a controller may move the host UI now.
+struct Gate {
+    bool window_active = false;      // the host window is the foreground window
+    bool capturing = false;          // Settings waits for a button to bind
+    std::vector<int> runtime_slots;  // the XInput slot of each live game in the game runtime (-1: none)
+    bool generic_connected = false;  // a controller that is not XInput is connected
+    std::vector<int> game_pads;      // pad keys a recompiled game is fed this frame (its own, a port, the focused one)
+    int menu_pad = -1;               // the pad key that drives an open handheld menu
+};
+// The controllers of `keys` that `r` feeds to a recompiled game go to g.game_pads: the same rule
+// for both, so a controller never moves a game and the host UI at once.
+void add_routed_pads(Gate& g, const InputRouting& r, const std::vector<int>& keys);
+enum class Use { Host, Game, Off };
+// Off: the window is in the background or Settings waits for a button. Game: a running game reads
+// it (its slot, its own controller or a Stadium port), or may (a generic controller while the game
+// runtime runs: its order among RetroArch's controllers is not known).
+Use pad_use(const Gate& g, ControllerKind kind, int index, int key);
+
+// Ctrl+Tab (dir +1) and Ctrl+Shift+Tab (-1): the running game after (before) `focus`, round the
+// stage; `live`: per handheld, it is booting or running. -1: no other game to go to.
+int next_game(const std::vector<bool>& live, int focus, int dir);
+
+} // namespace pv::app::nav

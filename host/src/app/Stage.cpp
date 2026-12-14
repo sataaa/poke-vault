@@ -211,31 +211,26 @@ std::vector<int> surviving_assignments(const std::vector<int>& assigned, const s
     return out;
 }
 
+int pad_game(const InputRouting& r, int key) {
+    const int n = (int)r.live.size();
+    if (key < 0 || key == r.menu_pad) return -1;
+    auto fed = [&](int i) { return i >= 0 && i < n && r.live[i] && (r.fed.empty() || (i < (int)r.fed.size() && r.fed[i])); };
+    for (int i = 0; i < n && i < (int)r.assigned.size(); i++)
+        if (r.assigned[i] == key) return r.pads_to_games && fed(i) ? i : -1; // its own handheld only
+    // Unassigned: the Settings controller (or any, with none chosen) follows the keyboard to the focus.
+    if (!r.keyboard_to_focus || (r.settings_pad >= 0 && key != r.settings_pad)) return -1;
+    return fed(r.focus) ? r.focus : -1;
+}
+
 std::vector<uint32_t> route_input(const InputRouting& r) {
     const int n = (int)r.live.size();
     std::vector<uint32_t> out(n, 0);
     if (!r.window_active) return out;
-    auto assigned_somewhere = [&](int key) {
-        for (int i = 0; i < n && i < (int)r.assigned.size(); i++)
-            if (r.assigned[i] == key) return true;
-        return false;
-    };
-    if (r.keyboard_to_focus && r.focus >= 0 && r.focus < n && r.live[r.focus]) {
-        uint32_t m = r.menu_pad < 0 ? r.keyboard : 0;
-        for (const auto& p : r.pads) {
-            if (p.key < 0 || p.key == r.menu_pad || assigned_somewhere(p.key)) continue;
-            if (r.settings_pad >= 0 && p.key != r.settings_pad) continue;
-            m |= p.mask;
-        }
-        out[r.focus] |= m;
-    }
-    if (r.pads_to_games) {
-        for (int i = 0; i < n && i < (int)r.assigned.size(); i++) {
-            if (!r.live[i] || r.assigned[i] < 0) continue;
-            for (const auto& p : r.pads)
-                if (p.key == r.assigned[i] && p.key != r.menu_pad) out[i] |= p.mask;
-        }
-    }
+    const bool focus_fed = r.focus >= 0 && r.focus < n && r.live[r.focus] &&
+                           (r.fed.empty() || (r.focus < (int)r.fed.size() && r.fed[r.focus]));
+    if (r.keyboard_to_focus && focus_fed && r.menu_pad < 0) out[r.focus] |= r.keyboard;
+    for (const auto& p : r.pads)
+        if (const int i = pad_game(r, p.key); i >= 0) out[i] |= p.mask;
     return out;
 }
 
@@ -324,6 +319,12 @@ ForegroundAction foreground_action(const ForegroundState& s) {
     // Another program has it, or the game cannot take it yet.
     if (!(s.host_foreground || s.game_foreground) || !s.window_shown) return ForegroundAction::None;
     return s.pending || s.overlay_closed ? ForegroundAction::ToGame : ForegroundAction::None;
+}
+
+CartDrop cart_drop(bool on_stage, int over_handheld, bool can_start, bool can_connect) {
+    if (!on_stage || !can_start) return CartDrop::FlyBack;
+    if (over_handheld >= 0) return can_connect ? CartDrop::StartConnected : CartDrop::FlyBack;
+    return CartDrop::StartAlone;
 }
 
 } // namespace pv::app

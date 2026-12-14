@@ -62,7 +62,7 @@ void HostApp::draw_onboarding() {
     }
     const bool keys = !m_onboard_leaving && m_step_t > 0.05;
     // Esc is Back; on the first step it does nothing.
-    if (keys && KeyEscape.down() && m_onboard_step > 0 && TextInput::GetEditingText().isEmpty()) {
+    if (keys && nav_back() && m_onboard_step > 0 && TextInput::GetEditingText().isEmpty()) {
         go_to(m_onboard_step - 1);
         return;
     }
@@ -70,7 +70,7 @@ void HostApp::draw_onboarding() {
         TextInput::UpdateText(m_name_input, TextInputMode::AllowBackSpaceDelete);
         if (m_name_input.size() > app::kProfileNameMax) m_name_input.resize(app::kProfileNameMax);
         if (!m_name_input.isEmpty()) m_name_error.clear();
-        if (KeyEnter.down() && TextInput::GetEditingText().isEmpty()) submit_name();
+        if (nav_enter() && TextInput::GetEditingText().isEmpty()) submit_name();
     }
 
     // The card pops in on first show (scale 0.96 -> 1 with fade); later steps slide in from the

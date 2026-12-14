@@ -975,7 +975,8 @@ SaveEdit SaveLibrary::swap(const std::string& game_id, const std::string& save_i
     return SaveEdit::Ok;
 }
 
-SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err) {
+SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, fs::path* backup) {
+    if (backup) backup->clear();
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_saves.find(save_id);
     if (it == m_saves.end() || it->second.deleted) return SaveEdit::NoSuchSave;
@@ -991,7 +992,11 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err) 
             return SaveEdit::Unreadable;
         }
         // Its current bytes become its newest backup before the file goes.
-        if (!data.empty() && !backup_bytes_locked(save_id, data, err)) return SaveEdit::WriteFailed;
+        if (!data.empty()) {
+            if (!backup_bytes_locked(save_id, data, err)) return SaveEdit::WriteFailed;
+            const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
+            if (backup && !have.empty()) *backup = have.back().path; // the newest holds these bytes now
+        }
     }
     // Recorded as deleted first; the file goes only once that is stored.
     it->second.deleted = true;
@@ -1007,6 +1012,50 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err) 
                    ec.message().c_str());
     PV_LOG("save '%s' deleted; its backups stay in %s", save_id.c_str(), path_utf8(backups_dir_locked(save_id)).c_str());
     return SaveEdit::Ok;
+}
+
+SaveEdit SaveLibrary::undelete(const std::string& save_id, const fs::path& backup, std::string* err) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_saves.find(save_id);
+    if (it == m_saves.end() || !it->second.deleted) return SaveEdit::NoSuchSave;
+    const fs::path p = canonical_locked(it->second);
+    std::error_code ec;
+    bool wrote = false;
+    // A save that had no data left no backup: it comes back empty.
+    if (!backup.empty()) {
+        bool ok = false;
+        const std::vector<uint8_t> data = platform::read_bytes(backup, &ok);
+        if (!ok || data.empty()) {
+            if (err) *err = "cannot read " + path_utf8(backup);
+            return SaveEdit::Unreadable;
+        }
+        if (fs::exists(p, ec)) {
+            if (err) *err = path_utf8(p) + " is there already";
+            return SaveEdit::WriteFailed;
+        }
+        if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
+        wrote = true;
+    }
+    const std::string when = it->second.deleted_at;
+    it->second.deleted = false;
+    it->second.deleted_at.clear();
+    if (!persist_locked(err)) {
+        it->second.deleted = true;
+        it->second.deleted_at = when;
+        if (wrote) fs::remove(p, ec); // as it was: deleted, with no file
+        return SaveEdit::WriteFailed;
+    }
+    touch();
+    PV_LOG("save '%s' brought back%s", save_id.c_str(), backup.empty() ? " (no data)" : "");
+    return SaveEdit::Ok;
+}
+
+bool SaveLibrary::swap_undoable(const std::string& game_id, const std::string& named, const std::string& previous) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto cur = m_cartridges.find(game_id);
+    if (cur == m_cartridges.end() || cur->second != named) return false;
+    const auto prev = m_saves.find(previous);
+    return prev != m_saves.end() && !prev->second.deleted && prev->second.game_id == game_id;
 }
 
 // ---------------------------------------------------------------------------

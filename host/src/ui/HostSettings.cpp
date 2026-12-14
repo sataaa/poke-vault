@@ -240,11 +240,11 @@ void HostApp::draw_settings() {
         TextInput::UpdateText(m_edit_text, TextInputMode::AllowBackSpaceDelete);
         if (m_edit == Edit::ProfileName && m_edit_text.size() > app::kProfileNameMax)
             m_edit_text.resize(app::kProfileNameMax);
-        if (KeyEnter.down() && TextInput::GetEditingText().isEmpty()) commit_edit();
-        else if (KeyEscape.down()) m_edit = Edit::None;
+        if (nav_enter() && TextInput::GetEditingText().isEmpty()) commit_edit();
+        else if (nav_back()) m_edit = Edit::None;
     } else if (capturing && Scene::FrameCount() > m_capture_armed_frame) {
         const auto button = (app::GbButton)m_capture_row;
-        if (KeyEscape.down()) {
+        if (nav_back()) {
             m_capture_row = -1;
         } else if (m_capture_col == 0) {
             for (int code = 0x08; code <= 0xFE; code++) {
@@ -296,7 +296,7 @@ void HostApp::draw_settings() {
     // --- keyboard navigation between rows
     int activate = -1, adjust = 0;
     if (keys && !editing && !capturing) {
-        if (KeyUp.down()) {
+        if (nav_up()) {
             if (m_set_focus == 0 || m_set_focus == kRowController) {
                 m_zone = Zone::Tabs;
                 m_tab_focus = (int)m_tab;
@@ -304,10 +304,10 @@ void HostApp::draw_settings() {
                 m_set_focus--;
             }
         }
-        if (KeyDown.down()) m_set_focus = std::min(kRowCount - 1, m_set_focus + 1);
-        if (KeyLeft.down()) adjust = -1;
-        if (KeyRight.down()) adjust = 1;
-        if (KeyEnter.down() || KeySpace.down()) activate = m_set_focus;
+        if (nav_down()) m_set_focus = std::min(kRowCount - 1, m_set_focus + 1);
+        if (nav_left()) adjust = -1;
+        if (nav_right()) adjust = 1;
+        if (nav_enter() || key_space()) activate = m_set_focus;
     }
     auto focus = [&](int row) { return keys && m_set_focus == row && !editing; };
     // Home/End: the first and the last row.

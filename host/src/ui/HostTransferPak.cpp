@@ -81,7 +81,6 @@ void HostApp::open_transfer_pak(int game) {
     m_pak_seen = -1;
     m_pak_fill.fill(0);
     m_pak_lift.clear();
-    m_dialog_pads.open();
     m_modal = Modal::TransferPak;
     m_modal_t = 0;
     PV_LOG("Transfer Pak: %zu save(s) offered", m_pak.carts().size());
@@ -163,14 +162,11 @@ void HostApp::finish_transfer_pak() {
     start_session(m_pak_game, with_carts ? m_pak.session_carts(m_games) : std::vector<app::PakCart>{});
 }
 
+// What a controller that may move the host UI pressed this frame, by its printed buttons, as Game
+// Boy buttons: A (confirm), B (back), Start (Menu) and the directions.
 uint32 HostApp::dialog_input() {
-    uint32 out = 0;
-    for (const auto& c : m_controllers) {
-        const uint32 now = m_dialog_pads.pressed(app::pad_key(c.kind, c.index), read_controller(c.kind, c.index), Scene::Time());
-        if (!Window::GetState().focused || now == 0) continue;
-        out |= now;
-        m_pak_device = c.kind;
-    }
+    const uint32 out = app::nav::dialog_gb_buttons(g_ui.pad_nav);
+    if (out) m_pak_device = g_ui.pad_last_kind;
     return out;
 }
 
@@ -196,7 +192,7 @@ void HostApp::draw_transfer_pak() {
     const uint32 pad = dialog_input();
     auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
     const bool fresh = m_modal_t > 0;
-    const bool key = fresh && (KeyLeft.down() || KeyRight.down() || KeyUp.down() || KeyDown.down() || KeyEnter.down());
+    const bool key = fresh && (KeyLeft.down() || KeyRight.down() || KeyUp.down() || KeyDown.down() || key_enter());
     if (key || (fresh && (mouse_down() || !Cursor::Delta().isZero()))) m_pak_device.reset();
     if (choosing && fresh && m_library->revision() != m_pak_rev) refresh_pak();
     if (choosing && fresh) {
@@ -204,7 +200,7 @@ void HostApp::draw_transfer_pak() {
         const int dy = (KeyDown.down() || pressed(app::GbButton::Down)) - (KeyUp.down() || pressed(app::GbButton::Up));
         if ((dx || dy) && m_pak.move(dx, dy)) g_ui.play(Sfx::Tick);
     }
-    bool choose = choosing && fresh && (KeyEnter.down() || pressed(app::GbButton::A));
+    bool choose = choosing && fresh && (key_enter() || pressed(app::GbButton::A));
     bool start = choosing && fresh && pressed(app::GbButton::Start);
     bool back = choosing && fresh && pressed(app::GbButton::B);
 
@@ -404,7 +400,7 @@ void HostApp::draw_transfer_pak() {
         else if (back) leave_transfer_pak(false, false);
         return;
     }
-    const bool skip = m_pak_t > dt && (pad != 0 || mouse_down() || KeyEnter.down() || KeySpace.down() || KeyEscape.down());
+    const bool skip = m_pak_t > dt && (pad != 0 || mouse_down() || key_enter() || key_space() || KeyEscape.down());
     if (!g_ui.animations || skip || m_pak_t >= (m_pak_phase == PakPhase::Loading ? kLoaded : kFly)) finish_transfer_pak();
 }
 
@@ -446,7 +442,12 @@ void HostApp::draw_pak_guide(const Vec2& lc, bool* choose, bool* start, bool* ba
     };
     Array<Entry> entries;
     if (m_pak_device) {
-        auto name = [&](app::GbButton b) { return pad_label(*m_pak_device, m_cfg.bindings.pad(*m_pak_device)[(int)b]); };
+        auto name = [&](app::GbButton b) {
+            const app::nav::Button n = b == app::GbButton::A ? app::nav::Button::Confirm
+                                     : b == app::GbButton::B ? app::nav::Button::Back : app::nav::Button::Menu;
+            return pad_label(*m_pak_device, *m_pak_device == app::ControllerKind::XInput ? app::nav::xinput_code(n)
+                                                                                         : app::nav::generic_code(m_cfg.bindings, n));
+        };
         entries << Entry{name(app::GbButton::A), Str::GuideChoose, choose} << Entry{name(app::GbButton::Start), Str::GuideStart, start}
                 << Entry{name(app::GbButton::B), Str::GuideBack, back};
     } else {

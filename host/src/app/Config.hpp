@@ -32,6 +32,7 @@ struct Config {
     std::string install_root; // empty: <exe dir>\games
     std::string roms_folder;  // the player's ROM dumps, read in place; empty: not chosen yet
     bool setup_done = false;  // the setup steps after the name were gone through once
+    int shell_tips = 0;       // times the "click the screen" tip beside a handheld has shown (it stops at 3)
 };
 
 // Loads config.json. Returns false when onboarding is needed:

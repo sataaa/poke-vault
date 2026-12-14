@@ -11,6 +11,7 @@
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
+#include "TipKeys.hpp"
 
 namespace pv::ui {
 
@@ -75,6 +76,19 @@ void HostApp::set_focus(int index) {
 // start, turn off, per-handheld updates
 // ---------------------------------------------------------------------------
 
+// Stadium runs alone: the confirm before the running games are turned off for it (Cancel focused).
+void HostApp::ask_turn_off_for(int index) {
+    PV_LOG("Play: %s asks first to turn off the running games", m_games[index].game.id.c_str());
+    m_confirm_start = index;
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    m_modal = Modal::ConfirmStadium;
+    m_modal_t = 0;
+    m_modal_focus = 0; // Cancel
+    g_ui.play(Sfx::Prompt);
+}
+
 bool HostApp::start_game(int index) {
     if (index < 0 || index >= (int)m_games.size()) return false;
     // A cart whose folder is gone, or that this version cannot play yet.
@@ -125,17 +139,7 @@ bool HostApp::start_game(int index) {
         show_toast(tr(Str::StartWaiting));
         g_ui.play(Sfx::Error);
         return false;
-    case app::StartAction::ConfirmStadium:
-        m_confirm_start = index;
-        close_handheld_menu();
-        m_cable_menu = 0;
-        m_cart_menu = -1;
-        m_modal = Modal::ConfirmStadium;
-        m_dialog_pads.open();
-        m_modal_t = 0;
-        m_modal_focus = 0; // Cancel
-        g_ui.play(Sfx::Prompt);
-        return false;
+    case app::StartAction::ConfirmStadium: ask_turn_off_for(index); return false;
     case app::StartAction::ReplaceStadium:
     case app::StartAction::StartWhenEmpty: turn_off_and_start(index); return false;
     }
@@ -380,6 +384,7 @@ double HostApp::stage_reveal() const {
 
 void HostApp::draw_stage() {
     if (Handheld* h = stadium()) {
+        m_shells.clear();
         draw_stadium_stage(*h);
         return;
     }
@@ -457,6 +462,7 @@ void HostApp::draw_stage() {
         }
     }
 
+    m_shells = shells;
     // Cables lie above the shells and their ports, but behind the handhelds in between.
     layout_cables(shells);
     draw_cables();
@@ -483,6 +489,10 @@ void HostApp::draw_stage() {
         }
     }
     if (!cart_menu_click && hover >= 0 && feel(shells[hover]).fired) click_running_game(hover, kSeat + kPowerOn);
+    // The first three times: after 600 ms on a shell, how its screen and shell answer a click.
+    if (hover >= 0 && !g_ui.mouse_consumed && (m_cfg.shell_tips < 3 || m_shell_tip_showing) && !m_menu_open && m_hh[hover]->runtime &&
+        m_hh[hover]->live())
+        tooltip_offer(tipkey::kShell | m_hh[hover]->serial, shells[hover], tr(Str::TipShell), false, 0.6);
     // A press on no handheld and no control of the stage: the host is picked on purpose.
     if (mouse_down() && hover < 0 && !cart_menu_click && !g_ui.mouse_consumed && g_ui.press.owner() == 0)
         m_stage_empty_press = true;
@@ -512,7 +522,7 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
         if (!m_hh[i]->live()) continue;
         const Circle speaker = badge(i);
         const bool over = speaker.mouseOver();
-        const Feel press = feel((0xAB05ull << 48) | m_hh[i]->serial, over);
+        const Feel press = feel(tipkey::kSpeaker | m_hh[i]->serial, over);
         if (press.hover > 0) speaker.drawFrame(px(2), 0, with_alpha(theme.focus, press.hover));
         if (press.press > 0) speaker.draw(with_alpha(theme.focus, 0.15 * press.press));
         if (press.fired) clicked_badge = i;
@@ -532,17 +542,10 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
         }
     }
     if (!m_volume_serial) {
-        if (hovered_badge >= 0) {
-            const auto speaker = badge(hovered_badge);
-            const double w = px(150), h = px(32);
-            const double x = std::clamp(speaker.center.x - w / 2, 0.0, Scene::Width() - w);
-            const double y = std::max(0.0, speaker.center.y - speaker.r - h - px(4));
-            const RectF tip{x, y, w, h};
-            if (std::none_of(m_hh.begin(), m_hh.end(), [&](const auto& hh) { return hh->screen.intersects(tip); })) {
-                tip.rounded(px(14)).draw(theme.toast_bg);
-                text_center(tr(Str::VolumeTooltip), 16, tip.center(), theme.toast_ink);
-            }
-        }
+        // After 500 ms of hover, beside the badge and clear of every game screen (draw_tooltips).
+        if (hovered_badge >= 0)
+            tooltip_offer(tipkey::kSpeaker | m_hh[hovered_badge]->serial, badge(hovered_badge).boundingRect(),
+                          tr(Str::VolumeTooltip), false);
         return;
     }
 
@@ -592,7 +595,7 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
             save_config();
         }
     }
-    const int delta = (KeyUp.down() || KeyRight.down() ? 10 : 0) - (KeyDown.down() || KeyLeft.down() ? 10 : 0) -
+    const int delta = (nav_up() || nav_right() ? 10 : 0) - (nav_down() || nav_left() ? 10 : 0) -
                       (over ? 10 * (int)Mouse::Wheel() : 0);
     if (delta) {
         set_app_volume(m_cfg.app_volume + delta);
@@ -634,7 +637,7 @@ void HostApp::click_running_game(int index, double boot_animation) {
 
 bool HostApp::game_windows_covered() const {
     return m_tab != Tab::Library || m_modal != Modal::None || m_dex_open || m_dex_k > 0 || m_menu_open || m_cart_menu >= 0 ||
-           m_cable_menu != 0 || m_page_t >= 0 || stadium() != nullptr;
+           m_cable_menu != 0 || m_page_t >= 0 || stadium() != nullptr || m_drag_cart >= 0 || m_drag_back >= 0;
 }
 
 // A game in the game runtime shows its own window exactly over its drawn screen, only when the
@@ -863,9 +866,9 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     // The lists can shrink while the menu is open (controllers are looked for every second).
     m_menu_item = std::clamp(m_menu_item, 0, count - 1);
     const bool keys = page_has_keys(); // not while a dialog covers the menu
-    if ((keys && KeyUp.down()) || m_menu_nav < 0) m_menu_item = std::max(0, m_menu_item - 1);
-    if ((keys && KeyDown.down()) || m_menu_nav > 0) m_menu_item = std::min(count - 1, m_menu_item + 1);
-    int activate = (keys && KeyEnter.down()) || m_menu_confirm ? m_menu_item : -1;
+    if ((keys && nav_up()) || m_menu_nav < 0) m_menu_item = std::max(0, m_menu_item - 1);
+    if ((keys && nav_down()) || m_menu_nav > 0) m_menu_item = std::min(count - 1, m_menu_item + 1);
+    int activate = (keys && nav_enter()) || m_menu_confirm ? m_menu_item : -1;
 
     // Checks: where each label was drawn, once the menu is fully open (one frame later, so the
     // picture taken after the line shows it).
@@ -1227,7 +1230,7 @@ void HostApp::draw_cable_menu() {
     }
     if (hovered(item)) Cursor::RequestStyle(CursorStyle::Hand);
     const bool fresh = m_cable_menu_t <= 0; // the click that opened it
-    const bool key = page_has_keys() && (KeyEnter.down() || KeySpace.down()); // not the Enter for a dialog above
+    const bool key = page_has_keys() && (nav_enter() || key_space()); // not the Enter for a dialog above
     if ((!fresh && pressed.fired) || key) {
         unplug_cable(m_cable_menu);
         m_cable_menu = 0;
@@ -1299,13 +1302,7 @@ void HostApp::draw_cart_menu() {
     else if (!gb) note = tr(Str::StadiumRunsAlone);
     else if (replace) note.clear();
     else if (at_cap()) note = tr(Str::CapReached);
-    else if (refusal == app::LinkRefusal::FocusHasCable) note = fill(tr(Str::FocusHasCable), focus_name);
-    // Turning off only when it is (a game in the game runtime that is still booting, or has no
-    // block rule, has no link port yet and is not turning off).
-    else if (refusal == app::LinkRefusal::FocusNotLinkable && app::linkable(focused) && focused.runtime == new_runtime &&
-             fh && fh->session && fh->session->turn_off_requested())
-        note = fill(tr(Str::FocusTurningOff), focus_name);
-    else if (refusal == app::LinkRefusal::FocusNotLinkable) note = fill(tr(Str::FocusNoCable), focus_name);
+    else note = link_refusal_note(m_cart_menu, fh);
     const RectF from = m_row_carts[m_cart_menu];
     const double open = g_ui.animations ? ease_out(m_cart_menu_t / 0.12) : 1.0;
 
@@ -1340,10 +1337,10 @@ void HostApp::draw_cart_menu() {
     const String start = tr(replace ? Str::ReplaceStadium : gb ? Str::StartOnItsOwn : Str::StartStadium);
     const RectF sr{menu.x + pad, y, menu.w - pad * 2, px(60)};
     if (!can_connect) m_cart_item = 0;
-    else if (KeyDown.down()) m_cart_item = 1;
-    else if (KeyUp.down()) m_cart_item = 0;
+    else if (nav_down()) m_cart_item = 1;
+    else if (nav_up()) m_cart_item = 0;
     bool hit = pill_button(sr, start, ButtonKind::Primary, can_start && m_cart_item == 0, can_start, 22);
-    const bool enter = (KeyEnter.down() || KeySpace.down()) && Scene::FrameCount() != m_keys_used_frame;
+    const bool enter = (nav_enter() || key_space()) && Scene::FrameCount() != m_keys_used_frame;
     if (can_start && enter && m_cart_item == 0) hit = true;
     y += px(60);
     bool connect_hit = false;
@@ -1370,6 +1367,144 @@ void HostApp::draw_cart_menu() {
     }
     // A click outside closes it (a click on another cart opens that one instead).
     if (mouse_down() && !menu.mouseOver() && m_cart_menu_t > 0 && !from.mouseOver()) m_cart_menu = -1;
+}
+
+// Why cart `game` cannot start joined to `target` by a cable, as the cart menu says it; empty when
+// it can, or when the reason is not about `target` (the cap, a cart with no cable).
+String HostApp::link_refusal_note(int game, const Handheld* target) const {
+    const auto& g = m_games[game];
+    const bool new_runtime = route(game) == app::PlayRoute::Runtime;
+    app::LinkGame lg;
+    for (const app::LinkGame& l : link_games())
+        if (target && l.game == target->serial) lg = l;
+    const app::LinkRefusal refusal = app::start_connected_refusal(g.game.id, target ? &lg : nullptr, all_cables(), at_cap(), new_runtime);
+    const String name = target ? handheld_name(target->serial) : String();
+    if (refusal == app::LinkRefusal::FocusHasCable) return fill(tr(Str::FocusHasCable), name);
+    // Turning off only when it is (a game in the game runtime that is still booting, or has no
+    // block rule, has no link port yet and is not turning off).
+    if (refusal == app::LinkRefusal::FocusNotLinkable && app::linkable(lg) && lg.runtime == new_runtime && target &&
+        target->session && target->session->turn_off_requested())
+        return fill(tr(Str::FocusTurningOff), name);
+    if (refusal == app::LinkRefusal::FocusNotLinkable) return fill(tr(Str::FocusNoCable), name);
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// dragging a top-row cart onto the stage
+// ---------------------------------------------------------------------------
+
+void HostApp::begin_cart_drag(int game, const RectF& cart) {
+    g_ui.press.cancel(); // its menu does not open on this release
+    m_cart_menu = -1;
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_drag_cart = game;
+    m_drag_grab = Cursor::PosF() - cart.pos;
+    m_drag_home = cart;
+    m_drag_back = -1;
+    PV_LOG("top-row cart %s dragged onto the stage", m_games[game].game.id.c_str());
+}
+
+// The dragged cart follows the pointer above everything but dialogs. Over a running handheld the
+// link port it would be joined at lights up; at the cap the cart says so. On release it starts
+// (on its own, or joined to that handheld), or flies back to its place in the row.
+void HostApp::cancel_cart_drag() {
+    if (m_drag_cart < 0) return;
+    PV_LOG("top-row cart %s drag cancelled: flies back", m_games[m_drag_cart].game.id.c_str());
+    m_drag_back = m_drag_cart;
+    m_drag_back_from = RectF{Cursor::PosF() - m_drag_grab, m_drag_home.size};
+    m_drag_back_t = 0;
+    m_drag_cart = -1;
+    g_ui.press.cancel();
+    g_ui.play(Sfx::Tick);
+}
+
+void HostApp::update_cart_drag() {
+    const Theme& t = T();
+    if (m_drag_back >= 0) {
+        m_drag_back_t += g_ui.dt;
+        const double k = g_ui.animations ? ease_out(m_drag_back_t / kSeat) : 1.0;
+        if (k >= 1 || m_drag_back >= (int)m_row_carts.size()) {
+            m_drag_back = -1;
+        } else {
+            const RectF to = m_row_carts[m_drag_back];
+            const RectF r{Math::Lerp(m_drag_back_from.x, to.x, k), Math::Lerp(m_drag_back_from.y, to.y, k), to.w, to.h};
+            const auto& g = m_games[m_drag_back];
+            const auto label = app::cart_label(g.game.title);
+            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.platform != "gb"}, true);
+        }
+    }
+    if (m_drag_cart < 0) return;
+    const int game = m_drag_cart;
+    if (game >= (int)m_games.size() || m_modal != Modal::None || m_tab != Tab::Library || handheld_of_game(game) >= 0) {
+        m_drag_cart = -1;
+        return;
+    }
+    const auto& g = m_games[game];
+    const bool gb = g.game.platform == "gb";
+    const Vec2 p = Cursor::PosF();
+    const RectF r{p - m_drag_grab, m_drag_home.size};
+    // What a drop here would do.
+    const bool replace = gb && stadium() != nullptr;
+    const bool can_start = !m_pending.waiting() && (!gb || replace || !at_cap());
+    const bool on_stage = p.y > m_row_band.bottomY() && Scene::Rect().contains(p.asPoint());
+    int over = -1;
+    for (int i = 0; i < (int)m_shells.size() && i < (int)m_hh.size(); i++)
+        if (m_hh[i]->live() && m_shells[i].contains(p)) over = i;
+    bool can_connect = false;
+    String refused; // why it cannot start joined to the handheld it is over
+    const bool new_runtime = route(game) == app::PlayRoute::Runtime;
+    if (over >= 0 && can_start) {
+        const bool cable = (new_runtime ? app::runtime_link_game(g.game.id) : app::has_link_cable(g.game.id)) && !replace;
+        if (!gb) refused = tr(Str::StadiumRunsAlone);
+        else if (cable) refused = link_refusal_note(game, m_hh[over].get());
+        else refused = fill(tr(Str::FocusNoCable), u8(app::cart_label(g.game.title).name));
+        can_connect = cable && refused.isEmpty();
+    }
+    const app::CartDrop drop = app::cart_drop(on_stage, over, can_start, can_connect);
+    if (drop == app::CartDrop::StartConnected) {
+        // The port the cable will be plugged into: the new game joins the stage on the right, so
+        // the cable runs from this handheld's right port (as the cables are laid out).
+        const RectF& sh = m_shells[over];
+        const double hs = m_hh[over]->k / 3.0;
+        const app::CableEnds e = app::cable_ends(sh.x, sh.y, m_hh[over]->k, sh.x + sh.w + 1, sh.y, m_hh[over]->k);
+        const RectF port{e.a.x - 5 * hs, e.a.y - 20 * hs, 10 * hs, 40 * hs};
+        const double pulse = g_ui.animations ? 0.6 + 0.4 * (0.5 + 0.5 * std::sin(g_ui.clock * Math::TwoPi / 1.2)) : 1.0;
+        port.stretched(px(6)).rounded(px(8)).draw(with_alpha(t.focus, 0.35 * pulse));
+        port.stretched(px(6)).rounded(px(8)).drawFrame(px(3), 0, with_alpha(t.focus, pulse));
+    }
+    {
+        const Transformer2D lift{Mat3x2::Scale(1.08, r.center())};
+        s3d::RoundRect{r, px(6)}.drawShadow(Vec2{0, px(12)}, px(24), 0, t.shadow);
+        const auto label = app::cart_label(g.game.title);
+        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", !gb}, true);
+    }
+    if (!can_start || !refused.isEmpty()) { // the cap, or why it cannot join that handheld, said on the cart
+        const String note = !can_start ? (m_pending.waiting() ? tr(Str::StartWaiting) : tr(Str::CapReached)) : refused;
+        const double w = std::min(px(420), text_width(note, 17) + px(28));
+        const RectF tip{r.center().x - w / 2, r.y + r.h + px(14), w, px(40)};
+        tip.rounded(tip.h / 2).draw(t.band);
+        text_fit(note, 17, 13, Vec2{tip.x + px(14), tip.center().y}, tip.w - px(28), t.band_ink);
+    }
+    Cursor::RequestStyle(CursorStyle::Hand);
+    if (mouse_held()) return;
+    m_drag_cart = -1;
+    static const char* names[] = {"flies back", "starts on its own", "starts connected"};
+    PV_LOG("top-row cart %s dropped: %s", g.game.id.c_str(), names[(int)drop]);
+    switch (drop) {
+    case app::CartDrop::StartAlone: start_game(game); break;
+    case app::CartDrop::StartConnected:
+        set_focus(over);
+        start_connected(game);
+        break;
+    case app::CartDrop::FlyBack:
+        if (!refused.isEmpty()) show_toast(refused); // dropped on a handheld it cannot join
+        m_drag_back = game;
+        m_drag_back_from = r;
+        m_drag_back_t = 0;
+        g_ui.play(Sfx::Tick);
+        break;
+    }
 }
 
 } // namespace pv::ui

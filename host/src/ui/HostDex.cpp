@@ -8,6 +8,7 @@
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
+#include "TipKeys.hpp"
 
 namespace pv::ui {
 
@@ -212,24 +213,24 @@ double HostApp::dex_max_scroll() const {
 // Minimise sits above the filters, the list below them.
 void HostApp::handle_dex_keys() {
     const DexFocus before = m_dex_focus;
-    const bool enter = KeyEnter.down() || KeySpace.down();
+    const bool enter = nav_enter() || key_space();
     switch (m_dex_focus) {
     case DexFocus::All:
     case DexFocus::Owned:
     case DexFocus::Missing:
         if (enter) set_dex_filter((dex::Filter)m_dex_focus);
-        if (KeyLeft.down() && m_dex_focus != DexFocus::All) m_dex_focus = (DexFocus)((int)m_dex_focus - 1);
-        else if (KeyRight.down()) m_dex_focus = (DexFocus)((int)m_dex_focus + 1); // after Missing: Minimise
-        else if (KeyUp.down()) m_dex_focus = DexFocus::Minimise;
-        else if (KeyDown.down()) m_dex_focus = DexFocus::List;
+        if (nav_left() && m_dex_focus != DexFocus::All) m_dex_focus = (DexFocus)((int)m_dex_focus - 1);
+        else if (nav_right()) m_dex_focus = (DexFocus)((int)m_dex_focus + 1); // after Missing: Minimise
+        else if (nav_up()) m_dex_focus = DexFocus::Minimise;
+        else if (nav_down()) m_dex_focus = DexFocus::List;
         break;
     case DexFocus::Minimise:
         if (enter) return close_dex();
-        if (KeyLeft.down()) m_dex_focus = DexFocus::Missing;
-        else if (KeyDown.down()) m_dex_focus = (DexFocus)m_dex_filter;
+        if (nav_left()) m_dex_focus = DexFocus::Missing;
+        else if (nav_down()) m_dex_focus = (DexFocus)m_dex_filter;
         break;
     case DexFocus::List: {
-        if (KeyUp.down() && m_dex_sc.s.settled() <= 0) {
+        if (nav_up() && m_dex_sc.s.settled() <= 0) {
             m_dex_focus = (DexFocus)m_dex_filter;
             break;
         }
@@ -259,7 +260,9 @@ void HostApp::draw_dock() {
     m_dex_k = g_ui.animations ? std::clamp(m_dex_k + (m_dex_open ? 1 : -1) * g_ui.dt / kGrow, 0.0, 1.0)
                               : (m_dex_open ? 1.0 : 0.0);
     if (m_dex_k > 0) return; // the dock has become the device
-    pokedex_dock(m_dex_owned, m_dex_size, m_zone == Zone::Tabs && m_tab_focus == 3 && page_has_keys());
+    const bool focused = m_zone == Zone::Tabs && m_tab_focus == 3 && page_has_keys();
+    pokedex_dock(m_dex_owned, m_dex_size, focused);
+    if (focused && g_ui.focus_visible) tooltip_offer(tipkey::kDock, pokedex_dock_rect(), tr(Str::TipDock), true);
 }
 
 void HostApp::draw_dex() {

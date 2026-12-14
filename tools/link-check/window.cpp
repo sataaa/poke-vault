@@ -99,7 +99,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR]\n",
             why);
@@ -141,6 +141,7 @@ public:
             else if (o.what == "cable") cable();
             else if (o.what == "menus") menus();
             else if (o.what == "dex") dex();
+            else if (o.what == "pad") pad();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -186,7 +187,7 @@ private:
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
-            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex") {
+            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex" || o.what == "pad") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -1455,6 +1456,178 @@ private:
         say("  turned off: the stored saves are unchanged (no Pikachu)");
     }
 
+    // The host UI by controller alone, with simulated presses judged by the app's own rule: from the
+    // shelf to Settings and the other theme, the Pokédex open and closed, a save put in Red's
+    // cartridge and taken back with Y, a save deleted and brought back with a click on the toast's
+    // Undo, a save put in whose Undo is gone after its toast, Red started; then, with Red on
+    // controller slot 1, that controller's presses are not the host's while controller 2 still moves
+    // it, Stadium's confirm cancelled with B, Yellow started and Ctrl+Tab going between the two, and
+    // F11's fullscreen and back. Pictures at 1280x720 and 1910x1060.
+    void pad() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        std::string other;
+        size_t saves = 0;
+        {
+            std::string err;
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            require(library.create_save("pokered", &other, &err) == app::SaveEdit::Ok, "cannot make a second Red save: " + err);
+            require(library.swap("pokered", m_red) == app::SaveEdit::Ok, "cannot put Red's save back in its cartridge");
+            saves = library.saves_for_game("pokered").size();
+        }
+        const std::vector<std::string> steps = {
+            "pad-1-rb", "pad-1-rb", "pad-1-down", "pad-1-right", "wait-5",                   // Settings, the theme
+            "pad-1-menu", "pad-1-right", "pad-1-a", "wait-5",                                 // the Pokédex
+            "pad-1-b", "pad-1-b", "pad-1-lb", "pad-1-lb", "pad-1-x", "pad-1-down", "pad-1-left", "pad-1-a", "wait-4", // put in
+            "pad-1-y",                                                                        // Undo
+            "pad-1-down", "pad-1-right", "pad-1-right", "pad-1-right", "pad-1-a", "wait-5",   // the delete confirm
+            "pad-1-right", "pad-1-a", "click-undo",                                           // Delete, Undo clicked
+            "pad-1-a", "wait-8", "undo",                                                      // put in; its Undo is gone
+            "pad-1-lb", "pad-1-a", "wait-25",                                                 // Red starts
+            "pad-1-rb", "pad-2-rb", "wait-4", "pad-2-lb",                                     // slot 1 is Red's
+            "confirm-pokestadium", "wait-2", "pad-2-b",                                       // Stadium's confirm, B
+            "play-pokeyellow", "wait-20", "key-ctrl-tab", "key-ctrl-tab", "key-ctrl-shift-tab",
+            "fullscreen", "wait-4", "fullscreen", "wait-3"};
+        std::wstring list;
+        for (const auto& st : steps) list += (list.empty() ? L"" : L",") + std::wstring(st.begin(), st.end());
+        HWND w = start(L" --mute --then-open " + list + L"@4");
+        resize_client(w, 1280, 720);
+        // Each step by name: the next simulated press of that name in host.log after the last step,
+        // and the state of the host UI logged after it.
+        size_t at = 0, press_at = 0; // after the last step; where its press is
+        const std::string state = "host UI: ";
+        auto after = [&](const std::string& what, int seconds) { // the position of `what` after the last step
+            const auto t0 = Clock::now();
+            for (;;) {
+                const std::string t = text_of(paths.host_log());
+                if (const size_t p = t.find(what, at); p != std::string::npos) return std::make_pair(t, p);
+                require(seconds_since(t0) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
+                Sleep(50);
+            }
+        };
+        auto step = [&](const std::string& press, const std::string& expect, const std::string& what) {
+            at = press_at = after("--then-open " + press + ": controller", 40).second + 1;
+            const auto [t, p] = after(state, 10);
+            const std::string one = t.substr(p, t.find('\n', p) - p);
+            at = p + 1;
+            require(one.find(expect) != std::string::npos, what + ": expected \"" + expect + "\" in: " + one);
+            return one;
+        };
+        auto logged = [&](const std::string& what, int seconds) {
+            const auto [t, p] = after(what, seconds);
+            at = p + 1;
+            return t.substr(p, t.find('\n', p) - p);
+        };
+        auto said_by_press = [&](const std::string& what) { // a line the last step's press made, before its state
+            const std::string t = text_of(paths.host_log());
+            const size_t p = t.find(what, press_at);
+            require(p != std::string::npos && p < at, "the press before did not log \"" + what + "\"");
+            return t.substr(p, t.find('\n', p) - p);
+        };
+        auto pictures = [&](const std::string& name) {
+            require(capture(w, "pad-" + name + "-1280"), "cannot capture " + name);
+            resize_client(w, 1910, 1060);
+            Sleep(700);
+            require(capture(w, "pad-" + name + "-1910"), "cannot capture " + name + " at 1910x1060");
+            resize_client(w, 1280, 720);
+            Sleep(400);
+        };
+        const std::string n = std::to_string(saves), n_less = std::to_string(saves - 1);
+        step("pad-1-rb", "tab saves", "RB from the shelf");
+        step("pad-1-rb", "tab settings", "RB again");
+        step("pad-1-down", "settings row 1", "Down to the theme row");
+        step("pad-1-right", "theme ultraball", "Right on the theme row");
+        Sleep(500);
+        pictures("settings");
+        step("pad-1-menu", "zone tabs, tab focus 2", "Menu opens the tabs");
+        step("pad-1-right", "tab focus 3", "Right to the Pokédex dock");
+        step("pad-1-a", "Pokedex open", "A on the dock");
+        Sleep(600);
+        pictures("pokedex");
+        step("pad-1-b", "Pokedex closed", "B closes the Pokédex");
+        step("pad-1-b", "zone content", "B leaves the tabs");
+        step("pad-1-lb", "tab saves", "LB");
+        const std::string shelf = step("pad-1-lb", "tab library", "LB again: the shelf");
+        require(shelf.find("selected pokered") != std::string::npos, "the shelf does not start on Red: " + shelf);
+        step("pad-1-x", "tab saves", "X: Manage save");
+        step("pad-1-down", "tab saves", "Down to the second save");
+        step("pad-1-left", "col 0", "Left to Put in cartridge");
+        step("pad-1-a", "pokered=" + other, "A on Put in cartridge");
+        said_by_press("offers Undo for 6 s");
+        Sleep(300);
+        pictures("undo");
+        step("pad-1-y", "pokered=" + m_red, "Y: Undo of the swap");
+        require(said_by_press("undo of the swap").find("done") != std::string::npos, "the swap was not undone");
+        step("pad-1-down", "tab saves", "Down");
+        step("pad-1-right", "tab saves", "Right");
+        step("pad-1-right", "tab saves", "Right");
+        step("pad-1-right", "tab saves", "Right to Delete");
+        step("pad-1-a", "dialog 5", "A on Delete: the confirm");
+        Sleep(400);
+        pictures("delete-confirm");
+        step("pad-1-right", "dialog 5", "Right to Delete in the confirm");
+        step("pad-1-a", "saves of the selected cart " + n_less, "Delete");
+        require(logged("--then-open click-undo:", 10).find("the pill is shown") != std::string::npos, "no Undo pill to click");
+        require(logged("undo of the deletion of '" + other + "'", 5).find("done") != std::string::npos,
+                "the click on Undo did not bring the save back");
+        step("pad-1-a", "pokered=" + other, "A puts the save brought back in");
+        require(logged("--then-open undo:", 15).find("no Undo offered") != std::string::npos,
+                "the Undo was still offered 8 s after its toast");
+        step("pad-1-lb", "tab library", "LB to the shelf");
+        step("pad-1-a", "games 1", "A on the shelf starts Red");
+        wait_live_games(w, 1, 30);
+        // Controller 1 is Red's (slot 1): its press is not the host's, and no state follows it.
+        {
+            const std::string line = logged("--then-open pad-1-rb: controller 1 rb:", 60);
+            require(line.find("not for the host UI") != std::string::npos, "controller 1 moved the host UI while Red reads it: " + line);
+            const auto [t, theirs] = after("--then-open pad-2-rb:", 10);
+            require(t.find(state, at) > theirs, "a state of the host UI followed controller 1's press");
+        }
+        step("pad-2-rb", "tab saves", "controller 2 RB while Red runs on slot 1");
+        Sleep(400);
+        pictures("saves-with-game");
+        step("pad-2-lb", "tab library", "controller 2 LB back to the stage");
+        require(joypad_slot("pokered-1") == 0, "Red does not read controller slot 1");
+        // Stadium's confirm (opened by --then-open confirm-pokestadium, as Play opens it, so no
+        // Stadium build is needed) asks first to turn Red off; B on controller 2 cancels, Red runs on.
+        logged("Play: pokestadium asks first to turn off the running games", 20);
+        step("pad-2-b", "dialog 0", "B cancels Stadium's confirm");
+        // Yellow on slot 2; Ctrl+Tab from Yellow (focused, it started last) to Red and back, and
+        // Ctrl+Shift+Tab to Red again.
+        wait_live_games(w, 2, 40);
+        logged("--then-open key-ctrl-tab", 40);
+        require(logged("Ctrl+Tab: focus handheld ", 5).find("handheld 1") != std::string::npos, "Ctrl+Tab from Yellow does not go to Red");
+        logged("--then-open key-ctrl-tab", 10);
+        require(logged("Ctrl+Tab: focus handheld ", 5).find("handheld 2") != std::string::npos, "Ctrl+Tab from Red does not go to Yellow");
+        logged("--then-open key-ctrl-shift-tab", 10);
+        require(logged("Ctrl+Shift+Tab: focus handheld ", 5).find("handheld 1") != std::string::npos,
+                "Ctrl+Shift+Tab from Yellow does not go to Red");
+        // F11's toggle with both on the stage: borderless fullscreen and back, the games still running.
+        logged("fullscreen on (borderless)", 20);
+        Sleep(1500);
+        require(capture(w, "pad-fullscreen"), "cannot capture the fullscreen window");
+        logged("fullscreen off", 20);
+        Sleep(1000);
+        wait_live_games(w, 2, 10);
+        close_normally(w, 40);
+        sessions_in_log(2);
+        no_locks_left();
+        {
+            std::string err;
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            require(library.cartridge_save("pokered") == other, "Red's cartridge does not hold the save put in last");
+            const auto rec = library.record(other);
+            require(rec && !rec->deleted, "the deleted save did not come back with Undo");
+            require(library.saves_for_game("pokered").size() == saves, "Red has not all its saves");
+        }
+        say("PASS window pad: Settings and the theme, the Pokédex, Put in cartridge undone with Y, Delete undone with a click, "
+            "no Undo after its toast, Red started, all by controller; controller 1 kept for Red (slot 1) while controller 2 "
+            "moved the host UI and cancelled Stadium's confirm with B; Ctrl+Tab and Ctrl+Shift+Tab between Red and Yellow; "
+            "fullscreen and back with both running");
+    }
+
     // Two games of --pair in the game runtime with a cable, the window at --size: the menus of the
     // second handheld and of the cable, with every label drawn as text (no game is played).
     void menus() {
@@ -2005,7 +2178,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -2042,6 +2215,8 @@ int window_main(int argc, char** argv) {
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
+    if (o.what == "pad" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+        return usage_window("pad needs --save-a (Red's save), --runtime-dir (an installed game runtime) and --roms");
     if (o.what == "dex" && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("dex needs --save-a (Red's save) and --runtime-dir (an installed game runtime); "
                             "--gen2-saves DIR adds Gold and Crystal");

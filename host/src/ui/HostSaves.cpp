@@ -127,7 +127,7 @@ void HostApp::draw_saves() {
         const RectF card{std::round(area.center().x - px(480)), area.y + px(116), px(960), px(300)};
         const RectF body = card_with_header(card, tr(Str::TabSaves), tr(Str::EmptyTitle), t.accent);
         text_box(tr(Str::SvNoGames), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
-        if (keys && KeyUp.down()) {
+        if (keys && nav_up()) {
             m_zone = Zone::Tabs;
             m_tab_focus = (int)m_tab;
         }
@@ -204,7 +204,7 @@ void HostApp::draw_saves() {
     if (keys) {
         if (m_sv_pane == 0) {
             const int n = (int)carts.size();
-            if (KeyUp.down()) {
+            if (nav_up()) {
                 if (cart_pos == 0) {
                     m_zone = Zone::Tabs;
                     m_tab_focus = (int)m_tab;
@@ -215,20 +215,20 @@ void HostApp::draw_saves() {
                     g_ui.play(Sfx::Tick);
                 }
             }
-            if (KeyDown.down() && cart_pos + 1 < n) {
+            if (nav_down() && cart_pos + 1 < n) {
                 m_sv_cart = carts[cart_pos + 1];
                 m_sv_open_t = 0;
                 m_sv_sc.s.jump(0);
                 g_ui.play(Sfx::Tick);
             }
-            if (KeyRight.down() || KeyEnter.down()) {
+            if (nav_right() || nav_enter()) {
                 m_sv_pane = 1;
                 m_sv_col = 0;
                 m_sv_focus_save = m_library->cartridge_save(m_games[m_sv_cart].game.id);
                 g_ui.play(Sfx::Tick);
             }
         } else {
-            if (KeyUp.down()) {
+            if (nav_up()) {
                 if (m_sv_row == 0) {
                     m_zone = Zone::Tabs;
                     m_tab_focus = (int)m_tab;
@@ -237,17 +237,17 @@ void HostApp::draw_saves() {
                     m_sv_follow = true;
                 }
             }
-            if (KeyDown.down() && m_sv_row + 1 < (int)rows.size()) {
+            if (nav_down() && m_sv_row + 1 < (int)rows.size()) {
                 m_sv_row++;
                 m_sv_follow = true;
             }
             m_sv_col = std::clamp(m_sv_col, 0, rows[m_sv_row].cols - 1);
-            if (KeyLeft.down()) {
+            if (nav_left()) {
                 if (m_sv_col == 0) m_sv_pane = 0;
                 else m_sv_col--;
             }
-            if (KeyRight.down()) m_sv_col = std::min(rows[m_sv_row].cols - 1, m_sv_col + 1);
-            if (KeyEnter.down()) activate = true;
+            if (nav_right()) m_sv_col = std::min(rows[m_sv_row].cols - 1, m_sv_col + 1);
+            if (nav_enter()) activate = true;
         }
     }
     auto focused = [&](int row, int col) { return keys && m_sv_pane == 1 && m_sv_row == row && m_sv_col == col; };
@@ -546,10 +546,16 @@ void HostApp::draw_saves() {
         }
     }
     if (!do_put.empty()) {
+        const std::string previous = m_library->cartridge_save(gid);
         const auto r = m_library->swap(gid, do_put);
         if (r == app::SaveEdit::Ok) {
             g_ui.play(Sfx::Seat); // the cartridge clicks as the save seats
-            show_toast(fill_first(tr(Str::SvSwapped), save_name(summary(do_put))));
+            // "RED is now in Pokémon Red · Undo": Undo puts the save that was there back.
+            if (!previous.empty() && previous != do_put)
+                show_undo_toast(tr(Str::SvSwappedUndo).replaced(U"{0}", save_name(summary(do_put))).replaced(U"{1}", u8(m_games[m_sv_cart].game.title)),
+                                UndoKind::Swap, gid, do_put, previous);
+            else
+                show_toast(fill_first(tr(Str::SvSwapped), save_name(summary(do_put))));
             m_sv_focus_save = do_put;
         } else {
             saves_edit_failed(r, err);
@@ -621,10 +627,10 @@ void HostApp::draw_backups_modal(double scale) {
 
     // Focus: 0..n-1 the rows, n the Close button.
     const int close_index = n;
-    if (KeyUp.down()) m_modal_focus = std::max(0, m_modal_focus - 1);
-    if (KeyDown.down()) m_modal_focus = std::min(close_index, m_modal_focus + 1);
+    if (nav_up()) m_modal_focus = std::max(0, m_modal_focus - 1);
+    if (nav_down()) m_modal_focus = std::min(close_index, m_modal_focus + 1);
     m_modal_focus = std::clamp(m_modal_focus, 0, close_index);
-    const bool enter = m_modal_t > 0 && KeyEnter.down();
+    const bool enter = m_modal_t > 0 && nav_enter();
     int restore = -1;
     const String label = m_sv_target_deleted ? tr(Str::SvRestoreAsNew) : tr(Str::SvRestore);
     const double lw = pill_width(label, 20, 24);
@@ -692,22 +698,26 @@ void HostApp::draw_delete_modal(double scale) {
     const double by = card.y + card.h - px(32 + 68);
     const RectF dr{card.x + card.w - px(40) - dw, by, dw, px(68)};
     const RectF cr{dr.x - px(16) - cw, by, cw, px(68)};
-    if (KeyLeft.down()) m_modal_focus = 0;
-    if (KeyRight.down()) m_modal_focus = 1;
+    if (nav_left()) m_modal_focus = 0;
+    if (nav_right()) m_modal_focus = 1;
     bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
     bool del_hit = pill_button(dr, del, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && KeyEnter.down()) (m_modal_focus == 0 ? cancel_hit : del_hit) = true;
+    if (m_modal_t > 0 && nav_enter()) (m_modal_focus == 0 ? cancel_hit : del_hit) = true;
     if (cancel_hit) {
         m_modal = Modal::None;
         return;
     }
     if (!del_hit) return;
     std::string err;
-    const auto r = m_library->delete_save(m_sv_target, &err);
+    const String name = save_name(summary(m_sv_target));
+    const std::string game = rec ? rec->game_id : std::string();
+    std::filesystem::path backup;
+    const auto r = m_library->delete_save(m_sv_target, &err, &backup);
     m_modal = Modal::None;
     if (r == app::SaveEdit::Ok) {
         g_ui.play(Sfx::Tick);
-        show_toast(tr(Str::SvDeleted));
+        // The confirm stays; the toast also offers Undo, which brings the save back as it was.
+        show_undo_toast(fill_first(tr(Str::SvDeletedUndo), name), UndoKind::Delete, game, m_sv_target, {}, backup);
     } else if (r == app::SaveEdit::InCartridge) {
         g_ui.play(Sfx::Error);
     } else {

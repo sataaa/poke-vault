@@ -5,7 +5,6 @@
 
 #include <array>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -87,23 +86,5 @@ bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library
 // What Stadium is told about its Transfer Paks: for each cart the ROM and the session's copy of
 // the save, which is added to `uses`.
 platform::GameVariables load(const std::vector<PakCart>& carts, const fs::path& session_dir, std::vector<SaveUse>* uses);
-
-// Controllers in a dialog: what was pressed in this frame, as Game Boy buttons. What a
-// controller holds when the dialog opens does nothing until it is released, and a held
-// direction repeats.
-class DialogPads {
-public:
-    static constexpr double kRepeatAfter = 0.400, kRepeatEvery = 0.120; // seconds
-
-    void open() { m_pads.clear(); }
-    uint32_t pressed(int pad, uint32_t held, double now);
-
-private:
-    struct Pad {
-        uint32_t ignored = 0, held = 0;
-        double repeat_at = 0;
-    };
-    std::map<int, Pad> m_pads;
-};
 
 } // namespace pv::app::pak

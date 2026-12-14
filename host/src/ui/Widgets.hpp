@@ -6,7 +6,9 @@
 #include <Siv3D.hpp>
 
 #include <memory>
+#include <optional>
 
+#include "../app/HostNav.hpp"
 #include "Interaction.hpp"
 #include "Theme.hpp"
 
@@ -43,6 +45,24 @@ struct Ui {
     ix::PressMachine press; // the press of the left button, shared by every clickable
     ix::PointerTracker pointer_tracker;
     ix::Pointer pointer; // this frame's left button: read it through mouse_down/held/up
+    // This frame's host navigation presses from the controllers allowed to move the host UI
+    // (app::nav bits); read them through the nav_* functions below.
+    uint32 pad_nav = 0;
+    // The device used last for the host UI, for the hint bar: a controller (of this kind) or the keys.
+    bool pad_last = false;
+    app::ControllerKind pad_last_kind = app::ControllerKind::XInput;
+    app::nav::HintDevice hint_device = app::nav::HintDevice::Keys; // whose names the hint bar shows
+    // Checks only: this frame's left button instead of the real one (a simulated click).
+    std::optional<ix::Pointer> test_pointer;
+    // The one tooltip of the frame (see tooltip_offer).
+    struct TipOffer {
+        uint64 key = 0;
+        RectF anchor;
+        String text;
+        bool focused = false;
+        double delay = ix::kTooltipDelay;
+    } tip;
+    ix::TooltipClock tip_clock;
 
     double px(double v) const { return v * u; }
     // Animation length: the given seconds, or an instant cut when animations are off.
@@ -109,6 +129,22 @@ void begin_frame_input();
 inline bool mouse_down() { return g_ui.pointer.down; }
 inline bool mouse_held() { return g_ui.pointer.held; }
 inline bool mouse_up() { return g_ui.pointer.up; }
+// Host navigation: a key, or the same meaning pressed on a controller that may move the host UI.
+inline bool pad_pressed(app::nav::Button b) { return (g_ui.pad_nav & app::nav::bit(b)) != 0; }
+inline bool nav_up() { return KeyUp.down() || pad_pressed(app::nav::Button::Up); }
+inline bool nav_down() { return KeyDown.down() || pad_pressed(app::nav::Button::Down); }
+inline bool nav_left() { return KeyLeft.down() || pad_pressed(app::nav::Button::Left); }
+inline bool nav_right() { return KeyRight.down() || pad_pressed(app::nav::Button::Right); }
+// The modifiers held now, and Enter / Space / Tab pressed as themselves (not Alt+Enter, Ctrl+Tab...).
+inline app::KeyMods key_mods() {
+    return app::KeyMods{KeyControl.pressed(), KeyAlt.pressed(), KeyShift.pressed(),
+                        Input{InputDeviceType::Keyboard, 0x5B}.pressed() || Input{InputDeviceType::Keyboard, 0x5C}.pressed()};
+}
+inline bool key_enter() { return KeyEnter.down() && app::plain_key(app::vk::Enter, key_mods()); }
+inline bool key_space() { return KeySpace.down() && app::plain_key(app::vk::Space, key_mods()); }
+inline bool key_tab() { return KeyTab.down() && app::plain_key(app::vk::Tab, key_mods()); }
+inline bool nav_enter() { return key_enter() || pad_pressed(app::nav::Button::Confirm); }
+inline bool nav_back() { return KeyEscape.down() || pad_pressed(app::nav::Button::Back); }
 uint64 key_of(const RectF& r);
 Feel feel(const RectF& r, bool enabled = true);
 Feel feel(uint64 key, bool over, bool enabled = true);
@@ -171,6 +207,26 @@ RectF pokedex_dock_rect();
 void pokedex_dock(int owned, int total, bool focused);
 
 void toast(const String& message, double alpha, bool top);
+// A toast with an action at its right end ("Undo"). Returns the action's rectangle (its pill).
+RectF action_toast(const String& message, const String& action, double alpha, bool top, bool focused, const Feel* f);
+// Where action_toast puts its action pill, before it is drawn (to ask feel() for it once).
+RectF action_toast_button(const String& message, const String& action, bool top);
+
+// Tooltips: a control offers its tip each frame it is hovered (or focused); the tip of the one
+// offered last shows after the hover delay (at once when focused), beside the control and never
+// over a box in `avoid` (the live game screens). draw_tooltip runs once, at the end of the frame.
+void tooltip_offer(uint64 key, const RectF& anchor, const String& text, bool focused, double delay = ix::kTooltipDelay);
+// True when a tip was drawn; `logged`: what host.log last said (checks).
+bool draw_tooltip(const std::vector<RectF>& avoid);
+
+// The button hint bar: one item per action, the key or controller glyph then its meaning.
+struct Hint {
+    String key;    // keyboard name ("Enter"), empty: none on the keyboard
+    String pad;    // controller name ("A", "LB"), empty: none on a controller
+    String label;  // "Play"
+};
+// Bottom-left, for the device used last. Returns its rectangle (empty when nothing was drawn).
+RectF hint_bar(const std::vector<Hint>& hints);
 // Link cable toast: an icon disc, the message and the two games in muted text.
 // Returns where it is drawn.
 RectF link_toast(const String& message, const String& games, double alpha, bool top);
