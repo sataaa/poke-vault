@@ -318,10 +318,19 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"gambatte_gb_bootloader", "disabled"},
         };
     }
-    for (const auto& [k, v] : s.core_options) {
+    auto set = [&](const std::string& k, const std::string& v) {
         auto it = std::find_if(o.begin(), o.end(), [&](const auto& kv) { return kv.first == k; });
         if (it != o.end()) it->second = v;
         else o.push_back({k, v});
+    };
+    for (const auto& [k, v] : s.core_options) set(k, v);
+    if (s.core == "gambatte" && s.link_port) {
+        // The link cable: a client of the host's relay on 127.0.0.1, never a server.
+        set("gambatte_gb_link_mode", "Network Client");
+        set("gambatte_gb_link_network_port", std::to_string(s.link_port));
+        const char* digits = "127000000001"; // 127.000.000.001, one option per digit
+        for (int i = 0; i < 12; i++)
+            set("gambatte_gb_link_network_server_ip_" + std::to_string(i + 1), std::string(1, digits[i]));
     }
     return o;
 }

@@ -39,6 +39,8 @@ public:
     RetroArchCommands& operator=(const RetroArchCommands&) = delete;
 
     bool open(bool test_mode = false, bool achievements = false);
+    // Test tools only: talk to a game another program started with these ports (pad_port 0: none).
+    bool attach(uint16_t command_port, uint16_t pad_port);
     uint16_t port() const;
     uint16_t pad_port() const;
     // Check after startup, before trusting responses on this port.
@@ -51,6 +53,8 @@ public:
     bool button(int id, bool down) const;
     bool write(uint32_t address, const std::vector<uint8_t>& bytes) const;
     bool screenshot() const;
+    // Checks only: toggles fast-forward (its speed is the config's fastforward_ratio).
+    bool fast_forward() const;
 
 private:
     struct Impl;

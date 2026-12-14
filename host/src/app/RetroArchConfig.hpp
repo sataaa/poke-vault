@@ -30,6 +30,7 @@ struct RetroArchSession {
     bool muted = false;
     uint16_t command_port = 0;        // 0 when the firewall rule is absent
     uint16_t test_pad_port = 0;       // only for muted checks without achievements
+    uint16_t link_port = 0;           // the link cable relay's port for this game (56400-56420), 0 = no cable
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
 };

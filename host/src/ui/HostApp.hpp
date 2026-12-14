@@ -19,6 +19,7 @@
 #include "../app/Config.hpp"
 #include "../app/DexPictures.hpp"
 #include "../app/LinkBroker.hpp"
+#include "../platform/LinkRelay.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
 #include "../app/RomScan.hpp"
@@ -51,6 +52,8 @@ struct StartupOptions {
     bool mute = false;          // --mute: every game is muted (checks and other runs without a listener)
     double turn_off_at = -1;    // --turn-off-at S: turn every game off S seconds after the start (wall clock)
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
+    bool test_pads = false;     // --test-pads: with --mute and --data-dir, games in the game runtime get the test channel
+    double unplug_at = -1;      // --unplug-at S: every cable is taken out S seconds after the start, as its menu does
 };
 
 struct DetectedController {
@@ -106,7 +109,7 @@ private:
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
         int controller_index = -1;
-        bool runtime = false;                // played by the game runtime (no link port)
+        bool runtime = false;                // played by the game runtime (cabled through the relay)
         mutable bool booting_logged = false; // host.log has said Booting… is shown
     };
 
@@ -118,6 +121,9 @@ private:
         double out_t = -1;           // unplug clock; -1: still connected
         int clicks = 0;              // plug clicks played
         bool plugged = false;        // both games have been told
+        bool talking = false;        // the two games have exchanged bytes: no more pulse
+        uint64 waited_for = 0;       // the game the last "Waiting for" toast named
+        bool logged = false;         // host.log has the plug ends and the screens
         String names;                // "Red ⇄ Blue"
         Vec2 from{0, 0}, to{0, 0};   // its ports, as last seen
         double scale = 1;            // line width relative to 3x at 1080p
@@ -270,6 +276,7 @@ private:
     void connect_cable(uint64 a, uint64 b);
     void unplug_cable(uint64 cable);
     void update_cables();
+    std::vector<app::Cable> all_cables() const; // the recompiled builds' and the game runtime's
     void layout_cables(const std::vector<RectF>& shells);
     void draw_cables();
     void draw_cable_menu();
@@ -330,6 +337,7 @@ private:
     app::Config m_cfg;
     std::unique_ptr<app::SaveLibrary> m_library;
     app::LinkBroker m_links; // the sessions use it: it outlives them
+    platform::LinkRelay m_relay; // the game runtime's cables; the sessions use it: it outlives them
     std::vector<app::InstalledGame> m_games;
     std::vector<app::CatalogGame> m_catalog;  // games.json
     std::vector<app::InstalledGame> m_builds; // recompiled builds under the install root
@@ -435,6 +443,9 @@ private:
     // toast
     String m_toast;
     String m_toast_games; // not empty: a link cable toast
+    bool m_toast_logged = false;
+    bool m_menu_logged = false;       // checks: the open menu's label boxes are in host.log
+    bool m_cable_menu_logged = false;
     double m_toast_t = -1;
 
     // game runtime
@@ -493,6 +504,11 @@ private:
     std::thread m_key_thread; // holds the low-level keyboard hook and its message loop
     unsigned long m_key_thread_id = 0;
     uint64 m_pending_game_focus = 0;
+    bool m_keyboard_last = false;       // game_has_keyboard() last frame
+    bool m_keys_were_with_game = false; // the focused game's window had the foreground, last time it could
+    bool m_host_has_game_keys = false;  // a click on the host kept the keys from the focused runtime game
+    bool m_host_pick = false;           // this frame's click landed on an empty part of the stage
+    bool m_stage_empty_press = false;   // the stage saw a press on none of its parts (the top row may still take it)
     bool m_close_enter = false; // --answer-close: Enter on the close confirmation this frame
     std::vector<DetectedController> m_controllers;
     double m_controllers_t = -1;

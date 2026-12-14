@@ -4,7 +4,7 @@
 //                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N] [--runtime-dir DIR]
 //                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
-//                 [--roms-dir DIR] [--mute] [--turn-off-at S]
+//                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
@@ -23,10 +23,16 @@
 //                  moment every time
 // --ui-freeze      with --ui-step: the animations stop at T seconds
 // --then-open      test option: <tab>@T changes to that tab (library, saves, settings) when the UI clock
-//                  reaches T seconds, as a click on the tab does
+//                  reaches T seconds, as a click on the tab does; a comma list opens the next one 3 s
+//                  later; with --mute and --data-dir also menu-N (handheld N's menu), cable-menu (the
+//                  first cable's menu) and close-menu
 // --mute           every game is muted, whatever Settings say (checks and other unattended runs)
 // --turn-off-at    test option: every game is turned off S seconds after the app started (as Turn off in
 //                  its menu does)
+// --unplug-at      test option (with --mute and --data-dir): every link cable is taken out S seconds after the app started (as Unplug in
+//                  its menu does)
+// --test-pads      test option (with --mute and --data-dir): every game in the game runtime gets the test
+//                  channel (memory reads and a network pad, achievements off); host.log names its ports
 // --settings-walk  test option: on Settings the keyboard focus goes through every row, one every
 //                  0.4 s, and host.log says whether each row was fully visible
 // --confirm-close  test option (with --mute and --data-dir): the close box closes without asking
@@ -79,6 +85,8 @@ ui::StartupOptions parse_args() {
         else if (a == U"--settings-walk") o.settings_walk = true;
         else if (a == U"--mute") o.mute = true;
         else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
+        else if (a == U"--unplug-at" && has_value) o.unplug_at = ParseOr<double>(args[++i], -1.0);
+        else if (a == U"--test-pads") o.test_pads = true;
         else if (a == U"--ui-freeze" && has_value) o.ui_freeze = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--then-open" && has_value) {
             const Array<String> parts = args[++i].split(U'@');
@@ -88,6 +96,8 @@ ui::StartupOptions parse_args() {
     }
     o.confirm_close = o.confirm_close && o.mute && o.data_dir.has_value();
     if (!o.mute || !o.data_dir) o.answer_close.clear();
+    o.test_pads = o.test_pads && o.mute && o.data_dir.has_value();
+    if (!(o.mute && o.data_dir.has_value())) o.unplug_at = -1; // test option, like --test-pads
     return o;
 }
 
@@ -156,6 +166,7 @@ void Main() {
         app.shutdown();
     }
     ui::g_ui.sfx.clear();
+    ui::g_ui.background.reset();
     ui::g_ui.font_ptr.reset();
     ui::g_ui.fallback_ptr.reset();
     PV_LOG("Poke Vault closed");

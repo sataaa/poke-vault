@@ -78,6 +78,7 @@ HostApp::~HostApp() { stop_key_hook(); }
 
 void HostApp::start_key_hook() {
     host_window = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
+    platform::watch_left_button(host_window.load());
     std::promise<bool> ready;
     std::future<bool> installed = ready.get_future();
     m_key_thread = std::thread([this](std::promise<bool> ready) {
@@ -120,21 +121,45 @@ void HostApp::follow_game_foreground() {
     }
 }
 
+// The foreground goes to a game only on an event: it started, F1-F4 or a click on its handheld
+// picked it, or an overlay opened over it closed. A click elsewhere on the host keeps the host
+// in front (keys drive the host UI, and the handheld loses its glow) until a game is picked.
 void HostApp::focus_game_or_host() {
     const HWND foreground = GetForegroundWindow();
     const HWND owner = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
-    const bool game_focused = is_game_window(foreground);
-    if (!game_focused && foreground != owner) return;
-    if (!game_has_keyboard() || game_windows_covered()) {
-        if (game_focused) SetForegroundWindow(owner);
-        return;
+    const bool keyboard = game_has_keyboard();
+    const Handheld* h = keyboard ? m_hh[m_focus].get() : nullptr;
+    const HWND window = h && h->session ? static_cast<HWND>(h->session->game_window()) : nullptr;
+    // An overlay over the game that had the keys closed: the keys go back to it.
+    if (keyboard && !m_keyboard_last && m_keys_were_with_game && h && h->runtime) m_pending_game_focus = h->serial;
+    app::ForegroundState st;
+    st.host_foreground = foreground == owner;
+    st.game_foreground = is_game_window(foreground);
+    st.focused_foreground = window && window == foreground;
+    st.keyboard = keyboard;
+    st.covered = game_windows_covered();
+    st.window_shown = window && h->session->window_shown();
+    st.pending = h && m_pending_game_focus == h->serial;
+    if (st.focused_foreground && st.pending) m_pending_game_focus = 0, st.pending = false;
+    // Not while a button is held over the host (a press or a drag of its own).
+    if (st.host_foreground && (mouse_held() || MouseR.pressed())) st.pending = false;
+    switch (app::foreground_action(st)) {
+    case app::ForegroundAction::ToHost: SetForegroundWindow(owner); break;
+    case app::ForegroundAction::ToGame:
+        if (SetForegroundWindow(window)) {
+            m_pending_game_focus = 0;
+            st.focused_foreground = true;
+        }
+        break;
+    case app::ForegroundAction::None: break;
     }
-    if (MouseL.pressed() || MouseR.pressed()) return;
-    const auto& h = *m_hh[m_focus];
-    const HWND window = static_cast<HWND>(h.session->game_window());
-    if (window && h.session->window_shown()) {
-        if (window == foreground || SetForegroundWindow(window)) m_pending_game_focus = 0;
-    }
+    st.pending = h && m_pending_game_focus == h->serial;
+    m_keys_were_with_game = app::keys_were_with_game(m_keys_were_with_game, st, m_host_pick);
+    m_host_pick = false;
+    m_keyboard_last = keyboard;
+    // The host kept the keys of a focused game in the game runtime: its handheld shows no glow.
+    m_host_has_game_keys = keyboard && h && h->runtime && st.host_foreground && !st.focused_foreground &&
+                           m_pending_game_focus != h->serial;
 }
 
 void HostApp::init() {
@@ -215,9 +240,12 @@ void HostApp::autostart() {
     }
     const int a = handheld_of_game(game_index(m_opts.autolink[0]));
     const int b = handheld_of_game(game_index(m_opts.autolink[1]));
-    const auto partners = a >= 0 ? app::link_partners(link_games(), m_links.cables(), m_hh[a]->serial)
+    const auto partners = a >= 0 ? app::link_partners(link_games(), all_cables(), m_hh[a]->serial)
                                  : std::vector<uint64_t>{};
-    if (b >= 0 && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end())
+    // Games in the game runtime open their link ports while they start: the cable waits for them.
+    const bool runtime_pair = a >= 0 && b >= 0 && a != b && m_hh[a]->runtime && m_hh[b]->runtime &&
+                              app::runtime_link_game(m_opts.autolink[0]) && app::runtime_link_game(m_opts.autolink[1]);
+    if (runtime_pair || (b >= 0 && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end()))
         connect_cable(m_hh[a]->serial, m_hh[b]->serial);
     else PV_LOG("--link: these two games cannot be joined");
 }
@@ -271,6 +299,7 @@ void HostApp::show_toast(const String& s) {
 }
 
 void HostApp::show_link_toast(const String& message, const String& games) {
+    m_toast_logged = false;
     m_toast = message;
     m_toast_games = games;
     m_toast_t = 0;
@@ -381,10 +410,50 @@ void HostApp::run_frame() {
         PV_LOG("--turn-off-at: turning off %zu game(s)", m_hh.size());
         for (auto& h : m_hh) request_turn_off(*h);
     }
+    if (m_opts.unplug_at >= 0 && Scene::Time() >= m_opts.unplug_at) {
+        m_opts.unplug_at = -1;
+        const auto cables = all_cables();
+        PV_LOG("--unplug-at: taking out %zu cable(s)", cables.size());
+        for (const app::Cable& c : cables) unplug_cable(c.id);
+    }
     handle_global_keys();
     if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
-        const std::string tab = std::exchange(m_opts.then_open, {});
-        if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
+        std::string tab = std::exchange(m_opts.then_open, {});
+        // A comma list: the next one 3 s later.
+        if (const size_t comma = tab.find(','); comma != std::string::npos) {
+            m_opts.then_open = tab.substr(comma + 1);
+            m_opts.then_open_at = g_ui.clock + 3.0;
+            tab.resize(comma);
+        }
+        const bool test = m_opts.mute && m_opts.data_dir.has_value();
+        if (test && tab.rfind("menu-", 0) == 0) {
+            // A handheld's menu (1-based), as a click on the focused handheld opens it.
+            const int n = std::atoi(tab.c_str() + 5) - 1;
+            if (n >= 0 && n < (int)m_hh.size()) {
+                set_focus(n);
+                open_handheld_menu(*m_hh[n], -1);
+                PV_LOG("--then-open %s: menu of handheld %d open", tab.c_str(), n + 1);
+            } else {
+                PV_LOG("--then-open %s: no such handheld", tab.c_str());
+            }
+        } else if (test && tab == "close-menu") {
+            close_handheld_menu();
+            m_cable_menu = 0;
+        } else if (test && tab == "cable-menu") {
+            // The menu of the first cable, at the middle of its line, as a click there opens it.
+            const DrawnCable* c = nullptr;
+            for (const DrawnCable& d : m_cables)
+                if (d.out_t < 0 && !d.points.empty()) c = &d;
+            if (c) {
+                close_handheld_menu();
+                m_cable_menu = c->id;
+                m_cable_menu_at = c->points[c->points.size() / 2];
+                m_cable_menu_t = 0;
+                PV_LOG("--then-open cable-menu: open at %.0f,%.0f", m_cable_menu_at.x, m_cable_menu_at.y);
+            } else {
+                PV_LOG("--then-open cable-menu: no cable");
+            }
+        } else if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
             open_dex();
             m_opts.then_open = "pokedex-close";
             m_opts.then_open_at = g_ui.clock + 3.0;
@@ -439,6 +508,9 @@ void HostApp::run_frame() {
         open_error(game, outcome);
     }
     place_game_windows();
+    // Controls drawn after the stage (the top row, the dock) take their presses first.
+    m_host_pick = m_stage_empty_press && g_ui.press.owner() == 0;
+    m_stage_empty_press = false;
     focus_game_or_host();
 }
 
@@ -1245,7 +1317,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     RectF play_from{0, 0, 0, 0};
     m_shelf_carts.assign((size_t)n, RectF{0, 0, 0, 0});
     // Carts dropping onto the shelf (after the setup steps, or a ROM added to the folder); a click skips it.
-    if (!m_drop_at.empty() && live && MouseL.down()) m_drop_at.clear();
+    if (!m_drop_at.empty() && live && mouse_down()) m_drop_at.clear();
     for (int i = 0; i < n; i++) {
         const auto& g = m_games[i];
         const bool n64 = g.game.platform != "gb";
@@ -1494,8 +1566,26 @@ void HostApp::draw_toast() {
     double a = 1.0;
     if (m_toast_t < 0.12) a = m_toast_t / 0.12;
     if (m_toast_t > kToast - 0.3) a = (kToast - m_toast_t) / 0.3;
-    if (m_toast_games.isEmpty()) toast(m_toast, clamp01(a), running());
-    else link_toast(m_toast, m_toast_games, clamp01(a), running());
+    if (m_toast_games.isEmpty()) {
+        toast(m_toast, clamp01(a), running());
+        return;
+    }
+    const RectF r = link_toast(m_toast, m_toast_games, clamp01(a), running());
+    if (m_toast_t >= 0.12 && !m_toast_logged) {
+        // For the window check: the toast never covers a game screen.
+        m_toast_logged = true;
+        std::string screens;
+        bool covers = false;
+        for (const auto& h : m_hh) {
+            if (h->screen.w <= 0) continue;
+            char b[80];
+            snprintf(b, sizeof b, " %.0f,%.0f,%.0fx%.0f", h->screen.x, h->screen.y, h->screen.w, h->screen.h);
+            screens += b;
+            covers = covers || r.intersects(h->screen);
+        }
+        PV_LOG("link toast '%s' at %.0f,%.0f,%.0fx%.0f; game screens%s; %s", m_toast.toUTF8().c_str(), r.x, r.y, r.w, r.h,
+               screens.empty() ? " none" : screens.c_str(), covers ? "COVERS A SCREEN" : "clear of every screen");
+    }
 }
 
 } // namespace pv::ui

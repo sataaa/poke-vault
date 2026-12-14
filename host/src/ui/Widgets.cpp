@@ -1,6 +1,7 @@
 #include "Widgets.hpp"
 
 #include "../platform/Win32Util.hpp"
+#include "../platform/Log.hpp"
 #include "Strings.hpp"
 
 #include <unordered_map>
@@ -105,9 +106,32 @@ void draw_texture_pattern(const RectF& area, const ColorF& stroke) {
     Graphics2D::SetScissorRect(old);
 }
 
+// The window background: the colour and the Poké Ball pattern, some 30,000 triangles at a large
+// window size. Drawn anew in every frame (once for the window, once for the page layer) they
+// left the engine's 2D batching in a state where the first glyphs of labels drawn later in the
+// frame, after shapes, came out as solid boxes in the text colour. It is drawn once into a
+// picture instead, and again only when the size, the scale or the colours change.
 void draw_background(const RectF& area) {
-    area.draw(T().bg);
-    draw_texture_pattern(area, T().texture);
+    const Size size{(int)std::ceil(area.w), (int)std::ceil(area.h)};
+    if (size.x <= 0 || size.y <= 0) return;
+    auto& b = g_ui.background;
+    if (!b || b->picture.size() != size || b->u != g_ui.u || b->bg != T().bg || b->stroke != T().texture) {
+        if (!b || b->picture.size() != size) {
+            b = std::make_unique<Ui::BackgroundPicture>();
+            b->picture = MSRenderTexture{size};
+        }
+        b->u = g_ui.u;
+        b->bg = T().bg;
+        b->stroke = T().texture;
+        {
+            const ScopedRenderTarget2D target{b->picture.clear(T().bg)};
+            const Transformer2D origin{Mat3x2::Identity(), TransformCursor::No, Transformer2D::Target::SetLocal};
+            draw_texture_pattern(RectF{size}, T().texture);
+        }
+        Graphics2D::Flush();
+        b->picture.resolve();
+    }
+    b->picture.draw(area.pos);
 }
 
 void selection_ring(const RoundRect& r) {
@@ -143,7 +167,15 @@ std::unordered_map<uint64, FeelState> g_feel; // per clickable, while it is draw
 } // namespace
 
 void begin_frame_input() {
-    g_ui.press.begin_frame(ix::Pointer{MouseL.down(), MouseL.pressed(), MouseL.up()});
+    ix::RawPointer raw{MouseL.down(), MouseL.pressed(), MouseL.up()};
+    platform::take_left_button_messages(&raw.message_downs, &raw.message_ups);
+    raw.device_held = platform::left_button_down_now();
+    g_ui.pointer = g_ui.pointer_tracker.step(raw);
+    if (g_ui.pointer_tracker.filled_in())
+        PV_LOG("left button: a press the engine did not report (%d down and %d up messages, engine %s, window %s)",
+               raw.message_downs, raw.message_ups, raw.held ? "held" : "not held",
+               Window::GetState().focused ? "focused" : "not focused");
+    g_ui.press.begin_frame(g_ui.pointer);
     const bool keys = KeyUp.down() || KeyDown.down() || KeyLeft.down() || KeyRight.down() || KeyTab.down() ||
                       KeyEnter.down() || KeySpace.down() || KeyEscape.down() || KeyPageUp.down() ||
                       KeyPageDown.down() || KeyHome.down() || KeyEnd.down();
@@ -156,7 +188,7 @@ void begin_frame_input() {
     known = now_known;
     last_x = x, last_y = y;
     if (keys) g_ui.focus_visible = true;
-    else if (MouseL.down() || MouseR.down() || moved) g_ui.focus_visible = false;
+    else if (mouse_down() || MouseR.down() || moved) g_ui.focus_visible = false;
     // Forget the clickables that were not drawn lately.
     const uint64 now = Scene::FrameCount();
     std::erase_if(g_feel, [&](const auto& kv) { return kv.second.frame + 2 < now; });
@@ -193,7 +225,7 @@ Feel feel(uint64 key, bool over, bool enabled) {
 Feel feel(const RectF& r, bool enabled) { return feel(key_of(r), r.mouseOver(), enabled); }
 bool clicked(const RectF& r) { return feel(r).fired; }
 bool held_now(const RectF& r) {
-    return g_ui.press.busy() && g_ui.press.owner() == key_of(r) && MouseL.pressed() && r.mouseOver();
+    return g_ui.press.busy() && g_ui.press.owner() == key_of(r) && mouse_held() && r.mouseOver();
 }
 
 void ScrollArea::update(const RectF& view, double max, Axis axis, double step, bool live) {
@@ -202,7 +234,7 @@ void ScrollArea::update(const RectF& view, double max, Axis axis, double step, b
     const Vec2 c = Cursor::PosF();
     const double pos = (axis == Axis::X ? c.x : c.y) / g_ui.u;
     const bool over = live && !g_ui.mouse_consumed && view.mouseOver();
-    const ix::Pointer p = live && thumb_grab < 0 ? ix::Pointer{MouseL.down(), MouseL.pressed(), MouseL.up()} : ix::Pointer{};
+    const ix::Pointer p = live && thumb_grab < 0 ? ix::Pointer{mouse_down(), mouse_held(), mouse_up()} : ix::Pointer{};
     // 6 px of pointer travel at 100 % Windows scaling, in reference pixels.
     const double threshold = scroll::kDragThreshold * std::max(1.0, Window::GetState().scaling) / g_ui.u;
     s.pointer(p, pos, over && !g_ui.press.busy(), threshold, g_ui.animations, &g_ui.press);
@@ -225,11 +257,11 @@ void scrollbar(const RectF& track, ScrollArea& a, double view_len, bool live) {
     const RectF thumb_r{track.x, track.y + px(th.pos), track.w, px(th.len)};
     const double y = Cursor::PosF().y / g_ui.u;
     const Feel f = feel(thumb_r.stretched(px(6), 0), live && a.thumb_grab < 0 && !a.s.held());
-    if (live && f.held && MouseL.down()) a.thumb_grab = y - th.pos; // taken
+    if (live && f.held && mouse_down()) a.thumb_grab = y - th.pos; // taken
     if (a.thumb_grab >= 0) {
-        if (!MouseL.pressed() || !live) a.thumb_grab = -1;
+        if (!mouse_held() || !live) a.thumb_grab = -1;
         else a.s.jump(scroll::offset_for_thumb(y - a.thumb_grab, len, view_len, max));
-    } else if (live && !g_ui.mouse_consumed && MouseL.down() && !g_ui.press.busy() && track.stretched(px(6), 0).mouseOver()) {
+    } else if (live && !g_ui.mouse_consumed && mouse_down() && !g_ui.press.busy() && track.stretched(px(6), 0).mouseOver()) {
         // A press on the track pages towards it.
         const double page = view_len * 0.9;
         a.s.scroll_to(a.s.settled() + (y < track.y / g_ui.u + th.pos ? -page : page), g_ui.animations);
@@ -429,7 +461,7 @@ bool slider(const RectF& r, int& value, bool focused, bool& dragging) {
     RectF hit = r.stretched(px(6), px(10));
     if (hovered(hit)) Cursor::RequestStyle(CursorStyle::Hand);
     if (!g_ui.mouse_consumed && hit.leftClicked()) dragging = true;
-    if (dragging && !MouseL.pressed()) dragging = false;
+    if (dragging && !mouse_held()) dragging = false;
     if (dragging) {
         int v = (int)Math::Round(clamp01((Cursor::PosF().x - track.x) / track.w) * 100.0);
         if (v != value) {
@@ -503,8 +535,8 @@ void cable_icon(const Vec2& c, double k, const ColorF& color) {
     RectF{Arg::center = c + Vec2{11 * k, 0}, 8 * k, 13 * k}.rounded(2 * k).draw(color);
 }
 
-void link_toast(const String& message, const String& games, double alpha, bool top) {
-    if (alpha <= 0) return;
+RectF link_toast(const String& message, const String& games, double alpha, bool top) {
+    if (alpha <= 0) return {};
     const Theme& t = T();
     const double tw = std::max(text_width(message, 24), text_width(games, 20));
     const double w = px(14 + 44 + 14 + 34) + tw, h = px(88);
@@ -518,6 +550,7 @@ void link_toast(const String& message, const String& games, double alpha, bool t
     const double x = disc.x + px(22 + 14);
     text_left_center(message, 24, Vec2{x, r.center().y - px(15)}, with_alpha(t.toast_ink, alpha));
     text_left_center(games, 20, Vec2{x, r.center().y + px(17)}, with_alpha(t.toast_muted, alpha));
+    return r;
 }
 
 } // namespace pv::ui

@@ -2020,6 +2020,23 @@ static void test_json() {
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
 #include "retroarch_tests.hpp"
+#include "relay_tests.hpp"
+
+static void test_cable_relay() {
+    relay_tests::run_rules([](bool ok, int line) {
+        CHECK(ok || line < 0);
+        if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+}
+
+static void test_link_relay_sockets() {
+#ifndef _WIN32
+    relay_tests::run_sockets([](bool ok, int line) {
+        CHECK(ok || line < 0);
+        if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+#endif
+}
 
 // The reviewed config files sit in tests/golden: beside protocol/ (games.json's folder) in the
 // build folder, under host/ in the repository.
@@ -2032,6 +2049,65 @@ static void test_retroarch_session() {
 
 static void test_stage_focus() {
     using namespace app;
+    // "The game had the keys": kept by a click that only brings the host to the front.
+    {
+        ForegroundState game_front;
+        game_front.keyboard = true;
+        game_front.game_foreground = game_front.focused_foreground = true;
+        CHECK(keys_were_with_game(false, game_front, false));
+        ForegroundState host_front;
+        host_front.keyboard = true;
+        host_front.host_foreground = true; // the click on Settings activated the host first
+        CHECK(keys_were_with_game(true, host_front, false));
+        CHECK(!keys_were_with_game(true, host_front, true)); // a click on an empty part of the stage
+        CHECK(!keys_were_with_game(false, host_front, false));
+        ForegroundState settings = host_front;
+        settings.keyboard = false; // Settings shows: nothing changes until the Library is back
+        CHECK(keys_were_with_game(true, settings, true));
+        ForegroundState picked = host_front;
+        picked.pending = true; // F1-F4 or a click on a handheld
+        CHECK(keys_were_with_game(false, picked, true));
+        ForegroundState away = host_front;
+        away.host_foreground = false; // another program is in front
+        CHECK(keys_were_with_game(true, away, false));
+    }
+    // The foreground: handed to a game only on an event, never because it merely has the keys.
+    {
+        ForegroundState s;
+        s.host_foreground = true;
+        s.keyboard = true;
+        s.window_shown = true;
+        CHECK(foreground_action(s) == ForegroundAction::None); // a click on the host keeps it there
+        ForegroundState pending = s;
+        pending.pending = true; // a start, F1-F4 or a click on the shell
+        CHECK(foreground_action(pending) == ForegroundAction::ToGame);
+        ForegroundState back = s;
+        back.overlay_closed = true; // a menu over the game closed
+        CHECK(foreground_action(back) == ForegroundAction::ToGame);
+        ForegroundState unshown = pending;
+        unshown.window_shown = false; // the game cannot take it yet: the event waits
+        CHECK(foreground_action(unshown) == ForegroundAction::None);
+        ForegroundState other = pending;
+        other.host_foreground = false; // another program is in front: never steal it
+        CHECK(foreground_action(other) == ForegroundAction::None);
+        ForegroundState from_game = pending;
+        from_game.host_foreground = false;
+        from_game.game_foreground = true; // F2 while game 1 has the keys
+        CHECK(foreground_action(from_game) == ForegroundAction::ToGame);
+        ForegroundState there = from_game;
+        there.focused_foreground = true; // Alt+Tab or a click on its window: already there
+        CHECK(foreground_action(there) == ForegroundAction::None);
+        ForegroundState overlay;
+        overlay.game_foreground = true;
+        overlay.keyboard = false; // a menu or modal opened over the game
+        CHECK(foreground_action(overlay) == ForegroundAction::ToHost);
+        overlay.keyboard = true;
+        overlay.covered = true;
+        CHECK(foreground_action(overlay) == ForegroundAction::ToHost);
+        ForegroundState idle;
+        idle.host_foreground = true; // host UI with the keys, no game in front
+        CHECK(foreground_action(idle) == ForegroundAction::None);
+    }
     // A new game goes to the right and takes focus.
     CHECK(focus_after_start(1) == 0);
     CHECK(focus_after_start(2) == 1);
@@ -3099,6 +3175,18 @@ static void test_link_rules() {
     CHECK(link_partners({red, gold, off}, none, 1).empty());
     CHECK(link_partners({red, gold}, none, 4).empty());
     CHECK(link_partners({red}, none, 9).empty());
+    // The game runtime: Gen 1 and Gen 2 in any pair, only with another game in the runtime.
+    const LinkGame rt_red{11, "pokered", true, true}, rt_gold{12, "pokegold", true, true},
+        rt_crystal{13, "pokecrystal", true, true}, rt_off{14, "pokesilver", false, true};
+    CHECK((link_partners({rt_red, rt_gold, rt_crystal, red}, none, 11) == Ids{12, 13}));
+    CHECK((link_partners({rt_red, rt_gold, rt_off}, none, 12) == Ids{11}));
+    CHECK(link_partners({red, rt_gold}, none, 1).empty());
+    CHECK(start_connected_refusal("pokecrystal", &rt_gold, none, false, true) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokered", &rt_gold, none, false, true) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokered", &red, none, false, true) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokeblue", &rt_red, none, false, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokestadium", &rt_red, none, false, true) == LinkRefusal::NotLinkable);
+    CHECK(start_connected_refusal("pokesilver", &rt_off, none, false, true) == LinkRefusal::FocusNotLinkable);
     CHECK(cable_of(red_blue, 2) == &red_blue[0] && cable_of(red_blue, 3) == nullptr);
 }
 
@@ -4141,6 +4229,8 @@ int main(int argc, char** argv) {
         void (*fn)();
     } tests[] = {
         {"games_json", test_games_json},
+        {"cable_relay", test_cable_relay},
+        {"link_relay_sockets", test_link_relay_sockets},
         {"build_info", test_build_info},
         {"scan", test_scan},
         {"move_saves", test_move_saves},
@@ -4247,6 +4337,7 @@ int main(int argc, char** argv) {
         {"runtime_real_folder", test_runtime_real_folder},
         {"runtime_real_download", test_runtime_real_download},
         {"press_release", interaction_tests::test_press_release},
+        {"pointer_sources", interaction_tests::test_pointer_sources},
         {"motion_tokens", interaction_tests::test_motion_tokens},
         {"animations_off", interaction_tests::test_animations_off},
         {"spring_and_fade", interaction_tests::test_spring_and_fade},

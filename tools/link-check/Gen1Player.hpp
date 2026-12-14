@@ -89,7 +89,8 @@ struct Interrupted : std::runtime_error { // stop() was called
 
 class Player {
 public:
-    Player(Game& game, const std::string& game_id, uint32_t seed) : m_game(game), ram(Ram::of(game_id)), m_rng(seed) {}
+    Player(Game& game, const std::string& game_id, uint32_t seed, uint32_t tiles = kTileMap)
+        : m_game(game), ram(Ram::of(game_id)), m_tiles(tiles), m_rng(seed) {}
 
     // --- reading the game
 
@@ -105,7 +106,7 @@ public:
     }
     // The screen as 18 rows of 20 characters. '>' is the menu cursor, 'v' the "press A" arrow.
     std::array<std::string, 18> screen() {
-        const std::vector<uint8_t> t = bytes(kTileMap, 360);
+        const std::vector<uint8_t> t = bytes(m_tiles, 360);
         std::array<std::string, 18> rows;
         for (int y = 0; y < 18; y++)
             for (int x = 0; x < 20; x++) rows[y] += letter(t[y * 20 + x]);
@@ -113,7 +114,20 @@ public:
             std::lock_guard<std::mutex> lock(m_mutex);
             m_last = rows;
         }
+        if (rows != m_seen) {
+            m_seen = rows;
+            m_seen_at = Clock::now();
+        }
         return rows;
+    }
+    // A wait fails early once the screen has not changed for this long: the game is stuck, and
+    // the wait's own limit would only add minutes to the run.
+    static constexpr int kStuckSeconds = 45;
+    void start_wait() { m_seen_at = Clock::now(); }
+    void check_stuck(const char* what) {
+        if (Clock::now() - m_seen_at > std::chrono::seconds(kStuckSeconds))
+            throw std::runtime_error(std::string("nothing changed on the screen for ") + std::to_string(kStuckSeconds) +
+                                     " s: " + what);
     }
     std::string last_screen() {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -286,6 +300,8 @@ public:
             if (completed) {
                 if (at_trade_screen(s)) return true;
                 wait_frames(4);
+            } else if ((has(s, "ATTACK") && has(s, "DEFENSE")) || has(s, "EXP POINTS")) {
+                tap(kB); // a press that landed on STATS: through its two pages, back to the menu
             } else if (s[16].find("STATS     TRADE") != std::string::npos) {
                 tap(s[16][11] == '>' ? kA : kRight);
             } else if (cursor_at(s, "TRADE")) {
@@ -374,6 +390,12 @@ public:
         m_stage = Stage::Boot;
         wait_frames(30);
     }
+
+    void set_room(bool) {} // the first generation chooses the room at the counter
+    // Out of a Cable Club room as the cartridge wants it (A+B+START+SELECT: the rooms have no door),
+    // and back to the Pokémon Center.
+    void leave_room() { soft_reset(); }
+    void boot_after_leaving() { boot(); }
 
     // Opens the START menu and one of its items. `at` is text that only its screen shows.
     void start_menu(const char* item, const char* at) {
@@ -490,21 +512,30 @@ private:
 public:
     const Ram ram;
 
+protected:
+    const uint32_t m_tiles;
+    std::atomic<Stage> m_stage{Stage::Boot};
+
 private:
     std::mt19937 m_rng;
     std::atomic<bool> m_stop{false};
-    std::atomic<Stage> m_stage{Stage::Boot};
     std::atomic<int> m_turns{0};
     std::mutex m_mutex;
     std::array<std::string, 18> m_last;
+    std::array<std::string, 18> m_seen;
+
+protected:
+    Clock::time_point m_seen_at = Clock::now();
 
     void check_stop() {
         if (m_stop) throw Interrupted{};
     }
     template <class F> void until(int seconds, const char* what, F&& done) {
         const auto end = Clock::now() + std::chrono::seconds(seconds);
+        start_wait();
         while (!done()) {
             check_stop();
+            check_stuck(what);
             if (Clock::now() > end)
                 throw std::runtime_error(std::string("not reached in ") + std::to_string(seconds) + " s: " + what);
         }

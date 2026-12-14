@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../platform/Log.hpp"
+#include "CableRelay.hpp"
 
 namespace pv::app {
 
@@ -189,11 +190,14 @@ const Cable* cable_of(const std::vector<Cable>& cables, uint64_t game) {
     return nullptr;
 }
 
+bool linkable(const LinkGame& g) { return g.runtime ? runtime_link_game(g.id) : has_link_cable(g.id); }
+
 LinkRefusal start_connected_refusal(const std::string& new_id, const LinkGame* focused,
-                                    const std::vector<Cable>& cables, bool at_cap) {
-    if (!has_link_cable(new_id)) return LinkRefusal::NotLinkable;
+                                    const std::vector<Cable>& cables, bool at_cap, bool new_runtime) {
+    if (!(new_runtime ? runtime_link_game(new_id) : has_link_cable(new_id))) return LinkRefusal::NotLinkable;
     if (at_cap) return LinkRefusal::Cap;
-    if (!focused || !focused->live || !has_link_cable(focused->id)) return LinkRefusal::FocusNotLinkable;
+    if (!focused || !focused->live || !linkable(*focused) || focused->runtime != new_runtime)
+        return LinkRefusal::FocusNotLinkable;
     if (cable_of(cables, focused->game)) return LinkRefusal::FocusHasCable;
     return LinkRefusal::None;
 }
@@ -202,9 +206,10 @@ std::vector<uint64_t> link_partners(const std::vector<LinkGame>& games, const st
                                     uint64_t game) {
     const auto self = std::find_if(games.begin(), games.end(), [&](const LinkGame& g) { return g.game == game; });
     std::vector<uint64_t> out;
-    if (self == games.end() || !self->live || !has_link_cable(self->id) || cable_of(cables, game)) return out;
+    if (self == games.end() || !self->live || !linkable(*self) || cable_of(cables, game)) return out;
     for (const LinkGame& g : games)
-        if (g.game != game && g.live && has_link_cable(g.id) && !cable_of(cables, g.game)) out.push_back(g.game);
+        if (g.game != game && g.live && g.runtime == self->runtime && linkable(g) && !cable_of(cables, g.game))
+            out.push_back(g.game);
     return out;
 }
 
