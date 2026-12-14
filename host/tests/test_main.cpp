@@ -2019,6 +2019,7 @@ static void test_json() {
 #include "firewall_tests.hpp"
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
+#include "nav_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
 
@@ -4381,33 +4382,6 @@ static void test_pak_picker() {
     CHECK(empty.move(0, -1) && empty.refresh({}).empty() && empty.row() == Picker::Row::Buttons);
 }
 
-static void test_dialog_pads() {
-    using namespace platform;
-    app::pak::DialogPads d;
-    // Held when the dialog opens: nothing until it was released.
-    CHECK(d.pressed(1, pad::A, 0.00) == 0);
-    CHECK(d.pressed(1, pad::A | pad::Right, 0.02) == pad::Right);
-    CHECK(d.pressed(1, pad::Right, 0.04) == 0);
-    CHECK(d.pressed(1, pad::Right | pad::A, 0.06) == pad::A);
-    CHECK(d.pressed(1, pad::Right | pad::A, 0.08) == 0); // once per press
-    // A held direction repeats after 400 ms, then every 120 ms.
-    CHECK(d.pressed(1, pad::Right, 0.41) == 0);
-    CHECK(d.pressed(1, pad::Right, 0.43) == pad::Right);
-    CHECK(d.pressed(1, pad::Right, 0.50) == 0);
-    CHECK(d.pressed(1, pad::Right, 0.56) == pad::Right);
-    CHECK(d.pressed(1, 0, 0.58) == 0);
-    CHECK(d.pressed(1, pad::Left, 0.60) == pad::Left);
-    // Other buttons never repeat, and every controller counts for itself.
-    CHECK(d.pressed(1, pad::Start, 0.62) == pad::Start);
-    CHECK(d.pressed(1, pad::Start, 9.00) == 0);
-    CHECK(d.pressed(2, 0, 9.00) == 0);
-    CHECK(d.pressed(2, pad::B, 9.02) == pad::B);
-    // The next dialog starts over.
-    d.open();
-    CHECK(d.pressed(2, pad::B, 9.04) == 0);
-    CHECK(d.pressed(1, pad::Start, 9.04) == 0);
-}
-
 #include "rom_tests.hpp"
 
 int main(int argc, char** argv) {
@@ -4495,7 +4469,6 @@ int main(int argc, char** argv) {
         {"pak_offered", test_pak_offered},
         {"pak_load", test_pak_load},
         {"pak_picker", test_pak_picker},
-        {"dialog_pads", test_dialog_pads},
         {"stage_cable_input", test_stage_cable_input},
         {"stage_cable_shape", test_stage_cable_shape},
         {"link_plug", test_link_plug},
@@ -4557,6 +4530,20 @@ int main(int argc, char** argv) {
         {"scroll_click_or_drag", scroll_tests::test_scroll_click_or_drag},
         {"scroll_keys_after_drag", scroll_tests::test_scroll_keys_after_drag},
         {"scroll_thumb_detent_lean", scroll_tests::test_scroll_thumb_detent_lean},
+        {"nav_buttons", nav_tests::test_nav_buttons},
+        {"nav_repeat", nav_tests::test_nav_repeat},
+        {"nav_pads", nav_tests::test_nav_pads},
+        {"nav_dialog_buttons", nav_tests::test_nav_dialog_buttons},
+        {"nav_hints", nav_tests::test_nav_hints},
+        {"nav_routing_agrees", nav_tests::test_nav_routing_agrees},
+        {"plain_keys", nav_tests::test_plain_keys},
+        {"shell_tips_config", nav_tests::test_shell_tips_config},
+        {"nav_gate", nav_tests::test_nav_gate},
+        {"next_game", nav_tests::test_next_game},
+        {"host_shortcuts", nav_tests::test_host_shortcuts},
+        {"tooltips", nav_tests::test_tooltips},
+        {"undo_saves", nav_tests::test_undo_saves},
+        {"cart_drop", nav_tests::test_cart_drop},
         {"sha1_crc_inflate", rom_tests::test_sha1_crc_inflate},
         {"zip_reading", rom_tests::test_zip_reading},
         {"rom_identify_and_resemble", rom_tests::test_identify_and_resemble},

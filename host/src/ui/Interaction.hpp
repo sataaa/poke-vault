@@ -199,6 +199,55 @@ private:
     bool m_open = false, m_fired = false, m_ending = false;
 };
 
+
+// --- tooltips
+//
+// One tip at a time: the control under the pointer shows it after `delay` of hover, a control
+// with keyboard or controller focus at once. A tip never covers a live game screen.
+
+inline constexpr double kTooltipDelay = 0.5;
+
+struct TooltipClock {
+    uint64_t key = 0; // the control offering its tip, 0: none
+    double t = 0;     // how long it has offered it
+    // `offered`: this frame's control (0: none); `focused`: it has keyboard or controller focus.
+    bool step(uint64_t offered, bool focused, double dt, double delay = kTooltipDelay) {
+        if (offered != key) key = offered, t = 0;
+        else if (offered) t += dt;
+        return offered && (focused || t + 1e-9 >= delay);
+    }
+};
+
+struct Box {
+    double x = 0, y = 0, w = 0, h = 0;
+    bool intersects(const Box& o) const {
+        return w > 0 && h > 0 && o.w > 0 && o.h > 0 && x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h;
+    }
+};
+
+// Where a w x h tip goes beside `anchor`: above it, else below, right, left; inside the window,
+// off the anchor itself and clear of every box in `avoid` (the live game screens). `ok` false: nowhere, so no tip.
+struct TipPlace {
+    bool ok = false;
+    Box at;
+};
+inline TipPlace place_tooltip(const Box& anchor, double w, double h, double gap, double win_w, double win_h,
+                              const std::vector<Box>& avoid) {
+    const double cx = anchor.x + anchor.w / 2 - w / 2, cy = anchor.y + anchor.h / 2 - h / 2;
+    const Box tries[] = {{cx, anchor.y - gap - h, w, h},
+                         {cx, anchor.y + anchor.h + gap, w, h},
+                         {anchor.x + anchor.w + gap, cy, w, h},
+                         {anchor.x - gap - w, cy, w, h}};
+    for (Box b : tries) {
+        b.x = std::clamp(b.x, 0.0, std::max(0.0, win_w - w));
+        b.y = std::clamp(b.y, 0.0, std::max(0.0, win_h - h));
+        if (b.w > win_w || b.h > win_h) continue;
+        if (anchor.intersects(b)) continue; // pushed back over its own control by the window's edge
+        if (std::none_of(avoid.begin(), avoid.end(), [&](const Box& a) { return a.intersects(b); })) return {true, b};
+    }
+    return {};
+}
+
 } // namespace pv::ui::ix
 
 namespace pv::ui::scroll {

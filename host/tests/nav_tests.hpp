@@ -1,0 +1,510 @@
+// Tests of the host UI by controller: printed buttons, held directions that repeat, which
+// controllers may move the host UI while games run, the shortcuts taken from a game window,
+// Ctrl+Tab between games, tooltips that stay off the game screens, the hint bar, and Undo of a
+// save swap or deletion.
+#pragma once
+
+#include <random>
+
+#include "app/Config.hpp"
+#include "app/HostNav.hpp"
+#include "ui/Interaction.hpp"
+
+namespace nav_tests {
+
+using namespace pv;
+using app::ControllerKind;
+using app::nav::bit;
+using app::nav::Button;
+
+// Printed buttons on an XInput controller; the stick with its two thresholds; a generic
+// controller through the player's Game Boy bindings.
+inline void test_nav_buttons() {
+    uint32_t stick = 0;
+    CHECK(app::nav::from_xinput({app::xi::A}, 0, 0, stick) == bit(Button::Confirm));
+    CHECK(app::nav::from_xinput({app::xi::B}, 0, 0, stick) == bit(Button::Back)); // B goes back, as printed
+    CHECK(app::nav::from_xinput({app::xi::LShoulder, app::xi::RShoulder}, 0, 0, stick) ==
+          (bit(Button::TabPrev) | bit(Button::TabNext)));
+    CHECK(app::nav::from_xinput({app::xi::Start}, 0, 0, stick) == bit(Button::Menu));
+    CHECK(app::nav::from_xinput({app::xi::X, app::xi::Y}, 0, 0, stick) == (bit(Button::Extra) | bit(Button::Undo)));
+    CHECK(app::nav::from_xinput({app::xi::DpadLeft, app::xi::DpadDown}, 0, 0, stick) == (bit(Button::Left) | bit(Button::Down)));
+    // The Back (View) button and the sticks' presses mean nothing here.
+    CHECK(app::nav::from_xinput({app::xi::Back, app::xi::LThumb, app::xi::RThumb}, 0, 0, stick) == 0);
+    // Stick: 0.5 to press, it stays down to 0.35, then lets go.
+    stick = 0;
+    CHECK(app::nav::from_xinput({}, 0.45, 0, stick) == 0);
+    CHECK(app::nav::from_xinput({}, 0.55, 0, stick) == bit(Button::Right));
+    CHECK(app::nav::from_xinput({}, 0.40, 0, stick) == bit(Button::Right));
+    CHECK(app::nav::from_xinput({}, 0.30, 0, stick) == 0);
+    CHECK(app::nav::from_xinput({}, 0, -0.9, stick) == bit(Button::Up)); // y is down-positive
+    // Slanted: the larger axis only, never two directions at once.
+    stick = 0;
+    CHECK(app::nav::from_xinput({}, 0.8, 0.6, stick) == bit(Button::Right));
+    CHECK(app::nav::from_xinput({}, 0.6, 0.8, stick) == bit(Button::Down));
+    CHECK(app::nav::from_xinput({}, -0.7, -0.71, stick) == bit(Button::Up));
+    // Generic: Game Boy A, B and Start as bound; no tabs, X or Y.
+    const app::Bindings b = app::default_bindings();
+    stick = 0;
+    CHECK(app::nav::from_generic(b, {b.generic[(int)app::GbButton::A]}, 0, 0, 0, stick) == bit(Button::Confirm));
+    CHECK(app::nav::from_generic(b, {b.generic[(int)app::GbButton::B]}, 0, 0, 0, stick) == bit(Button::Back));
+    CHECK(app::nav::from_generic(b, {b.generic[(int)app::GbButton::Start]}, 0, 0, 0, stick) == bit(Button::Menu));
+    CHECK(app::nav::from_generic(b, {}, 0, 0, app::gb_button_bit(app::GbButton::Up), stick) == bit(Button::Up));
+    CHECK(app::nav::generic_code(b, Button::TabNext) == -1 && app::nav::generic_code(b, Button::Undo) == -1);
+    CHECK(app::nav::xinput_code(Button::Confirm) == app::xi::A && app::nav::xinput_code(Button::Menu) == app::xi::Start);
+}
+
+// A button counts once when it goes down; a held direction repeats after 0.4 s, every 0.09 s.
+inline void test_nav_repeat() {
+    app::nav::Repeat r;
+    const uint32_t a = bit(Button::Confirm), right = bit(Button::Right);
+    CHECK(r.step(a, 0.0) == a);
+    CHECK(r.step(a, 0.5) == 0); // held A never repeats
+    CHECK(r.step(0, 0.6) == 0);
+    CHECK(r.step(right, 1.0) == right);
+    CHECK(r.step(right, 1.3) == 0);
+    CHECK(r.step(right, 1.40) == right);
+    CHECK(r.step(right, 1.45) == 0);
+    CHECK(r.step(right, 1.50) == right);
+    CHECK(r.step(0, 1.6) == 0);
+    // Back from a game: what is held then does not count until it is pressed again.
+    r.reset(a | right);
+    CHECK(r.step(a | right, 2.0) == 0);
+    CHECK(r.step(a | right, 2.5) == 0); // no repeat of a direction held from before (no fresh press)
+    CHECK(r.step(0, 2.6) == 0);
+    CHECK(r.step(a, 2.7) == a);
+    // Two directions held, one let go: the other waits the first delay again.
+    const uint32_t down = bit(Button::Down);
+    app::nav::Repeat two;
+    CHECK(two.step(right | down, 0.0) == (right | down));
+    CHECK(two.step(right | down, 0.45) == (right | down));
+    CHECK(two.step(right, 1.0) == 0); // long past the next repeat: still nothing at once
+    CHECK(two.step(right, 1.3) == 0);
+    CHECK(two.step(right, 1.41) == right);
+    // A dialog opens while Right and A are held: neither acts in it until let go.
+    app::nav::Repeat dlg;
+    CHECK(dlg.step(right | a, 0.0) == (right | a));
+    dlg.hold_back();
+    CHECK(dlg.step(right | a, 0.5) == 0 && dlg.step(right | a, 2.0) == 0);
+    CHECK(dlg.step(a, 2.1) == 0);         // Right let go; A still held back
+    CHECK(dlg.step(a | right, 2.2) == right); // Right pressed again acts
+    CHECK(dlg.step(right, 2.3) == 0 && dlg.step(right | a, 2.4) == a);
+}
+
+// A controller seen for the first time (plugged in, or the PC woke up) with a button held: the
+// button does nothing until released. Back from a game, the same. Unplugged ones are forgotten.
+inline void test_nav_pads() {
+    const uint32_t a = bit(Button::Confirm), up = bit(Button::Up);
+    app::nav::PadState p;
+    CHECK(app::nav::presses(p, a | up, true, 0.0) == 0);
+    CHECK(app::nav::presses(p, a | up, true, 1.0) == 0); // no repeat of what was held at first sight
+    CHECK(app::nav::presses(p, 0, true, 1.1) == 0);
+    CHECK(app::nav::presses(p, a, true, 1.2) == a);
+    app::nav::PadState q;
+    CHECK(app::nav::presses(q, 0, true, 0.0) == 0);
+    CHECK(app::nav::presses(q, a, false, 0.1) == 0); // the game's
+    CHECK(app::nav::presses(q, a, true, 0.2) == 0);  // the host's again, A still held
+    CHECK(app::nav::presses(q, 0, true, 0.3) == 0 && app::nav::presses(q, a, true, 0.4) == a);
+    std::map<int, app::nav::PadState> pads;
+    pads[1];
+    pads[2];
+    pads[7];
+    app::nav::keep_connected(pads, {2, 9});
+    CHECK(pads.size() == 1 && pads.count(2) == 1);
+}
+
+// The Transfer Pak picker and the Stadium confirm read printed buttons as the Game Boy's: printed
+// B goes back, printed A confirms, whatever the Game Boy bindings are.
+inline void test_nav_dialog_buttons() {
+    using app::gb_button_bit;
+    using app::GbButton;
+    CHECK(app::nav::dialog_gb_buttons(bit(Button::Back)) == gb_button_bit(GbButton::B));
+    CHECK(app::nav::dialog_gb_buttons(bit(Button::Confirm)) == gb_button_bit(GbButton::A));
+    CHECK(app::nav::dialog_gb_buttons(bit(Button::Menu)) == gb_button_bit(GbButton::Start));
+    CHECK(app::nav::dialog_gb_buttons(bit(Button::Left) | bit(Button::Up)) ==
+          (gb_button_bit(GbButton::Left) | gb_button_bit(GbButton::Up)));
+    CHECK(app::nav::dialog_gb_buttons(bit(Button::Undo) | bit(Button::Extra) | bit(Button::TabNext)) == 0);
+    // An Xbox controller's printed B reaches the dialog as B (with the default bindings, the Game
+    // Boy's A sits on printed B: that must not confirm).
+    uint32_t stick = 0;
+    CHECK(app::nav::dialog_gb_buttons(app::nav::from_xinput({app::xi::B}, 0, 0, stick)) == gb_button_bit(GbButton::B));
+}
+
+// The hint bar: what it lists where, and whose names.
+inline void test_nav_hints() {
+    using app::nav::HintLabel;
+    using app::nav::HintPage;
+    auto labels = [](const HintPage& p) {
+        std::vector<HintLabel> v;
+        for (const auto& h : app::nav::hint_items(p)) v.push_back(h.label);
+        return v;
+    };
+    HintPage shelf;
+    shelf.shelf = true;
+    CHECK((labels(shelf) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Tabs, HintLabel::Menu}));
+    shelf.manage = true;
+    CHECK((labels(shelf) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Manage, HintLabel::Tabs, HintLabel::Menu}));
+    shelf.undo = true;
+    CHECK(labels(shelf).back() == HintLabel::Undo);
+    HintPage dlg = shelf;
+    dlg.modal = true; // nothing of the page, and no Undo, under a dialog
+    CHECK((labels(dlg) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back}));
+    HintPage stage;
+    stage.stage = true;
+    CHECK(labels(stage).empty());
+    stage.dex = true;
+    CHECK((labels(stage) == std::vector<HintLabel>{HintLabel::Filter, HintLabel::Close}));
+    HintPage pak;
+    pak.modal = pak.transfer_pak = true;
+    CHECK(labels(pak).empty());
+    HintPage saves; // Saves or Settings: Choose, not Play; no Manage there
+    saves.manage = true;
+    CHECK((labels(saves) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Tabs, HintLabel::Menu}));
+    using app::nav::HintDevice;
+    CHECK(app::nav::hint_device(HintDevice::Keys, false, true, ControllerKind::XInput) == HintDevice::XInput);
+    CHECK(app::nav::hint_device(HintDevice::XInput, true, false, ControllerKind::XInput) == HintDevice::Keys);
+    CHECK(app::nav::hint_device(HintDevice::Keys, false, true, ControllerKind::Generic) == HintDevice::Generic);
+    CHECK(app::nav::hint_device(HintDevice::Generic, false, false, ControllerKind::XInput) == HintDevice::Generic);
+    CHECK(app::nav::hint_device(HintDevice::Keys, true, true, ControllerKind::XInput) == HintDevice::XInput);
+}
+
+// The rule that feeds a controller to a recompiled game and the rule that keeps it off the host
+// UI are one: over many random stages, a controller whose buttons reach a game is never the host's.
+inline void test_nav_routing_agrees() {
+    std::mt19937 rng(28);
+    auto coin = [&]() { return (rng() & 1) != 0; };
+    int fed_pads = 0;
+    for (int round = 0; round < 3000; round++) {
+        app::InputRouting r;
+        r.window_active = true;
+        r.keyboard_to_focus = coin();
+        r.pads_to_games = coin();
+        const int n = (int)(rng() % 5);
+        r.focus = n ? (int)(rng() % (n + 1)) - 1 : -1;
+        std::vector<int> keys;
+        for (int k = 0; k < 4; k++) keys.push_back(app::pad_key(coin() ? ControllerKind::XInput : ControllerKind::Generic, k));
+        r.settings_pad = coin() ? -1 : keys[rng() % 4];
+        r.menu_pad = rng() % 4 == 0 ? keys[rng() % 4] : -1;
+        for (int i = 0; i < n; i++) {
+            r.live.push_back(rng() % 4 != 0);
+            r.fed.push_back(rng() % 3 != 0);
+            r.assigned.push_back(rng() % 3 == 0 ? keys[rng() % 4] : -1);
+        }
+        for (int key : keys) r.pads.push_back({key, 0xFFu});
+        const std::vector<uint32_t> out = app::route_input(r);
+        app::nav::Gate g;
+        g.window_active = true;
+        app::nav::add_routed_pads(g, r, keys);
+        for (int key : keys) {
+            app::InputRouting one = r;
+            one.keyboard = 0;
+            one.pads = {{key, 0xFFu}};
+            const std::vector<uint32_t> alone = app::route_input(one);
+            const bool reaches = std::any_of(alone.begin(), alone.end(), [](uint32_t m) { return m != 0; });
+            const int game = app::pad_game(r, key);
+            CHECK(reaches == (game >= 0));
+            if (game >= 0) CHECK(alone[game] != 0 && (out[game] & 0xFFu) != 0);
+            const auto kind = key >= app::pad_key(ControllerKind::Generic, 0) ? ControllerKind::Generic : ControllerKind::XInput;
+            if (reaches) {
+                fed_pads++;
+                CHECK(app::nav::pad_use(g, kind, key % 16, key) != app::nav::Use::Host);
+            }
+        }
+        // A handheld the host does not feed (a game in the game runtime) gets no buttons from it.
+        for (int i = 0; i < n; i++)
+            if (!r.fed[i]) CHECK(out[i] == 0);
+    }
+    CHECK(fed_pads > 100);
+    // A game in the game runtime that is still booting holds its slot as one that runs.
+    app::nav::Gate g;
+    g.window_active = true;
+    g.runtime_slots = {1}; // its handheld exists from its start, with its slot
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, app::pad_key(ControllerKind::XInput, 1)) == app::nav::Use::Game);
+}
+
+// Which controllers may move the host UI. The game runtime reads XInput slots in the background,
+// so a slot a running game holds is never the host's; a generic controller, whose order among the
+// runtime's controllers is not known, is not the host's while any game runs there.
+inline void test_nav_gate() {
+    using app::nav::Use;
+    const int x0 = app::pad_key(ControllerKind::XInput, 0), x1 = app::pad_key(ControllerKind::XInput, 1);
+    const int g0 = app::pad_key(ControllerKind::Generic, 0);
+    app::nav::Gate g;
+    g.window_active = true;
+    // No game: every controller moves the host UI.
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Host);
+    CHECK(app::nav::pad_use(g, ControllerKind::Generic, 0, g0) == Use::Host);
+    // In the background or while Settings waits for a button: none.
+    g.window_active = false;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Off);
+    g.window_active = true;
+    g.capturing = true;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Off);
+    g.capturing = false;
+    // One game in the runtime on slot 0: controller 1 is the game's, controller 2 the host's.
+    g.runtime_slots = {0};
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Game);
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Host);
+    CHECK(app::nav::pad_use(g, ControllerKind::Generic, 0, g0) == Use::Game);
+    // A generic controller plugged in may shift the runtime's order: no controller is the host's.
+    g.generic_connected = true;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Game);
+    g.generic_connected = false;
+    // Two games on slots 0 and 1.
+    g.runtime_slots = {0, 1};
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Game);
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 2, app::pad_key(ControllerKind::XInput, 2)) == Use::Host);
+    // A recompiled game the host feeds, and a controller driving a handheld menu.
+    g.runtime_slots.clear();
+    g.game_pads = {x1};
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Game);
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Host);
+    g.game_pads.clear();
+    g.menu_pad = x0;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Game);
+}
+
+// Ctrl+Tab and Ctrl+Shift+Tab go round the running games.
+inline void test_next_game() {
+    using app::nav::next_game;
+    CHECK(next_game({true, true, true}, 0, 1) == 1);
+    CHECK(next_game({true, true, true}, 2, 1) == 0);
+    CHECK(next_game({true, true, true}, 0, -1) == 2);
+    CHECK(next_game({true, false, true}, 0, 1) == 2); // one powering off is skipped
+    CHECK(next_game({true}, 0, 1) == -1);              // no other game
+    CHECK(next_game({}, -1, 1) == -1);
+    CHECK(next_game({true, true}, -1, 1) == 0);
+    CHECK(next_game({true, true}, -1, -1) == 1);
+    CHECK(next_game({false, true}, 1, 1) == -1);
+}
+
+// Ctrl+Tab, Ctrl+Shift+Tab, F11, Alt+Enter and Ctrl+M are taken from a game window in front
+// (with their release); plain Tab, Enter and M reach the game.
+inline void test_host_shortcuts() {
+    using namespace app;
+    CHECK(host_watches_key(vk::Tab) && host_watches_key(vk::F11) && host_watches_key(vk::Enter) && host_watches_key(vk::M));
+    CHECK(host_watches_key(vk::F1) && !host_watches_key('X'));
+    unsigned held = 0, pressed = 0;
+    auto ev = [](int code, bool down, bool ctrl = false, bool alt = false, bool shift = false) {
+        HostKeyEvent e;
+        e.vk = code;
+        e.down = down;
+        e.ctrl = ctrl;
+        e.alt = alt;
+        e.shift = shift;
+        e.game_in_front = true;
+        return e;
+    };
+    CHECK(route_host_key(ev(vk::Tab, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(route_host_key(ev(vk::Enter, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(route_host_key(ev(vk::M, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(pressed == 0 && held == 0);
+    CHECK(route_host_key(ev(vk::Tab, true, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == (1u << kHostKeyNextGame));
+    CHECK(route_host_key(ev(vk::Tab, false), held, pressed) == HostKeyRoute::Take); // its release, Ctrl let go first
+    CHECK(held == 0);
+    pressed = 0;
+    CHECK(route_host_key(ev(vk::Tab, true, true, false, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == (1u << kHostKeyPrevGame));
+    route_host_key(ev(vk::Tab, false), held, pressed);
+    pressed = 0;
+    CHECK(route_host_key(ev(vk::Enter, true, false, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(route_host_key(ev(vk::F11, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == (1u << kHostKeyFullscreen));
+    route_host_key(ev(vk::Enter, false), held, pressed);
+    route_host_key(ev(vk::F11, false), held, pressed);
+    CHECK(held == 0);
+    pressed = 0;
+    CHECK(route_host_key(ev(vk::M, true, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == (1u << kHostKeyMute));
+    route_host_key(ev(vk::M, false), held, pressed);
+    // Over the app's own window the shortcuts pass: the app reads them itself.
+    HostKeyEvent own = ev(vk::Tab, true, true);
+    own.game_in_front = false;
+    own.host_in_front = true;
+    pressed = 0;
+    CHECK(route_host_key(own, held, pressed) == HostKeyRoute::Pass && pressed == 0);
+    // Ctrl+Alt+Enter, Win+M and Ctrl+F11 are not the host's.
+    CHECK(route_host_key(ev(vk::Enter, true, true, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(route_host_key(ev(vk::F11, true, true), held, pressed) == HostKeyRoute::Pass);
+    HostKeyEvent win = ev(vk::M, true, true);
+    win.win = true;
+    CHECK(route_host_key(win, held, pressed) == HostKeyRoute::Pass);
+    CHECK(pressed == 0 && held == 0);
+    // Shift+F11 is no shortcut on either path.
+    CHECK(route_host_key(ev(vk::F11, true, false, false, true), held, pressed) == HostKeyRoute::Pass);
+    CHECK(host_shortcut(vk::F11, KeyMods{false, false, true, false}) == -1);
+    CHECK(host_shortcut(vk::F11, KeyMods{}) == kHostKeyFullscreen);
+    // A missed release: Ctrl+Tab taken, its key-up never seen. A repeat of Ctrl+Tab is still taken
+    // (no second press), but the next plain Tab is the game's, and nothing stays held.
+    pressed = 0;
+    CHECK(route_host_key(ev(vk::Tab, true, true), held, pressed) == HostKeyRoute::Take && held != 0);
+    pressed = 0;
+    CHECK(route_host_key(ev(vk::Tab, true, true), held, pressed) == HostKeyRoute::Take && pressed == 0);
+    CHECK(route_host_key(ev(vk::Tab, true), held, pressed) == HostKeyRoute::Pass && held == 0);
+    CHECK(route_host_key(ev(vk::Enter, true, false, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(route_host_key(ev(vk::Enter, true), held, pressed) == HostKeyRoute::Pass && held == 0);
+    // With no game window, nothing is taken or held.
+    HostKeyEvent none = ev(vk::Tab, true, true);
+    none.game_in_front = false;
+    pressed = 0;
+    CHECK(route_host_key(none, held, pressed) == HostKeyRoute::Pass && pressed == 0 && held == 0);
+}
+
+// Enter, Space and Tab with Ctrl, Alt or Win are not themselves in the host UI: Alt+Enter (full
+// screen) never also confirms, Ctrl+Tab (next game) never also moves the focus. Every shortcut on
+// those keys is no plain press; F1-F4, Esc and F11 cannot be bound to a Game Boy button.
+inline void test_plain_keys() {
+    using namespace app;
+    for (int code : {vk::Enter, vk::Tab, vk::Space, vk::M, vk::F11})
+        for (int m = 0; m < 16; m++) {
+            const KeyMods mods{(m & 1) != 0, (m & 2) != 0, (m & 4) != 0, (m & 8) != 0};
+            if (code != vk::M && code != vk::F11 && host_shortcut(code, mods) >= 0) CHECK(!plain_key(code, mods));
+        }
+    CHECK(!plain_key(vk::Enter, KeyMods{false, true, false, false}));
+    CHECK(!plain_key(vk::Enter, KeyMods{true, false, false, false}));
+    CHECK(plain_key(vk::Enter, KeyMods{}) && plain_key(vk::Enter, KeyMods{false, false, true, false}));
+    CHECK(plain_key(vk::Tab, KeyMods{false, false, true, false})); // Shift+Tab moves back
+    CHECK(!plain_key(vk::Tab, KeyMods{true, false, false, false}));
+    CHECK(is_reserved_key(vk::F11) && is_reserved_key(vk::F1) && is_reserved_key(vk::Escape) && !is_reserved_key(vk::Tab));
+    Bindings b = default_bindings();
+    CHECK(try_bind_key(b, GbButton::Select, vk::F11) == BindResult::Reserved);
+    b.key[(int)GbButton::Select] = vk::F11; // from an older config
+    sanitize(b);
+    CHECK(b.key[(int)GbButton::Select] == kNoBinding);
+}
+
+// How often the tip beside a handheld has shown is kept: 2 stays 2, more than 3 is 3.
+inline void test_shell_tips_config() {
+    const fs::path d = fresh_dir("cfg-tips");
+    std::string err;
+    app::Config c;
+    c.profile_name = "Tester";
+    c.shell_tips = 2;
+    CHECK(app::save_config(d / "config.json", c, &err));
+    app::Config back;
+    CHECK(app::load_config(d / "config.json", &back, &err) && back.shell_tips == 2);
+    c.shell_tips = 99;
+    CHECK(app::save_config(d / "config.json", c, &err));
+    CHECK(app::load_config(d / "config.json", &back, &err) && back.shell_tips == 3);
+    c.shell_tips = -4;
+    CHECK(app::save_config(d / "config.json", c, &err));
+    CHECK(app::load_config(d / "config.json", &back, &err) && back.shell_tips == 0);
+}
+
+// A tip shows after 500 ms of hover, or at once on focus; it goes when its control does, and it is
+// never placed over a game screen (no room: no tip).
+inline void test_tooltips() {
+    using pv::ui::ix::Box;
+    pv::ui::ix::TooltipClock c;
+    CHECK(!c.step(7, false, 0.0));
+    CHECK(!c.step(7, false, 0.3));
+    CHECK(c.step(7, false, 0.2));
+    CHECK(!c.step(8, false, 0.6)); // another control starts again
+    CHECK(c.step(8, false, 0.5));
+    CHECK(!c.step(0, false, 1.0));
+    CHECK(c.step(9, true, 0.0)); // focus: at once
+    CHECK(!c.step(4, false, 0.0, 0.6) && !c.step(4, false, 0.5, 0.6) && c.step(4, false, 0.1, 0.6)); // the handheld tip waits 600 ms
+    // Placement: above, else below, beside; inside the window; clear of the screens.
+    const Box anchor{100, 100, 40, 40};
+    auto p = pv::ui::ix::place_tooltip(anchor, 120, 30, 8, 1280, 720, {});
+    CHECK(p.ok && p.at.y + p.at.h <= anchor.y && p.at.x >= 0);
+    const Box screen_above{0, 0, 400, 95};
+    p = pv::ui::ix::place_tooltip(anchor, 120, 30, 8, 1280, 720, {screen_above});
+    CHECK(p.ok && p.at.y >= anchor.y + anchor.h && !p.at.intersects(screen_above));
+    const Box edge{0, 0, 20, 20};
+    p = pv::ui::ix::place_tooltip(edge, 120, 30, 8, 1280, 720, {});
+    CHECK(p.ok && p.at.x >= 0 && p.at.y >= 0); // clamped into the window
+    CHECK(!p.at.intersects(edge) && p.at.y >= edge.y + edge.h); // not pushed back over its control: below it
+    const Box tall{600, 0, 40, 720}; // no room above or below: beside it
+    p = pv::ui::ix::place_tooltip(tall, 120, 30, 8, 1280, 720, {});
+    CHECK(p.ok && !p.at.intersects(tall) && p.at.x >= tall.x + tall.w);
+    const Box everywhere{0, 0, 1280, 720};
+    p = pv::ui::ix::place_tooltip(anchor, 120, 30, 8, 1280, 720, {everywhere});
+    CHECK(!p.ok);
+}
+
+// Undo of "Put in cartridge" (swap back, only while the cartridge holds what was put in and the
+// save before is still there) and of a deletion (the save returns under its own id with exactly
+// the bytes the deletion kept, in no cartridge; one without data comes back without data).
+inline void test_undo_saves() {
+    app::DataPaths paths{fresh_dir("lib-undo")};
+    app::SaveLibrary lib(paths);
+    std::string err, b;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    const std::vector<uint8_t> a_bytes = make_sram(kRed, 0, 3, 0, 0);
+    write_bytes(lib.canonical_path("pokered"), a_bytes);
+    CHECK(lib.create_save("pokered", &b, &err) == app::SaveEdit::Ok); // b in the cartridge
+    // Swap and its Undo.
+    const std::string previous = lib.cartridge_save("pokered");
+    CHECK(previous == b);
+    CHECK(lib.swap("pokered", "pokered") == app::SaveEdit::Ok);
+    CHECK(lib.swap_undoable("pokered", "pokered", previous));
+    CHECK(!lib.swap_undoable("pokered", b, previous)); // the toast named another save
+    CHECK(lib.swap("pokered", previous) == app::SaveEdit::Ok && lib.cartridge_save("pokered") == b);
+    CHECK(!lib.swap_undoable("pokered", "pokered", previous)); // the cartridge changed since
+    // Undo while the save is in use: refused, nothing changes.
+    CHECK(lib.swap("pokered", "pokered") == app::SaveEdit::Ok);
+    CHECK(lib.acquire("pokered", "pokered-1", paths.sessions() / "w.sav"));
+    CHECK(lib.swap("pokered", b) == app::SaveEdit::Locked && lib.cartridge_save("pokered") == "pokered");
+    lib.release("pokered");
+    // The save before was deleted since: no Undo.
+    CHECK(lib.delete_save(b, &err) == app::SaveEdit::Ok);
+    CHECK(!lib.swap_undoable("pokered", "pokered", b));
+    CHECK(lib.undelete(b, {}, &err) == app::SaveEdit::Ok);
+    CHECK(lib.swap("pokered", b) == app::SaveEdit::Ok);
+    // Delete and its Undo: older backups with other bytes stay where they are; the bytes it had come back.
+    const std::vector<uint8_t> old1 = make_sram(kRed, 1, 1, 0, 0), old2 = make_sram(kRed, 2, 2, 0, 0);
+    write_bytes(lib.canonical_path("pokered"), old1);
+    CHECK(lib.backup_before_session("pokered", &err));
+    write_bytes(lib.canonical_path("pokered"), old2);
+    CHECK(lib.backup_before_session("pokered", &err));
+    write_bytes(lib.canonical_path("pokered"), a_bytes);
+    CHECK(lib.undelete("pokered", {}, &err) == app::SaveEdit::NoSuchSave); // not deleted
+    fs::path kept;
+    CHECK(lib.delete_save("pokered", &err, &kept) == app::SaveEdit::Ok);
+    CHECK(!kept.empty() && platform::read_bytes(kept) == a_bytes);
+    CHECK(!fs::exists(lib.canonical_path("pokered")));
+    CHECK(lib.list_backups("pokered").size() == 3);
+    CHECK(lib.undelete("pokered", kept, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path("pokered")) == a_bytes);
+    const auto rec = lib.record("pokered");
+    CHECK(rec && !rec->deleted && rec->deleted_at.empty());
+    CHECK(lib.deleted_saves("pokered").empty() && lib.saves_for_game("pokered").size() == 2);
+    CHECK(lib.cartridge_save("pokered") == b);
+    {
+        app::SaveLibrary again(paths); // stored
+        again.load(&err);
+        CHECK(again.record("pokered") && !again.record("pokered")->deleted);
+    }
+    // Its bytes equal its newest backup already: that backup is the one named, and it comes back.
+    CHECK(lib.backup_before_session("pokered", &err));
+    CHECK(lib.delete_save("pokered", &err, &kept) == app::SaveEdit::Ok && platform::read_bytes(kept) == a_bytes);
+    CHECK(lib.undelete("pokered", kept, &err) == app::SaveEdit::Ok && platform::read_bytes(lib.canonical_path("pokered")) == a_bytes);
+    // A backup that is gone: refused, the save stays deleted and no file appears.
+    CHECK(lib.delete_save("pokered", &err, &kept) == app::SaveEdit::Ok);
+    CHECK(lib.undelete("pokered", paths.root / "no-such.sav", &err) == app::SaveEdit::Unreadable);
+    CHECK(lib.record("pokered")->deleted && !fs::exists(lib.canonical_path("pokered")));
+    CHECK(lib.undelete("pokered", kept, &err) == app::SaveEdit::Ok);
+    // An empty save comes back empty.
+    std::string e;
+    CHECK(lib.create_save("pokered", &e, &err) == app::SaveEdit::Ok);
+    CHECK(lib.swap("pokered", b) == app::SaveEdit::Ok);
+    CHECK(lib.delete_save(e, &err, &kept) == app::SaveEdit::Ok && kept.empty());
+    CHECK(lib.undelete(e, kept, &err) == app::SaveEdit::Ok);
+    CHECK(!lib.has_save_data(e) && lib.record(e) && !lib.record(e)->deleted);
+}
+
+// A top-row cart dragged down: on the empty stage it starts alone, on a running handheld it
+// starts joined to it, elsewhere (or at the cap, or when it cannot be joined) it flies back.
+inline void test_cart_drop() {
+    using app::CartDrop;
+    CHECK(app::cart_drop(true, -1, true, false) == CartDrop::StartAlone);
+    CHECK(app::cart_drop(true, 0, true, true) == CartDrop::StartConnected);
+    CHECK(app::cart_drop(true, 1, true, false) == CartDrop::FlyBack);
+    CHECK(app::cart_drop(false, -1, true, true) == CartDrop::FlyBack);
+    CHECK(app::cart_drop(true, -1, false, false) == CartDrop::FlyBack); // the cap
+    CHECK(app::cart_drop(true, 0, false, true) == CartDrop::FlyBack);
+}
+
+} // namespace nav_tests

@@ -177,8 +177,14 @@ struct InputRouting {
     std::vector<PadState> pads;     // connected controllers
     std::vector<int> assigned;      // per handheld: the key of its own controller, or -1
     std::vector<bool> live;         // per handheld: booting or running (not powering off)
+    std::vector<bool> fed;          // per handheld: the host feeds it buttons (empty: all; a game in the game runtime reads its own slot)
     int menu_pad = -1;              // the controller that has a handheld menu open: it and the keyboard reach no game
 };
+
+// The handheld the host feeds controller `key`'s buttons to under `r` (window_active aside), -1:
+// none. The one rule route_input plays by, and the one that keeps such a controller off the host
+// UI, so a controller never moves both.
+int pad_game(const InputRouting& r, int key);
 
 // Which assignments survive: each handheld's own controller key (or -1), with
 // any controller that is no longer connected dropped (-1).
@@ -242,5 +248,14 @@ GameGain game_gain(double focus_fade, int app_volume, bool force_mute);
 // The XInput slot (0-3) for a game that starts: the lowest one no running handheld holds.
 // `taken` lists the slots of the running handhelds (-1 for none). -1 when all four are held.
 int free_controller_slot(const std::vector<int>& taken);
+
+// --- dragging a top-row cart onto the stage
+
+// Dropped on a running handheld: started joined to it by a cable; on the empty stage: started on
+// its own; anywhere else, or when it cannot start (the cap) or cannot be joined: it flies back.
+enum class CartDrop { FlyBack, StartAlone, StartConnected };
+// `on_stage`: the pointer is on the stage, below the top row; `over_handheld`: a running handheld
+// is under it (-1: none).
+CartDrop cart_drop(bool on_stage, int over_handheld, bool can_start, bool can_connect);
 
 } // namespace pv::app

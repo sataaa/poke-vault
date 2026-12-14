@@ -175,8 +175,15 @@ public:
     // Puts `save_id` in the game's cartridge. Moves no files.
     SaveEdit swap(const std::string& game_id, const std::string& save_id);
     // Deletes a save that is in no cartridge and not in use. Its bytes become
-    // its newest backup first; its backups stay restorable as a new save.
-    SaveEdit delete_save(const std::string& save_id, std::string* err);
+    // its newest backup first; its backups stay restorable as a new save. `backup`: the backup
+    // file that holds its bytes now (empty: it had none).
+    SaveEdit delete_save(const std::string& save_id, std::string* err, fs::path* backup = nullptr);
+    // Takes a deletion back: the save returns under its own id, in no cartridge, with the bytes of
+    // `backup` (what delete_save named), or with no data when `backup` is empty.
+    SaveEdit undelete(const std::string& save_id, const fs::path& backup, std::string* err);
+    // Whether "Put in cartridge" can still be taken back: the cartridge holds `named` (the save
+    // that was put in) and `previous` is still there to go back in.
+    bool swap_undoable(const std::string& game_id, const std::string& named, const std::string& previous) const;
 
     // Backups: <saves folder>/backups/<saveId>/<time>.sav, the newest kBackupsKept per save.
     // Of a Nintendo 64 game: gamedata/<gameId>/backups/<time>.sav.

@@ -277,12 +277,12 @@ void HostApp::draw_empty_state() {
     const double bx = icon.x + icon.w + px(22), bw = box.x + box.w - px(26) - bx;
     if (scanning) {
         if (draw_roms_progress(RectF{bx, box.center().y - px(26), bw, px(52)}, keys)) m_roms->cancel();
-        if (keys && (KeyEnter.down() || KeyEscape.down()) && m_rv.chosen) m_roms->cancel();
+        if (keys && (nav_enter() || nav_back()) && m_rv.chosen) m_roms->cancel();
     } else {
         text_fit(tr(Str::EmptyFolderLine), 20, 14, Vec2{bx, box.y + px(26)}, bw, t.ink_muted);
         const String choose = tr(Str::RomsChoose);
         const RectF pb{bx, box.y + px(48), pill_width(choose, 22, 32), px(52)};
-        if (pill_button(pb, choose, ButtonKind::Primary, keys, true, 22) || (keys && KeyEnter.down())) pick_roms_folder();
+        if (pill_button(pb, choose, ButtonKind::Primary, keys, true, 22) || (keys && nav_enter())) pick_roms_folder();
     }
     const double fy = box.y + box.h + px(30);
     text_left_center(tr(Str::EmptyNothingCopied), 20, Vec2{x, fy}, t.ink_muted);
@@ -340,7 +340,7 @@ void HostApp::draw_not_recognised_modal(double scale) {
     const double ow = std::max(pill_width(close, 24, 40), px(160));
     bool hit = pill_button(RectF{card.x + card.w - px(40) - ow, card.y + card.h - px(32 + 68), ow, px(68)}, close,
                            ButtonKind::Primary, true);
-    if (m_modal_t > 0 && KeyEnter.down()) hit = true;
+    if (m_modal_t > 0 && nav_enter()) hit = true;
     if (hit) m_modal = Modal::None;
 }
 
@@ -357,11 +357,11 @@ void HostApp::draw_confirm_roms_modal(double scale) {
     const double by = card.y + card.h - px(32 + 68);
     const RectF ur{card.x + card.w - px(40) - uw, by, uw, px(68)};
     const RectF cr{ur.x - px(16) - cw, by, cw, px(68)};
-    if (KeyLeft.down()) m_modal_focus = 0;
-    if (KeyRight.down()) m_modal_focus = 1;
+    if (nav_left()) m_modal_focus = 0;
+    if (nav_right()) m_modal_focus = 1;
     bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
     bool use_hit = pill_button(ur, use, ButtonKind::Primary, m_modal_focus == 1);
-    if (m_modal_t > 0 && KeyEnter.down()) (m_modal_focus == 0 ? cancel_hit : use_hit) = true;
+    if (m_modal_t > 0 && nav_enter()) (m_modal_focus == 0 ? cancel_hit : use_hit) = true;
     if (cancel_hit) m_modal = Modal::None;
     if (use_hit) {
         m_modal = Modal::None;

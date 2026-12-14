@@ -1,0 +1,325 @@
+// Controllers in the host UI, the button hint bar, tooltips, Undo toasts, the quick mute and
+// fullscreen.
+#include <algorithm>
+#include <set>
+
+#include "../app/HostNav.hpp"
+#include "../platform/Log.hpp"
+#include "HostApp.hpp"
+#include "Strings.hpp"
+#include "TipKeys.hpp"
+
+namespace pv::ui {
+
+namespace {
+
+String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
+
+constexpr double kUndoToast = 6.0;
+
+const char* button_name(app::nav::Button b) {
+    static const char* names[] = {"up", "down", "left", "right", "a", "b", "lb", "rb", "menu", "x", "y"};
+    const int i = (int)b;
+    return i >= 0 && i < (int)app::nav::Button::Count ? names[i] : "?";
+}
+
+const char* use_name(app::nav::Use u) {
+    switch (u) {
+    case app::nav::Use::Host: return "moves the host UI";
+    case app::nav::Use::Game: return "kept for the games";
+    default: return "not used (window in the background or a button capture)";
+    }
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// controllers
+// ---------------------------------------------------------------------------
+
+app::nav::Gate HostApp::pad_gate() const {
+    app::nav::Gate g;
+    g.window_active = Window::GetState().focused;
+    g.capturing = m_capture_row >= 0;
+    // Every game in the game runtime holds its slot from its start (booting included) until its
+    // window closes.
+    for (const auto& h : m_hh)
+        if (h->runtime) g.runtime_slots.push_back(h->controller_index);
+    for (const auto& c : m_controllers)
+        if (c.kind == app::ControllerKind::Generic) g.generic_connected = true;
+    // The recompiled games: the controllers the host feeds them, by the rule it feeds them by.
+    const app::InputRouting r = routing();
+    std::vector<int> keys;
+    for (const auto& c : m_controllers) keys.push_back(app::pad_key(c.kind, c.index));
+    app::nav::add_routed_pads(g, r, keys);
+    if (stadium() && r.pads_to_games)
+        for (int key : m_ports)
+            if (key >= 0) g.game_pads.push_back(key);
+    g.menu_pad = m_menu_open ? m_menu_pad : -1;
+    return g;
+}
+
+void HostApp::update_pad_nav() {
+    const app::nav::Gate gate = pad_gate();
+    const double now = Scene::Time();
+    // A dialog that opens: what is held then does nothing in it until released.
+    const bool dialog_opened = (int)m_modal != m_pad_modal && m_modal != Modal::None;
+    m_pad_modal = (int)m_modal;
+    uint32 out = 0;
+    std::vector<int> keys;
+    for (const auto& c : m_controllers) {
+        const int key = app::pad_key(c.kind, c.index);
+        keys.push_back(key);
+        const app::ControllerState st = controller_state(c.kind, c.index);
+        app::nav::PadState& pad = m_pads[key];
+        const uint32 held = c.kind == app::ControllerKind::XInput
+                                ? app::nav::from_xinput(st.held, st.left_x, st.left_y, pad.stick)
+                                : app::nav::from_generic(m_cfg.bindings, st.held, st.left_x, st.left_y, st.hat, pad.stick);
+        const app::nav::Use use = app::nav::pad_use(gate, c.kind, c.index, key);
+        if (pad.use != (int)use) {
+            pad.use = (int)use;
+            PV_LOG("controller %s: %s", c.name.toUTF8().c_str(), use_name(use));
+        }
+        if (dialog_opened) pad.repeat.hold_back();
+        const uint32 pressed = app::nav::presses(pad, held, use == app::nav::Use::Host, now);
+        if (pressed) {
+            out |= pressed;
+            g_ui.pad_last_kind = c.kind;
+        }
+    }
+    app::nav::keep_connected(m_pads, keys);
+    if (m_pad_injected) {
+        m_pad_state_log = true;
+        out |= m_pad_injected;
+        g_ui.pad_last_kind = app::ControllerKind::XInput;
+        m_pad_injected = 0;
+    }
+    g_ui.pad_nav = out;
+}
+
+// --then-open pad-<n>-<button>: a press of that button on XInput controller n (1-4), judged by the
+// same rule as a real press made while the window is in front. Checks only (muted, own data root).
+void HostApp::inject_pad(const std::string& what) {
+    const int n = what.size() > 6 ? what[4] - '0' : 0;
+    const std::string name = what.size() > 6 ? what.substr(6) : std::string();
+    int button = -1;
+    for (int i = 0; i < (int)app::nav::Button::Count; i++)
+        if (name == button_name((app::nav::Button)i)) button = i;
+    if (n < 1 || n > 4 || what[5] != '-' || button < 0) {
+        PV_LOG("--then-open %s: not pad-<1-4>-<up|down|left|right|a|b|lb|rb|menu|x|y>", what.c_str());
+        return;
+    }
+    app::nav::Gate g = pad_gate();
+    g.window_active = true;
+    const int slot = n - 1;
+    const app::nav::Use use = app::nav::pad_use(g, app::ControllerKind::XInput, slot, app::pad_key(app::ControllerKind::XInput, slot));
+    if (use == app::nav::Use::Host) m_pad_injected |= app::nav::bit((app::nav::Button)button);
+    PV_LOG("--then-open %s: controller %d %s: %s", what.c_str(), n, name.c_str(),
+           use == app::nav::Use::Host ? "host UI" : "not for the host UI, a running game reads that controller");
+}
+
+void HostApp::log_pad_state() {
+    static const char* tabs[] = {"library", "saves", "settings"};
+    static const char* zones[] = {"content", "tabs", "row"};
+    std::string carts;
+    for (const auto& g : m_games)
+        if (g.game.platform == "gb") carts += " " + g.game.id + "=" + m_library->cartridge_save(g.game.id);
+    PV_LOG("host UI: tab %s, zone %s, tab focus %d, Pokedex %s, dialog %d, theme %s, settings row %d, saves row %d col %d, "
+           "selected %s, games %zu, saves of the selected cart %zu;%s",
+           tabs[(int)m_tab], zones[(int)m_zone], m_tab_focus, m_dex_open ? "open" : "closed", (int)m_modal, m_cfg.theme.c_str(),
+           m_set_focus, m_sv_row, m_sv_col,
+           m_selected >= 0 && m_selected < (int)m_games.size() ? m_games[m_selected].game.id.c_str() : "none", m_hh.size(),
+           m_selected >= 0 && m_selected < (int)m_games.size() ? m_library->saves_for_game(m_games[m_selected].game.id).size() : 0,
+           carts.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// window and sounds
+// ---------------------------------------------------------------------------
+
+void HostApp::toggle_fullscreen() {
+    const bool on = !Window::GetState().fullscreen;
+    Window::SetFullscreen(on);
+    PV_LOG("fullscreen %s", on ? "on (borderless)" : "off");
+}
+
+void HostApp::toggle_ui_sounds() {
+    m_cfg.ui_sounds = !m_cfg.ui_sounds;
+    apply_theme_and_sound_prefs();
+    save_config();
+    PV_LOG("UI sounds %s", m_cfg.ui_sounds ? "on" : "off");
+    show_toast(tr(m_cfg.ui_sounds ? Str::UiSoundsOnToast : Str::UiSoundsOffToast));
+    g_ui.play(Sfx::Tick);
+}
+
+// The quick mute in the top bar: a speaker, with waves while the UI sounds are on.
+RectF HostApp::draw_quick_mute(double right, double cy) {
+    const Theme& t = T();
+    const double d = px(44);
+    const RectF r{right - d, cy - d / 2, d, d};
+    const Feel f = feel(tipkey::kQuickMute, r.mouseOver());
+    const RoundRect rr = r.rounded(d / 2);
+    rr.draw(ColorF{1, 0.08});
+    draw_feel(rr, f, true);
+    const Vec2 c = r.center() - Vec2{px(3), 0};
+    const double s = px(1);
+    const ColorF ink = t.band_ink;
+    RectF{c.x - 9 * s, c.y - 4.5 * s, 6 * s, 9 * s}.draw(ink);
+    Quad{Vec2{c.x - 3.5 * s, c.y - 4.5 * s}, Vec2{c.x + 3 * s, c.y - 10 * s}, Vec2{c.x + 3 * s, c.y + 10 * s},
+         Vec2{c.x - 3.5 * s, c.y + 4.5 * s}}
+        .draw(ink);
+    if (m_cfg.ui_sounds) {
+        Circle{c + Vec2{3 * s, 0}, 6 * s}.drawArc(45_deg, 90_deg, 1.8 * s, 0, ink);
+        Circle{c + Vec2{3 * s, 0}, 11 * s}.drawArc(45_deg, 90_deg, 1.8 * s, 0, ink);
+    } else {
+        Line{c.x + 7 * s, c.y - 5 * s, c.x + 15 * s, c.y + 5 * s}.draw(2 * s, ink);
+        Line{c.x + 7 * s, c.y + 5 * s, c.x + 15 * s, c.y - 5 * s}.draw(2 * s, ink);
+    }
+    if (f.over) {
+        Cursor::RequestStyle(CursorStyle::Hand);
+        tooltip_offer(tipkey::kQuickMute, r, tr(m_cfg.ui_sounds ? Str::TipSoundsOn : Str::TipSoundsOff), false);
+    }
+    if (f.fired) toggle_ui_sounds();
+    return r;
+}
+
+// ---------------------------------------------------------------------------
+// undo
+// ---------------------------------------------------------------------------
+
+void HostApp::show_undo_toast(const String& s, UndoKind kind, const std::string& game_id, const std::string& save_id,
+                              const std::string& previous, const std::filesystem::path& backup) {
+    show_toast(s);
+    m_toast_len = kUndoToast;
+    m_undo = kind;
+    m_undo_game = game_id;
+    m_undo_save = save_id;
+    m_undo_previous = previous;
+    m_undo_backup = backup;
+    PV_LOG("toast '%s' offers Undo for %.0f s", s.toUTF8().c_str(), kUndoToast);
+}
+
+bool HostApp::undo_offered() const {
+    if (m_undo == UndoKind::None || m_toast_t < 0) return false;
+    // A swap is taken back only while the cartridge still holds the save the toast names and the
+    // one before is still there.
+    if (m_undo == UndoKind::Swap) return m_library->swap_undoable(m_undo_game, m_undo_save, m_undo_previous);
+    const auto rec = m_library->record(m_undo_save);
+    return rec && rec->deleted;
+}
+
+bool HostApp::undo_acts() const { return undo_offered() && m_modal == Modal::None; }
+
+double HostApp::toast_alpha() const {
+    if (m_toast_t < 0) return 0;
+    double a = 1.0;
+    if (m_toast_t < 0.12) a = m_toast_t / 0.12;
+    if (m_toast_t > m_toast_len - 0.3) a = (m_toast_len - m_toast_t) / 0.3;
+    return clamp01(a);
+}
+
+void HostApp::undo_last() {
+    if (!undo_acts()) {
+        if (m_undo != UndoKind::None && m_toast_t >= 0 && m_modal == Modal::None) {
+            PV_LOG("undo dropped: the change can no longer be taken back");
+            m_undo = UndoKind::None;
+        }
+        return;
+    }
+    const UndoKind kind = std::exchange(m_undo, UndoKind::None);
+    m_toast_t = -1;
+    std::string err;
+    app::SaveEdit r = app::SaveEdit::NoSuchSave;
+    if (kind == UndoKind::Swap) {
+        r = m_library->swap(m_undo_game, m_undo_previous);
+        if (r == app::SaveEdit::Ok) {
+            const int gi = game_index(m_undo_game);
+            show_toast(tr(Str::SvUndoneSwap)
+                           .replaced(U"{0}", save_name(summary(m_undo_previous)))
+                           .replaced(U"{1}", gi >= 0 ? u8(m_games[gi].game.title) : u8(m_undo_game)));
+            m_sv_focus_save = m_undo_previous;
+        }
+    } else if (kind == UndoKind::Delete) {
+        r = m_library->undelete(m_undo_save, m_undo_backup, &err);
+        if (r == app::SaveEdit::Ok) {
+            show_toast(fill(tr(Str::SvUndoneDelete), save_name(summary(m_undo_save))));
+            m_sv_focus_save = m_undo_save;
+        }
+    }
+    PV_LOG("undo of the %s of '%s': %s", kind == UndoKind::Swap ? "swap" : "deletion",
+           (kind == UndoKind::Swap ? m_undo_previous : m_undo_save).c_str(), r == app::SaveEdit::Ok ? "done" : "refused");
+    if (r == app::SaveEdit::Ok) g_ui.play(Sfx::Seat);
+    else saves_edit_failed(r, err);
+}
+
+// ---------------------------------------------------------------------------
+// hint bar and tooltips
+// ---------------------------------------------------------------------------
+
+void HostApp::draw_hint_bar() {
+    using B = app::nav::Button;
+    app::nav::HintPage page;
+    page.onboarding = m_onboarding;
+    page.transfer_pak = m_modal == Modal::TransferPak;
+    page.modal = m_modal != Modal::None;
+    page.dex = m_dex_open;
+    page.stage = running() && m_tab == Tab::Library;
+    page.shelf = m_tab == Tab::Library && !running() && !m_games.empty();
+    page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.platform == "gb";
+    page.undo = undo_acts();
+    const std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
+    if (items.empty()) return;
+    const app::nav::HintDevice device = g_ui.hint_device;
+    auto key = [&](B b) -> String {
+        switch (b) {
+        case B::Confirm: return tr(Str::KeyEnter);
+        case B::Back:
+        case B::Menu: return tr(Str::KeyEsc);
+        case B::Undo: return tr(Str::KeyCtrl) + U"+Z";
+        default: return U"";
+        }
+    };
+    auto pad = [&](B b) -> String {
+        if (device == app::nav::HintDevice::XInput)
+            return b == B::TabNext ? tr(Str::PadLbRb) : pad_label(app::ControllerKind::XInput, app::nav::xinput_code(b));
+        const int code = app::nav::generic_code(m_cfg.bindings, b);
+        return code < 0 ? String() : pad_label(app::ControllerKind::Generic, code);
+    };
+    auto label = [&](app::nav::HintLabel l) {
+        using L = app::nav::HintLabel;
+        switch (l) {
+        case L::Play: return tr(Str::HintPlay);
+        case L::Choose: return tr(Str::HintChoose);
+        case L::Back: return tr(Str::HintBack);
+        case L::Close: return tr(Str::HintClose);
+        case L::Tabs: return tr(Str::HintTabs);
+        case L::Menu: return tr(Str::HintMenu);
+        case L::Manage: return tr(Str::HintManage);
+        case L::Filter: return tr(Str::HintFilter);
+        default: return tr(Str::HintUndo);
+        }
+    };
+    std::vector<Hint> h;
+    for (const auto& it : items) h.push_back({key(it.button), pad(it.button), label(it.label)});
+    hint_bar(h);
+}
+
+void HostApp::draw_tooltips() {
+    std::vector<RectF> avoid;
+    for (const auto& h : m_hh)
+        if (h->screen.w > 0) avoid.push_back(h->screen);
+    const bool shown = draw_tooltip(avoid);
+    // The tip beside a handheld shows the first three times only: a showing counts when it ends,
+    // so the third stays as long as the pointer does.
+    const bool shell = shown && tipkey::same_kind(g_ui.tip_clock.key, tipkey::kShell);
+    if (shell && !m_shell_tip_showing) PV_LOG("handheld tip shown (%d of 3 before)", m_cfg.shell_tips);
+    if (m_shell_tip_showing && !shell) {
+        m_cfg.shell_tips = std::min(3, m_cfg.shell_tips + 1);
+        m_save_config_later = true; // not while drawing
+        PV_LOG("handheld tip counted (%d of 3)", m_cfg.shell_tips);
+    }
+    m_shell_tip_showing = shell;
+}
+
+} // namespace pv::ui

@@ -31,16 +31,69 @@ const char* gb_button_id(GbButton b) {
     return (i >= 0 && i < kGbButtonCount) ? ids[i] : "";
 }
 
-bool is_reserved_key(int c) { return c == vk::Escape || (c >= vk::F1 && c <= vk::F4); }
+bool is_reserved_key(int c) { return c == vk::Escape || (c >= vk::F1 && c <= vk::F4) || c == vk::F11; }
 
 int host_key_bit(int c) {
     if (c == vk::Escape) return kHostKeyEsc;
     return c >= vk::F1 && c <= vk::F4 ? c - vk::F1 : -1;
 }
 
+namespace {
+
+// The held bit of a shortcut's key (16 and up, apart from the pressed bits), -1: none.
+int shortcut_hold_bit(int c) {
+    switch (c) {
+    case vk::Tab: return 16;
+    case vk::F11: return 17;
+    case vk::Enter: return 18;
+    case vk::M: return 19;
+    default: return -1;
+    }
+}
+
+int shortcut_bit(const HostKeyEvent& e) { return host_shortcut(e.vk, KeyMods{e.ctrl, e.alt, e.shift, e.win}); }
+
+} // namespace
+
+int host_shortcut(int c, const KeyMods& m) {
+    if (m.win) return -1;
+    if (c == vk::Tab && m.ctrl && !m.alt) return m.shift ? kHostKeyPrevGame : kHostKeyNextGame;
+    if (c == vk::F11 && !m.ctrl && !m.alt && !m.shift) return kHostKeyFullscreen;
+    if (c == vk::Enter && m.alt && !m.ctrl && !m.shift) return kHostKeyFullscreen;
+    if (c == vk::M && m.ctrl && !m.alt && !m.shift) return kHostKeyMute;
+    return -1;
+}
+
+bool plain_key(int c, const KeyMods& m) {
+    if (c == vk::Enter || c == vk::Space || c == vk::Tab) return !m.ctrl && !m.alt && !m.win;
+    return true;
+}
+
+bool host_watches_key(int c) { return host_key_bit(c) >= 0 || shortcut_hold_bit(c) >= 0; }
+
 HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pressed) {
     const int index = host_key_bit(e.vk);
-    if (index < 0) return HostKeyRoute::Pass;
+    if (index < 0) {
+        // A shortcut: taken from a game window in front, with its release.
+        const int hold = shortcut_hold_bit(e.vk);
+        if (hold < 0) return HostKeyRoute::Pass;
+        const unsigned hbit = 1u << hold;
+        if (held & hbit) {
+            if (!e.down) {
+                held &= ~hbit;
+                return e.game_in_front || e.host_in_front ? HostKeyRoute::Take : HostKeyRoute::Pass;
+            }
+            // A repeat of the shortcut is taken; a press without its modifiers means its release
+            // was missed: it is a new press.
+            if (shortcut_bit(e) >= 0) return e.game_in_front || e.host_in_front ? HostKeyRoute::Take : HostKeyRoute::Pass;
+            held &= ~hbit;
+        }
+        const int shortcut = e.down && e.game_in_front ? shortcut_bit(e) : -1;
+        if (shortcut < 0) return HostKeyRoute::Pass;
+        held |= hbit;
+        pressed |= 1u << shortcut;
+        return HostKeyRoute::Take;
+    }
     const unsigned bit = 1u << index;
     if (held & bit) { // its release, or a repeat while it is held
         if (!e.down) held &= ~bit;

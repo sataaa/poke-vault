@@ -27,6 +27,7 @@ namespace vk {
 constexpr int Backspace = 0x08, Enter = 0x0D, Escape = 0x1B, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
 constexpr int F1 = 0x70, F2 = 0x71, F3 = 0x72, F4 = 0x73;
 constexpr int Shift = 0x10, LeftShift = 0xA0;
+constexpr int Tab = 0x09, F11 = 0x7A, M = 0x4D, Space = 0x20;
 } // namespace vk
 
 // XInput button codes (bit index of XINPUT_GAMEPAD.wButtons).
@@ -35,6 +36,7 @@ constexpr int DpadUp = 0, DpadDown = 1, DpadLeft = 2, DpadRight = 3, Start = 4, 
               LShoulder = 8, RShoulder = 9, A = 12, B = 13, X = 14, Y = 15;
 } // namespace xi
 
+// Keys no Game Boy button can be bound to: F1-F4 and Esc (focus, the host menu) and F11 (fullscreen).
 bool is_reserved_key(int vk_code);
 
 // --- the host's keys while a game window is in front
@@ -45,18 +47,39 @@ bool is_reserved_key(int vk_code);
 // over the app's own window. A key taken on its press is taken on its release too.
 
 constexpr int kHostKeyEsc = 4; // bit of Esc; F1-F4 are bits 0-3
+// Shortcuts the host also takes from a game window in front (pressed bits only):
+constexpr int kHostKeyNextGame = 5;   // Ctrl+Tab: focus the next running game
+constexpr int kHostKeyPrevGame = 6;   // Ctrl+Shift+Tab: the previous one
+constexpr int kHostKeyFullscreen = 7; // F11 or Alt+Enter
+constexpr int kHostKeyMute = 8;       // Ctrl+M: the UI sounds on or off
 int host_key_bit(int vk_code); // -1 for keys that are not the host's
+// The keys the host watches while a game window is in front (F1-F4, Esc, and the keys of its shortcuts).
+bool host_watches_key(int vk_code);
+
+// Modifier keys held with a press.
+struct KeyMods {
+    bool ctrl = false, alt = false, shift = false, win = false;
+};
+// The shortcut (kHostKeyNextGame...kHostKeyMute) a press makes, -1: none. The one rule for a
+// press over the app's own window and one taken from a game window: Ctrl+Tab, Ctrl+Shift+Tab,
+// F11 alone, Alt+Enter, Ctrl+M.
+int host_shortcut(int vk_code, const KeyMods& m);
+// Whether a press of Enter, Space or Tab means itself in the host UI (Enter confirms, Tab moves):
+// not with Ctrl, Alt or Win (Alt+Enter is fullscreen, Ctrl+Tab the next game). Shift+Tab moves
+// back. Other keys: always.
+bool plain_key(int vk_code, const KeyMods& m);
 
 enum class HostKeyRoute { Pass, Take, Close };
 struct HostKeyEvent {
     int vk = 0;
     bool down = false;
-    bool ctrl = false, alt = false, win = false;
-    bool game_in_front = false; // a game window has the keyboard
+    bool ctrl = false, alt = false, win = false, shift = false;
+    bool game_in_front = false; // a game window has the keyboard (false too when no game window exists)
     bool host_in_front = false; // the app's own window has it
 };
 // `held`: the keys taken and not released yet. `pressed` gets the bit of a key the host takes
-// on its press (the app acts on it on its next frame).
+// on its press (the app acts on it on its next frame). A shortcut's key held from a press whose
+// release was missed does not take the next plain press of that key.
 HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pressed);
 
 enum class ControllerKind { XInput, Generic };

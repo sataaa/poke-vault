@@ -1,0 +1,16 @@
+// Keys of the controls that offer a tooltip and are not found by their rectangle alone, in one
+// place so that two never share one. The top 16 bits name the kind; the rest tell instances apart.
+#pragma once
+
+#include <cstdint>
+
+namespace pv::ui::tipkey {
+
+constexpr uint64_t kSpeaker = 0xAB05ull << 48;   // | the handheld's serial; also the badge's press key
+constexpr uint64_t kShell = 0xAB20ull << 48;     // | the handheld's serial
+constexpr uint64_t kQuickMute = 0xAB21ull << 48; // the top bar's sound button; also its press key
+constexpr uint64_t kDock = 0xAB22ull << 48;      // the Pokédex in its dock
+
+constexpr bool same_kind(uint64_t a, uint64_t b) { return (a >> 48) == (b >> 48); }
+
+} // namespace pv::ui::tipkey

@@ -7,6 +7,7 @@
 #include "../platform/Log.hpp"
 #include "../platform/Win32Util.hpp"
 #include "Strings.hpp"
+#include "TipKeys.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -37,10 +38,18 @@ bool is_game_window(HWND w) {
     return w && std::any_of(game_windows.begin(), game_windows.end(), [w](const auto& g) { return g.load() == w; });
 }
 
+bool any_game_window() {
+    return std::any_of(game_windows.begin(), game_windows.end(), [](const auto& g) { return g.load() != nullptr; });
+}
+
 LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
     if (code == HC_ACTION) {
         const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
-        if (app::host_key_bit((int)key->vkCode) >= 0) {
+        // With no game window there is nothing to take keys from: every key goes on at once, and
+        // nothing stays held for a later game window.
+        if (!any_game_window()) {
+            held_host_keys = 0;
+        } else if (app::host_watches_key((int)key->vkCode)) {
             const HWND foreground = GetForegroundWindow();
             app::HostKeyEvent e;
             e.vk = (int)key->vkCode;
@@ -48,6 +57,7 @@ LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
             e.alt = (key->flags & LLKHF_ALTDOWN) != 0;
             e.ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             e.win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+            e.shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
             e.game_in_front = is_game_window(foreground);
             e.host_in_front = foreground && foreground == host_window.load();
             unsigned pressed = 0;
@@ -296,6 +306,8 @@ void HostApp::show_toast(const String& s) {
     m_toast = s;
     m_toast_games.clear();
     m_toast_t = 0;
+    m_toast_len = kToast;
+    m_undo = UndoKind::None;
 }
 
 void HostApp::show_link_toast(const String& message, const String& games) {
@@ -303,6 +315,8 @@ void HostApp::show_link_toast(const String& message, const String& games) {
     m_toast = message;
     m_toast_games = games;
     m_toast_t = 0;
+    m_toast_len = kToast;
+    m_undo = UndoKind::None;
 }
 
 void HostApp::switch_tab(Tab t) {
@@ -358,6 +372,10 @@ void HostApp::run_frame() {
     g_ui.dt = dt;
     g_ui.clock += dt;
     g_ui.mouse_consumed = false;
+    update_pad_nav();
+    // --then-open click-undo: a press and a release of the left button over the Undo pill.
+    m_click_undo_now = m_click_undo > 0;
+    if (m_click_undo > 0) g_ui.test_pointer = m_click_undo-- == 2 ? ix::Pointer{true, true, false} : ix::Pointer{false, false, true};
     begin_frame_input();
     update_layout();
     m_tab_t += dt;
@@ -365,7 +383,7 @@ void HostApp::run_frame() {
     m_menu_t += dt;
     if (m_toast_t >= 0) {
         m_toast_t += dt;
-        if (m_toast_t > kToast) m_toast_t = -1;
+        if (m_toast_t > m_toast_len) m_toast_t = -1, m_undo = UndoKind::None;
     }
     if (m_copied_t >= 0) m_copied_t += dt;
     if (m_rt_copied_t >= 0) m_rt_copied_t += dt;
@@ -399,6 +417,7 @@ void HostApp::run_frame() {
     if (m_onboarding) {
         draw_onboarding();
         draw_toast();
+        draw_tooltips();
         return;
     }
 
@@ -477,10 +496,33 @@ void HostApp::run_frame() {
             }
         }
         else if (tab == "volume" && m_opts.mute && m_opts.data_dir && !m_hh.empty()) m_volume_serial = m_hh.back()->serial;
-        else if (tab == "play-pokeyellow" && m_opts.mute && m_opts.data_dir) {
-            if (const int yellow = game_index("pokeyellow"); yellow >= 0) start_game(yellow);
-            else PV_LOG("--then-open play-pokeyellow: no Yellow cartridge on the shelf");
+        else if (tab.rfind("play-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+            if (const int gi = game_index(tab.substr(5)); gi >= 0) start_game(gi);
+            else PV_LOG("--then-open %s: no such cartridge on the shelf", tab.c_str());
         }
+        else if ((tab == "key-ctrl-tab" || tab == "key-ctrl-shift-tab") && m_opts.mute && m_opts.data_dir) {
+            // As the keyboard hook hands the shortcut over from a game window in front.
+            PV_LOG("--then-open %s", tab.c_str());
+            host_key_presses.fetch_or(1u << (tab == "key-ctrl-tab" ? app::kHostKeyNextGame : app::kHostKeyPrevGame));
+        }
+        else if (tab.rfind("confirm-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+            // Stadium's confirm, as Play opens it while games run (also without a Stadium build).
+            if (const int gi = game_index(tab.substr(8)); gi >= 0 && running()) ask_turn_off_for(gi);
+            else PV_LOG("--then-open %s: no such cartridge, or no game running", tab.c_str());
+        }
+        else if (tab == "click-undo" && m_opts.mute && m_opts.data_dir) {
+            PV_LOG("--then-open click-undo: %s", undo_acts() && toast_alpha() >= 1.0 ? "the pill is shown" : "no Undo pill shown");
+            m_click_undo = 2;
+        }
+        else if (tab.rfind("pad-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+            inject_pad(tab);
+            if (!m_opts.then_open.empty()) m_opts.then_open_at = g_ui.clock + 0.4; // presses come quicker than tabs
+        }
+        else if (tab == "undo" && m_opts.mute && m_opts.data_dir) {
+            PV_LOG("--then-open undo: %s", undo_offered() ? "Undo pressed" : "no Undo offered");
+            undo_last();
+        }
+        else if (tab == "fullscreen" && m_opts.mute && m_opts.data_dir) toggle_fullscreen();
         else if (tab == "library") switch_tab(Tab::Library);
         else if (tab == "saves") switch_tab(Tab::Saves);
         else if (tab == "settings") switch_tab(Tab::Settings);
@@ -491,11 +533,19 @@ void HostApp::run_frame() {
 
     refresh_dex();
     const bool modal = m_modal != Modal::None;
+    m_undo_feel = Feel{};
     if (modal || m_dex_open || m_dex_k > 0) { // the device covers the page until it is back in the dock
+        g_ui.mouse_consumed = true;
+    } else if (const RectF ar = action_toast_button(m_toast, tr(Str::Undo), running());
+               undo_acts() && toast_alpha() >= 1.0 && (ar.mouseOver() || m_click_undo_now)) {
+        // The toast's Undo lies above the page, so it takes the click first (asked once a frame),
+        // only while it is fully shown (not as it fades in or out).
+        m_undo_feel = feel(key_of(ar), true);
         g_ui.mouse_consumed = true;
     } else if (pokedex_dock_rect().mouseOver()) {
         // The dock lies above the page, so it takes the click first.
         Cursor::RequestStyle(CursorStyle::Hand);
+        tooltip_offer(tipkey::kDock, pokedex_dock_rect(), tr(Str::TipDock), false);
         if (clicked(pokedex_dock_rect())) open_dex();
         g_ui.mouse_consumed = true;
     }
@@ -508,7 +558,9 @@ void HostApp::run_frame() {
         if (reveal < 1.0) draw_top_bar();
         draw_top_row(reveal);
         draw_cart_menu();
+        update_cart_drag();
     } else {
+        m_drag_cart = m_drag_back = -1; // the last game ended: the top row and its drag are gone
         draw_top_bar();
     }
     draw_dock();
@@ -519,17 +571,21 @@ void HostApp::run_frame() {
     g_ui.mouse_consumed = false;
     draw_modal();
     if (m_modal == Modal::TransferPak) draw_toast(); // its answers to a press
+    draw_hint_bar();
     // Dialogs never stack: the next game's ending waits until this dialog is closed.
     if (m_modal == Modal::None && !m_endings.empty()) {
         auto [game, outcome] = std::move(m_endings.front());
         m_endings.pop_front();
         open_error(game, outcome);
     }
+    draw_tooltips(); // before the screens are handed to the game windows: tips stay clear of them
     place_game_windows();
     // Controls drawn after the stage (the top row, the dock) take their presses first.
     m_host_pick = m_stage_empty_press && g_ui.press.owner() == 0;
     m_stage_empty_press = false;
     focus_game_or_host();
+    if (std::exchange(m_pad_state_log, false)) log_pad_state();
+    if (std::exchange(m_save_config_later, false)) save_config();
 }
 
 void HostApp::draw_current_page(bool stage) {
@@ -772,8 +828,33 @@ void HostApp::handle_global_keys() {
     // While a Settings capture or text edit is active, F1-F4 belong to it (the capture
     // answers with the reserved-key message).
     const Input fkeys[app::kMaxHandhelds] = {KeyF1, KeyF2, KeyF3, KeyF4};
+    // Ctrl+Tab / Ctrl+Shift+Tab: the next or previous running game, as its F key does.
+    // The shortcuts pressed over the app's own window, by the rule the hook uses for a game window.
+    unsigned shortcuts = game_keys;
+    {
+        const app::KeyMods mods = key_mods();
+        const std::pair<Input, int> keys[] = {{KeyTab, app::vk::Tab}, {KeyF11, app::vk::F11}, {KeyEnter, app::vk::Enter}, {KeyM, app::vk::M}};
+        for (const auto& [k, code] : keys)
+            if (k.down())
+                if (const int b = app::host_shortcut(code, mods); b >= 0) shortcuts |= 1u << b;
+    }
+    int cycle_to = -1;
+    {
+        const int dir = (shortcuts & (1u << app::kHostKeyNextGame)) ? 1 : (shortcuts & (1u << app::kHostKeyPrevGame)) ? -1 : 0;
+        if (dir && running() && m_modal == Modal::None && !editing) {
+            std::vector<bool> live;
+            for (const auto& h : m_hh) live.push_back(h->live());
+            cycle_to = app::nav::next_game(live, m_focus, dir);
+            if (cycle_to >= 0) PV_LOG("Ctrl+%sTab: focus handheld %d", dir < 0 ? "Shift+" : "", cycle_to + 1);
+        }
+    }
+    // F11 and Alt+Enter: borderless fullscreen on and off; Ctrl+M: the UI sounds.
+    if (!editing && (shortcuts & (1u << app::kHostKeyFullscreen))) toggle_fullscreen();
+    if (!editing && (shortcuts & (1u << app::kHostKeyMute))) toggle_ui_sounds();
     for (int key = 0; key < app::kMaxHandhelds; key++) {
-        if ((!fkeys[key].down() && !(game_keys & (1u << key))) || !running() || m_modal != Modal::None || editing) continue;
+        if ((!fkeys[key].down() && !(game_keys & (1u << key)) && key != cycle_to) || !running() || m_modal != Modal::None ||
+            editing)
+            continue;
         // F1-F4 focus handheld 1-4 and give the keyboard back to the games; the key of the
         // handheld that has it opens or closes its menu; a key with no handheld does nothing.
         const bool at_games = m_tab == Tab::Library && m_zone == Zone::Content && !m_dex_open && m_cart_menu < 0 &&
@@ -797,8 +878,15 @@ void HostApp::handle_global_keys() {
         m_cart_menu = -1;
         set_focus(key);
     }
-    if ((KeyEscape.down() || (game_keys & (1u << app::kHostKeyEsc))) &&
-        (!editing || m_modal == Modal::ConfirmClose)) {
+    // Esc, and B on a controller that moves the host UI: cancel or close what is open. With
+    // nothing open, Esc opens the tabs (the host menu); B only leaves them (Menu opens them).
+    const bool esc = KeyEscape.down() || (game_keys & (1u << app::kHostKeyEsc));
+    const bool pad_back = pad_pressed(app::nav::Button::Back);
+    if (esc && m_drag_cart >= 0) { // a top-row cart being dragged flies back
+        cancel_cart_drag();
+        return;
+    }
+    if ((esc || pad_back) && (!editing || m_modal == Modal::ConfirmClose)) {
         if (m_modal == Modal::ConfirmClose) {
             m_modal = Modal::None;
             PV_LOG("close confirmation answered: Cancel");
@@ -809,7 +897,8 @@ void HostApp::handle_global_keys() {
             m_modal == Modal::ConfirmRoms) { // Esc = Cancel
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
-            if (m_pak_phase == PakPhase::Choose) leave_transfer_pak(false, false); // back to the shelf
+            // Esc: back to the shelf. The controller's B is the picker's own (dialog_input), once.
+            if (esc && m_pak_phase == PakPhase::Choose) leave_transfer_pak(false, false);
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
         } else if (m_dex_open) {
@@ -826,6 +915,8 @@ void HostApp::handle_global_keys() {
             g_ui.play(Sfx::Tick);
         } else if (m_tab == Tab::Settings && m_rt_page && m_zone == Zone::Content) {
             close_runtime_page(); // Back to Settings, on the Game runtime row
+        } else if (!esc && m_zone != Zone::Tabs) {
+            // B with nothing to close: nothing.
         } else {
             // Esc opens the host menu: keyboard focus moves to the tabs.
             m_zone = m_zone == Zone::Tabs ? Zone::Content : Zone::Tabs;
@@ -835,41 +926,68 @@ void HostApp::handle_global_keys() {
         }
         return;
     }
+    if (m_modal == Modal::None && !editing) {
+        // Undo the last reversible change while its toast shows: Ctrl+Z, or Y on a controller.
+        if ((KeyZ.down() && KeyControl.pressed() && !KeyAlt.pressed()) || pad_pressed(app::nav::Button::Undo)) undo_last();
+    }
     if (m_modal != Modal::None || editing || m_volume_serial) return;
+    // LB / RB: the tabs (in the Pokédex, its filters); Menu: the tabs, as Esc on a page.
+    const int tab_step = pad_pressed(app::nav::Button::TabNext) - pad_pressed(app::nav::Button::TabPrev);
     if (m_dex_open) {
+        if (tab_step) set_dex_filter((app::dex::Filter)std::clamp((int)m_dex_filter + tab_step, 0, 2));
+        if (pad_pressed(app::nav::Button::Menu)) close_dex();
         handle_dex_keys();
         return;
     }
+    if (tab_step && m_cart_menu < 0 && !m_menu_open && m_cable_menu == 0) {
+        const int to = std::clamp((int)m_tab + tab_step, 0, 2);
+        if (to != (int)m_tab) {
+            switch_tab((Tab)to);
+            m_tab_focus = to;
+        }
+        m_keys_used_frame = Scene::FrameCount();
+        return;
+    }
+    if (pad_pressed(app::nav::Button::Menu)) {
+        m_cart_menu = -1;
+        m_cable_menu = 0;
+        close_handheld_menu();
+        m_zone = m_zone == Zone::Tabs ? Zone::Content : Zone::Tabs;
+        m_tab_focus = (int)m_tab;
+        m_keys_used_frame = Scene::FrameCount();
+        g_ui.play(Sfx::Tick);
+        return;
+    }
     if (m_zone == Zone::Tabs) {
-        if (KeyLeft.down() || KeyRight.down() || KeyEnter.down() || KeySpace.down() || KeyDown.down())
+        if (nav_left() || nav_right() || nav_enter() || key_space() || nav_down())
             m_keys_used_frame = Scene::FrameCount(); // the page below must not act on the same press
-        if (KeyLeft.down() && m_tab_focus == 0 && running() && !m_games.empty()) {
+        if (nav_left() && m_tab_focus == 0 && running() && !m_games.empty()) {
             // The top-row cartridges sit left of the tabs.
             m_zone = Zone::Row;
             m_row_focus = (int)m_games.size() - 1;
             g_ui.play(Sfx::Tick);
             return;
         }
-        if (KeyLeft.down()) m_tab_focus = std::max(0, m_tab_focus - 1);
-        if (KeyRight.down()) m_tab_focus = std::min(3, m_tab_focus + 1);
-        if (KeyEnter.down() || KeySpace.down()) {
+        if (nav_left()) m_tab_focus = std::max(0, m_tab_focus - 1);
+        if (nav_right()) m_tab_focus = std::min(3, m_tab_focus + 1);
+        if (nav_enter() || key_space()) {
             if (m_tab_focus == 3) open_dex();
             else switch_tab((Tab)m_tab_focus);
         }
-        if (KeyDown.down()) m_zone = Zone::Content;
+        if (nav_down()) m_zone = Zone::Content;
     } else if (m_zone == Zone::Row && m_cart_menu < 0) {
         if (!running() || m_games.empty()) {
             m_zone = Zone::Content;
             return;
         }
-        if (KeyLeft.down() || KeyRight.down() || KeyEnter.down() || KeySpace.down() || KeyDown.down())
+        if (nav_left() || nav_right() || nav_enter() || key_space() || nav_down())
             m_keys_used_frame = Scene::FrameCount();
         m_row_focus = std::clamp(m_row_focus, 0, (int)m_games.size() - 1);
-        if (KeyLeft.down() && m_row_focus > 0) {
+        if (nav_left() && m_row_focus > 0) {
             m_row_focus--;
             g_ui.play(Sfx::Tick);
         }
-        if (KeyRight.down()) {
+        if (nav_right()) {
             if (m_row_focus + 1 < (int)m_games.size()) {
                 m_row_focus++;
             } else {
@@ -878,8 +996,8 @@ void HostApp::handle_global_keys() {
             }
             g_ui.play(Sfx::Tick);
         }
-        if (KeyEnter.down() || KeySpace.down()) open_cart_menu(m_row_focus);
-        if (KeyDown.down()) m_zone = Zone::Content;
+        if (nav_enter() || key_space()) open_cart_menu(m_row_focus);
+        if (nav_down()) m_zone = Zone::Content;
     }
 }
 
@@ -978,13 +1096,15 @@ app::InputRouting HostApp::routing() const {
     // A menu opened with a controller takes the keyboard and that controller only.
     const bool pad_menu = m_menu_open && m_menu_pad >= 0 && m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys();
     r.keyboard_to_focus = game_has_keyboard() || pad_menu;
-    r.pads_to_games = m_tab == Tab::Library && m_modal == Modal::None;
+    // The same rule decides which controllers move the host UI (pad_gate): never both.
+    r.pads_to_games = m_tab == Tab::Library && page_has_keys();
     r.focus = m_focus;
     r.settings_pad = app::pad_key(m_cfg.controller.kind, m_cfg.controller.index);
     r.menu_pad = m_menu_open ? m_menu_pad : -1;
     for (const auto& h : m_hh) {
         r.assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
         r.live.push_back(h->live());
+        r.fed.push_back(!h->runtime); // the game runtime reads its own controller slot
     }
     return r;
 }
@@ -1146,7 +1266,8 @@ void HostApp::draw_top_bar() {
     x = brand.x + brand.w + px(24 + 8);
     draw_tabs(Vec2{x, bar.center().y}, false);
     const RectF profile = draw_profile(Vec2{bar.w - px(24), bar.center().y});
-    draw_runtime_top_pill(profile.x - px(16));
+    const RectF mute = draw_quick_mute(profile.x - px(12), bar.center().y);
+    draw_runtime_top_pill(mute.x - px(16));
 }
 
 void HostApp::draw_top_row(double reveal) {
@@ -1154,6 +1275,7 @@ void HostApp::draw_top_row(double reveal) {
     const double h = px(124);
     const double y0 = -h * (1.0 - reveal);
     const RectF row{0, y0, (double)Scene::Width(), h};
+    m_row_band = row;
     const s3d::RoundRect shape{row.x, row.y - px(28), row.w, row.h + px(28), px(28)};
     shape.drawShadow(Vec2{0, px(6)}, px(18), 0, t.shadow);
     // Opaque base under the translucent surface so the stage never shows through text.
@@ -1167,7 +1289,7 @@ void HostApp::draw_top_row(double reveal) {
     double tabs_w = 0;
     for (Str s : {Str::TabLibrary, Str::TabSaves, Str::TabSettings}) tabs_w += pill_width(tr(s), 20, 22) + px(8);
     const double prof_w = px(6 + 40 + 12 + 20) + text_width(name, 20);
-    const double pill_w = px(8) + tabs_w + px(10) + prof_w + px(10);
+    const double pill_w = px(8) + tabs_w + px(10) + px(44 + 10) + prof_w + px(10);
     const RectF pill{row.w - px(24) - pill_w, y0 + px(26), pill_w, pill_h};
 
     // The carts between the label and the pill: the shared scroller when they do not fit.
@@ -1214,8 +1336,11 @@ void HostApp::draw_top_row(double reveal) {
             const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && page_has_keys();
             if (m_cart_menu == (int)i) selection_ring(s3d::RoundRect{cr, px(6)});
             else if (kb) focus_ring(s3d::RoundRect{cr, px(6)});
-            // A playing cart focuses its handheld; any other opens its menu.
+            // A playing cart focuses its handheld; any other opens its menu, or is dragged down onto the stage.
             if (f.fired) open_cart_menu((int)i);
+            if (!playing && port == 0 && reveal >= 1 && m_drag_cart < 0 && g_ui.press.owner() == kRowCartKey + (uint64)i &&
+                mouse_held() && Cursor::PosF().y > row.bottomY() + px(6))
+                begin_cart_drag((int)i, cr);
             if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
             x += cr.w + px(kGap);
         }
@@ -1225,7 +1350,8 @@ void HostApp::draw_top_row(double reveal) {
 
     pill.rounded(pill_h / 2).draw(t.band);
     draw_tabs(Vec2{pill.x + px(8), pill.center().y}, true);
-    draw_profile(Vec2{pill.x + pill.w - px(10), pill.center().y});
+    const RectF prof = draw_profile(Vec2{pill.x + pill.w - px(10), pill.center().y});
+    draw_quick_mute(prof.x - px(10), pill.center().y);
 }
 
 // ---------------------------------------------------------------------------
@@ -1253,11 +1379,11 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                       Scene::FrameCount() != m_keys_used_frame;
     if (keys) {
         if (m_detail_focus < 0) {
-            if (KeyLeft.down() && m_selected > 0) {
+            if (nav_left() && m_selected > 0) {
                 m_selected--;
                 g_ui.play(Sfx::Tick);
             }
-            if (KeyRight.down() && m_selected + 1 < n) {
+            if (nav_right() && m_selected + 1 < n) {
                 m_selected++;
                 g_ui.play(Sfx::Tick);
             }
@@ -1265,23 +1391,26 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                 m_selected = KeyHome.down() ? 0 : n - 1;
                 g_ui.play(Sfx::Tick);
             }
-            if (KeyDown.down()) m_detail_focus = 1;
-            if (KeyUp.down()) {
+            if (nav_down()) m_detail_focus = 1;
+            if (nav_up()) {
                 m_zone = Zone::Tabs;
                 m_tab_focus = (int)m_tab;
             }
-            if (KeyEnter.down()) start_game(m_selected);
+            if (nav_enter()) start_game(m_selected);
         } else {
             const bool sel_gb = m_games[m_selected].game.platform == "gb";
-            if (KeyLeft.down() && sel_gb) m_detail_focus = 0; // no Manage save on Stadium
+            if (nav_left() && sel_gb) m_detail_focus = 0; // no Manage save on Stadium
             if (!sel_gb && m_detail_focus == 0) m_detail_focus = 1;
-            if (KeyRight.down()) m_detail_focus = 1;
-            if (KeyUp.down()) m_detail_focus = -1;
-            if (KeyEnter.down()) {
+            if (nav_right()) m_detail_focus = 1;
+            if (nav_up()) m_detail_focus = -1;
+            if (nav_enter()) {
                 if (m_detail_focus == 1) start_game(m_selected);
                 else open_saves_on(m_selected);
             }
         }
+        // X: Manage save, from the carts and from their buttons alike.
+        if (m_tab == Tab::Library && pad_pressed(app::nav::Button::Extra) && m_games[m_selected].game.platform == "gb")
+            open_saves_on(m_selected);
     }
 
     // Heading
@@ -1438,6 +1567,9 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
     const String blocked = cart_block_reason(m_selected);
     if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, blocked.isEmpty(), 32)) start_game(m_selected);
+    // A disabled Play says why, on hover and on focus.
+    if (!blocked.isEmpty() && ((play_r.mouseOver() && !g_ui.mouse_consumed) || (keys && m_detail_focus == 1 && g_ui.focus_visible)))
+        tooltip_offer(key_of(play_r), play_r, blocked, !play_r.mouseOver());
     if (!blocked.isEmpty()) // why Play is off, under the card
         text_right_center(blocked, 20, Vec2{card.x + card.w - px(40), card.y + card.h + px(30)}, t.ink_muted);
 }
@@ -1464,9 +1596,9 @@ void HostApp::draw_modal() {
         text_box(tr(Str::CloseGamesBody), 22,
                  RectF{box.x + px(32), box.y + box.h * 0.36, box.w - px(64), px(74)}, T().ink);
         const double y = box.bottomY() - px(76);
-        if (KeyLeft.down()) m_modal_focus = 0;
-        if (KeyRight.down()) m_modal_focus = 1;
-        const bool enter = m_modal_t > 0 && (KeyEnter.down() || std::exchange(m_close_enter, false));
+        if (nav_left()) m_modal_focus = 0;
+        if (nav_right()) m_modal_focus = 1;
+        const bool enter = m_modal_t > 0 && (nav_enter() || std::exchange(m_close_enter, false));
         const bool cancel = pill_button(RectF{box.x + px(32), y, px(150), px(50)}, tr(Str::Cancel),
                                         ButtonKind::Secondary, m_modal_focus == 0);
         const bool close = pill_button(RectF{box.rightX() - px(292), y, px(260), px(50)}, tr(Str::CloseGamesConfirm),
@@ -1501,11 +1633,11 @@ void HostApp::draw_modal() {
         const double by = card.y + card.h - px(32 + 68);
         const RectF ar{card.x + card.w - px(40) - aw, by, aw, px(68)};
         const RectF kr{ar.x - px(16) - kw, by, kw, px(68)};
-        if (KeyLeft.down()) m_modal_focus = 0;
-        if (KeyRight.down()) m_modal_focus = 1;
+        if (nav_left()) m_modal_focus = 0;
+        if (nav_right()) m_modal_focus = 1;
         bool keep_hit = pill_button(kr, keep, ButtonKind::Secondary, m_modal_focus == 0);
         bool anyway_hit = pill_button(ar, anyway, ButtonKind::DangerFilled, m_modal_focus == 1);
-        if (KeyEnter.down()) (m_modal_focus == 0 ? keep_hit : anyway_hit) = true;
+        if (nav_enter()) (m_modal_focus == 0 ? keep_hit : anyway_hit) = true;
         if (keep_hit) m_modal = Modal::None;
         if (anyway_hit) {
             m_modal = Modal::None;
@@ -1526,7 +1658,7 @@ void HostApp::draw_modal() {
                                   ButtonKind::Primary, true);
         // m_modal_t is still 0 in the frame that opened the notice: the Enter that
         // confirmed the change must not dismiss it at once.
-        if (m_modal_t > 0 && KeyEnter.down()) ok_hit = true;
+        if (m_modal_t > 0 && nav_enter()) ok_hit = true;
         if (ok_hit) m_modal = Modal::None;
         return;
     }
@@ -1544,8 +1676,8 @@ void HostApp::draw_modal() {
     const String det = m_err_expanded ? tr(Str::HideDetails) : tr(Str::Details);
     const double dw = pill_width(det, 20, 26);
     const RectF dr{body.x + px(40), row_y, dw, px(52)};
-    if (KeyLeft.down()) m_modal_focus = std::max(0, m_modal_focus - 1);
-    if (KeyRight.down()) m_modal_focus = std::min(m_err_expanded ? 2 : 1, m_modal_focus + 1);
+    if (nav_left()) m_modal_focus = std::max(0, m_modal_focus - 1);
+    if (nav_right()) m_modal_focus = std::min(m_err_expanded ? 2 : 1, m_modal_focus + 1);
     const int ok_index = m_err_expanded ? 2 : 1;
     bool det_hit = pill_button(dr, det, ButtonKind::Secondary, m_modal_focus == 0, true, 20);
     bool copy_hit = false;
@@ -1563,7 +1695,7 @@ void HostApp::draw_modal() {
     const double ow = std::max(pill_width(ok, 24, 40), px(160));
     bool ok_hit = pill_button(RectF{card.x + card.w - px(40) - ow, card.y + card.h - px(32 + 68), ow, px(68)}, ok,
                               ButtonKind::Primary, m_modal_focus == ok_index);
-    if (KeyEnter.down()) {
+    if (nav_enter()) {
         if (m_modal_focus == 0) det_hit = true;
         else if (m_modal_focus == ok_index) ok_hit = true;
         else copy_hit = true;
@@ -1581,9 +1713,16 @@ void HostApp::draw_modal() {
 
 void HostApp::draw_toast() {
     if (m_toast_t < 0) return;
-    double a = 1.0;
-    if (m_toast_t < 0.12) a = m_toast_t / 0.12;
-    if (m_toast_t > kToast - 0.3) a = (kToast - m_toast_t) / 0.3;
+    const double a = toast_alpha();
+    if (undo_acts()) {
+        // "RED is now in Pokémon Red · Undo": the Undo pill answers a click, Ctrl+Z and Y. Under a
+        // dialog the toast shows without it.
+        const Feel& f = m_undo_feel;
+        action_toast(m_toast, tr(Str::Undo), a, running(), false, &f);
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.fired) undo_last();
+        return;
+    }
     if (m_toast_games.isEmpty()) {
         toast(m_toast, clamp01(a), running());
         return;

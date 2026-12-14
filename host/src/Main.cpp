@@ -149,6 +149,8 @@ void Main() {
     Window::SetMinimumFrameBufferSize(Size{1280, 720});
     DragDrop::AcceptFilePaths(true); // a folder dropped onto the window can become the ROMs folder
     Window::Maximize();
+    // F11 and Alt+Enter toggle fullscreen through the host (also while a game window has the keys).
+    Window::SetToggleFullscreenEnabled(false);
     // Only the window's close button ends the app; Esc belongs to the host menu.
     System::SetTerminationTriggers(UserAction::NoAction);
     Graphics::SetVSyncEnabled(true);

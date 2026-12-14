@@ -311,7 +311,7 @@ void HostApp::draw_stadium_modal(double scale) {
     if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
     bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
     bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && (KeyEnter.down() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
+    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
     if (pressed(app::GbButton::B)) cancel_hit = true;
     if (cancel_hit) m_modal = Modal::None;
     if (go_hit) {
