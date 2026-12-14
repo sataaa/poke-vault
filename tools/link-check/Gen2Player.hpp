@@ -4,6 +4,8 @@
 // with a party, the trade room open (see make_cable_save in cable.cpp).
 #pragma once
 
+#include <cctype>
+
 #include "Gen1Player.hpp"
 
 namespace linkplay {
@@ -135,9 +137,32 @@ public:
         return s[16].compare(2, 6, "CANCEL") == 0 && s[1].find_first_not_of("# >") != std::string::npos &&
                s[9].find_first_not_of("# >") != std::string::npos;
     }
+    static bool any_text(const std::array<std::string, 18>& s) {
+        for (const auto& row : s) {
+            int run = 0;
+            for (char c : row) {
+                run = std::isalpha((unsigned char)c) ? run + 1 : 0;
+                if (run >= 3) return true;
+            }
+        }
+        return false;
+    }
     void wait_for_trade_screen() {
+        int idle = 0;
         wait2(120, "the trade screen", [&] {
-            if (at_trade_screen2(screen())) return true;
+            const auto s = screen();
+            if (at_trade_screen2(s)) return true;
+            // Standing in the room with no text: the press at the console did not start the
+            // session (or the other game gave up waiting for it). Press A at the console again.
+            if (!any_text(s) && still()) {
+                if (++idle >= 100) {
+                    idle = 0;
+                    tap(kA);
+                    return false;
+                }
+            } else {
+                idle = 0;
+            }
             wait_frames(3);
             return false;
         });
@@ -163,6 +188,8 @@ public:
                 if (at_trade_screen2(s)) return true;
                 if (arrow2(s)) tap(kA);
                 else wait_frames(4);
+            } else if (has(s, "EXP POINTS") || (has(s, "ITEM") && has(s, "MOVE"))) {
+                tap(kB); // a press that landed on STATS: back to the menu
             } else if (menu >= 0) {
                 const size_t p = s[menu].find("TRADE", s[menu].find("STATS") + 5);
                 tap(p != std::string::npos && p > 0 && s[menu][p - 1] == '>' ? kA : kRight);
@@ -383,7 +410,12 @@ public:
 
     template <class F> void wait2(int seconds, const char* what, F&& done) {
         const auto end = Clock::now() + std::chrono::seconds(seconds);
+        start_wait();
         while (!done()) {
+            check_stop();
+            if (Clock::now() - m_seen_at > std::chrono::seconds(kStuckSeconds))
+                throw std::runtime_error(std::string("nothing changed on the screen for ") + std::to_string(kStuckSeconds) +
+                                         " s: " + what + where() + "\n" + last_screen());
             if (Clock::now() > end)
                 throw std::runtime_error(std::string("not reached in ") + std::to_string(seconds) + " s: " + what + where() +
                                          "\n" + last_screen());

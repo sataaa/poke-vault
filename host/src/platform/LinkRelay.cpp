@@ -33,7 +33,13 @@ namespace {
 #ifdef _WIN32
 using Socket = SOCKET;
 constexpr Socket kNone = INVALID_SOCKET;
-void close_socket(Socket s) { closesocket(s); }
+// Abortive: what the game has not read yet goes with the connection (a graceful close would leave
+// it readable), so nothing sent before an unplug or a reset reaches the game later.
+void close_socket(Socket s) {
+    linger l{1, 0};
+    setsockopt(s, SOL_SOCKET, SO_LINGER, (const char*)&l, sizeof l);
+    closesocket(s);
+}
 void non_blocking(Socket s, bool on) {
     u_long v = on ? 1 : 0;
     ioctlsocket(s, FIONBIO, &v);
@@ -43,7 +49,11 @@ bool would_block() { return WSAGetLastError() == WSAEWOULDBLOCK; }
 #else
 using Socket = int;
 constexpr Socket kNone = -1;
-void close_socket(Socket s) { ::close(s); }
+void close_socket(Socket s) {
+    linger l{1, 0};
+    setsockopt(s, SOL_SOCKET, SO_LINGER, &l, sizeof l);
+    ::close(s);
+}
 void non_blocking(Socket s, bool on) {
     const int f = fcntl(s, F_GETFL, 0);
     fcntl(s, F_SETFL, on ? (f | O_NONBLOCK) : (f & ~O_NONBLOCK));
@@ -121,9 +131,20 @@ void LinkRelay::set_log(std::function<void(const std::string&)> log) {
     m_log = std::move(log);
 }
 
+void LinkRelay::set_trace(std::function<void(const std::string&)> trace) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_trace = std::move(trace);
+    m_rules.trace = (bool)m_trace;
+}
+
 void LinkRelay::set_withhold(bool on) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_rules.withhold = on;
+}
+
+void LinkRelay::set_time_scale(double scale) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_rules.time_scale = scale > 0 ? scale : 1.0;
 }
 
 double LinkRelay::now() const {
@@ -282,6 +303,8 @@ void LinkRelay::run() {
         }
         for (uint64_t c : m_rules.take_closes()) m_impl->close_conn(c);
         for (const std::string& line : m_rules.take_log()) m_log(line);
+        if (m_trace)
+            for (const std::string& line : m_rules.take_trace()) m_trace(line);
     }
 }
 

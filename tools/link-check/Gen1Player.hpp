@@ -114,7 +114,20 @@ public:
             std::lock_guard<std::mutex> lock(m_mutex);
             m_last = rows;
         }
+        if (rows != m_seen) {
+            m_seen = rows;
+            m_seen_at = Clock::now();
+        }
         return rows;
+    }
+    // A wait fails early once the screen has not changed for this long: the game is stuck, and
+    // the wait's own limit would only add minutes to the run.
+    static constexpr int kStuckSeconds = 45;
+    void start_wait() { m_seen_at = Clock::now(); }
+    void check_stuck(const char* what) {
+        if (Clock::now() - m_seen_at > std::chrono::seconds(kStuckSeconds))
+            throw std::runtime_error(std::string("nothing changed on the screen for ") + std::to_string(kStuckSeconds) +
+                                     " s: " + what);
     }
     std::string last_screen() {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -287,6 +300,8 @@ public:
             if (completed) {
                 if (at_trade_screen(s)) return true;
                 wait_frames(4);
+            } else if ((has(s, "ATTACK") && has(s, "DEFENSE")) || has(s, "EXP POINTS")) {
+                tap(kB); // a press that landed on STATS: through its two pages, back to the menu
             } else if (s[16].find("STATS     TRADE") != std::string::npos) {
                 tap(s[16][11] == '>' ? kA : kRight);
             } else if (cursor_at(s, "TRADE")) {
@@ -507,14 +522,20 @@ private:
     std::atomic<int> m_turns{0};
     std::mutex m_mutex;
     std::array<std::string, 18> m_last;
+    std::array<std::string, 18> m_seen;
+
+protected:
+    Clock::time_point m_seen_at = Clock::now();
 
     void check_stop() {
         if (m_stop) throw Interrupted{};
     }
     template <class F> void until(int seconds, const char* what, F&& done) {
         const auto end = Clock::now() + std::chrono::seconds(seconds);
+        start_wait();
         while (!done()) {
             check_stop();
+            check_stuck(what);
             if (Clock::now() > end)
                 throw std::runtime_error(std::string("not reached in ") + std::to_string(seconds) + " s: " + what);
         }

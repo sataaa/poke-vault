@@ -483,6 +483,9 @@ void HostApp::draw_stage() {
         }
     }
     if (!cart_menu_click && hover >= 0 && feel(shells[hover]).fired) click_running_game(hover, kSeat + kPowerOn);
+    // A press on no handheld and no control of the stage: the host is picked on purpose.
+    if (mouse_down() && hover < 0 && !cart_menu_click && !g_ui.mouse_consumed && g_ui.press.owner() == 0)
+        m_stage_empty_press = true;
     if (hover >= 0 && !g_ui.mouse_consumed) Cursor::RequestStyle(CursorStyle::Hand);
 }
 

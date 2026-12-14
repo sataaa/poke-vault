@@ -507,6 +507,8 @@ private:
     bool m_keyboard_last = false;       // game_has_keyboard() last frame
     bool m_keys_were_with_game = false; // the focused game's window had the foreground, last time it could
     bool m_host_has_game_keys = false;  // a click on the host kept the keys from the focused runtime game
+    bool m_host_pick = false;           // this frame's click landed on an empty part of the stage
+    bool m_stage_empty_press = false;   // the stage saw a press on none of its parts (the top row may still take it)
     bool m_close_enter = false; // --answer-close: Enter on the close confirmation this frame
     std::vector<DetectedController> m_controllers;
     double m_controllers_t = -1;

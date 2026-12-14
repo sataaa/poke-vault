@@ -2049,6 +2049,28 @@ static void test_retroarch_session() {
 
 static void test_stage_focus() {
     using namespace app;
+    // "The game had the keys": kept by a click that only brings the host to the front.
+    {
+        ForegroundState game_front;
+        game_front.keyboard = true;
+        game_front.game_foreground = game_front.focused_foreground = true;
+        CHECK(keys_were_with_game(false, game_front, false));
+        ForegroundState host_front;
+        host_front.keyboard = true;
+        host_front.host_foreground = true; // the click on Settings activated the host first
+        CHECK(keys_were_with_game(true, host_front, false));
+        CHECK(!keys_were_with_game(true, host_front, true)); // a click on an empty part of the stage
+        CHECK(!keys_were_with_game(false, host_front, false));
+        ForegroundState settings = host_front;
+        settings.keyboard = false; // Settings shows: nothing changes until the Library is back
+        CHECK(keys_were_with_game(true, settings, true));
+        ForegroundState picked = host_front;
+        picked.pending = true; // F1-F4 or a click on a handheld
+        CHECK(keys_were_with_game(false, picked, true));
+        ForegroundState away = host_front;
+        away.host_foreground = false; // another program is in front
+        CHECK(keys_were_with_game(true, away, false));
+    }
     // The foreground: handed to a game only on an event, never because it merely has the keys.
     {
         ForegroundState s;

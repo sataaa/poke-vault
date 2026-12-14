@@ -134,13 +134,15 @@ void CableRelay::unplug(uint64_t cable) {
     if (it == m_lines.end()) return;
     end_pairing(*it);
     const CableCounters& c = it->count;
-    char buffer[240];
+    char buffer[420];
     std::snprintf(buffer, sizeof buffer,
                   "link cable %llu taken out: %llu+%llu frames, %llu answered, %llu stand-ins, %llu answered at once "
-                  "for a silent game, %llu late answers dropped, longest wait %.0f ms",
+                  "for a silent game, %llu late answers given, %llu dropped, %llu bytes nobody took reset, %llu requests "
+                  "kept with their answer, longest wait %.0f ms",
                   (unsigned long long)cable, (unsigned long long)c.frames[0], (unsigned long long)c.frames[1],
                   (unsigned long long)c.answered, (unsigned long long)c.stand_ins, (unsigned long long)c.withheld,
-                  (unsigned long long)c.dropped_late, c.longest_wait * 1000);
+                  (unsigned long long)c.carried, (unsigned long long)c.dropped_late, (unsigned long long)c.forgotten,
+                  (unsigned long long)c.one_exchange, c.longest_wait * 1000);
     log(buffer);
     m_lines.erase(it);
 }
@@ -154,7 +156,7 @@ std::vector<Cable> CableRelay::cables(double now) const {
             const auto self = m_games.find(g), other = m_games.find(c.other(g));
             if (self == m_games.end() || other == m_games.end()) continue;
             const Side& s = self->second;
-            if (s.silent_since >= 0 && now - s.silent_since >= kWaitNotice && other->second.asked >= 0 &&
+            if (s.silent_since >= 0 && now - s.silent_since >= kWaitNotice / time_scale && other->second.asked >= 0 &&
                 now - other->second.asked < 1.0)
                 c.waiting_for = g;
         }
@@ -176,6 +178,22 @@ std::vector<uint64_t> CableRelay::take_closes() {
     std::vector<uint64_t> out;
     out.swap(m_closes);
     return out;
+}
+
+std::vector<std::string> CableRelay::take_trace() {
+    std::vector<std::string> out;
+    out.swap(m_trace);
+    return out;
+}
+
+void CableRelay::note(double now, uint64_t game, const char* what, int data, int flag, uint64_t seq) {
+    if (!trace) return;
+    char buffer[160];
+    int n = std::snprintf(buffer, sizeof buffer, "%10.4f g%llu %-10s", now, (unsigned long long)game, what);
+    if (data >= 0 && n > 0) n += std::snprintf(buffer + n, sizeof buffer - n, " %02X", data);
+    if (flag >= 0 && n > 0) n += std::snprintf(buffer + n, sizeof buffer - n, "/%02X", flag);
+    if (seq && n > 0) std::snprintf(buffer + n, sizeof buffer - n, " #%llu", (unsigned long long)seq);
+    m_trace.push_back(buffer);
 }
 
 std::vector<std::string> CableRelay::take_log() {
@@ -201,6 +219,7 @@ void CableRelay::received(uint64_t conn, const uint8_t* bytes, size_t n, double 
 // `s` gets its answer: from the partner, a stand-in or the empty port.
 void CableRelay::answer(Side& s, uint8_t data, Line* line, double now, std::vector<RelayWrite>* out) {
     out->push_back({s.conn, data, kAnswer});
+    note(now, m_conn_game.count(s.conn) ? m_conn_game[s.conn] : 0, "<- answer", data, kAnswer);
     if (line) line->count.longest_wait = std::max(line->count.longest_wait, now - s.since);
     s.waiting = false;
     s.request = 0;
@@ -210,7 +229,9 @@ void CableRelay::on_frame(uint64_t game, Side& s, uint8_t data, uint8_t flag, do
     Line* line = line_of(game);
     if (line && line->cable.plugged) line->count.frames[line->cable.a == game ? 0 : 1]++;
     Side* peer = line && line->cable.plugged ? peer_of(game, line) : nullptr;
+    note(now, game, flag == kAnswer ? "-> answer" : "-> request", data, flag);
     auto took = [&](const Delivered& d) {
+        note(now, game, d.late_answer ? "took late" : d.timed_out ? "took stale" : d.live ? "took live" : "took dead", -1, -1, d.seq);
         if (d.timed_out && !silent(s)) s.silent_since = -1;
     };
 
@@ -218,26 +239,72 @@ void CableRelay::on_frame(uint64_t game, Side& s, uint8_t data, uint8_t flag, do
         // It took the oldest request delivered to it, and answered it.
         if (s.queue.empty()) {
             if (line) line->count.dropped_late++;
+            note(now, game, "drop(none)");
             return;
         }
         const Delivered d = s.queue.front();
         s.queue.pop_front();
         took(d);
+        s.took_at = now;
+        s.took_byte = d.byte;
+        if (d.late_answer) { // it read the late answer while listening: its reply answers nothing
+            if (line) line->count.dropped_late++;
+            note(now, game, "drop reply", data);
+            return;
+        }
         if (peer && d.live && peer->waiting && peer->request == d.seq) {
             answer(*peer, data, line, now, out);
             line->count.answered++;
             line->cable.talking = true;
+        } else if (peer && d.timed_out && !peer->waiting && peer->asked >= 0 && now - peer->asked <= kStillAsking / time_scale) {
+            // It listens only now, while the sender still asks: the answer still goes to the sender,
+            // in order with what follows. A sender that stopped asking has moved on, and gets nothing.
+            // It goes with the request's own clock flag, not the answer flag: if the sender listens
+            // before it asks again, the emulator takes the frame as an exchange the partner clocked
+            // (which it is), and reads no transfer-speed flag from it.
+            line->count.carried++;
+            out->push_back({peer->conn, data, d.flag});
+            peer->queue.push_back({0, d.data, d.flag, false, false, true, data, now});
+            note(now, line->cable.other(game), "<- late", data, d.flag, d.seq);
+            line->cable.talking = true;
         } else if (line) {
             line->count.dropped_late++;
+            note(now, game, "drop late", data, -1, d.seq);
         }
         return;
     }
 
+    // A request right with its answer: the game took a byte while listening and, in the same
+    // instant, drives the clock itself (the Cable Club's "please wait" listens for a moment, then
+    // sends, every frame). On a cable the transfer it was in has to end before it can clock out,
+    // so the two are one exchange and its register keeps the byte it took. The emulator instead
+    // reads a new frame for the second and overwrites that byte, so the game that took the
+    // partner's handshake byte forgets it while the partner, which got the answer, goes on alone.
+    // It gets the byte it took back, and nothing is sent to the partner.
+    const bool same_exchange = s.took_at >= 0 && now - s.took_at <= kSameExchange;
+    s.took_at = -1;
+    if (same_exchange) {
+        if (line) line->count.one_exchange++;
+        note(now, game, "one exch.", s.took_byte);
+        s.since = now;
+        out->push_back({s.conn, s.took_byte, kAnswer});
+        note(now, game, "<- answer", s.took_byte, kAnswer);
+        s.waiting = false;
+        s.request = 0;
+        return;
+    }
     // A request: the game now reads one frame as its answer, the oldest one waiting for it.
     if (!s.queue.empty()) {
         const Delivered d = s.queue.front();
         s.queue.pop_front();
         took(d);
+        if (d.late_answer && d.data == data) {
+            // The same byte again: the partner already holds it, and this is the exchange it was in.
+            s.waiting = false;
+            s.request = 0;
+            note(now, game, "same byte");
+            return;
+        }
         s.waiting = false;
         s.request = 0;
         if (d.live && line) line->cable.talking = true; // both drove the clock at once: each read the other's byte
@@ -247,12 +314,21 @@ void CableRelay::on_frame(uint64_t game, Side& s, uint8_t data, uint8_t flag, do
         s.request = 0;
     }
     if (!peer) {
-        if (s.waiting) answer(s, kEmpty, nullptr, now, out); // nothing at the other end
+        if (!s.waiting) return;
+        note(now, game, "no peer");
+        answer(s, kEmpty, nullptr, now, out); // nothing at the other end
+        // Still asking a partner that was reset for a byte it never took (see tick): the toast
+        // keeps naming it.
+        if (line && line->cable.plugged) {
+            const auto other = m_games.find(line->cable.other(game));
+            if (other != m_games.end() && other->second.silent_since >= 0) s.asked = now;
+        }
         return;
     }
     if (withhold && silent(*peer)) {
         // The partner has not taken the last request yet: do not stack another one behind it.
         line->count.withheld++;
+        note(now, game, "at-once");
         s.asked = now;
         if (s.waiting) answer(s, kEmpty, line, now, out);
         return;
@@ -261,6 +337,7 @@ void CableRelay::on_frame(uint64_t game, Side& s, uint8_t data, uint8_t flag, do
         // The partner drives the clock too and waits: this request is its answer.
         const uint64_t its = peer->request;
         out->push_back({peer->conn, data, flag});
+        note(now, line->cable.other(game), "<- crossed", data, flag, its);
         line->count.longest_wait = std::max(line->count.longest_wait, now - peer->since);
         peer->waiting = false;
         peer->request = 0;
@@ -273,21 +350,49 @@ void CableRelay::on_frame(uint64_t game, Side& s, uint8_t data, uint8_t flag, do
         return;
     }
     const uint64_t seq = m_next_seq++;
-    peer->queue.push_back({seq, s.waiting, false});
+    peer->queue.push_back({seq, data, flag, s.waiting, false, false, data, now});
     out->push_back({peer->conn, data, flag});
+    note(now, line->cable.other(game), "<- request", data, flag, seq);
     if (s.waiting) s.request = seq;
 }
 
 void CableRelay::tick(double now, std::vector<RelayWrite>* out) {
+    // A byte sent while the partner did not listen is lost on a cable. Here it waits in the
+    // partner's socket, and the partner would read it whenever it next listens, seconds later in
+    // another part of the game (leaving the Cable Club, then talking to the receptionist again: the
+    // old byte took the listen meant for the new handshake). Sockets cannot take a byte back, so
+    // the partner's connection is reset, which drops what it has not read; its emulator connects
+    // again by itself when it next uses the cable. It stays the game the other one waits for.
+    for (auto& [game, s] : m_games) {
+        // Any frame: also one whose sender had already read its answer elsewhere (no stand-in).
+        if (!s.conn || s.waiting || s.queue.empty() || now - s.queue.front().at < (kStandIn + kForget) / time_scale)
+            continue;
+        Line* line = line_of(game);
+        if (!line) continue;
+        const double since = s.silent_since;
+        const double sent = s.queue.front().at;
+        m_closes.push_back(s.conn);
+        reset_side(s);
+        s.silent_since = since;
+        line->count.forgotten++;
+        note(now, game, "forget");
+        char buffer[200];
+        std::snprintf(buffer, sizeof buffer,
+                      "link port of game %llu: a byte sent to it %.1f s ago was never taken; its connection is "
+                      "reset so the byte is lost, as on a cable",
+                      (unsigned long long)game, now - sent);
+        log(buffer);
+    }
     for (auto& [game, s] : m_games) {
         if (!s.waiting || !s.conn) continue;
         Line* line = line_of(game);
         Side* peer = line && line->cable.plugged ? peer_of(game, line) : nullptr;
-        if (peer && now - s.since < kStandIn) continue;
+        if (peer && now - s.since < kStandIn / time_scale) continue;
         const uint64_t request = s.request;
         answer(s, kEmpty, peer ? line : nullptr, now, out);
         if (!peer) continue;
         line->count.stand_ins++;
+        note(now, game, "stand-in", -1, -1, request);
         s.asked = now;
         for (Delivered& d : peer->queue)
             if (d.seq == request && d.live) {

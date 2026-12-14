@@ -153,7 +153,9 @@ void HostApp::focus_game_or_host() {
         break;
     case app::ForegroundAction::None: break;
     }
-    if (keyboard) m_keys_were_with_game = st.focused_foreground || m_pending_game_focus == h->serial;
+    st.pending = h && m_pending_game_focus == h->serial;
+    m_keys_were_with_game = app::keys_were_with_game(m_keys_were_with_game, st, m_host_pick);
+    m_host_pick = false;
     m_keyboard_last = keyboard;
     // The host kept the keys of a focused game in the game runtime: its handheld shows no glow.
     m_host_has_game_keys = keyboard && h && h->runtime && st.host_foreground && !st.focused_foreground &&
@@ -506,6 +508,9 @@ void HostApp::run_frame() {
         open_error(game, outcome);
     }
     place_game_windows();
+    // Controls drawn after the stage (the top row, the dock) take their presses first.
+    m_host_pick = m_stage_empty_press && g_ui.press.owner() == 0;
+    m_stage_empty_press = false;
     focus_game_or_host();
 }
 

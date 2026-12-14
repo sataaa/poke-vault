@@ -43,9 +43,13 @@ public:
 
     // Checks only: off makes the relay stack requests behind a silent game, as an earlier one did.
     void set_withhold(bool on);
+    // Checks only: the games run this many times faster than real time (see CableRelay::time_scale).
+    void set_time_scale(double scale);
 
     // Where its lines go (host.log by default). Set before the first port opens.
     void set_log(std::function<void(const std::string&)> log);
+    // Checks: every frame and every decision of the relay, one line each.
+    void set_trace(std::function<void(const std::string&)> trace);
 
 private:
     struct Impl;
@@ -55,7 +59,7 @@ private:
     std::unique_ptr<Impl> m_impl;
     mutable std::mutex m_mutex; // guards m_rules, m_impl's sockets and m_ports
     app::CableRelay m_rules;
-    std::function<void(const std::string&)> m_log;
+    std::function<void(const std::string&)> m_log, m_trace;
     std::atomic<bool> m_stop{false};
     std::thread m_thread;
 };

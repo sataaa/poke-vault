@@ -46,6 +46,11 @@ struct ForegroundState {
 };
 enum class ForegroundAction { None, ToHost, ToGame };
 ForegroundAction foreground_action(const ForegroundState& s);
+// Whether the focused game had the keys, to give them back when the host UI that took them closes
+// (a menu, or Settings and back to the Library). Set while its window is in front or about to be;
+// cleared only by a deliberate pick of the host (`host_pick`: a click on an empty part of the stage).
+// A click that merely brings the host to the front keeps it.
+bool keys_were_with_game(bool before, const ForegroundState& s, bool host_pick);
 
 enum class FkeyAction { None, Focus, ToggleMenu };
 FkeyAction fkey_action(int key, int count, int focus, bool at_games);

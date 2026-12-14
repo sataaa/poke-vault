@@ -10,12 +10,31 @@
 // The rules:
 //   - frames are forwarded unchanged and in order between the two games of a cable;
 //   - a game with no cable is answered at once as an empty port (0xFF);
-//   - a game that waits 250 ms for its partner gets 0xFF on the partner's behalf, and the
-//     partner's late answer to that request is dropped;
+//   - a game that waits 250 ms for its partner gets 0xFF on the partner's behalf (on a cable, a
+//     byte clocked out while the other game does not listen comes back as 0xFF);
 //   - while the partner has not yet taken that request (it is silent), further requests to it
 //     are answered 0xFF at once and not queued behind it, so stale bytes never pile up;
-//   - plug = the two games' connections are joined; unplug = both connections are closed,
-//     which also throws away anything still in their sockets.
+//   - when the partner does take that request later (it started listening only then), its answer
+//     still goes to the game, in order with whatever the partner sends after it. The game's next
+//     request, if it carries the same byte, reads that answer and is not delivered: the partner
+//     already holds that byte. So the late byte and the answer make one exchange, as on a cable
+//     where the two bytes always cross together. Dropping the answer instead let the partner count
+//     an exchange the game never saw: the Cable Club's "please wait" handshake, which repeats one
+//     byte, then left one game connected and the other waiting for ever. Only a game still asking
+//     (a stand-in or an at-once answer within kStillAsking) gets it; one that went quiet has moved
+//     on, and the answer is dropped (the late answer goes with the request's own flag, so a game
+//     that listens before it asks again reads it as an exchange, not as a transfer speed);
+//   - a request a game sends within kSameExchange of its own answer belongs to that exchange (it
+//     listened for a moment and drives the clock in the same instant, as "please wait" does each
+//     frame): it gets back the byte the game just took and is not sent on, since the emulator
+//     would otherwise overwrite that byte with the new transfer's;
+//   - a frame nobody takes within kStandIn + kForget is lost, as on a cable: the holder's
+//     connection is reset (an abortive close drops what it has not read) and its emulator
+//     connects again when it next sends. Left there, the old byte took the next listen, seconds
+//     later in another part of the game (the 0x00 of leaving the Cable Club ate the listen of the
+//     next visit's handshake);
+//   - plug = the two games' connections are joined; unplug = both connections are closed
+//     abortively, which throws away anything still in their sockets.
 //
 // Time is passed in (seconds). Nothing here waits or touches a socket.
 #pragma once
@@ -40,13 +59,19 @@ struct CableCounters {
     uint64_t answered = 0;        // answers forwarded
     uint64_t stand_ins = 0;       // 0xFF after 250 ms
     uint64_t withheld = 0;        // 0xFF at once to a game whose partner is silent
-    uint64_t dropped_late = 0;    // answers that came after the stand-in
+    uint64_t dropped_late = 0;    // answers to a request whose sender no longer waits for one
+    uint64_t carried = 0;         // answers to a request that had a stand-in, still given to its sender
+    uint64_t forgotten = 0;       // connections reset to take back a byte never taken (kForget)
+    uint64_t one_exchange = 0;    // requests that came with the answer before them (kSameExchange)
     double longest_wait = 0;      // seconds a game waited for its answer, longest
 };
 
 class CableRelay {
 public:
+    static constexpr double kStillAsking = 0.1; // a late answer goes only to a sender asked this recently
     static constexpr double kStandIn = 0.25;   // seconds
+    static constexpr double kForget = 1.5;     // a byte nobody took kStandIn + kForget after it was sent is lost
+    static constexpr double kSameExchange = 0.003; // a request this soon after the game's answer is that exchange
     static constexpr double kWaitNotice = 5.0; // a cable that waits this long names the silent game
     static constexpr uint8_t kAnswer = 0x80, kEmpty = 0xFF;
     // Its cable ids never meet the recompiled broker's.
@@ -54,6 +79,11 @@ public:
 
     // Off only to compare with a relay that stacks requests behind a silent game (checks).
     bool withhold = true;
+    // Checks: one line per frame and per decision, for take_trace.
+    bool trace = false;
+    // Checks that run the games faster than real time: the waits above (stand-in, forget, still
+    // asking, wait notice) are divided by it. Always 1 in the app.
+    double time_scale = 1.0;
 
     // --- games and their connections
 
@@ -88,12 +118,18 @@ public:
     std::vector<uint64_t> take_closes();
     // A line for the log per event worth one, then cleared.
     std::vector<std::string> take_log();
+    std::vector<std::string> take_trace();
 
 private:
     struct Delivered {
         uint64_t seq = 0;
+        uint8_t data = 0;       // the request's byte
+        uint8_t flag = 0;       // the request's clock flag
         bool live = false;      // its sender still waits for the answer
         bool timed_out = false; // its sender was answered by a stand-in
+        bool late_answer = false; // not a request: the answer to this game's request `data` that had a stand-in
+        uint8_t byte = 0;         // the byte in the frame (the answer, for a late answer)
+        double at = 0;            // when it was written to the game
     };
     struct Side {
         uint64_t conn = 0;
@@ -104,6 +140,8 @@ private:
         uint64_t request = 0;           // seq of its own request it waits on, 0: none delivered
         double silent_since = -1;       // a stand-in was given for a request this game still holds
         double asked = -1;              // the last time it got a stand-in or a withheld answer
+        double took_at = -1;            // when it last answered a frame it took (following the clock)
+        uint8_t took_byte = 0;          // the byte that frame brought
     };
     struct Line {
         Cable cable;
@@ -119,12 +157,13 @@ private:
     void on_frame(uint64_t game, Side& s, uint8_t data, uint8_t flag, double now, std::vector<RelayWrite>* out);
     bool silent(const Side& s) const;
     void log(std::string line) { m_log.push_back(std::move(line)); }
+    void note(double now, uint64_t game, const char* what, int data = -1, int flag = -1, uint64_t seq = 0);
 
     std::map<uint64_t, Side> m_games;
     std::map<uint64_t, uint64_t> m_conn_game;
     std::vector<Line> m_lines;
     std::vector<uint64_t> m_closes;
-    std::vector<std::string> m_log;
+    std::vector<std::string> m_log, m_trace;
     uint64_t m_next_cable = kFirstCable, m_next_seq = 1;
 };
 

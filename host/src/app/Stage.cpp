@@ -309,6 +309,13 @@ int free_controller_slot(const std::vector<int>& taken) {
     return -1;
 }
 
+bool keys_were_with_game(bool before, const ForegroundState& s, bool host_pick) {
+    if (!s.keyboard) return before;
+    if (s.focused_foreground || s.pending) return true;
+    if (host_pick) return false;
+    return before;
+}
+
 // Never because a game merely "has the keyboard": a click on the host's own window activates
 // it, and handing the foreground back right away would swallow that click (and every next one).
 ForegroundAction foreground_action(const ForegroundState& s) {

@@ -258,6 +258,12 @@ bool RetroArchCommands::screenshot() const {
     return socket.connect_to(port()) && socket.send_text("SCREENSHOT");
 }
 
+bool RetroArchCommands::fast_forward() const {
+    if (!pad_port()) return false;
+    UdpSocket socket;
+    return socket.connect_to(port()) && socket.send_text("FAST_FORWARD");
+}
+
 #endif // _WIN32
 
 } // namespace pv::platform

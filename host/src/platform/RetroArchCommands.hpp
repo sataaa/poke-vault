@@ -53,6 +53,8 @@ public:
     bool button(int id, bool down) const;
     bool write(uint32_t address, const std::vector<uint8_t>& bytes) const;
     bool screenshot() const;
+    // Checks only: toggles fast-forward (its speed is the config's fastforward_ratio).
+    bool fast_forward() const;
 
 private:
     struct Impl;

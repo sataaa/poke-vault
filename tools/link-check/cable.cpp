@@ -18,7 +18,13 @@
 //            29.5 when nothing stalls); with --no-withhold the relay stacks requests as the earlier relay did
 //   soak     two trades in a row, then (first generation) both soft reset as the cartridge asks and
 //            trade again, or (second generation) both walk out, come back in and trade again: never a
-//            restart of the emulator (three trades in all, so each game ends with the other's Pokémon)
+//            restart of the emulator (three trades in all; each party is checked against the three
+//            trades played through from the start saves). The second visit must connect at the first
+//            talk to the receptionist, as on a cable.
+//
+//   --speed N  both games fast-forward at N times real speed (RetroArch's fastforward_ratio and its
+//            FAST_FORWARD command) and the relay's waits are divided by N. For quick rounds only: the
+//            2 s connect pause and the stall sampler are wall-clock, so acceptance runs use speed 1.
 //
 // The second game's copy of its start save gets another OT ID on its first Pokémon, so a trade
 // between two copies of one save shows in both.
@@ -65,6 +71,7 @@ struct Options {
     fs::path runtime, roms, saves, work;
     int runs = 1;
     uint32_t seed = 1;
+    double speed = 1; // --speed N: fast-forward both games, relay waits divided by N
     bool muted = false;
 };
 
@@ -179,7 +186,16 @@ void launch(Game& g, const Options& o, const Rom& rom, uint16_t link_port, int s
     l.content = rom.content;
     l.session_dir = g.dir;
     l.config = app::session_config_file(g.dir);
-    check(platform::write_text_atomic(l.config, app::retroarch_cfg(cfg), &error) &&
+    std::string config = app::retroarch_cfg(cfg);
+    if (o.speed > 1) {
+        const std::string key = "fastforward_ratio = \"1.000000\"";
+        const size_t at = config.find(key);
+        check(at != std::string::npos, "the session config has no fastforward_ratio");
+        char b[64];
+        snprintf(b, sizeof b, "fastforward_ratio = \"%.6f\"", o.speed);
+        config.replace(at, key.size(), b);
+    }
+    check(platform::write_text_atomic(l.config, config, &error) &&
               platform::write_text_atomic(app::session_core_options_file(g.dir), app::core_options_cfg(cfg), &error),
           error);
     g.process = std::make_unique<platform::RetroArchProcess>(l);
@@ -189,6 +205,7 @@ void launch(Game& g, const Options& o, const Rom& rom, uint16_t link_port, int s
         check(!g.process->process_exited() && Clock::now() < end, g.id + ": no status from the game");
         Sleep(20);
     }
+    if (o.speed > 1) check(g.channel.fast_forward(), g.id + ": fast-forward could not be turned on");
     g.pad = std::make_unique<linkplay::RuntimePad>(g.channel);
     g.counter_address = gen2(g.id) ? (g.id == "pokecrystal" ? 0xFF9B : 0xFF9D) : 0xFFD3;
 }
@@ -273,25 +290,36 @@ struct Result {
     std::string line;
 };
 
+// Marks in the relay trace: what a side is about to do.
+std::function<void(int, const std::string&)> g_mark;
+void mark(int side, const std::string& what) {
+    if (g_mark) g_mark(side, what);
+}
+
 // The steps of one side, the same for both generations.
 template <class P>
 void play_side(P& p, int i, const Options& o, linkplay::Meeting& meeting, std::atomic<int>& in_room,
                std::atomic<int>& at_center, const std::atomic<bool>& plugged, bool battle, int* result) {
     p.set_room(battle);
-    auto connect = [&] {
+    auto connect = [&](bool again) {
         p.walk_to_counter();
         meeting.meet(i, {}, 180, "the counter");
         if (i == 1) p.wait_frames(o.mode == "stagger" ? 60 * 8 : p.random(30)); // stagger: 8 s late
         std::string said;
         for (int tries = 1;; tries++) {
+            mark(i, "talks to the receptionist, try " + std::to_string(tries));
             const bool ok = p.talk_at_counter(&said);
+            mark(i, std::string("the receptionist ") + (ok ? "connected" : "did not connect") + " (" + said + ")");
             const auto theirs = meeting.meet(i, {(uint8_t)ok}, 180, "the receptionist's answer");
             check(ok == (theirs[0] != 0), "the receptionist connected only one of the games (" + said + ")");
             if (ok) break;
+            // On the way back the games must find each other at the first talk, as on a cable.
+            check(!again, "the receptionist did not connect the games on the second visit (" + said + ")");
             check(tries < 4, "the receptionist did not connect the games (" + said + ")");
             if (i == 1) p.wait_frames(30);
         }
         p.choose_room(battle);
+        mark(i, "chose the room");
         in_room++;
         p.sit_down();
         meeting.meet(i, {}, 90, "the table");
@@ -303,30 +331,39 @@ void play_side(P& p, int i, const Options& o, linkplay::Meeting& meeting, std::a
         check(Clock::now() < limit, "the cable was never plugged in");
         p.wait_frames(2);
     }
-    connect();
+    connect(false);
     if (battle) {
         *result = p.battle([&] { p.wait_frames(p.random(60)); });
         return;
     }
     p.wait_for_trade_screen();
+    mark(i, "at the trade screen");
     meeting.meet(i, {}, 60, "the trade screen");
     p.trade();
+    mark(i, "traded");
     meeting.meet(i, {}, 60, "the end of the trade");
     if (o.mode != "soak") return;
     // One more here and one after the way out: three in all, an odd number, so each game ends with
     // the other's Pokémon and the trade check can see it.
     p.trade();
+    mark(i, "traded again");
     meeting.meet(i, {}, 60, "the end of another trade");
     // Out of the room as the cartridge wants it, and in again: the emulator is never restarted.
+    mark(i, "leaves the room");
     p.leave_room();
+    mark(i, "out of the room");
     meeting.meet(i, {}, 120, "the way out");
     in_room--;
     p.boot_after_leaving();
+    mark(i, "back in the Pokemon Center");
     meeting.meet(i, {}, 120, "the Pokemon Center again");
-    connect();
+    mark(i, "second visit");
+    connect(true);
     p.wait_for_trade_screen();
+    mark(i, "at the trade screen again");
     meeting.meet(i, {}, 60, "the trade screen again");
     p.trade();
+    mark(i, "traded on the second visit");
     meeting.meet(i, {}, 60, "the end of the last trade");
 }
 
@@ -341,6 +378,16 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
     std::mutex log_m;
     platform::LinkRelay relay;
     relay.set_withhold(!o.no_withhold);
+    relay.set_time_scale(o.speed);
+    FILE* trace = _wfopen((dir / "relay-trace.log").c_str(), L"w");
+    relay.set_trace([&](const std::string& line) {
+        std::lock_guard<std::mutex> lock(log_m);
+        if (trace) fprintf(trace, "%s\n", line.c_str());
+    });
+    g_mark = [&](int side, const std::string& what) {
+        std::lock_guard<std::mutex> lock(log_m);
+        if (trace) fprintf(trace, "---- %8.3f side %d (g%d): %s\n", since(t0), side, side + 1, what.c_str()), fflush(trace);
+    };
     relay.set_log([&](const std::string& line) {
         std::lock_guard<std::mutex> lock(log_m);
         if (relay_log) fprintf(relay_log, "%8.3f %s\n", since(t0), line.c_str()), fflush(relay_log);
@@ -369,23 +416,35 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
         int results[2] = {2, 2};
         const bool battle = o.mode == "battle";
         std::atomic<int> done{0};
+        // A side that fails stops the other at once, wherever it waits, instead of letting it run
+        // into its own limit on a game that will not go on.
+        std::mutex active_m;
+        linkplay::Player* active[2] = {nullptr, nullptr};
+        auto side = [&](int i, auto& p) {
+            {
+                std::lock_guard<std::mutex> lock(active_m);
+                active[i] = &p;
+            }
+            try {
+                play_side(p, i, o, meeting, in_room, at_center, plugged, battle, &results[i]);
+            } catch (const linkplay::Interrupted&) {
+                g[i].error = "stopped: the other game failed";
+            } catch (const std::exception& e) {
+                g[i].error = std::string(e.what()) + "\n" + p.last_screen();
+            }
+            std::lock_guard<std::mutex> lock(active_m);
+            active[i] = nullptr;
+            if (!g[i].error.empty() && active[1 - i]) active[1 - i]->stop();
+        };
         for (int i = 0; i < 2; i++)
             players[i] = std::thread([&, i] {
                 try {
                     if (gen2(g[i].id)) {
                         linkplay::Gen2Player p(*g[i].pad, g[i].id, o.seed * 7 + run * 2 + i);
-                        try {
-                            play_side(p, i, o, meeting, in_room, at_center, plugged, battle, &results[i]);
-                        } catch (const std::exception& e) {
-                            g[i].error = std::string(e.what()) + "\n" + p.last_screen();
-                        }
+                        side(i, p);
                     } else {
                         linkplay::Player p(*g[i].pad, g[i].id, o.seed * 7 + run * 2 + i);
-                        try {
-                            play_side(p, i, o, meeting, in_room, at_center, plugged, battle, &results[i]);
-                        } catch (const std::exception& e) {
-                            g[i].error = std::string(e.what()) + "\n" + p.last_screen();
-                        }
+                        side(i, p);
                     }
                 } catch (const std::exception& e) {
                     g[i].error = e.what();
@@ -444,15 +503,29 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
         if (battle) {
             check(results[0] != 2 && results[1] != 2 && results[0] == -results[1], "the two games disagree about who won");
         } else {
-            // Each holds the other's first Pokémon now: its OT name and ID (the second copy's differ).
+            // Each trade gives the first Pokémon of each party, and the one received goes to the end.
+            // Play that through from the start saves (one trade, or three in a soak) and compare
+            // species, OT names and IDs; the second copy's first Pokémon has another ID.
+            Party want[2] = {party_in_save(g[0].id, g[0].start_save), party_in_save(g[1].id, g[1].start_save)};
+            for (int i = 0; i < 2; i++) check(!want[i].ots.empty(), g[i].id + ": a start save has no party");
+            check(want[0].ots[0] != want[1].ots[0], "the two start saves cannot be told apart");
+            const int trades = o.mode == "soak" ? 3 : 1;
+            for (int t = 0; t < trades; t++) {
+                const uint8_t sp0 = want[0].species[0], sp1 = want[1].species[0];
+                const auto ot0 = want[0].ots[0], ot1 = want[1].ots[0];
+                for (int i = 0; i < 2; i++) {
+                    want[i].species.erase(want[i].species.begin());
+                    want[i].ots.erase(want[i].ots.begin());
+                }
+                want[0].species.push_back(sp1);
+                want[0].ots.push_back(ot1);
+                want[1].species.push_back(sp0);
+                want[1].ots.push_back(ot0);
+            }
             for (int i = 0; i < 2; i++) {
-                const Party before = party_in_save(g[i].id, g[i].start_save), now = party_in_save(g[i].id, after[i]);
-                const Party theirs = party_in_save(g[1 - i].id, g[1 - i].start_save);
-                check(!before.ots.empty() && !theirs.ots.empty(), g[i].id + ": a start save has no party");
-                check(theirs.ots[0] != before.ots[0], "the two start saves cannot be told apart");
-                bool got = false;
-                for (size_t k = 0; k < now.ots.size(); k++) got = got || now.ots[k] == theirs.ots[0];
-                check(got, g[i].id + ": the save does not hold the traded Pokemon");
+                const Party now = party_in_save(g[i].id, after[i]);
+                check(now.species == want[i].species && now.ots == want[i].ots,
+                      g[i].id + ": the save does not hold the party the " + std::to_string(trades) + " trade(s) give");
             }
         }
         if (o.mode == "stagger") {
@@ -483,14 +556,19 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
     char b[400];
     snprintf(b, sizeof b,
              "%s run %d %s %s,%s %.0fs connect-pause=%.2fs(side %d, %.1fs after plug) frames=%llu/%llu answered=%llu "
-             "stand-ins=%llu at-once=%llu late=%llu longest-wait=%.0fms",
+             "stand-ins=%llu at-once=%llu carried=%llu late=%llu forgotten=%llu one-exchange=%llu longest-wait=%.0fms",
              r.ok ? "PASS" : "FAIL", run, o.mode.c_str(), o.game[0].c_str(), o.game[1].c_str(), since(t0), pause, pause_side,
              pause_at, (unsigned long long)counters.frames[0], (unsigned long long)counters.frames[1],
              (unsigned long long)counters.answered, (unsigned long long)counters.stand_ins,
-             (unsigned long long)counters.withheld, (unsigned long long)counters.dropped_late, counters.longest_wait * 1000);
+             (unsigned long long)counters.withheld, (unsigned long long)counters.carried, (unsigned long long)counters.dropped_late,
+             (unsigned long long)counters.forgotten, (unsigned long long)counters.one_exchange,
+             counters.longest_wait * 1000);
     r.line = std::string(b) + extra + (r.line.empty() ? "" : "\n  " + r.line);
     relay.set_log([](const std::string&) {}); // nothing writes to the file after it is closed
+    relay.set_trace(nullptr);
+    g_mark = nullptr;
     if (relay_log) fclose(relay_log);
+    if (trace) fclose(trace);
     if (r.ok) {
         std::error_code ec;
         for (Game& x : g) fs::remove_all(x.dir, ec);
@@ -667,7 +745,7 @@ int run_saves(int argc, char** argv) {
 int run(int argc, char** argv) {
     Options o;
     check(argc >= 4, "usage: link-check cable trade|battle|soak <gameA>,<gameB> --mute --runtime-dir DIR --roms DIR "
-                     "--saves DIR --work DIR [--runs N] [--seed N]");
+                     "--saves DIR --work DIR [--runs N] [--seed N] [--speed N]");
     o.mode = argv[2];
     check(o.mode == "trade" || o.mode == "battle" || o.mode == "soak" || o.mode == "stagger", "unknown mode " + o.mode);
     const std::string pair = argv[3];
@@ -692,6 +770,7 @@ int run(int argc, char** argv) {
         else if (key == "--saves") o.saves = fs::absolute(platform::path_from_utf8(v));
         else if (key == "--work") o.work = fs::absolute(platform::path_from_utf8(v));
         else if (key == "--runs") o.runs = std::max(1, atoi(v.c_str()));
+        else if (key == "--speed") o.speed = std::min(8.0, std::max(1.0, atof(v.c_str())));
         else if (key == "--seed") o.seed = (uint32_t)strtoul(v.c_str(), nullptr, 10);
         else throw std::runtime_error("unknown option " + key);
     }

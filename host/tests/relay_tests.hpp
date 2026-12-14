@@ -106,8 +106,8 @@ inline void run_rules(const std::function<void(bool, int)>& check) {
         g.r.received(11, &b, 1, 0, &out);
         check(is(out, {{12, 0x33, 0x00}}), __LINE__);
     }
-    // A silent partner: 0xFF after 250 ms, its late answer is dropped, and no request is stacked
-    // behind the one it has not taken.
+    // A silent partner: 0xFF after 250 ms, its late answer still reaches a game that keeps asking,
+    // and no request is stacked behind the one it has not taken.
     {
         Rig g;
         check(is(g.frame(11, 0x01, 0x00, 0.0), {{12, 0x01, 0x00}}), __LINE__);
@@ -117,11 +117,180 @@ inline void run_rules(const std::function<void(bool, int)>& check) {
         check(is(g.frame(11, 0x02, 0x00, 0.30), {{11, 0xFF, 0x80}}), __LINE__); // withheld, answered at once
         check(is(g.frame(11, 0x03, 0x00, 0.40), {{11, 0xFF, 0x80}}), __LINE__);
         check(g.count().withheld == 2, __LINE__);
-        check(g.frame(12, 0x55, 0x80, 0.50).empty(), __LINE__); // it answers the old one: dropped
+        // It answers the old one: the answer still goes to game 1, which has not asked again.
+        check(is(g.frame(12, 0x55, 0x80, 0.45), {{11, 0x55, 0x00}}), __LINE__);
+        check(g.count().carried == 1 && g.count().dropped_late == 0, __LINE__);
+        // Game 1 sends another byte: it reads that answer; its byte still goes to game 2, whose
+        // answer to it then has nobody waiting.
+        check(is(g.frame(11, 0x04, 0x00, 0.60), {{12, 0x04, 0x00}}), __LINE__);
+        check(g.frame(12, 0x66, 0x80, 0.61).empty(), __LINE__);
         check(g.count().dropped_late == 1, __LINE__);
-        check(is(g.frame(11, 0x04, 0x00, 0.60), {{12, 0x04, 0x00}}), __LINE__); // listening again
-        check(is(g.frame(12, 0x66, 0x80, 0.61), {{11, 0x66, 0x80}}), __LINE__);
+        check(is(g.frame(11, 0x05, 0x00, 0.70), {{12, 0x05, 0x00}}), __LINE__); // in step again
+        check(is(g.frame(12, 0x67, 0x80, 0.71), {{11, 0x67, 0x80}}), __LINE__);
         check(g.count().longest_wait >= 0.25 && g.count().longest_wait < 0.3, __LINE__);
+    }
+    // A game that went quiet after its stand-in has moved on: the partner's late answer is dropped.
+    {
+        Rig g;
+        g.frame(11, 0x00, 0x00, 0.0);
+        check(is(g.tick(0.26), {{11, 0xFF, 0x80}}), __LINE__);
+        check(g.tick(1.0).empty(), __LINE__);
+        check(g.frame(12, 0x02, 0x80, 1.2).empty(), __LINE__);
+        check(g.count().carried == 0 && g.count().dropped_late == 1, __LINE__);
+        check(is(g.frame(11, 0x01, 0x00, 1.3), {{12, 0x01, 0x00}}), __LINE__); // nothing stale to read
+        check(is(g.frame(12, 0x02, 0x80, 1.31), {{11, 0x02, 0x80}}), __LINE__);
+    }
+    // A byte nobody takes is lost, as on a cable: kForget after its stand-in the connection that
+    // holds it is reset (a socket cannot take it back). The other game gets the empty cable at once
+    // and still sees whom it waits for; the reset game's emulator connects again by itself.
+    {
+        Rig g;
+        g.frame(11, 0x00, 0x00, 0.0);
+        g.tick(0.26);
+        g.r.take_closes();
+        check(g.tick(0.26 + CableRelay::kForget - 0.1).empty() && g.r.take_closes().empty(), __LINE__);
+        check(g.tick(0.26 + CableRelay::kForget + 0.01).empty(), __LINE__);
+        const auto closes = g.r.take_closes();
+        check(closes.size() == 1 && closes[0] == 12 && g.count().forgotten == 1, __LINE__);
+        check(g.tick(3.0).empty() && g.r.take_closes().empty(), __LINE__); // once
+        check(is(g.frame(11, 0x01, 0x00, 6.9), {{11, 0xFF, 0x80}}), __LINE__);
+        check(g.state(7.0).waiting_for == 2, __LINE__);
+        check(g.r.connected(2, 22), __LINE__);
+        check(g.state(7.1).waiting_for == 0, __LINE__);
+        check(is(g.frame(11, 0x01, 0x00, 8.0), {{22, 0x01, 0x00}}), __LINE__); // only the new byte
+        check(is(g.frame(22, 0x02, 0x80, 8.01), {{11, 0x02, 0x80}}), __LINE__);
+    }
+    // A byte whose sender never waited for it (it had read its answer elsewhere) is lost the same
+    // way: game 1 reads game 2's old byte as its answer, and its own byte goes to game 2, which is
+    // not listening. That was the old byte game 2 found on its way back to the receptionist.
+    {
+        Rig g;
+        check(is(g.frame(12, 0x00, 0x00, 205.87), {{11, 0x00, 0x00}}), __LINE__);
+        check(is(g.tick(206.13), {{12, 0xFF, 0x80}}), __LINE__);
+        check(is(g.frame(11, 0x00, 0x00, 207.0), {{12, 0x00, 0x00}}), __LINE__); // reads 0x00; sends its own
+        g.r.take_closes();
+        check(g.tick(207.0 + CableRelay::kStandIn + CableRelay::kForget - 0.05).empty() && g.r.take_closes().empty(),
+              __LINE__);
+        g.tick(207.0 + CableRelay::kStandIn + CableRelay::kForget + 0.05);
+        check(g.r.take_closes() == std::vector<uint64_t>{12} && g.count().forgotten == 1, __LINE__);
+    }
+    // Checks at four times real speed: every wait is a quarter.
+    {
+        Rig g;
+        g.r.time_scale = 4;
+        g.frame(11, 0x01, 0x00, 0.0);
+        check(g.tick(CableRelay::kStandIn / 4 - 0.01).empty(), __LINE__);
+        check(is(g.tick(CableRelay::kStandIn / 4 + 0.01), {{11, 0xFF, 0x80}}), __LINE__);
+    }
+    // A game that drives the clock reads the old byte as its answer, so its connection is not
+    // reset; its own byte, which nobody waits for and game 1 never takes, is lost like any other.
+    {
+        Rig g;
+        g.frame(11, 0x00, 0x00, 0.0);
+        g.tick(0.26);
+        g.r.take_closes();
+        g.frame(12, 0x05, 0x00, 0.3); // crossing: game 2 reads the 0x00 as its answer at once
+        check(g.tick(5.0).empty() && g.r.take_closes() == std::vector<uint64_t>{11} && g.count().forgotten == 1,
+              __LINE__);
+    }
+    // The Cable Club's "please wait" on a second visit: game 1 repeats 0x01 each frame; game 2 starts
+    // listening only after the stand-in, takes that 0x01 (it now follows game 1's clock) and answers
+    // 0x02. On a cable the two bytes cross in one exchange: game 1's next 0x01 reads the 0x02 and is
+    // not delivered, as game 2 already holds that byte. Both are connected, neither a byte ahead.
+    {
+        Rig g;
+        check(is(g.frame(11, 0x01, 0x00, 0.00), {{12, 0x01, 0x00}}), __LINE__);
+        check(is(g.tick(0.26), {{11, 0xFF, 0x80}}), __LINE__);                  // stand-in
+        check(is(g.frame(11, 0x01, 0x00, 0.27), {{11, 0xFF, 0x80}}), __LINE__); // at once, not queued
+        check(is(g.frame(11, 0x01, 0x00, 0.29), {{11, 0xFF, 0x80}}), __LINE__);
+        check(is(g.frame(12, 0x02, 0x80, 0.30), {{11, 0x02, 0x00}}), __LINE__); // it listens now
+        check(g.frame(11, 0x01, 0x00, 0.31).empty(), __LINE__);               // reads 0x02, not delivered
+        check(g.count().carried == 1 && g.count().dropped_late == 0, __LINE__);
+        check(g.tick(2.0).empty(), __LINE__); // nothing waits, nothing is left in either socket
+        check(is(g.frame(11, 0x07, 0x00, 2.1), {{12, 0x07, 0x00}}), __LINE__); // and the link goes on
+        check(is(g.frame(12, 0x08, 0x80, 2.11), {{11, 0x08, 0x80}}), __LINE__);
+        check(g.state(2.2).waiting_for == 0, __LINE__);
+    }
+    // Leaving the Cable Club, then the second visit: game 2's 0x00 on the way out is never taken;
+    // it is reset away long before game 1 talks to the receptionist again, so game 1's first listen
+    // there gets game 2's handshake byte, not the old one.
+    {
+        Rig g;
+        check(is(g.frame(12, 0x00, 0x00, 205.87), {{11, 0x00, 0x00}}), __LINE__);
+        check(is(g.tick(206.13), {{12, 0xFF, 0x80}}), __LINE__);
+        g.r.take_closes();
+        g.tick(208.0);
+        check(g.r.take_closes() == std::vector<uint64_t>{11}, __LINE__);
+        check(is(g.frame(12, 0x00, 0x00, 209.0), {{12, 0xFF, 0x80}}), __LINE__); // empty cable, at once
+        check(g.r.connected(1, 21), __LINE__); // game 1 uses the cable again
+        check(is(g.frame(12, 0x01, 0x00, 232.17), {{21, 0x01, 0x00}}), __LINE__);
+        check(is(g.frame(21, 0x02, 0x80, 232.20), {{12, 0x02, 0x80}}), __LINE__);
+        check(g.count().forgotten == 1 && g.count().dropped_late == 0, __LINE__);
+    }
+    // The second visit as the games did it: game 2 leaves the room with 0x00 that game 1 never
+    // takes (stand-in); 12 s on, game 1 listens, takes that old 0x00 and answers 0x02, which goes
+    // nowhere (game 2 went quiet). Game 1 then repeats 0x01 with a stand-in; game 2 listens 0.3 s
+    // later, takes it and answers 0x02, which reaches game 1: both are connected.
+    {
+        Rig g;
+        check(is(g.frame(12, 0x00, 0x00, 212.72), {{11, 0x00, 0x00}}), __LINE__);
+        check(is(g.tick(212.98), {{12, 0xFF, 0x80}}), __LINE__);
+        check(g.frame(11, 0x02, 0x80, 225.40).empty(), __LINE__); // the old leave byte; answer dropped
+        check(g.count().dropped_late == 1 && g.count().carried == 0, __LINE__);
+        check(is(g.frame(11, 0x01, 0x00, 225.45), {{12, 0x01, 0x00}}), __LINE__);
+        check(is(g.tick(225.71), {{11, 0xFF, 0x80}}), __LINE__);
+        double t = 225.72;
+        for (; t < 226.02; t += 0.0167) check(is(g.frame(11, 0x01, 0x00, t), {{11, 0xFF, 0x80}}), __LINE__);
+        check(is(g.frame(12, 0x02, 0x80, 226.03), {{11, 0x02, 0x00}}), __LINE__);
+        check(g.frame(11, 0x01, 0x00, 226.04).empty(), __LINE__); // reads 0x02: connected
+        check(g.count().carried == 1, __LINE__);
+        check(is(g.frame(11, 0x55, 0x00, 226.10), {{12, 0x55, 0x00}}), __LINE__); // in step
+        check(is(g.frame(12, 0x66, 0x80, 226.11), {{11, 0x66, 0x80}}), __LINE__);
+    }
+    // The same, but game 2 at once drives the clock too (its request comes with its answer): that
+    // is still the one exchange, so game 2 keeps the 0x01 it took and nothing more reaches game 1.
+    {
+        Rig g;
+        g.frame(11, 0x01, 0x00, 0.00);
+        g.tick(0.26);
+        check(is(g.frame(12, 0x02, 0x80, 0.30), {{11, 0x02, 0x00}}), __LINE__);
+        check(is(g.frame(12, 0x01, 0x00, 0.3005), {{12, 0x01, 0x80}}), __LINE__);
+        check(g.frame(11, 0x01, 0x00, 0.31).empty(), __LINE__); // reads 0x02: the late exchange
+        check(is(g.frame(11, 0x00, 0x00, 0.32), {{12, 0x00, 0x00}}), __LINE__); // in step
+        check(is(g.frame(12, 0x00, 0x80, 0.33), {{11, 0x00, 0x80}}), __LINE__);
+        check(g.tick(2.0).empty() && g.count().stand_ins == 1 && g.count().one_exchange == 1, __LINE__);
+    }
+    // The Cable Club's "please wait" with both games in it: game 2 listens for a moment each frame,
+    // then sends 0x01 itself. It takes game 1's 0x01 in that moment and answers 0x02 (game 1 now
+    // drives the clock), then sends its own 0x01 in the same instant. That is one exchange: game 2
+    // gets back the 0x01 it took (it follows the clock now) and game 1 gets nothing more, so its
+    // next byte is the first of the connected link.
+    {
+        Rig g;
+        check(is(g.frame(11, 0x01, 0x00, 224.3350), {{12, 0x01, 0x00}}), __LINE__);
+        check(is(g.frame(12, 0x02, 0x80, 224.3448), {{11, 0x02, 0x80}}), __LINE__);
+        check(is(g.frame(12, 0x01, 0x00, 224.3449), {{12, 0x01, 0x80}}), __LINE__);
+        check(is(g.frame(11, 0x00, 0x00, 224.3550), {{12, 0x00, 0x00}}), __LINE__); // not crossed
+        check(is(g.frame(12, 0x00, 0x80, 224.3560), {{11, 0x00, 0x80}}), __LINE__);
+        check(g.count().one_exchange == 1 && g.count().answered == 2, __LINE__);
+        // A request well after its answer is a new exchange, sent on as always.
+        check(is(g.frame(11, 0x05, 0x00, 224.40), {{12, 0x05, 0x00}}), __LINE__);
+        check(is(g.frame(12, 0x06, 0x80, 224.41), {{11, 0x06, 0x80}}), __LINE__);
+        check(is(g.frame(12, 0x07, 0x00, 224.42), {{11, 0x07, 0x00}}), __LINE__);
+        check(g.count().one_exchange == 1, __LINE__);
+    }
+    // Game 1 listens instead of sending: it takes the late answer as a byte the partner clocked (so
+    // it comes with a request's flag, never the answer flag a listener would read as a speed), and
+    // its reply answers nothing.
+    {
+        Rig g;
+        g.frame(11, 0x01, 0x00, 0.0);
+        g.tick(0.26);
+        check(is(g.frame(12, 0x02, 0x80, 0.3), {{11, 0x02, 0x00}}), __LINE__);
+        check(g.frame(11, 0x0A, 0x80, 0.6).empty(), __LINE__);
+        check(g.count().carried == 1 && g.count().dropped_late == 1, __LINE__);
+        check(is(g.frame(12, 0x09, 0x00, 0.7), {{11, 0x09, 0x00}}), __LINE__); // in step again
+        check(is(g.frame(11, 0x0B, 0x80, 0.71), {{12, 0x0B, 0x80}}), __LINE__);
     }
     // The silent game drives the clock itself: it takes the stale byte as its answer, and is no
     // longer silent.
@@ -291,11 +460,14 @@ struct Client {
         ::send(fd, b, 2, MSG_NOSIGNAL);
         return in[0];
     }
+    // Reads past anything left: the relay resets, so the end is an error, not an end of stream.
     bool closed(int ms) {
-        pollfd p{fd, POLLIN, 0};
-        if (poll(&p, 1, ms) <= 0) return false;
-        char c;
-        return recv(fd, &c, 1, MSG_PEEK) == 0;
+        for (;;) {
+            pollfd p{fd, POLLIN, 0};
+            if (poll(&p, 1, ms) <= 0) return false;
+            char c[64];
+            if (recv(fd, c, sizeof c, 0) <= 0) return true;
+        }
     }
 };
 
@@ -335,9 +507,11 @@ inline void run_sockets(const std::function<void(bool, int)>& check) {
     check(waited >= milliseconds(240) && waited < milliseconds(1000), __LINE__);
     t0 = steady_clock::now();
     check(a.send_byte(0x03) == 0xFF && steady_clock::now() - t0 < milliseconds(150), __LINE__);
-    // It takes the old byte late; its answer is dropped, and the next request goes through.
+    // It takes the old byte late; its answer goes to the first game, whose next request of that
+    // byte reads it and is not delivered; then bytes go both ways again.
     check(b.check_byte(0x77) == 0x02, __LINE__);
     std::this_thread::sleep_for(milliseconds(20));
+    check(a.send_byte(0x02) == 0x77, __LINE__);
     std::thread follower2([&] {
         const auto end = steady_clock::now() + seconds(3);
         while (steady_clock::now() < end)
@@ -346,8 +520,16 @@ inline void run_sockets(const std::function<void(bool, int)>& check) {
     check(a.send_byte(0xA1) == 0xB1, __LINE__);
     follower2.join();
     pv::app::CableCounters c;
-    check(relay.counters(cable, &c) && c.stand_ins == 1 && c.withheld == 1 && c.dropped_late == 1 && c.answered == 2,
+    check(relay.counters(cable, &c) && c.stand_ins == 1 && c.withheld == 1 && c.carried == 1 && c.dropped_late == 0 &&
+              c.answered == 2,
           __LINE__);
+    // A byte nobody takes: kForget after its stand-in, its holder's connection is reset. On
+    // Windows a reset drops what the game has not read (a graceful close would leave it readable);
+    // Linux may still hand it over before the error, so here only the reset is checked.
+    check(a.send_byte(0x09) == 0xFF, __LINE__);
+    std::this_thread::sleep_for(milliseconds((int)(pv::app::CableRelay::kForget * 1000) + 500));
+    check(b.closed(500), __LINE__);
+    check(relay.counters(cable, &c) && c.forgotten == 1, __LINE__);
     // Unplug closes both connections.
     relay.unplug(cable);
     check(a.closed(1000) && b.closed(1000), __LINE__);
