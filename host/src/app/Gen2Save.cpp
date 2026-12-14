@@ -13,8 +13,7 @@ struct Offsets {
     size_t check2;
     size_t caught; // Pokédex caught flags: 32 bytes, bit n-1 = species n
 };
-constexpr size_t kPlayerName = 0x200B;
-constexpr size_t kSumStart = 0x2009;
+constexpr size_t kSumStart = kPlayerData;
 constexpr size_t kCheck1 = 0x2008;
 constexpr uint8_t kCheckValue1 = 0x63, kCheckValue2 = 0x7F;
 constexpr Offsets kGoldSilver = {0x2053, 0x2055, 0x2056, 0x23E4, 0x23E5, 0x2D68, 0x2D69, 0x2D6B, 0x2A4C};
@@ -45,6 +44,8 @@ bool fits(const std::vector<uint8_t>& d, Layout l) {
 }
 
 } // namespace
+
+size_t caught_offset(Layout layout) { return offsets(layout).caught; }
 
 uint16_t checksum(const uint8_t* sram, Layout layout) {
     uint16_t sum = 0;

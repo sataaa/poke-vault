@@ -2,6 +2,8 @@
 // species, with the ones some save in the library owns shown in the colours of
 // the player's own game. Not a dialog: games keep running and sounding beneath.
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -14,6 +16,8 @@ namespace dex = app::dex;
 namespace {
 
 constexpr double kGrow = 0.20;
+constexpr double kLiveReadEvery = 2.0; // seconds between live reads while the overlay is open
+constexpr double kPop = 0.32;          // a new catch's tile pop
 // The device and its parts, in design pixels from the device's top-left corner.
 constexpr double kDeviceW = 1600, kDeviceH = 910;
 constexpr RectF kScreen{32, 124, 1536, 754};
@@ -35,7 +39,16 @@ String fill_first(const String& pattern, const String& arg) {
     return pattern.substr(0, at) + arg + pattern.substr(at + 2);
 }
 
-void game_dot(const Vec2& c, double r, int slot) {
+// A ring instead of a dot: caught in that game since its last save. A little larger than a dot,
+// with a hole that stays open at the smallest window; the tile or screen shows through it.
+void unsaved_ring(const Vec2& c, double r, const ColorF& color) {
+    const double outer = r + px(1.5), width = std::max(1.6, outer * 0.45);
+    Circle{c, outer + px(1)}.drawFrame(px(1), 0, with_alpha(ball::outline, 0.4));
+    Circle{c, outer}.drawFrame(width, 0, color);
+}
+
+void game_dot(const Vec2& c, double r, int slot, bool unsaved = false) {
+    if (unsaved) return unsaved_ring(c, r, game_color(dex::kGameIds[slot]));
     Circle{c, r + px(1)}.draw(with_alpha(ball::outline, 0.4));
     Circle{c, r}.draw(game_color(dex::kGameIds[slot]));
 }
@@ -71,14 +84,81 @@ void HostApp::load_dex_pictures() {
     m_dex_atlas = Texture{atlas};
 }
 
+// The running games' owned flags: asked for when the overlay opens and every few seconds while it
+// is open, never while it is minimised. Each game's worker reads them beside its heartbeat.
+void HostApp::read_live_dex() {
+    if (m_dex_open && g_ui.clock >= m_dex_read_next) {
+        m_dex_read_next = g_ui.clock + kLiveReadEvery;
+        int asked = 0;
+        for (auto& hp : m_hh) {
+            Handheld& h = *hp;
+            if (!h.session || !h.session->on_runtime() || h.session->phase() != app::SessionPhase::Running) continue;
+            const dex::MemorySpan span = dex::live_span(h.session->game_id());
+            if (!span.length) continue;
+            h.session->request_read(span.address, span.length);
+            asked++;
+        }
+        m_dex_reads++;
+        if (m_opts.mute && m_opts.data_dir && asked)
+            PV_LOG("Pokedex live read %d: %d running game(s) asked", m_dex_reads, asked);
+    }
+    for (auto& hp : m_hh) {
+        Handheld& h = *hp;
+        if (!h.session || h.session->read_sequence() == h.dex_read_seq) continue;
+        const app::Session::MemoryRead r = h.session->last_read();
+        h.dex_read_seq = r.sequence;
+        h.dex_live = dex::next_live(h.dex_live, h.session->game_id(), r.bytes);
+        std::string said = r.bytes.empty() ? "did not answer"
+                           : !h.dex_live   ? "not readable (name or trainer ID not set)"
+                                           : "readable, owns " + std::to_string(h.dex_live->count());
+        if (said != h.dex_logged) PV_LOG("Pokedex live: %s %s", h.session->instance_id().c_str(), said.c_str());
+        h.dex_logged = std::move(said);
+    }
+}
+
 void HostApp::refresh_dex() {
+    read_live_dex();
+    // A game adds what it said until its session ends; by then its save is committed (or it crashed).
+    std::vector<dex::LiveGame> live;
+    for (const auto& hp : m_hh) {
+        if (!hp->session) continue;
+        if (const auto flags = dex::live_contribution(hp->dex_live, hp->session->finished()))
+            live.push_back({hp->session->game_id(), hp->session->save_id(), *flags});
+    }
     const uint64 rev = m_library->revision();
-    if (rev == m_dex_rev) return;
-    m_dex_rev = rev; // taken before reading: a save committed meanwhile is read next frame
-    m_dex_size = dex::dex_size(m_games);
-    m_dex_owners = dex::collect_owners(*m_library, [this](const std::string& id) { return summary(id); });
-    m_dex_owned = dex::owned_count(m_dex_owners, m_dex_size);
-    m_dex_list = dex::list_species(m_dex_owners, m_dex_size, m_dex_filter);
+    if (rev != m_dex_rev || live != m_dex_live) {
+        if (rev != m_dex_rev) {
+            m_dex_rev = rev; // taken before reading: a save committed meanwhile is read next frame
+            m_dex_size = dex::dex_size(m_games);
+            m_dex_committed = dex::collect_owners(*m_library, [this](const std::string& id) { return summary(id); }, &m_dex_saved);
+        }
+        m_dex_live = std::move(live);
+        dex::Owners unsaved{};
+        m_dex_owners = dex::merge_live(m_dex_committed, m_dex_live, m_dex_saved, &unsaved);
+        if (unsaved != m_dex_unsaved && m_opts.mute && m_opts.data_dir) {
+            std::string list, games;
+            for (int i = 0; i < dex::kGen2Size; i++)
+                if (unsaved[i]) list += (list.empty() ? "" : ",") + std::to_string(i + 1);
+            for (int s = 0; s < (int)dex::kGameIds.size(); s++)
+                for (int i = 0; i < dex::kGen2Size; i++)
+                    if ((unsaved[i] >> s) & 1) {
+                        games += (games.empty() ? "" : ",") + std::string(dex::kGameIds[s]);
+                        break;
+                    }
+            PV_LOG("Pokedex unsaved catches: [%s]; owned %d; unsaved in [%s]", list.c_str(),
+                   dex::owned_count(m_dex_owners, m_dex_size), games.c_str());
+        }
+        m_dex_unsaved = unsaved;
+        m_dex_owned = dex::owned_count(m_dex_owners, m_dex_size);
+        m_dex_list = dex::list_species(m_dex_owners, m_dex_size, m_dex_filter);
+    }
+    // Each unsaved catch pops once, the first time the open overlay has it.
+    for (int n : dex::catches_to_pop(m_dex_unsaved, m_dex_open, &m_dex_announced)) pop_dex_tile(n);
+}
+
+void HostApp::pop_dex_tile(int number) {
+    if (!g_ui.animations || number < 1 || number > m_dex_size) return;
+    m_dex_pop[number - 1] = std::numeric_limits<double>::infinity(); // starts when the device is at rest
 }
 
 // ---------------------------------------------------------------------------
@@ -90,6 +170,7 @@ void HostApp::open_dex() {
     m_dex_open = true;
     m_dex_open_frame = Scene::FrameCount();
     m_dex_focus = (DexFocus)m_dex_filter;
+    m_dex_read_next = 0; // read the running games now
     // Nothing beneath stays half open.
     close_handheld_menu();
     m_cable_menu = 0;
@@ -204,6 +285,15 @@ void HostApp::draw_dex() {
     auto part = [&](const RectF& r) { return RectF{device.x + px(r.x), device.y + px(r.y), px(r.w), px(r.h)}; };
     auto at = [&](double x, double y) { return Vec2{device.x + px(x), device.y + px(y)}; };
 
+    // New catches pop once the device is at rest.
+    if (at_rest)
+        for (int i = 0; i < dex::kGen2Size; i++)
+            if (std::isinf(m_dex_pop[i])) {
+                m_dex_pop[i] = g_ui.clock;
+                if (m_opts.mute && m_opts.data_dir)
+                    PV_LOG("Pokedex: unsaved catch No.%03d %s pops", i + 1, dex::species_name(i + 1));
+            }
+
     // Only the device at rest takes the mouse; while it moves, its parts are elsewhere.
     const bool modal = g_ui.mouse_consumed;
     const bool live = m_dex_open && at_rest && !modal;
@@ -261,7 +351,11 @@ void HostApp::draw_dex() {
         game_dot(Vec2{name.x - px(8 + 7), legend_y}, px(7), i);
         x = name.x - px(8 + 14 + 16);
     }
-    text_right_center(tr(Str::DexLegend), 17, Vec2{x - px(6), legend_y}, t.ink_muted);
+    const RectF legend = text_right_center(tr(Str::DexLegend), 17, Vec2{x - px(6), legend_y}, t.ink_muted);
+    if (dex::owned_count(m_dex_unsaved, m_dex_size) > 0) {
+        const RectF unsaved = text_right_center(tr(Str::DexUnsaved), 17, Vec2{legend.x - px(28), legend_y}, t.ink_muted);
+        unsaved_ring(Vec2{unsaved.x - px(8 + 7), legend_y}, px(5.5), t.ink_muted);
+    }
 
     // List
     const RectF view = part(kView);
@@ -289,7 +383,8 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
     struct Tile {
         int number;
         RectF r;
-        uint8 owners;
+        uint8 owners, unsaved;
+        double pop; // 0..1 while its pop plays, otherwise -1
     };
     const double w = (view.w - px(kGap) * (kColumns - 1)) / kColumns;
     Array<Tile> tiles;
@@ -297,8 +392,10 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
         const double y = i / kColumns * kRow - m_dex_sc.offset();
         if (y + kTileH <= 0 || y >= kView.h) continue;
         const int n = m_dex_list[i];
+        const double since = g_ui.clock - m_dex_pop[n - 1];
         tiles << Tile{n, RectF{view.x + i % kColumns * (w + px(kGap)), view.y + std::round(px(y)), w, px(kTileH)},
-                      m_dex_owners[n - 1]};
+                      m_dex_owners[n - 1], m_dex_unsaved[n - 1],
+                      m_dex_pop[n - 1] >= 0 && since >= 0 && since < kPop ? since / kPop : -1.0};
     }
     auto has_picture = [&](int n) { return n <= (int)m_dex_backgrounds.size(); };
     auto well = [&](const Tile& tile) {
@@ -316,7 +413,14 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
             box.drawFrame(px(2), 0, with_alpha(t.ink_muted, 0.28));
             continue;
         }
-        box.draw(t.surface_alt);
+        if (tile.pop >= 0) {
+            // A small pop: the tile swells and settles, and a ring spreads from it and fades.
+            const double k = tile.pop;
+            tile.r.stretched(px(4 + 14 * k)).rounded(px(18 + 8 * k)).drawFrame(px(3) * (1 - k), 0, with_alpha(t.accent, 0.8 * (1 - k)));
+            tile.r.stretched(px(6) * std::sin(Math::Pi * k)).rounded(px(18)).draw(t.surface_alt);
+        } else {
+            box.draw(t.surface_alt);
+        }
         const RectF wr = well(tile);
         if (has_picture(tile.number)) wr.rounded(px(10)).draw(m_dex_backgrounds[tile.number - 1]);
         else if (t.dark) ultra_ball_icon(wr.center(), px(22));
@@ -328,7 +432,7 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
         double dx = tile.r.center().x - step * (dots - 1) / 2;
         for (int s = 0; s < (int)dex::kGameIds.size(); s++) {
             if (!((tile.owners >> s) & 1)) continue;
-            game_dot(Vec2{dx, tile.r.y + px(109)}, px(5.5), s);
+            game_dot(Vec2{dx, tile.r.y + px(109)}, px(5.5), s, (tile.unsaved >> s) & 1);
             dx += step;
         }
     }

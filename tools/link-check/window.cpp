@@ -40,6 +40,13 @@
 //                Pokédex (stills that are not blank, the live windows back within 250 ms of the uncovered stage),
 //                a third game sliding in, Red, Blue, Yellow and Gold together on controller slots 0-3, the
 //                volume control, and the close box asking first: Esc keeps the games, Turn off and close ends all
+//   dex          the live Pokédex (--test-pads, muted, achievements off): Red's cartridge holding --save-a and
+//                a blank Blue. Opened over the title screens it reads nothing from either. Red is played to its
+//                save, Pikachu's owned flag is set in its memory as a catch sets it, and the Pokédex opened again
+//                shows exactly that catch, not saved yet, with its pop; no read while it is minimised, and at
+//                most one every 2 s while open. Turned off, Red's stored save still lacks Pikachu. With
+//                --gen2-saves DIR (gold_cable.sav and crystal_cable.sav, as link-check cable leaves them) the
+//                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //                (link, stadium, interrupt and motion --games read the games from --roms)
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
@@ -69,7 +76,10 @@
 
 #include "Gen1Player.hpp"
 #include "RuntimePad.hpp"
+#include "Gen2Player.hpp"
 #include "app/Gen1Save.hpp"
+#include "app/Gen2Save.hpp"
+#include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "platform/RetroArchCommands.hpp"
 
@@ -77,7 +87,7 @@ namespace {
 
 struct WindowOptions {
     std::string what;
-    fs::path app, data, out, from, save_a, save_b, runtime, reference_app, roms;
+    fs::path app, data, out, from, save_a, save_b, runtime, reference_app, roms, gen2_saves;
     // menus: the two games joined by the cable, and the window's inside (at this size the old
     // background drawing turned the first glyphs of the menu labels into solid boxes)
     std::string pair = "pokegold,pokecrystal";
@@ -89,9 +99,9 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
-            "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR]\n",
+            "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR]\n",
             why);
     return 2;
 }
@@ -130,6 +140,7 @@ public:
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "menus") menus();
+            else if (o.what == "dex") dex();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -175,7 +186,7 @@ private:
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
-            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") {
+            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex") {
             config = profile;
         } else if (o.what == "interrupt" && o.from.empty()) {
             config = profile;
@@ -1131,21 +1142,11 @@ private:
         say("  connecting: the plug ends pulse (plug level %.0f to %.0f over 1.2 s)", low, high);
 
         // Play both games to the Cable Club over their test channels.
-        auto ports_of = [&](const std::string& instance, uint16_t* cmd, uint16_t* pad) {
-            const std::string t = text_of(paths.host_log());
-            const size_t p = t.find("[" + instance + "] test channel: command port ");
-            require(p != std::string::npos, instance + " has no test channel");
-            unsigned c = 0, d = 0;
-            require(sscanf(t.c_str() + p + instance.size() + 3, "test channel: command port %u, pad port %u", &c, &d) == 2,
-                    "cannot read the test ports of " + instance);
-            *cmd = (uint16_t)c;
-            *pad = (uint16_t)d;
-        };
         platform::RetroArchCommands ch[2];
         const char* instances[2] = {"pokered-1", "pokeblue-1"};
         for (int i = 0; i < 2; i++) {
             uint16_t c = 0, d = 0;
-            ports_of(instances[i], &c, &d);
+            test_ports(instances[i], &c, &d);
             require(ch[i].attach(c, d), "cannot reach the test channel of " + std::string(instances[i]));
         }
         std::string errors[2];
@@ -1254,6 +1255,204 @@ private:
             require(first < 0.7, "the label '" + label + "' starts with a solid box (ink " + std::to_string((int)(first * 100)) +
                                      " %): its first glyphs are not drawn as text");
         }
+    }
+
+    // The command and pad ports host.log gives a game with --test-pads.
+    void test_ports(const std::string& instance, uint16_t* cmd, uint16_t* pad) {
+        const std::string t = text_of(paths.host_log());
+        const size_t p = t.find("[" + instance + "] test channel: command port ");
+        require(p != std::string::npos, instance + " has no test channel");
+        unsigned c = 0, d = 0;
+        require(sscanf(t.c_str() + p + instance.size() + 3, "test channel: command port %u, pad port %u", &c, &d) == 2,
+                "cannot read the test ports of " + instance);
+        *cmd = (uint16_t)c;
+        *pad = (uint16_t)d;
+    }
+
+    // host.log from the first `marker` on (empty when it is not there).
+    std::string log_after(const std::string& marker) {
+        const std::string t = text_of(paths.host_log());
+        const size_t at = t.find(marker);
+        return at == std::string::npos ? std::string() : t.substr(at);
+    }
+
+    void dex() {
+        m_own_appdata = true;
+        dex_pass("red", {{"pokered", o.save_a}}, {"pokeblue"}, 15);
+        if (o.gen2_saves.empty()) {
+            say("  Gold and Crystal NOT CHECKED (no --gen2-saves)");
+            say("PASS (Gen 2 not checked) window dex: Red and Blue");
+            return;
+        }
+        dex_pass("gen2", {{"pokegold", o.gen2_saves / "gold_cable.sav"}, {"pokecrystal", o.gen2_saves / "crystal_cable.sav"}}, {},
+                 15);
+        say("PASS window dex: Red and Blue, Gold and Crystal");
+    }
+
+    // One start: the `played` games hold their saves and are played to them, the `blank` ones stay at
+    // their title screens. The Pokédex opens over the title screens for 3 s, then again `wait` s later.
+    void dex_pass(const std::string& tag, const std::vector<std::pair<std::string, fs::path>>& played,
+                  const std::vector<std::string>& blank, int wait) {
+        constexpr int kPikachu = 25;
+        fresh_profile(true);
+        std::map<std::string, std::string> save_of; // game -> save id
+        std::map<std::string, app::gen1::OwnedSet> owned_before;
+        {
+            const auto text = read_file(o.app / "games.json");
+            std::string err;
+            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+            std::vector<app::InstalledGame> installed;
+            for (const auto& g : catalog)
+                for (const auto& [game, file] : played)
+                    if (g.id == game) installed.push_back(app::InstalledGame{g});
+            require(installed.size() == played.size(), "games.json lacks a played game");
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed(installed);
+            for (const auto& [game, file] : played) {
+                std::string id;
+                require(library.import_save(game, file, &id, &err) == app::SaveEdit::Ok, "cannot import " + file.string() + ": " + err);
+                if (library.cartridge_save(game) != id) library.swap(game, id);
+                require(library.cartridge_save(game) == id, "the imported save is not in the cartridge of " + game);
+                save_of[game] = id;
+                const app::SaveSummary sum = library.summarize(id);
+                require(sum.valid, file.string() + " is not a valid save");
+                require(!sum.info.owned[kPikachu - 1], file.string() + " owns Pikachu already");
+                owned_before[game] = sum.info.owned;
+            }
+        }
+        std::string list;
+        for (const auto& [game, file] : played) list += (list.empty() ? "" : ",") + game;
+        for (const auto& game : blank) list += "," + game;
+        HWND w = start(L" --play " + std::wstring(list.begin(), list.end()) + L" --mute --test-pads --then-open pokedex,wait-" +
+                       std::to_wstring(wait) + L",pokedex-open,wait-12,turn-off-1@10");
+        resize_client(w, 1280, 720);
+
+        // 1. Over the title screens: every game answers, none is readable.
+        std::vector<std::string> games;
+        for (const auto& [game, file] : played) games.push_back(game);
+        for (const auto& game : blank) games.push_back(game);
+        for (const auto& game : games) wait_log("Pokedex live: " + game + "-1 not readable", 25);
+        for (const auto until = Clock::now() + std::chrono::seconds(10);
+             log_after("game windows covered by host overlay").find("game windows uncovered") == std::string::npos;) {
+            require(Clock::now() < until, "the Pokédex did not minimise after 3 s");
+            Sleep(100);
+        }
+        const std::string first = log_after("Pokedex live read 1:");
+        require(first.find("readable, owns") == std::string::npos, "a game at its title screen gave owned flags");
+        require(first.find("Pokedex unsaved catches") == std::string::npos, "the Pokédex counted a catch at the title screens");
+        const size_t reads_open = count_of(text_of(paths.host_log()), "Pokedex live read ");
+        require(reads_open >= 1 && reads_open <= 3, "the Pokédex read " + std::to_string(reads_open) + " times in 3 s");
+        say("  over the title screens: %zu read(s) in 3 s, no game readable", reads_open);
+
+        // 2. The played games go to their saves (in parallel); the Pokédex is minimised meanwhile.
+        const auto boot_start = Clock::now();
+        std::map<std::string, std::unique_ptr<platform::RetroArchCommands>> ch;
+        for (const auto& [game, file] : played) {
+            uint16_t c = 0, d = 0;
+            test_ports(game + "-1", &c, &d);
+            ch[game] = std::make_unique<platform::RetroArchCommands>();
+            require(ch[game]->attach(c, d), "cannot reach the test channel of " + game);
+        }
+        std::map<std::string, std::string> errors;
+        std::vector<std::thread> players;
+        uint32_t seed = 21;
+        for (const auto& [game, file] : played) {
+            errors[game];
+            players.emplace_back([&, game = game, seed = seed++] {
+                try {
+                    linkplay::RuntimePad pad(*ch[game]);
+                    if (app::dex::game_slot(game) >= app::dex::kFirstGen2Slot) linkplay::Gen2Player(pad, game, seed).boot();
+                    else linkplay::Player(pad, game, seed).boot();
+                } catch (const std::exception& e) {
+                    errors[game] = e.what();
+                }
+            });
+        }
+        for (auto& t : players) t.join();
+        for (const auto& [game, e] : errors) require(e.empty(), game + " did not reach its save: " + e);
+        say("  %s at their saves after %.1f s", tag.c_str(), seconds_since(boot_start));
+        require(count_of(text_of(paths.host_log()), "Pokedex live read ") == reads_open,
+                "the Pokédex read the games while it was minimised");
+
+        // 3. A catch: the owned flag of Pikachu, set in memory where the game sets it (pret symbols).
+        for (const auto& [game, file] : played) {
+            const uint32_t flags = game == "pokecrystal" ? 0xDE99
+                                   : game == "pokegold" || game == "pokesilver" ? 0xDBE4
+                                   : game == "pokeyellow" ? 0xD2F6 : 0xD2F7;
+            const uint32_t bytes = app::dex::game_slot(game) >= app::dex::kFirstGen2Slot ? 32 : 19;
+            std::vector<uint8_t> now;
+            require(ch[game]->read(flags, bytes, &now), game + ": cannot read its owned flags");
+            require(app::gen1::read_owned(now.data(), bytes == 19 ? 151 : 251) == owned_before[game],
+                    game + ": the owned flags in memory are not the save's");
+            const uint32_t at = flags + (kPikachu - 1) / 8;
+            require(ch[game]->write(at, {(uint8_t)(now[(kPikachu - 1) / 8] | 1 << (kPikachu - 1) % 8)}), game + ": cannot write");
+        }
+        const std::string opened_again = "game windows covered by host overlay";
+        require(count_of(text_of(paths.host_log()), opened_again) == 1,
+                "the Pokédex opened again before the games were at their saves: raise the wait");
+
+        // 4. The Pokédex opened again: exactly that catch, not saved yet, and its pop.
+        wait_log("Pokedex unsaved catches: [25]", wait + 30);
+        for (const auto& [game, file] : played)
+            wait_log(game + "-1 readable, owns " + std::to_string(owned_before[game].count() + 1), 5);
+        {
+            std::istringstream lines(text_of(paths.host_log()));
+            std::string line;
+            while (std::getline(lines, line))
+                if (line.find("Pokedex unsaved catches: [") != std::string::npos)
+                    require(line.find("Pokedex unsaved catches: [25];") != std::string::npos, "a catch that was not made: " + line);
+        }
+        wait_log("Pokedex: unsaved catch No.025 Pikachu pops", 5);
+        const auto pop_at = Clock::now();
+        require(capture(w, "dex-" + tag + "-pop"), "cannot capture the pop");
+        Sleep(700);
+        require(capture(w, "dex-" + tag + "-1280"), "cannot capture the Pokédex");
+        resize_client(w, 1910, 1060);
+        Sleep(700);
+        require(capture(w, "dex-" + tag + "-1910"), "cannot capture the Pokédex at 1910x1060");
+        // Paced: one read on opening and one every 2 s, never one a frame.
+        while (seconds_since(pop_at) < 6) Sleep(100);
+        const size_t open_reads = count_of(log_after("Pokedex unsaved catches: [25]"), "Pokedex live read ");
+        require(open_reads >= 2 && open_reads <= 5, "the open Pokédex read " + std::to_string(open_reads) + " times in about 6 s");
+        for (const auto& game : blank) {
+            const std::string after = log_after("Pokedex live: " + game + "-1 ");
+            require(after.find(game + "-1 readable") == std::string::npos, game + " at its title screen gave owned flags");
+        }
+        const std::string covered = log_after(opened_again);
+        require(covered.find("(sound level 1.00)") != std::string::npos, "the focused game did not keep its sound under the Pokédex");
+        say("  opened again: Pikachu shown as caught, not saved yet, with one pop; %zu reads in about 6 s open; the focused game "
+            "kept its sound",
+            open_reads);
+
+        // 5. The first game turned off (15 s after the second opening): what it said is gone.
+        wait_log("--then-open turn-off-1: turning off handheld 1", 20);
+        app::gen1::OwnedSet committed;
+        for (const auto& [game, file] : played) committed |= owned_before[game];
+        std::string want;
+        if (played.size() == 1) {
+            want = "Pokedex unsaved catches: []; owned " + std::to_string(committed.count()) + ";";
+        } else {
+            std::string rest;
+            for (size_t i = 1; i < played.size(); i++) rest += (rest.empty() ? "" : ",") + played[i].first;
+            committed.set(kPikachu - 1);
+            want = "Pokedex unsaved catches: [25]; owned " + std::to_string(committed.count()) + "; unsaved in [" + rest + "]";
+        }
+        wait_log(want, 25);
+        say("  %s turned off: its live catch is gone (%s)", played[0].first.c_str(), want.c_str());
+
+        // 6. Turned off without saving in the game: the stored saves still lack Pikachu.
+        close_normally(w, 45);
+        sessions_in_log((int)games.size());
+        no_locks_left();
+        app::SaveLibrary library(paths);
+        std::string err;
+        library.load(&err);
+        for (const auto& [game, file] : played) {
+            const app::SaveSummary sum = library.summarize(save_of[game]);
+            require(sum.valid && sum.info.owned == owned_before[game], game + ": the stored save changed its owned flags");
+        }
+        say("  turned off: the stored saves are unchanged (no Pikachu)");
     }
 
     // Two games of --pair in the game runtime with a cable, the window at --size: the menus of the
@@ -1806,7 +2005,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus")
+        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -1826,6 +2025,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--runtime-dir") o.runtime = argv[++i];
         else if (a == "--reference-app") o.reference_app = argv[++i];
         else if (a == "--roms") o.roms = argv[++i];
+        else if (a == "--gen2-saves") o.gen2_saves = argv[++i];
         else if (a == "--pair") o.pair = argv[++i];
         else if (a == "--size") {
             const std::string v = argv[++i];
@@ -1837,11 +2037,14 @@ int window_main(int argc, char** argv) {
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
     if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
     if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" ||
-         (o.what == "motion" && o.games)) &&
+         o.what == "dex" || (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
+    if (o.what == "dex" && (o.save_a.empty() || o.runtime.empty()))
+        return usage_window("dex needs --save-a (Red's save) and --runtime-dir (an installed game runtime); "
+                            "--gen2-saves DIR adds Gold and Crystal");
     // The cable check: Blue's save beside Red's unless given.
     if (o.what == "cable" && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
     if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))

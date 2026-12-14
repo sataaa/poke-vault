@@ -19,6 +19,7 @@ constexpr size_t kPlayerName = 0x2598;
 constexpr size_t kPlayerNameLength = 11; // including the 0x50 terminator
 constexpr size_t kOwned = 0x25A3; // Pokédex owned flags: 19 bytes, bit n-1 = species n
 constexpr size_t kBadges = 0x2602;
+constexpr size_t kPlayerId = 0x2605; // 2 bytes
 constexpr size_t kPlayHours = 0x2CED;
 constexpr size_t kPlayMinutes = 0x2CEF;
 constexpr size_t kPlaySeconds = 0x2CF0;

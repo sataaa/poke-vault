@@ -111,6 +111,9 @@ public:
     // Timings (milliseconds).
     static constexpr int kBootTimeoutMs = 15000;
     static constexpr int kHeartbeatSilenceMs = 10000;
+    // A memory read the app asks for waits this long at most (a reply takes about 7 ms), so the
+    // heartbeat (every 500 ms, a crash after 10 s of silence) is never held up for long.
+    static constexpr int kReadTimeoutMs = 150;
 
     Session(SaveLibrary& library, SessionSettings settings);
     ~Session(); // kills the game if still running and joins the worker
@@ -142,11 +145,25 @@ public:
     bool take_frame(Frame& out, uint64_t after_sequence);
     std::optional<SessionOutcome> outcome() const;
     const std::string& game_id() const { return m_settings.game.game.id; }
+    const std::string& save_id() const { return m_settings.save_id; }
     const std::vector<PakCart>& paks() const { return m_settings.paks; }
     std::string instance_id() const;
     // Reads game memory while the game runs, even when linked. For the checks in
     // tools/link-check; the app never calls it. Waits for the game.
     bool read_ram(bool cart_ram, uint32_t address, uint32_t length, std::vector<uint8_t>* out);
+
+    // A game in the game runtime, running: its worker reads this span of memory soon, once,
+    // beside the heartbeat, so the UI never waits on the game. No read once a turn off is asked. Only a memory read goes out,
+    // which achievements allow. A newer request replaces one not yet read. Without a command
+    // interface nothing is read.
+    void request_read(uint32_t address, uint32_t length);
+    struct MemoryRead {
+        uint64_t sequence = 0; // counts answered requests; 0: none yet
+        uint32_t address = 0;
+        std::vector<uint8_t> bytes; // empty when the game did not answer
+    };
+    uint64_t read_sequence() const { return m_read_sequence.load(); }
+    MemoryRead last_read() const;
 
     // How long shutdown() should wait at most for this game to save and exit.
     int closing_budget_ms() const;
@@ -168,6 +185,10 @@ private:
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
     std::atomic<int64_t> m_start_ms{0};
+    mutable std::mutex m_read_mutex; // guards m_read_wanted, m_last_read
+    std::optional<std::pair<uint32_t, uint32_t>> m_read_wanted;
+    MemoryRead m_last_read;
+    std::atomic<uint64_t> m_read_sequence{0};
     mutable std::mutex m_mutex; // guards m_outcome, m_instance_id, m_ports
     platform::pad::Ports m_ports = platform::pad::initial_ports();
     std::optional<SessionOutcome> m_outcome;
