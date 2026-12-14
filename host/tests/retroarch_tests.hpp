@@ -217,7 +217,36 @@ inline void run(const fs::path& golden_dir) {
         app::RetroArchSession n64 = linked;
         n64.core = "mupen64plus_next";
         n64.core_options.clear();
-        CHECK(app::core_option_settings(n64).empty());
+        const app::Settings no = app::core_option_settings(n64);
+        CHECK(value_of(no, "gambatte_gb_link_mode") == "<missing>"); // no cable on a Nintendo 64
+        CHECK(value_of(no, "mupen64plus-rdp-plugin") == "parallel");
+        CHECK(value_of(no, "mupen64plus-rsp-plugin") == "parallel");
+        CHECK(value_of(no, "mupen64plus-cpucore") == "dynamic_recompiler");
+        CHECK(value_of(no, "mupen64plus-pak1") == "none"); // no cartridge picked
+        n64.transfer_pak = true;
+        n64.core_options = {{"mupen64plus-pak2", "transfer"}, {"mupen64plus-pak1", "memory"}}; // an entry cannot change it
+        const app::Settings np = app::core_option_settings(n64);
+        CHECK(value_of(np, "mupen64plus-pak1") == "transfer");
+        for (const char* k : {"mupen64plus-pak2", "mupen64plus-pak3", "mupen64plus-pak4"}) CHECK(value_of(np, k) == "none");
+        const app::Settings nc = app::retroarch_settings(n64);
+        CHECK(value_of(nc, "video_driver") == "vulkan");
+        // The player's keys: A, B, Start, D-pad; Select is Z; the fixed keys of the stick, L/R and C.
+        app::RetroArchSession keys = n64;
+        keys.keys = {'X', 'Z', 0x08, 0x0D, 0x27, 0x25, 0x26, 0x28};
+        const app::Settings nk = app::retroarch_settings(keys);
+        CHECK(value_of(nk, "input_player1_b") == "x");
+        CHECK(value_of(nk, "input_player1_y") == "z");
+        CHECK(value_of(nk, "input_player1_l2") == "backspace");
+        CHECK(value_of(nk, "input_player1_start") == "enter");
+        CHECK(value_of(nk, "input_player1_up") == "up");
+        CHECK(value_of(nk, "input_player1_l_y_minus") == "w");
+        CHECK(value_of(nk, "input_player1_l_x_plus") == "d");
+        CHECK(value_of(nk, "input_player1_l") == "q" && value_of(nk, "input_player1_r") == "e");
+        CHECK(value_of(nk, "input_player1_r_x_minus") == "j" && value_of(nk, "input_player1_r_y_plus") == "k");
+        CHECK(value_of(nk, "input_player1_a") == "nul" && value_of(nk, "input_player1_r2") == "nul");
+        keys.keys[0] = 'W'; // the player's A on W: the stick's up gives way
+        CHECK(value_of(app::retroarch_settings(keys), "input_player1_l_y_minus") == "nul");
+        CHECK(value_of(app::retroarch_settings(keys), "input_player1_b") == "w");
     }
     app::RetroArchSession own = s;
     own.core_options = {{"gambatte_gb_colorization", "internal"}, {"gambatte_mix_frames", "disabled"}};
@@ -226,8 +255,9 @@ inline void run(const fs::path& golden_dir) {
     CHECK(value_of(co2, "gambatte_mix_frames") == "disabled");
     CHECK(app::core_options_cfg(s).find("gambatte_gb_colorization = \"auto\"\r\n") != std::string::npos);
     app::RetroArchSession other = s;
-    other.core = "mupen64plus_next";
+    other.core = "mgba";
     CHECK(app::core_option_settings(other).empty());
+    CHECK(value_of(app::retroarch_settings(s), "video_driver") == "d3d11");
 
     g_test = "retroarch session files";
     const fs::path d = s.dir;
@@ -258,7 +288,11 @@ inline void run(const fs::path& golden_dir) {
         CHECK(app::has_session_layout(game));
         CHECK(app::play_route("gb", "gambatte", app::has_session_layout(game), true, false) == PlayRoute::Runtime);
     }
-    CHECK(!app::has_session_layout("pokestadium") && !app::has_session_layout("other"));
+    // Stadium plays in the game runtime; Stadium 2 waits for its Gen 2 cartridges.
+    CHECK(app::has_session_layout("pokestadium"));
+    CHECK(app::play_route("n64", "mupen64plus_next", true, true, true) == PlayRoute::Runtime);
+    CHECK(app::play_route("n64", "mupen64plus_next", true, false, true) == PlayRoute::Build);
+    CHECK(!app::has_session_layout("pokestadium2") && !app::has_session_layout("other"));
     CHECK(app::session_clock_file(true) == app::ClockFile::Gambatte);
     CHECK(app::session_clock_file(false) == app::ClockFile::Engine);
 

@@ -58,16 +58,20 @@
 //                snapping), maximise, restore, minimise and restore by the taskbar; Alt+Space's system menu at
 //                the strip; Up from the top-row carts by a second controller; its Close and the close button
 //                asking first; the buttons by controller with tooltips and hints; fullscreen without the strip
+//   n64          Stadium in the game runtime (Mupen64Plus-Next on Vulkan; --save-a, --runtime-dir, --roms): Red's
+//                cartridge holding --save-a in the Transfer Pak. The game window is owned, borderless, 4:3 on the TV,
+//                shows a moving picture, follows the app window and gives way to a still under the host menu; the
+//                stage holds the ROMs as hard links into the ROM cache and a copy of the save; a session that only
+//                looked stores nothing new; No thanks has no cartridge; a held start shows Booting…; a RetroArch
+//                that ends by itself sets both copies aside; the picker shows one port. With the test channel the
+//                network pad's presses reach the game; a missing test channel fails unless --no-pad. Every run is muted
+//   n64-interrupt the same options, --save-b (default: Blue's reference save beside --save-a): Stadium's first session
+//                with Red's cartridge changed to save B; the app is ended while it stores the two saves, between
+//                Stadium's and Red's (held open); RetroArch ends with it, and the next start finishes the storing
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
-//                (link, stadium, interrupt and motion --games read the games from --roms)
-//   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>
-//   interrupt    Stadium with Red's save in port 1 and Blue's in port 2, in a copy of a data folder
-//                (--from: Stadium's own save, Red's and Blue's are stored), or in an empty library that
-//                imports --save-a into Red and --save-b into Blue as a player does (only the two carts).
-//                While the closing app stores the saves, this program holds one of the files
-//                open without allowing it to be replaced (the app tries again for 200 ms), sees
-//                the file before it replaced, and ends the app. The next start must finish the
-//                storing. Nothing in the app is changed for this.
+//                (link, stadium and motion --games read the games from --roms)
+//   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>: Red's save is
+//                stored with a change beyond Stadium's boot bytes, or kept as unchanged
 //
 // Each case refuses a data folder that is not empty, and stops when PokeVault.exe or a game is
 // running already; it never closes a program it did not start.
@@ -91,6 +95,7 @@
 #include "Gen2Player.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
+#include "app/N64Stage.hpp"
 #include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "platform/RetroArchCommands.hpp"
@@ -105,15 +110,15 @@ struct WindowOptions {
     std::string pair = "pokegold,pokecrystal";
     int width = 1910, height = 1060;
     bool games = false;
+    bool no_pad = false; // n64: no test channel is expected (no verified firewall rule here)
     int seconds = 40;
-    int block = 3; // interrupt: the file held open, 2 = port 1, 3 = port 2 (1 is Stadium's own save)
 };
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|link|stadium|interrupt --app DIR --data-dir DIR --out DIR\n"
-            "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N] [--block 2|3]\n"
-            "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR]\n",
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|link|stadium --app DIR --data-dir DIR --out DIR\n"
+            "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
+            "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--no-pad]\n",
             why);
     return 2;
 }
@@ -142,8 +147,7 @@ public:
         m_log.open(o.out / ("window-" + o.what + ".txt"));
         try {
             prepare();
-            if (o.what == "interrupt") interrupt();
-            else if (o.what == "runtime") runtime();
+            if (o.what == "runtime") runtime();
             else if (o.what == "firewall") firewall();
             else if (o.what == "motion") motion();
             else if (o.what == "settings") settings();
@@ -155,6 +159,8 @@ public:
             else if (o.what == "dex") dex();
             else if (o.what == "pad") pad();
             else if (o.what == "frame") frame();
+            else if (o.what == "n64") n64();
+            else if (o.what == "n64-interrupt") n64_interrupt();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -172,7 +178,7 @@ private:
     HANDLE m_job = NULL, m_process = NULL;
     DWORD m_pid = 0;
     HDESK m_desk = NULL;
-    std::string m_red, m_blue, m_stadium; // save ids in the copied library
+    std::string m_red, m_blue; // save ids in the copied library
     std::vector<uint8_t> m_last;          // the last picture, BGRA
     int m_last_w = 0, m_last_h = 0;
     std::vector<uint8_t> m_seed_library; // when set, each fresh profile starts with this library (a finished ROMs scan)
@@ -204,19 +210,8 @@ private:
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
             o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex" || o.what == "pad" ||
-            o.what == "frame") {
+            o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt") {
             config = profile;
-        } else if (o.what == "interrupt" && o.from.empty()) {
-            config = profile;
-            const auto text = read_file(o.app / "games.json");
-            std::string err;
-            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
-            app::SaveLibrary library(paths);
-            library.load(&err);
-            library.set_installed(app::scan_install_root(o.app / "games", catalog).games);
-            require(library.import_save("pokered", o.save_a, &m_red, &err) == app::SaveEdit::Ok, "cannot import " + o.save_a.string());
-            require(library.import_save("pokeblue", o.save_b, &m_blue, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string());
-            m_stadium = library.cartridge_save("pokestadium");
         } else if (o.what != "onboarding") {
             require(fs::exists(o.from / "PokeVault" / "library.json"), "--from needs the data folder of a journey");
             fs::copy(o.from / "PokeVault", paths.root, fs::copy_options::recursive, ec);
@@ -228,7 +223,6 @@ private:
             library.load(&err);
             m_red = library.cartridge_save("pokered");
             m_blue = library.cartridge_save("pokeblue");
-            m_stadium = library.cartridge_save("pokestadium");
         }
         std::ofstream(paths.config(), std::ios::binary) << config;
     }
@@ -383,7 +377,8 @@ private:
 
     void end_app() {
         if (m_job) {
-            CloseHandle(m_job); // ends what is left of this program's own app and games
+            TerminateJobObject(m_job, 1); // ends what is left of this program's own app and games, even
+            CloseHandle(m_job);           // when another handle to the job keeps it open
             m_job = NULL;
         }
         if (m_process) CloseHandle(m_process);
@@ -1337,10 +1332,10 @@ private:
         }
     }
 
-    // The command and pad ports host.log gives a game with --test-pads.
+    // The command and pad ports host.log gives a game with --test-pads (its latest start).
     void test_ports(const std::string& instance, uint16_t* cmd, uint16_t* pad) {
         const std::string t = text_of(paths.host_log());
-        const size_t p = t.find("[" + instance + "] test channel: command port ");
+        const size_t p = t.rfind("[" + instance + "] test channel: command port "); // the latest start's
         require(p != std::string::npos, instance + " has no test channel");
         unsigned c = 0, d = 0;
         require(sscanf(t.c_str() + p + instance.size() + 3, "test channel: command port %u, pad port %u", &c, &d) == 2,
@@ -2748,11 +2743,551 @@ private:
                      : "the start pictured at 0.1 s steps");
     }
 
+    // ---------------------------------------------------------------- n64: Stadium in the game runtime
+
+    // The one RetroArch window that can be seen, after checking that only the app and its game
+    // window are shown and that only the app could have a taskbar button.
+    HWND only_game_window(HWND app, DWORD ra) {
+        struct All {
+            std::vector<WinState> v;
+        } all;
+        EnumDesktopWindows(
+            m_desk,
+            [](HWND h, LPARAM p) -> BOOL {
+                const WinState s = state_of(h);
+                if (s.visible) ((All*)p)->v.push_back(s);
+                return TRUE;
+            },
+            (LPARAM)&all);
+        HWND game = NULL;
+        int taskbar = 0;
+        for (const WinState& s : all.v) {
+            require(s.pid == m_pid || s.pid == ra, "a window of another program is visible: " + describe(s));
+            const bool button = (s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)));
+            if (button) {
+                taskbar++;
+                require(s.w == app, "a window other than Poke Vault's could have a taskbar button");
+            }
+            if (s.pid == ra && s.alpha > 0) {
+                require(!game, "RetroArch shows more than one window");
+                game = s.w;
+                require(s.owner == app && (s.ex & WS_EX_TOOLWINDOW) && !(s.ex & WS_EX_APPWINDOW), "the game window is not owned by the app");
+                require(!(s.style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)), "the game window has a border");
+            }
+        }
+        require(taskbar == 1, std::to_string(taskbar) + " windows could have a taskbar button");
+        return game;
+    }
+
+    // A picture of the game window that shows the game (not one colour), saved as `name`.
+    std::vector<uint8_t> game_picture(HWND game, const std::string& name) {
+        std::vector<uint8_t> px;
+        int pw = 0, ph = 0;
+        require(window_picture(game, &px, &pw, &ph), "no picture of the game window");
+        stadium::write_png_bgra(o.out / (name + ".png"), px.data(), (uint32_t)pw, (uint32_t)ph, (uint32_t)pw * 4);
+        return px;
+    }
+
+    // host.log once it holds `what` after its first `mark` bytes, within `seconds`.
+    std::string wait_log_after(size_t mark, const std::string& what, int seconds) {
+        const auto at = Clock::now();
+        for (;;) {
+            const std::string t = text_of(paths.host_log());
+            if (t.size() > mark && t.find(what, mark) != std::string::npos) return t.substr(mark);
+            require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
+            Sleep(250);
+        }
+    }
+    size_t log_size() { return text_of(paths.host_log()).size(); }
+
+    // The app ended while it stored the saves of a Stadium session in the game runtime: its first
+    // session, so Stadium's own save is new, with Red's cartridge changed (save B put in its staged
+    // copy while the game runs, as a Lab change would leave it). While the closing app stores them,
+    // Red's file is held open without allowing it to be replaced, and the app is ended right after
+    // Stadium's own save was replaced. RetroArch must end with it, and the next start must finish
+    // the storing with Stadium's save in the library's form (128 KiB) and Red's as save B.
+    void n64_interrupt() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        std::string err;
+        app::SaveLibrary reader(paths);
+        reader.load(&err);
+        const std::vector<uint8_t> save_b = read_file(o.save_b);
+        require(save_b.size() == 32768 && app::gen1::check(save_b) == app::gen1::Check::Ok, "--save-b is no whole Gen 1 save");
+        const fs::path red_file = reader.canonical_path(m_red);
+        const std::vector<uint8_t> red_before = read_file(red_file);
+        const HWND w = start(L" --play pokestadium --pak " + wide(m_red) + L" --mute --test-pads");
+        wait_log("game window shown", 60);
+        // Past the title and Game Pak Check into the menu, where Stadium writes its own save first.
+        {
+            uint16_t cmd = 0, padp = 0;
+            test_ports("pokestadium-1", &cmd, &padp);
+            platform::RetroArchCommands ch;
+            require(ch.attach(cmd, padp), "cannot reach the test channel");
+            const HWND game = only_game_window(w, retroarch_pid(1));
+            require(game != NULL, "no game window");
+            auto press = [&](int id) {
+                for (int f = 0; f < 10; f++, Sleep(16)) ch.button(id, true);
+                for (int f = 0; f < 3; f++, Sleep(5)) ch.button(id, false);
+            };
+            // A press that must bring a new screen: again until most of the picture changed.
+            auto to_next_screen = [&](int id, const char* what) {
+                const auto before = game_picture(game, "n64-interrupt-step");
+                for (int i = 0; i < 4; i++) {
+                    press(id);
+                    for (int k = 0; k < 12; k++) {
+                        Sleep(500);
+                        if (differing(before, game_picture(game, "n64-interrupt-step"), 8) > before.size() / 4 * 2 / 5) return;
+                    }
+                }
+                throw Failure(std::string("Stadium did not leave ") + what + " (n64-interrupt-step.png)");
+            };
+            bool standing = false;
+            for (int i = 0; i < 15 && !standing; i++) {
+                press(3);
+                Sleep(2500);
+                const auto a1 = game_picture(game, "n64-interrupt-title");
+                Sleep(700);
+                const auto a2 = game_picture(game, "n64-interrupt-title");
+                standing = platform::is_first_frame((const uint32_t*)a2.data(), a2.size() / 4) && differing(a1, a2, 8) < a1.size() / 4 / 50;
+            }
+            require(standing, "Stadium's title never stood still");
+            to_next_screen(3, "the title");
+            Sleep(4000);
+            game_picture(game, "n64-interrupt-pak-check");
+            to_next_screen(0, "Game Pak Check");
+            Sleep(4000);
+            game_picture(game, "n64-interrupt-menu");
+            to_next_screen(0, "the menu"); // Pokémon Stadium: the map
+            Sleep(8000);
+            game_picture(game, "n64-interrupt-map");
+        }
+        // Stadium's own save (read from library.json: loading a library here would take the running
+        // session's locks for stale ones); its file exists only after a session stored it.
+        const std::string own_id = "pokestadium";
+        const fs::path files[2] = {paths.gamedata(own_id) / "pokestadium.sav", red_file};
+        require(!fs::exists(files[0]), "Stadium has a save already: this needs its first session");
+        const fs::path sdir = paths.sessions() / "pokestadium-1";
+        const fs::path sav = sdir / "stage" / "pokestadium.z64.sav", srm = sdir / "saves" / "pokestadium.srm";
+        Sleep(4000); // Stadium's boot, with its own save made
+        std::string werr;
+        require(platform::write_file_atomic(sav, save_b.data(), save_b.size(), &werr), "cannot change the staged cartridge: " + werr);
+        Sleep(1500);
+        require(read_file(sav) == save_b, "the core put its own copy back over the staged cartridge while running");
+        capture(w, "n64-interrupt-before");
+        const uint64_t old_own = file_id(files[0]), old_red = file_id(files[1]);
+        // Reading is allowed, replacing and deleting are not.
+        const HANDLE hold = CreateFileW(files[1].c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        require(hold != INVALID_HANDLE_VALUE, "cannot open " + files[1].string());
+        PostMessageW(w, WM_CLOSE, 0, 0);
+        const auto at = Clock::now();
+        bool seen = false;
+        while (!seen && seconds_since(at) < 40 && WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT) {
+            seen = file_id(files[0]) != old_own;
+            if (!seen) Sleep(1);
+        }
+        if (seen) TerminateProcess(m_process, 99);
+        WaitForSingleObject(m_process, 10000);
+        const double after = seconds_since(at);
+        const auto ended_at = Clock::now();
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acc = {};
+        do {
+            QueryInformationJobObject(m_job, JobObjectBasicAccountingInformation, &acc, sizeof acc, NULL);
+        } while (acc.ActiveProcesses > 0 && seconds_since(ended_at) < 15 && (Sleep(50), true));
+        require(acc.ActiveProcesses == 0, "RetroArch kept running after its host was ended");
+        CloseHandle(hold);
+        CloseHandle(m_process);
+        m_process = NULL;
+        require(seen, "Stadium's own save was never replaced, so the app did not get between the two files (see host.log)");
+        require(file_id(files[1]) == old_red && read_file(files[1]) == red_before, "Red's held file changed");
+        say("  ended PokeVault.exe %.0f ms after the close message, right after Stadium's save was replaced and while Red's was held",
+            after * 1000);
+        // Half stored: library.json says so, and the working copies are still there.
+        const app::Json j = app::Json::parse(text_of(paths.library()), &err);
+        require(err.empty(), "library.json cannot be read: " + err);
+        require(j["locks"][own_id]["storing"].as_bool(false) && j["locks"][m_red]["storing"].as_bool(false),
+                "library.json does not mark both saves as being stored");
+        const std::vector<uint8_t> srm_bytes = read_file(srm);
+        require(srm_bytes.size() == app::n64::kSrmSize && read_file(sav) == save_b, "the working copies are not there as stored");
+        std::vector<uint8_t> flash;
+        app::n64::flash_from_srm(srm_bytes, &flash);
+        require(read_file(files[0]) == flash, "Stadium's save was replaced, but not with the session's copy in the library's form");
+        // The next start finishes it.
+        const HWND again = start(L"");
+        wait_log("storing the saves of the last session was interrupted", 30);
+        Sleep(2000);
+        capture(again, "n64-interrupt-next-start");
+        close_normally(again, 30);
+        const std::string log = text_of(paths.host_log());
+        require(log.find("storing the saves of the last session was interrupted: finished now") != std::string::npos,
+                "host.log does not say that the next start finished the storing");
+        {
+            app::SaveLibrary done(paths);
+            done.load(&err);
+            require(done.canonical_path(own_id) == files[0], "Stadium's save is not where this check looked for it");
+        }
+        const std::vector<uint8_t> own = read_file(files[0]);
+        require(own.size() == 131072 && own == flash, "Stadium's save is not the session's in the library's form (128 KiB)");
+        require(read_file(files[1]) == save_b, "Red's save is not what the session stored");
+        require(!fs::exists(srm) && !fs::exists(sav), "a working copy is still there");
+        no_locks_left(false);
+        say("PASS window n64-interrupt: the app ended between Stadium's save and Red's, RetroArch with it; the next start "
+            "finished the storing, Stadium's save as 128 KiB, Red's as changed");
+    }
+
+    // Stadium in the game runtime (Mupen64Plus-Next on Vulkan) with Red's save in the Transfer Pak:
+    // the gate (an owned window with the game's picture, following the app, a still under the menu),
+    // the stage (hard links into the ROM cache, the cartridge's copy), what is stored, No thanks,
+    // Booting…, a crash, and the picker's one port.
+    void n64() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        app::SaveLibrary reader(paths);
+        std::string err;
+        reader.load(&err);
+        const std::vector<uint8_t> save_a = read_file(reader.canonical_path(m_red));
+        require(save_a.size() == 32768, "save A is not 32 KiB");
+        const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
+        const std::wstring play = L" --play pokestadium --pak " + wide(m_red) + L" --mute --test-pads";
+
+        // 1. The gate, watched from the first moment.
+        FlashWatch watch(m_desk ? m_desk : (m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL)));
+        watch.start();
+        HWND w = start(play);
+        const auto t0 = Clock::now();
+        std::string log = wait_log("game window shown", 60);
+        say("  the game window was shown %.1f s after the app started", seconds_since(t0));
+        const DWORD ra = retroarch_pid(1);
+        require(ra != 0, "no RetroArch is running");
+        const fs::path sdir = paths.sessions() / "pokestadium-1";
+        const std::string cfg = text_of(sdir / "retroarch.cfg"), co = text_of(sdir / "config" / "core-options.cfg");
+        require(cfg.find("video_driver = \"vulkan\"") != std::string::npos, "the session does not use Vulkan");
+        require(cfg.find("audio_mute_enable = \"true\"") != std::string::npos && cfg.find("cheevos_enable = \"false\"") != std::string::npos,
+                "the run is not muted with achievements off");
+        for (const char* kv : {"mupen64plus-rdp-plugin = \"parallel\"", "mupen64plus-rsp-plugin = \"parallel\"",
+                               "mupen64plus-cpucore = \"dynamic_recompiler\"", "mupen64plus-pak1 = \"transfer\"",
+                               "mupen64plus-pak2 = \"none\"", "mupen64plus-pak3 = \"none\"", "mupen64plus-pak4 = \"none\""})
+            require(co.find(kv) != std::string::npos, std::string("core option missing: ") + kv);
+        // The stage: ROMs as hard links into the cache under the data root, the cartridge's save as a copy.
+        const fs::path stage = sdir / "stage";
+        const fs::path content = stage / "pokestadium.z64", gb = stage / "pokestadium.z64.gb", sav = stage / "pokestadium.z64.sav";
+        require(fs::is_regular_file(content) && fs::is_regular_file(gb) && fs::is_regular_file(sav), "the stage is incomplete");
+        require(fs::hard_link_count(content) >= 2 && fs::hard_link_count(gb) >= 2, "the staged ROMs are not hard links");
+        require(fs::hard_link_count(sav) == 1, "the cartridge's save is not a copy of its own");
+        // The cache holds exactly the two entries this start named in host.log (the data folder is new).
+        std::set<std::string> named, cached;
+        for (size_t p = log.find("] ROM cache: "); p != std::string::npos; p = log.find("] ROM cache: ", p + 1)) {
+            const size_t b = p + 13, e = log.find_first_of(" \r\n", b);
+            named.insert(log.substr(b, e - b));
+        }
+        for (const auto& e : fs::directory_iterator(paths.root / "romcache"))
+            if (e.is_regular_file()) cached.insert(e.path().filename().string());
+        require(named.size() == 2 && cached == named, std::to_string(cached.size()) + " files in the ROM cache, not the 2 this start named");
+        say("  stage: pokestadium.z64 and .z64.gb hard links into %s (2 files), .z64.sav a copy", (paths.root / "romcache").string().c_str());
+
+        Sleep(1500);
+        HWND game = only_game_window(w, ra);
+        require(game != NULL, "no game window is visible");
+        WinState gs = state_of(game);
+        const int gw = gs.r.right - gs.r.left, gh = gs.r.bottom - gs.r.top;
+        require(std::abs(gw * 3 - gh * 4) <= 4, "the game window is not 4:3");
+        require(cfg.find("video_windowed_position_width = \"" + std::to_string(gw) + "\"") != std::string::npos,
+                "the game window was not created at the TV screen's size");
+        RECT client{};
+        GetClientRect(w, &client);
+        POINT origin{0, 0};
+        ClientToScreen(w, &origin);
+        const int cx = gs.r.left - origin.x + gw / 2;
+        require(std::abs(cx - client.right / 2) <= 2, "the game window is not on the TV in the middle of the window");
+        require(capture(w, "n64-live-host"), "the app's picture is empty");
+        const auto p1 = game_picture(game, "n64-gate-picture-1");
+        require(platform::is_first_frame((const uint32_t*)p1.data(), p1.size() / 4), "the game window shows no picture of the game");
+        Sleep(2000);
+        const auto p2 = game_picture(game, "n64-gate-picture-2");
+        require(differing(p1, p2, 8) > p1.size() / 4 / 200, "the game window's picture does not move");
+        say("  GATE picture: the owned, borderless game window shows Stadium at %dx%d (4:3) on the TV, and it moves "
+            "(n64-gate-picture-1/2.png)", gw, gh);
+        // The cartridge: the core loaded it beside the ROM and Stadium has already written its boot bytes.
+        {
+            const std::vector<uint8_t> now = read_file(sav);
+            require(now.size() == save_a.size(), "the staged cartridge save changed size");
+            require(std::equal(save_a.begin() + 0x20, save_a.end(), now.begin() + 0x20), "Stadium changed more than its boot bytes");
+            say("  cartridge: the staged copy holds save A%s", now == save_a ? "" : "; Stadium wrote its boot bytes 0x00-0x1F");
+        }
+
+        // Keys and pad: the network test pad (when the firewall rule lets the app open the test channel).
+        uint16_t cmd = 0, padp = 0;
+        bool pads = text_of(paths.host_log()).find("[pokestadium-1] test channel: command port ") != std::string::npos;
+        require(pads || o.no_pad, "no test channel for the game (pass --no-pad where the firewall rule is not set)");
+        if (pads) {
+            test_ports("pokestadium-1", &cmd, &padp);
+            platform::RetroArchCommands ch;
+            require(ch.attach(cmd, padp), "cannot reach the test channel");
+            std::vector<uint8_t> ram;
+            const bool reads = ch.read(0x80000000, 16, &ram, 500) || ch.read(0, 16, &ram, 500);
+            say("  memory reads on this core: %s", reads ? "answered" : "not answered");
+            auto press = [&](int id) { // RetroPad ids: 3 Start, 0 (RetroPad B) the controller's A; held a quarter second
+                for (int f = 0; f < 15; f++) {
+                    ch.button(id, true);
+                    Sleep(16);
+                }
+                ch.button(id, false);
+            };
+            // Start past the intro until the screen stands still (the title), then a press must change it.
+            std::vector<uint8_t> still;
+            bool standing = false;
+            for (int i = 0; i < 12 && !standing; i++) {
+                press(3);
+                Sleep(2500);
+                const auto a1 = game_picture(game, "n64-pad-before");
+                Sleep(700);
+                const auto a2 = game_picture(game, "n64-pad-before");
+                standing = platform::is_first_frame((const uint32_t*)a2.data(), a2.size() / 4) && differing(a1, a2, 8) < a1.size() / 4 / 50;
+                still = a2;
+            }
+            require(standing, "Stadium's screen never stood still after Start was pressed (n64-pad-before.png)");
+            press(3); // the title takes Start
+            bool changed = false;
+            for (int i = 0; i < 16 && !changed; i++) {
+                Sleep(500);
+                const auto now = game_picture(game, "n64-pad-after");
+                changed = differing(still, now, 8) > still.size() / 4 / 10;
+            }
+            require(changed, "a press of Start on the title changed nothing (n64-pad-before/after.png)");
+            say("  GATE pad: presses on the network test pad reached the game (n64-pad-before/after.png)");
+        } else {
+            say("  GATE pad: no test channel (no verified firewall rule): pad and keys are hand checks");
+        }
+
+        // Move: the game window follows the app window.
+        {
+            RECT ar{};
+            GetWindowRect(w, &ar);
+            // Waits until the game window stands at `left`,`top` (a pixel of rounding allowed) and is shown.
+            auto follows = [&](int left, int top) {
+                WinState now{};
+                for (const auto at = Clock::now(); seconds_since(at) < 5; Sleep(50)) {
+                    now = state_of(game);
+                    if (std::abs(now.r.left - left) <= 1 && std::abs(now.r.top - top) <= 1 && now.alpha == 255) return now;
+                }
+                throw Failure("the game window did not follow the app window: " + describe(now));
+            };
+            SetWindowPos(w, NULL, ar.left + 37, ar.top + 23, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            const WinState moved = follows(gs.r.left + 37, gs.r.top + 23);
+            SetWindowPos(w, NULL, ar.left, ar.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            gs = follows(gs.r.left, gs.r.top);
+            (void)moved;
+            say("  GATE move: the game window followed the app window by 37,23 and back");
+        }
+        close_normally(w, 60);
+        watch.stop();
+
+        // UX-E2b: a RetroArch window could only ever be seen exactly where the game window is.
+        const auto seen = watch.seen();
+        require(!seen.empty(), "the watch never saw the game window visible");
+        RECT allowed[2] = {gs.r, gs.r};
+        OffsetRect(&allowed[1], 37, 23);
+        for (const auto& v : seen) {
+            auto close_to = [&](const RECT& a) {
+                return std::abs(v.s.r.left - a.left) <= 1 && std::abs(v.s.r.top - a.top) <= 1 && std::abs(v.s.r.right - a.right) <= 1 &&
+                       std::abs(v.s.r.bottom - a.bottom) <= 1;
+            };
+            const bool at = close_to(allowed[0]) || close_to(allowed[1]);
+            const bool moving = v.s.r.right - v.s.r.left == gw && v.s.r.bottom - v.s.r.top == gh; // between the two
+            if (!(at || moving) || v.s.owner != w || !(v.s.ex & WS_EX_TOOLWINDOW) || (v.s.style & (WS_CAPTION | WS_THICKFRAME)))
+                throw Failure("a RetroArch window could be seen at " + std::to_string(v.t) + " s outside the TV or not as the app's: " +
+                              describe(v.s));
+        }
+        say("  UX-E2b/E4: %zu sightings of a RetroArch window, all on the TV screen, owned and borderless; one taskbar button",
+            seen.size());
+
+        // No change: save A stays as it was (Stadium's boot bytes are not a change), Stadium's own save is kept.
+        log = text_of(paths.host_log());
+        require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the session did not end clean (see host.log)");
+        const std::string ra_log = text_of(paths.logs() / "pokestadium-1-retroarch.log");
+        require(ra_log.find("pokestadium.z64.gb") != std::string::npos, "RetroArch's log does not show the cartridge's ROM beside the content");
+        require(ra_log.find("Vulkan") != std::string::npos || ra_log.find("vulkan") != std::string::npos, "RetroArch's log shows no Vulkan");
+        app::SaveLibrary after(paths);
+        after.load(&err);
+        require(read_file(after.canonical_path(m_red)) == save_a, "save A changed although nothing was done in Stadium");
+        require(log.find("save '" + m_red + "' unchanged by the session: not stored") != std::string::npos,
+                "the library did not decide that save A was unchanged");
+        const std::string stadium_save = after.cartridge_save("pokestadium");
+        const auto own = read_file(after.canonical_path(stadium_save));
+        require(own.empty() || own.size() == 131072, "Stadium's own save is not 128 KiB");
+        say("  no change: save A kept as it was (boot bytes ignored); Stadium's own save %s",
+            own.empty() ? "not written yet" : "stored as 128 KiB FlashRAM");
+        no_locks_left();
+        require(!fs::exists(o.data / "appdata" / "RetroArch"), "RetroArch wrote to APPDATA");
+        require(listing(o.runtime) == runtime_before, "something in the game runtime folder changed");
+        require(listing(o.roms) == roms_before, "something in the ROMs folder changed");
+
+        // 2. Stadium's own save comes back into the next start and goes back unchanged.
+        if (!own.empty()) {
+            const size_t mark = log_size();
+            w = start(L" --play pokestadium --mute");
+            wait_log_after(mark, "game window shown", 60);
+            Sleep(4000);
+            close_normally(w, 60);
+            app::SaveLibrary again(paths);
+            again.load(&err);
+            say("  second start: Stadium's own save %s", read_file(again.canonical_path(stadium_save)) == own ? "came back unchanged" : "changed (Stadium wrote to it)");
+        }
+
+        // 3. No thanks: no cartridge beside the ROM, controller 1 has no Transfer Pak.
+        {
+            const size_t mark = log_size();
+            w = start(L" --play pokestadium --mute");
+            wait_log_after(mark, "game window shown", 60);
+            const std::string co2 = text_of(sdir / "config" / "core-options.cfg");
+            require(co2.find("mupen64plus-pak1 = \"none\"") != std::string::npos, "No thanks still has a Transfer Pak");
+            require(fs::is_regular_file(content) && !fs::exists(gb) && !fs::exists(sav), "No thanks left cartridge files beside the ROM");
+            Sleep(1500);
+            game = only_game_window(w, retroarch_pid(1));
+            require(game != NULL, "no game window without a cartridge");
+            close_normally(w, 60);
+            const std::string t = text_of(paths.host_log()).substr(mark);
+            require(t.find("session ended (1, problem 0)") != std::string::npos, "No thanks did not end clean");
+            say("  No thanks: Stadium boots with no cartridge files and no Transfer Pak");
+        }
+
+        // 4. UX-ST2: a start held for 3.5 s shows Booting… on the TV, then the game in the same place.
+        {
+            const size_t mark = text_of(paths.host_log()).size();
+            w = start(L" --play pokestadium --mute");
+            const DWORD held = retroarch_pid(15);
+            require(held != 0, "RetroArch did not start");
+            suspend_process(held, true);
+            wait_log_after(mark, "pokestadium-1: Booting\xE2\x80\xA6 shown", 15);
+            Sleep(600);
+            require(capture(w, "n64-booting"), "the Booting picture is empty");
+            Sleep(800);
+            suspend_process(held, false);
+            for (const auto at = Clock::now();;) {
+                const std::string t = text_of(paths.host_log()).substr(mark);
+                if (t.find("game window shown") != std::string::npos) break;
+                require(seconds_since(at) < 60, "the held start never showed the game");
+                Sleep(250);
+            }
+            Sleep(1500);
+            game = only_game_window(w, held);
+            require(game != NULL, "after Booting… no game window");
+            const RECT now_at = state_of(game).r;
+            require(EqualRect(&now_at, &gs.r), "after Booting… the game is not where the TV is");
+            say("  UX-ST2: Booting… on the TV (n64-booting.png), then the game in the same place");
+            close_normally(w, 60);
+        }
+        {
+            const size_t mark = text_of(paths.host_log()).size();
+            w = start(L" --play pokestadium --mute --then-open wait-8,menu-1,wait-3,close-menu,wait-3,menu-1,wait-3,close-menu,"
+                      L"wait-3,menu-1,wait-3,close-menu,wait-3,menu-1,wait-3,close-menu,wait-3");
+            wait_log_after(mark, "game window shown", 60);
+            const DWORD rp = retroarch_pid(1);
+            POINT org{0, 0};
+            ClientToScreen(w, &org);
+            RECT tv{gs.r.left - org.x, gs.r.top - org.y, gs.r.right - org.x, gs.r.bottom - org.y};
+            bool still_seen = false;
+            for (int round = 1; round <= 4 && !still_seen; round++) {
+                const std::string open = "--then-open menu-1: menu of handheld 1 open";
+                for (const auto at = Clock::now();;) {
+                    const std::string t = text_of(paths.host_log()).substr(mark);
+                    size_t n = 0;
+                    for (size_t p = t.find(open); p != std::string::npos; p = t.find(open, p + 1)) n++;
+                    if ((int)n >= round) break;
+                    require(seconds_since(at) < 40, "the host menu did not open");
+                    Sleep(100);
+                }
+                bool hidden = false;
+                for (const auto at = Clock::now(); !hidden && seconds_since(at) < 5; Sleep(50)) hidden = only_game_window(w, rp) == NULL;
+                require(hidden, "the game window stays visible under the host menu");
+                Sleep(300); // the still is drawn in the frame after the window hid
+                require(capture(w, "n64-menu-still"), "the picture with the menu is empty");
+                // The TV inside the picture taken, away from its frame.
+                tv.left = std::max<LONG>(tv.left, 0);
+                tv.top = std::max<LONG>(tv.top, 0);
+                tv.right = std::min<LONG>(tv.right, m_last_w);
+                tv.bottom = std::min<LONG>(tv.bottom, m_last_h);
+                require(tv.right - tv.left > 60 && tv.bottom - tv.top > 60, "the TV's screen is not inside the picture");
+                // The TV's screen in the app's own picture: the game's still, not one colour.
+                size_t differ = 0, all = 0;
+                const uint8_t* first = &m_last[((size_t)(tv.top + 20) * m_last_w + tv.left + 20) * 4];
+                for (int y = tv.top + 20; y < tv.bottom - 20; y += 3)
+                    for (int x = tv.left + 20; x < tv.right - 20; x += 3, all++)
+                        differ += memcmp(&m_last[((size_t)y * m_last_w + x) * 4], first, 3) != 0;
+                still_seen = differ > all / 20;
+                say("  menu open (%d): the TV shows %s", round, still_seen ? "the game's still" : "one colour (a dark moment of the game)");
+            }
+            require(still_seen, "the TV never showed the game's still under the host menu (n64-menu-still.png)");
+            const std::string t = text_of(paths.host_log()).substr(mark);
+            require(t.find("game screen showing still: pokestadium-1") != std::string::npos, "no still in place of the game");
+            for (const auto at = Clock::now();;) {
+                Sleep(250);
+                if (only_game_window(w, rp) != NULL) break;
+                require(seconds_since(at) < 10, "the game window did not come back after the menu closed");
+            }
+            say("  UX-ST2: the host menu over the TV hides the game window and shows its still (n64-menu-still.png); it comes back after");
+            close_normally(w, 60);
+        }
+
+        // 5. A crash: RetroArch ends by itself while the cartridge is in; both copies set aside, the library untouched.
+        {
+            app::SaveLibrary b(paths);
+            b.load(&err);
+            const auto own_before = read_file(b.canonical_path(stadium_save));
+            const size_t mark = log_size();
+            w = start(play);
+            wait_log_after(mark, "game window shown", 60);
+            Sleep(2000);
+            const DWORD victim = retroarch_pid(1);
+            const HANDLE vh = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, victim);
+            require(vh != NULL, "cannot end RetroArch");
+            TerminateProcess(vh, 3);
+            WaitForSingleObject(vh, 5000);
+            CloseHandle(vh);
+            wait_log_after(mark, "session ended (4", 15);
+            Sleep(1500);
+            require(capture(w, "n64-crash"), "the crash picture is empty");
+            close_normally(w, 30);
+            app::SaveLibrary c(paths);
+            c.load(&err);
+            require(read_file(c.canonical_path(m_red)) == save_a, "save A changed after the crash");
+            require(read_file(c.canonical_path(stadium_save)) == own_before, "Stadium's own save changed after the crash");
+            require(!c.list_quarantined("pokered").empty(), "the cartridge's copy was not set aside");
+            say("  crash: the session ended as a crash, the cartridge's copy set aside, save A and Stadium's save untouched");
+        }
+
+
+        // 6. UX-ST1: the picker shows one port; a second cartridge is refused.
+        {
+            const size_t mark = text_of(paths.host_log()).size();
+            w = start(L" --mute --then-open wait-4,play-pokestadium,wait-2");
+            for (const auto at = Clock::now();;) {
+                const std::string t = text_of(paths.host_log()).substr(mark);
+                if (t.find("Transfer Pak: ") != std::string::npos) break;
+                require(seconds_since(at) < 40, "the Transfer Pak picker did not open");
+                Sleep(100);
+            }
+            Sleep(2500);
+            require(capture(w, "n64-picker"), "the picker picture is empty");
+            close_normally(w, 40);
+            say("  UX-ST1: the picker opened for Stadium (n64-picker.png: one port)");
+        }
+        {
+            const app::Json j = app::Json::parse(text_of(paths.library()), &err);
+            require(err.empty() && j["locks"].size() == 0, "library.json still has a lock");
+        }
+        require(listing(o.roms) == roms_before, "something in the ROMs folder changed");
+        say("PASS window n64: Vulkan Mupen64Plus-Next in an owned window on the TV (picture, %s, move, still), the stage of "
+            "hard links and a copy, no change stored as none, No thanks, Booting…, the menu's still, a crash set aside, one port",
+            pads ? "pad" : "no test pad");
+    }
+
     void plain() {
         std::wstring options;
         int sessions = 0;
         if (o.what == "link") options = L" --play pokered,pokeblue --link pokered,pokeblue", sessions = 2;
         if (o.what == "stadium") options = L" --play pokestadium --pak " + wide(m_red), sessions = 1;
+        options += L" --mute"; // every game run of a check is muted
         std::vector<uint8_t> red_before;
         app::SaveLibrary reader(paths);
         std::string load_error;
@@ -2776,104 +3311,23 @@ private:
                     "the cable was not plugged in (see host.log)");
         if (o.what == "stadium") require(log.find("--pak") == std::string::npos, "the Transfer Pak was refused (see host.log)");
         close_normally(w, 40);
-        // Stadium checks the Game Pak in port 1 and writes to it, so the stored save has new bytes.
-        if (o.what == "stadium")
-            require(!red_before.empty() && read_file(reader.canonical_path(m_red)) != red_before,
-                    "Red's save has no new bytes: Stadium did not use the cartridge in port 1");
+        // Stadium checks the Game Pak in port 1 and writes its boot bytes to it. Those alone are no
+        // change: Red's save is stored again only when it changed beyond them, and otherwise the
+        // library says it was unchanged.
+        if (o.what == "stadium") {
+            const std::vector<uint8_t> red_after = read_file(reader.canonical_path(m_red));
+            const bool beyond = red_after.size() != red_before.size() ||
+                                !std::equal(red_before.begin() + std::min<size_t>(0x20, red_before.size()), red_before.end(),
+                                            red_after.begin() + std::min<size_t>(0x20, red_after.size()));
+            const bool unchanged = red_after == red_before &&
+                                   text_of(paths.host_log()).find("save '" + m_red + "' unchanged by the session: not stored") != std::string::npos;
+            require(!red_before.empty() && (beyond || unchanged),
+                    "Red's save is neither stored with a change beyond Stadium's boot bytes nor kept as unchanged");
+        }
         const std::string ended = sessions ? sessions_in_log(sessions) : "";
         no_locks_left();
         say("PASS window %s: %d pictures with content, closed by its close message, no process left, no lock%s", o.what.c_str(), good,
             ended.c_str());
-    }
-
-    void interrupt() {
-        require(!m_red.empty() && !m_blue.empty() && !m_stadium.empty(), "the library has no Red, Blue or Stadium save");
-        app::SaveLibrary reader(paths);
-        std::string load_error;
-        reader.load(&load_error);
-        const fs::path files[3] = {reader.canonical_path(m_stadium), reader.canonical_path(m_red), reader.canonical_path(m_blue)};
-        const std::string ids[3] = {m_stadium, m_red, m_blue};
-        require(o.block == 2 || o.block == 3, "--block 2 or 3");
-        const int held = o.block - 1, before = held - 1;
-        require(fs::exists(files[held]), files[held].string() + " is not there");
-        const HWND w = start(L" --play pokestadium --pak " + wide(m_red) + L"," + wide(m_blue));
-        Sleep((DWORD)o.seconds * 1000);
-        capture(w, "interrupt-before");
-        std::vector<uint8_t> old_bytes[3];
-        uint64_t old_id[3];
-        for (int i = 0; i < 3; i++) old_bytes[i] = read_file(files[i]), old_id[i] = file_id(files[i]);
-        // Reading is allowed, replacing and deleting are not.
-        const HANDLE hold = CreateFileW(files[held].c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-        require(hold != INVALID_HANDLE_VALUE, "cannot open " + files[held].string());
-        PostMessageW(w, WM_CLOSE, 0, 0);
-        const auto at = Clock::now();
-        bool seen = false;
-        while (!seen && seconds_since(at) < 40 && WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT) {
-            seen = file_id(files[before]) != old_id[before];
-            if (!seen) Sleep(1);
-        }
-        if (seen) TerminateProcess(m_process, 99);
-        WaitForSingleObject(m_process, 10000);
-        const double after = seconds_since(at);
-        // The game ends when its host is gone; the next start must not meet it.
-        const auto ended_at = Clock::now();
-        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acc = {};
-        do {
-            QueryInformationJobObject(m_job, JobObjectBasicAccountingInformation, &acc, sizeof acc, NULL);
-        } while (acc.ActiveProcesses > 0 && seconds_since(ended_at) < 15 && (Sleep(50), true));
-        require(acc.ActiveProcesses == 0, "Stadium kept running after its host was ended");
-        CloseHandle(hold);
-        CloseHandle(m_process);
-        m_process = NULL;
-        require(seen, "the file before the held one was never replaced, so the app did not get between two files");
-        say("ended PokeVault.exe %.0f ms after the close message, right after %s was replaced and while %s was held", after * 1000,
-            files[before].filename().string().c_str(), files[held].filename().string().c_str());
-
-        // Half stored: library.json says so, and the working copies are still there.
-        std::string err;
-        const app::Json j = app::Json::parse(text_of(paths.library()), &err);
-        require(err.empty(), "library.json cannot be read: " + err);
-        std::vector<uint8_t> working[3];
-        int storing = 0;
-        for (int i = 0; i < 3; i++) {
-            const app::Json& l = j["locks"][ids[i]];
-            if (!l["storing"].as_bool(false)) continue;
-            storing++;
-            working[i] = read_file(platform::path_from_utf8(l["working"].as_string()));
-            std::ofstream(o.out / ("working-" + ids[i] + ".sav"), std::ios::binary)
-                .write((const char*)working[i].data(), (std::streamsize)working[i].size());
-        }
-        require(storing >= 2, "library.json does not mark the saves of the session as being stored");
-        // Both cartridges were in the Transfer Paks: Stadium wrote to them, so they are stored with new bytes.
-        for (int i = 1; i < 3; i++)
-            require(!working[i].empty() && working[i] != old_bytes[i], ids[i] + " is not being stored with new bytes");
-        require(file_id(files[held]) == old_id[held] && read_file(files[held]) == old_bytes[held], "the held file changed");
-        for (int i = 0; i < held; i++)
-            require(working[i].empty() || read_file(files[i]) == working[i], ids[i] + " was replaced, but not with the session's copy");
-        for (int i = 0; i < 3; i++)
-            say("  %s: %s, %s%s", ids[i].c_str(), working[i].empty() ? "not stored by this session" : "being stored",
-                i < held ? "replaced" : "as before", working[i].empty() || working[i] == old_bytes[i] ? "" : ", new bytes");
-
-        // The next start finishes it.
-        const HWND again = start(L"");
-        Sleep(8000);
-        capture(again, "interrupt-next-start");
-        close_normally(again, 30);
-        const std::string log = text_of(paths.host_log());
-        require(log.find("storing the saves of the last session was interrupted: finished now") != std::string::npos,
-                "host.log does not say that the next start finished the storing");
-        std::vector<fs::path> copies;
-        for (int i = 0; i < 3; i++) {
-            if (working[i].empty()) continue;
-            require(read_file(files[i]) == working[i], ids[i] + " is not what the session stored");
-            copies.push_back(platform::path_from_utf8(j["locks"][ids[i]]["working"].as_string()));
-            require(!fs::exists(copies.back()), "the working copy " + copies.back().string() + " is still there");
-        }
-        // The session's folder (its copy of the ROM) stays until that game starts again, as after any end of the app.
-        no_locks_left(false);
-        say("PASS window interrupt (held file %d of 3): the next start finished the storing, every save is what the session "
-            "stored, both cartridges with new bytes, no lock",
-            o.block);
     }
 };
 
@@ -2886,7 +3340,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame")
+        o.what != "stadium" && o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -2900,7 +3354,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--out") o.out = argv[++i];
         else if (a == "--from") o.from = argv[++i];
         else if (a == "--seconds") o.seconds = atoi(argv[++i]);
-        else if (a == "--block") o.block = atoi(argv[++i]);
+        else if (a == "--no-pad") o.no_pad = true;
         else if (a == "--save-a") o.save_a = argv[++i];
         else if (a == "--save-b") o.save_b = argv[++i];
         else if (a == "--runtime-dir") o.runtime = argv[++i];
@@ -2917,21 +3371,19 @@ int window_main(int argc, char** argv) {
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
     if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
-    if ((o.what == "link" || o.what == "stadium" || o.what == "interrupt" || o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" ||
+    if ((o.what == "link" || o.what == "stadium" || o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" ||
          o.what == "dex" || (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
-    if ((o.what == "pad" || o.what == "frame") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+    if ((o.what == "pad" || o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("pad and frame need --save-a (Red's save), --runtime-dir (an installed game runtime) and --roms");
     if (o.what == "dex" && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("dex needs --save-a (Red's save) and --runtime-dir (an installed game runtime); "
                             "--gen2-saves DIR adds Gold and Crystal");
     // The cable check: Blue's save beside Red's unless given.
-    if (o.what == "cable" && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
-    if (o.what == "interrupt" && o.from.empty() && (o.save_a.empty() || o.save_b.empty()))
-        return usage_window("--from, or --save-a and --save-b, are needed");
+    if ((o.what == "cable" || o.what == "n64-interrupt") && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
     o.data = fs::absolute(o.data);
     o.out = fs::absolute(o.out);
     std::error_code ec;

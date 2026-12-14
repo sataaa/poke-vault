@@ -178,10 +178,16 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
         for (const auto& [core, rel] : pins.cores)
             if (core == g.game.core) rt.core = rt.install / platform::path_from_utf8(rel);
         rt.owner = s3d::Platform::Windows::Window::GetHWND();
-        const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), page_w(), page_h());
-        const double k = slot.empty() ? 3.0 : slot.back().scale;
-        rt.width = (int)std::round(480 * k / 3.0);
-        rt.height = (int)std::round(432 * k / 3.0);
+        if (is_n64(index)) { // the TV's screen; Stadium runs alone
+            const app::TvLayout l = app::tv_layout(page_w(), (int)page_h(), px(124));
+            rt.width = (int)l.screen.w;
+            rt.height = (int)l.screen.h;
+        } else {
+            const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), page_w(), page_h());
+            const double k = slot.empty() ? 3.0 : slot.back().scale;
+            rt.width = (int)std::round(480 * k / 3.0);
+            rt.height = (int)std::round(432 * k / 3.0);
+        }
         for (int b = 0; b < app::kGbButtonCount && b < (int)rt.keys.size(); b++) {
             const int key = m_cfg.bindings.key[b];
             rt.keys[b] = key == app::kNoBinding ? 0 : key;
@@ -637,7 +643,8 @@ void HostApp::click_running_game(int index, double boot_animation) {
 
 bool HostApp::game_windows_covered() const {
     return m_tab != Tab::Library || m_modal != Modal::None || m_dex_open || m_dex_k > 0 || m_menu_open || m_cart_menu >= 0 ||
-           m_cable_menu != 0 || m_page_t >= 0 || stadium() != nullptr || m_drag_cart >= 0 || m_drag_back >= 0;
+           m_cable_menu != 0 || m_page_t >= 0 || (stadium() != nullptr && !stadium()->runtime) || m_drag_cart >= 0 ||
+           m_drag_back >= 0;
 }
 
 // A game in the game runtime shows its own window exactly over its drawn screen, only when the

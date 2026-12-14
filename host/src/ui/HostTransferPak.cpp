@@ -74,7 +74,10 @@ void HostApp::open_transfer_pak(int game) {
     if (m_tab != Tab::Library) switch_tab(Tab::Library);
     m_pak_game = game;
     m_pak_rev = m_library->revision();
-    m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games));
+    // The game runtime's core takes one cartridge, in controller 1's Transfer Pak.
+    m_pak_runtime = route(game) == app::PlayRoute::Runtime;
+    m_pak = app::pak::Picker(app::pak::offered(*m_library, m_games, m_pak_runtime),
+                             m_pak_runtime ? app::pak::kRuntimePorts : app::pak::kPorts);
     m_pak_phase = PakPhase::Choose;
     m_pak_t = 0;
     m_pak_sc = ScrollArea{};
@@ -108,7 +111,7 @@ int HostApp::pak_port(int game) const {
 bool HostApp::refresh_pak() {
     m_pak_rev = m_library->revision();
     const app::pak::Picker before = m_pak;
-    const std::vector<std::string> out = m_pak.refresh(app::pak::offered(*m_library, m_games));
+    const std::vector<std::string> out = m_pak.refresh(app::pak::offered(*m_library, m_games, m_pak_runtime));
     if (out.empty()) return true;
     for (const std::string& id : out) PV_LOG("Transfer Pak: save '%s' can no longer be used", id.c_str());
     // The player's name can't be read from a damaged or deleted save; its cartridge's can.
@@ -126,7 +129,7 @@ void HostApp::toggle_pak_cart(int cart) {
     switch (r) {
     case app::pak::Pick::Picked:
     case app::pak::Pick::Unpicked: g_ui.play(Sfx::Tick); return;
-    case app::pak::Pick::Full: show_toast(tr(Str::PakFull)); break;
+    case app::pak::Pick::Full: show_toast(tr(m_pak.port_count() == 1 ? Str::PakFullOne : Str::PakFull)); break;
     case app::pak::Pick::Unusable: {
         if (cart < 0 || cart >= (int)m_pak.carts().size()) return;
         const auto state = m_pak.carts()[(size_t)cart].state;
@@ -252,7 +255,7 @@ void HostApp::draw_transfer_pak() {
         RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
         const String kicker = m_pak_game >= 0 ? fill(tr(Str::PakKicker), u8(m_games[m_pak_game].game.title)) : String();
         const RectF body = card_with_header(card, kicker, tr(Str::PakTitle), m_pak_game >= 0 ? game_color(m_games[m_pak_game].game.id) : t.accent);
-        text(tr(m_pak.any_ready() ? Str::PakLead : Str::PakNothing), 26, Vec2{x0, body.y + px(22)}, t.ink);
+        text(tr(!m_pak.any_ready() ? Str::PakNothing : m_pak.port_count() == 1 ? Str::PakLeadOne : Str::PakLead), 26, Vec2{x0, body.y + px(22)}, t.ink);
 
         // Captions, rings and port tags of the carts.
         {
@@ -294,10 +297,11 @@ void HostApp::draw_transfer_pak() {
             text_fit(line, 22, 16, Vec2{card.center().x - w / 2, card.y + px(128 + 381)}, inner, t.ink);
         }
 
-        // The four ports.
-        text(tr(Str::PakPorts), 20, Vec2{x0, card.y + px(128 + 408)}, t.ink_muted);
-        const double sw = (inner - px(3 * 16)) / 4;
-        for (int port = 0; port < app::pak::kPorts; port++) {
+        // The ports that can hold a cartridge, side by side across the row.
+        const int ports = m_pak.port_count();
+        text(tr(ports == 1 ? Str::PakPortsOne : Str::PakPorts), 20, Vec2{x0, card.y + px(128 + 408)}, t.ink_muted);
+        const double sw = (inner - px((ports - 1) * 16)) / ports;
+        for (int port = 0; port < ports; port++) {
             const RectF r{x0 + port * (sw + px(16)), card.y + px(128 + 444), sw, px(92)};
             const std::string& id = m_pak.in_port(port);
             const app::pak::Cart* c = m_pak.cart(id);

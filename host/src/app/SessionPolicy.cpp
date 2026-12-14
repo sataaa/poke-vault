@@ -4,13 +4,16 @@ namespace pv::app {
 
 PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom,
                      bool has_build) {
-    if (system == "gb" && core == "gambatte" && has_session_layout && has_rom) return PlayRoute::Runtime;
+    if (has_session_layout && has_rom && ((system == "gb" && core == "gambatte") || (system == "n64" && core == "mupen64plus_next")))
+        return PlayRoute::Runtime;
     return has_build ? PlayRoute::Build : PlayRoute::None;
 }
 
 bool has_session_layout(const std::string& game_id) {
     const SaveFormat f = format_for_game(game_id);
-    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal;
+    // Stadium: its own save as the core's .srm, one Gen 1 cartridge beside its ROM. Stadium 2's
+    // Gen 2 cartridges need their clock block kept out of the stage first.
+    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || game_id == "pokestadium";
 }
 
 ClockFile session_clock_file(bool runtime) { return runtime ? ClockFile::Gambatte : ClockFile::Engine; }

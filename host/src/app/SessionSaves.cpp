@@ -2,33 +2,59 @@
 
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
+#include "N64Stage.hpp"
 
 namespace pv::app {
 
 bool clear_session_slot(SaveLibrary& library, const std::string& game, const std::string& instance, std::string* err) {
     const fs::path dir = library.paths().sessions() / platform::path_from_utf8(instance);
     const fs::path saves = dir / "saves";
+    auto fail = [&](const std::string& why) {
+        if (err) *err = why;
+        PV_LOG("[%s] session folder kept: %s", instance.c_str(), why.c_str());
+        return false;
+    };
     std::error_code ec;
     std::vector<fs::path> copies;
     if (fs::exists(saves, ec)) {
-        for (auto it = fs::directory_iterator(saves, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::error_code list;
+        for (auto it = fs::directory_iterator(saves, list); !list && it != fs::directory_iterator(); it.increment(list)) {
             auto ext = it->path().extension().string();
             for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
             if (ext == ".srm") copies.push_back(it->path());
         }
+        // A partial listing may miss a copy: nothing is removed then.
+        if (list) return fail(platform::path_utf8(saves) + ": " + list.message());
     }
-    if (!ec) {
-        for (const auto& copy : copies) {
-            // The original slot is unknown. Recovery always creates a new save for this game.
-            if (library.quarantine(game, instance, copy, err).empty()) {
-                if (err && err->empty()) *err = "cannot set aside " + platform::path_utf8(copy);
-                return false;
-            }
+    ec.clear();
+    // The game's own copies first, then the Transfer Pak cartridge's copy left in a stage: the
+    // cartridge is moved only once every copy of the game went aside, and nothing is removed
+    // while one of them is still in the folder.
+    for (const auto& copy : copies) {
+        // The original slot is unknown. Recovery always creates a new save for this game.
+        if (library.quarantine(game, instance, copy, err).empty())
+            return fail(err && !err->empty() ? *err : "cannot set aside " + platform::path_utf8(copy));
+    }
+    const n64::Stage stage = n64::stage_plan(dir, game);
+    const fs::file_status cart_status = fs::status(stage.cart_save, ec);
+    if (cart_status.type() == fs::file_type::not_found) ec.clear();
+    if (fs::is_regular_file(cart_status)) {
+        // It goes back to the save it came from; with no note, or one naming no save here, it is
+        // kept under a name that says so.
+        std::string cart = n64::staged_cart_save_id(stage);
+        if (cart.empty() || !library.record(cart)) {
+            PV_LOG("[%s] the Transfer Pak cartridge's copy names %s: set aside as an unknown cartridge", instance.c_str(),
+                   cart.empty() ? "no save" : ("an unknown save '" + cart + "'").c_str());
+            cart = "unknown-cartridge";
         }
-        fs::remove_all(dir, ec);
+        if (library.quarantine(cart, instance, stage.cart_save, err).empty())
+            return fail(err && !err->empty() ? *err : "cannot set aside " + platform::path_utf8(stage.cart_save));
+    } else if (ec) {
+        return fail(platform::path_utf8(stage.cart_save) + ": " + ec.message());
     }
-    if (ec && err) *err = platform::path_utf8(dir) + ": " + ec.message();
-    return !ec;
+    fs::remove_all(dir, ec);
+    if (ec) return fail(platform::path_utf8(dir) + ": " + ec.message());
+    return true;
 }
 
 SessionSaves::Open SessionSaves::open() {

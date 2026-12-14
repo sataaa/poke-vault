@@ -245,7 +245,8 @@ void HostApp::autostart() {
         } else if (is_n64(i) && m_hh.empty()) { // without the picker
             std::vector<app::PakCart> paks;
             std::string why;
-            if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why)) start_session(i, std::move(paks));
+            const bool runtime = route(i) == app::PlayRoute::Runtime;
+            if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why, runtime)) start_session(i, std::move(paks));
             else PV_LOG("--pak: %s", why.c_str());
         } else {
             start_game(i);
@@ -811,7 +812,9 @@ void HostApp::open_error(int game_index, const app::SessionOutcome& o) {
     case app::SessionEnd::BootFailed:
         m_err_title = fill(tr(Str::BootFailedTitle), game);
         m_err_body = o.rom_problem
-                         ? tr(o.paks > 0 ? Str::PakRomBody : Str::RomMissingBody)
+                         ? tr(o.paks <= 0                                                   ? Str::RomMissingBody
+                              : game_index >= 0 && route(game_index) == app::PlayRoute::Runtime ? Str::PakRomBodyRuntime
+                                                                                                 : Str::PakRomBody)
                          : tr(Str::BootFailedBody);
         break;
     case app::SessionEnd::Crashed:

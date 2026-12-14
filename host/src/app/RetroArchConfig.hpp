@@ -22,7 +22,7 @@ struct RetroArchSession {
     fs::path runtime;                 // the installed game runtime (read only)
     fs::path dir;                     // the session folder: <data>\sessions\<instanceId>
     std::string core;                 // the catalogue's core id: "gambatte"
-    std::string video_driver = "d3d11";
+    std::string video_driver = "d3d11"; // Mupen64Plus-Next always gets "vulkan" (its ParaLLEl renderer)
     int width = 480, height = 432;    // the window, as big as the drawn screen (physical pixels)
     int spawn_x = 0, spawn_y = 0;     // where it is created: beyond every screen
     int controller_index = 0;         // XInput slot, -1 disables controller input
@@ -33,7 +33,11 @@ struct RetroArchSession {
     uint16_t link_port = 0;           // the link cable relay's port for this game (56400-56420), 0 = no cable
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
+    bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak
 };
+
+// Whether a core is a Nintendo 64 one (its controller, its renderer, its Transfer Pak).
+bool is_n64_core(const std::string& core);
 
 // The session folder's parts, created before the start.
 std::vector<std::string> session_subfolders();

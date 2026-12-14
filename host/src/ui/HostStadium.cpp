@@ -150,6 +150,10 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     }
     draw_console(h, l, console_off, powered);
     draw_tv(h, l, tv_off, open);
+    // In the game runtime the game's own window covers the TV's screen once it stands still and is on.
+    h.screen = RectF{l.screen.x + tv_off.x, l.screen.y + tv_off.y, l.screen.w, l.screen.h};
+    h.screen_open = powered && open >= 1.0;
+    h.settled = tv_off.x == 0 && console_off.y == 0 && h.off_t < 0;
 
     const RectF tv{l.tv.x + tv_off.x, l.tv.y, l.tv.w, l.tv.h};
     const RectF console{l.console.x, l.console.y + console_off.y, l.console.w, l.console.h};
@@ -204,6 +208,10 @@ void HostApp::draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& off
             band.draw(ColorF{0.93, 0.96, 1.0});
         }
         if (h.session && !h.have_frame && open >= 1.0 && h.session->seconds_since_start() > 2.0) {
+            if (!h.booting_logged) {
+                h.booting_logged = true;
+                PV_LOG("%s: Booting… shown on its screen", h.session->instance_id().c_str());
+            }
             const double a = 0.45 + 0.55 * Periodic::Sine0_1(1.2s);
             text_center(tr(Str::Booting), size, scr.center(), ColorF{hex6(0xC9D0EE), a});
         }

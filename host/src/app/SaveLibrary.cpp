@@ -1,6 +1,7 @@
 #include "SaveLibrary.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <ctime>
 #include <set>
 
@@ -8,6 +9,7 @@
 #include "../platform/Log.hpp"
 #include "Gen2Save.hpp"
 #include "Json.hpp"
+#include "N64Stage.hpp"
 
 namespace pv::app {
 
@@ -77,6 +79,21 @@ SaveFormat format_for_game(const std::string& game_id) {
 }
 
 bool has_own_save(const std::string& game_id) { return format_for_game(game_id) == SaveFormat::Stadium; }
+
+namespace {
+// A working copy's bytes in the library's form: the game runtime's .srm of a Nintendo 64 game
+// becomes the FlashRAM the library keeps. Anything else stays as it is.
+void library_form(const std::string& game_id, std::vector<uint8_t>* data) {
+    std::vector<uint8_t> flash;
+    if (has_own_save(game_id) && data->size() == n64::kSrmSize && n64::flash_from_srm(*data, &flash)) *data = std::move(flash);
+}
+// The game runtime keeps a Nintendo 64 game's save as the core's .srm.
+bool srm_working_copy(const std::string& game_id, const fs::path& working) {
+    std::string ext = path_utf8(working.extension());
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    return has_own_save(game_id) && ext == ".srm";
+}
+} // namespace
 
 std::vector<fs::path> SaveLibrary::load(std::string* err) {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -165,9 +182,22 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
         if (!l["storing"].as_bool(false) || it == m_saves.end()) continue;
         bool ok = false;
         changes.push_back({canonical_locked(it->second), platform::read_bytes(path_from_utf8(l["working"].as_string()), &ok)});
+        library_form(it->second.game_id, &changes.back().data);
         ids.insert(save_id);
         if (!ok || changes.back().data.empty()) {
             PV_LOG("storing the saves of the last session was interrupted, and the copy of '%s' is gone", save_id.c_str());
+            return {};
+        }
+        // The same checks as when the session stored them: a Game Boy cartridge whole, a Nintendo 64
+        // game's own save in the library's form. Only saves that changed were being stored.
+        const std::vector<uint8_t>& data = changes.back().data;
+        const SaveFormat format = format_for_game(it->second.game_id);
+        const bool whole = format == SaveFormat::Gen1   ? data.size() == gen1::kSramSize && gen1::check(data) == gen1::Check::Ok
+                           : format == SaveFormat::Stadium ? data.size() == kStadiumSaveSize
+                                                           : true;
+        if (!whole) {
+            PV_LOG("storing the saves of the last session was interrupted, and the copy of '%s' is not a whole save",
+                   save_id.c_str());
             return {};
         }
     }
@@ -367,6 +397,7 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
         return false;
     }
     if (!check_size(*rec, canonical, data.size(), err)) return false;
+    if (srm_working_copy(rec->game_id, working)) data = n64::srm_from_flash(data);
     // Carts with a clock (Gold, Silver, Crystal): the game reads it from its own file.
     std::vector<uint8_t> sram, block, rtc;
     if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
@@ -387,6 +418,7 @@ bool SaveLibrary::differs_from_canonical(const std::string& save_id, const fs::p
     std::vector<uint8_t> w = platform::read_bytes(working, &ok_w);
     std::vector<uint8_t> c = platform::read_bytes(canonical_path(save_id), &ok_c), sram, block;
     const std::optional<SaveRecord> rec = record(save_id);
+    if (rec) library_form(rec->game_id, &w);
     if (rec && game_has_clock(rec->game_id) && gen2::split(c, &sram, &block)) c = std::move(sram);
     return !ok_c || w != c;
 }
@@ -413,6 +445,12 @@ bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, boo
         *err = "cannot read the working copy " + path_utf8(use.working);
         return false;
     }
+    if (srm_working_copy(r.game_id, use.working) && data->size() != n64::kSrmSize && !data->empty()) {
+        *err = path_utf8(use.working) + " has " + std::to_string(data->size()) + " bytes, the core's save has " +
+               std::to_string(n64::kSrmSize);
+        return false;
+    }
+    library_form(r.game_id, data);
     if (!check_size(r, use.working, data->size(), err)) return false;
     if (use.port > 0 && (data->size() != gen1::kSramSize || gen1::check(*data) != gen1::Check::Ok)) {
         *err = path_utf8(use.working) + (data->size() != gen1::kSramSize
@@ -447,6 +485,22 @@ CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const pla
         std::string why;
         if (!read_working_copy(*rec, u, must_exist, &c.data, &why)) return fail(u.save_id, why);
         if (c.data.empty()) continue; // the game never saved in this session
+        // A Transfer Pak cartridge is stored only when Stadium changed more than what it writes on
+        // every boot, a Nintendo 64 game's own save only when it changed at all: a look at the
+        // game makes no new version.
+        if (u.port > 0 || has_own_save(rec->game_id)) {
+            bool had = false;
+            const std::vector<uint8_t> before = platform::read_bytes(canonical, &had);
+            if (had && (u.port > 0 ? !n64::cart_changed(before, c.data) : before == c.data)) {
+                PV_LOG("save '%s' unchanged by the session: not stored", u.save_id.c_str());
+                continue;
+            }
+            // No save yet, and the game never wrote one: its FlashRAM is still erased.
+            if (!had && u.port == 0 && std::all_of(c.data.begin(), c.data.end(), [](uint8_t b) { return b == 0xFF; })) {
+                PV_LOG("save '%s' still empty after the session: not stored", u.save_id.c_str());
+                continue;
+            }
+        }
         changes.push_back(std::move(c));
         ids.push_back(u.save_id);
     }
@@ -640,6 +694,26 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
                        platform::timestamp_human() + "\n";
     if (!platform::write_text_atomic(dir / "INFO.txt", note, err)) return {};
     fs::path dst = dir / working.filename();
+    // A Nintendo 64 game's .srm is set aside in the library's form, so it can be kept as a save.
+    std::string game = save_id;
+    if (auto it = m_saves.find(save_id); it != m_saves.end()) game = it->second.game_id;
+    if (srm_working_copy(game, working)) {
+        bool ok = false;
+        std::vector<uint8_t> data = platform::read_bytes(working, &ok);
+        if (ok && data.size() == n64::kSrmSize) {
+            library_form(game, &data);
+            dst = dir / path_from_utf8(game + ".sav");
+            if (!platform::write_file_atomic(dst, data.data(), data.size(), err)) return fs::path();
+            fs::remove(working, ec);
+            if (ec) PV_LOG("set aside %s as %s, but the copy stays: %s", path_utf8(working).c_str(), path_utf8(dst).c_str(),
+                           ec.message().c_str());
+            touch();
+            return dst;
+        }
+        // Not the core's size: kept as it is, under its own name.
+        PV_LOG("%s has %zu bytes, not the core's %zu: set aside as it is", path_utf8(working).c_str(), data.size(),
+               n64::kSrmSize);
+    }
     fs::rename(working, dst, ec);
     if (ec) {
         // Different volume or locked file: copy, then leave the original in place.

@@ -32,8 +32,13 @@ const char* const kHotkeys[] = {
 };
 
 const char* const kPadButtons[] = {"a", "b", "select", "start", "right", "left", "up", "down"};
+// The Nintendo 64 controller on the RetroPad, as Mupen64Plus-Next reads it: A is the RetroPad's
+// B, B its Y, Z its L2; the stick is the left stick and the C buttons the right one.
+const char* const kN64PadButtons[] = {"b", "y", "l2", "start", "right", "left", "up", "down"};
 
 } // namespace
+
+bool is_n64_core(const std::string& core) { return core == "mupen64plus_next"; }
 
 std::vector<std::string> session_subfolders() {
     return {"saves", "states", "system", "screenshots", "logs", "cache", "config", "remaps", "playlists",
@@ -200,7 +205,7 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"audio_sync", "true"},
         // The window: no border, no menu bar, transparent, created beyond every screen at the
         // size of the drawn screen. The host places it and makes it visible.
-        {"video_driver", s.video_driver},
+        {"video_driver", is_n64_core(s.core) ? "vulkan" : s.video_driver},
         {"video_vsync", "true"},
         {"video_swap_interval", "1"},
         {"video_threaded", "false"},
@@ -293,10 +298,33 @@ Settings retroarch_settings(const RetroArchSession& s) {
     // On the keyboard and on any controller (the autoconfig profiles may bind a button to the menu).
     for (const char* key : kHotkeys)
         for (const char* form : {"", "_btn", "_axis", "_mbtn"}) o.push_back({std::string(key) + form, "nul"});
+    if (!is_n64_core(s.core)) {
+        for (size_t i = 0; i < s.keys.size(); i++)
+            o.push_back({std::string("input_player1_") + kPadButtons[i], s.keys[i] ? retroarch_key_name(s.keys[i]) : "nul"});
+        // The buttons a Game Boy does not have.
+        for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) o.push_back({std::string("input_player1_") + b, "nul"});
+        return o;
+    }
+    // A Nintendo 64 controller: A, B, Start and the D-pad are the player's Game Boy keys, Select is
+    // Z; W A S D the stick, Q and E the L and R buttons, I J K L the C buttons. A fixed key the
+    // player gave to a Game Boy button keeps that meaning.
     for (size_t i = 0; i < s.keys.size(); i++)
-        o.push_back({std::string("input_player1_") + kPadButtons[i], s.keys[i] ? retroarch_key_name(s.keys[i]) : "nul"});
-    // The buttons a Game Boy does not have.
-    for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) o.push_back({std::string("input_player1_") + b, "nul"});
+        o.push_back({std::string("input_player1_") + kN64PadButtons[i], s.keys[i] ? retroarch_key_name(s.keys[i]) : "nul"});
+    auto fixed = [&](const char* name, int vk) {
+        const bool taken = std::find(s.keys.begin(), s.keys.end(), vk) != s.keys.end();
+        o.push_back({std::string("input_player1_") + name, taken ? "nul" : retroarch_key_name(vk)});
+    };
+    fixed("l_y_minus", 'W');
+    fixed("l_x_minus", 'A');
+    fixed("l_y_plus", 'S');
+    fixed("l_x_plus", 'D');
+    fixed("l", 'Q');
+    fixed("r", 'E');
+    fixed("r_y_minus", 'I');
+    fixed("r_x_minus", 'J');
+    fixed("r_y_plus", 'K');
+    fixed("r_x_plus", 'L');
+    for (const char* b : {"a", "x", "select", "r2", "l3", "r3"}) o.push_back({std::string("input_player1_") + b, "nul"});
     return o;
 }
 
@@ -318,12 +346,32 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"gambatte_gb_bootloader", "disabled"},
         };
     }
+    if (is_n64_core(s.core)) {
+        o = {
+            // ParaLLEl on Vulkan: the other renderer breaks in Stadium's menus.
+            {"mupen64plus-rdp-plugin", "parallel"},
+            {"mupen64plus-rsp-plugin", "parallel"},
+            {"mupen64plus-cpucore", "dynamic_recompiler"},
+            {"mupen64plus-parallel-rdp-upscaling", "1x"},
+            {"mupen64plus-aspect", "4:3"},
+            // One cartridge for the whole core: only controller 1 may hold it, the others never
+            // (they would write the same file).
+            {"mupen64plus-pak1", s.transfer_pak ? "transfer" : "none"},
+            {"mupen64plus-pak2", "none"},
+            {"mupen64plus-pak3", "none"},
+            {"mupen64plus-pak4", "none"},
+        };
+    }
     auto set = [&](const std::string& k, const std::string& v) {
         auto it = std::find_if(o.begin(), o.end(), [&](const auto& kv) { return kv.first == k; });
         if (it != o.end()) it->second = v;
         else o.push_back({k, v});
     };
     for (const auto& [k, v] : s.core_options) set(k, v);
+    if (is_n64_core(s.core)) { // the catalogue cannot change the cartridge rule
+        set("mupen64plus-pak1", s.transfer_pak ? "transfer" : "none");
+        for (const char* k : {"mupen64plus-pak2", "mupen64plus-pak3", "mupen64plus-pak4"}) set(k, "none");
+    }
     if (s.core == "gambatte" && s.link_port) {
         // The link cable: a client of the host's relay on 127.0.0.1, never a server.
         set("gambatte_gb_link_mode", "Network Client");

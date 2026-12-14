@@ -90,7 +90,8 @@ struct RuntimeGame {
 struct PakCart {
     int port = 1; // 1-4
     std::string save_id, game_id;
-    fs::path rom; // the installed ROM of that game
+    fs::path rom; // the installed ROM of that game (its recompiled build's copy)
+    RomSource source; // the game's ROM in the ROMs folder (the game runtime)
 };
 
 struct SessionSettings {
