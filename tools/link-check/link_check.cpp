@@ -6,6 +6,8 @@
 //   link-check cable-saves . Gold, Silver and Crystal saves for those checks (cable.cpp)
 //   link-check runtime ...   one game in the game runtime through CONTINUE, a save and a clean close
 //                            (RuntimeJourney.cpp)
+//   link-check journey ...   one library from a fresh install through setup, both cables, Stadium and
+//                            Stadium 2 (window.cpp)
 //
 // Every game is muted. Exit code 0 only when every check passed.
 #define NOMINMAX
@@ -13,6 +15,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 int window_main(int argc, char** argv); // window.cpp
 int runtime_journey(int argc, char** argv, bool save_game);
@@ -25,9 +28,14 @@ int main(int argc, char** argv) {
     const std::string mode = argc >= 2 ? argv[1] : "";
     if (mode == "runtime") return runtime_journey(argc, argv, true);
     if (mode == "window") return window_main(argc, argv);
+    if (mode == "journey") { // a case of the window checks with options of its own
+        std::vector<char*> args = {argv[0], (char*)"window", (char*)"journey"};
+        for (int i = 2; i < argc; i++) args.push_back(argv[i]);
+        return window_main((int)args.size(), args.data());
+    }
     if (mode == "clock") return clock_main(argc, argv);
     if (mode == "cable" || mode == "cable-saves") return cable_main(argc, argv);
-    fprintf(stderr, "usage: link-check window|clock|cable|cable-saves|runtime ...\n"
+    fprintf(stderr, "usage: link-check window|journey|clock|cable|cable-saves|runtime ...\n"
                     "  (each mode says what it needs when it is started without arguments)\n");
     return 2;
 }

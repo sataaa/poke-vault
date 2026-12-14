@@ -451,6 +451,7 @@ void HostApp::run_frame() {
     poll_roms();
     handle_dropped_files();
     if (m_onboarding) {
+        run_then_open(true); // a check's presses on the setup steps
         draw_onboarding();
         draw_toast();
         draw_tooltips();
@@ -472,107 +473,7 @@ void HostApp::run_frame() {
         for (const app::Cable& c : cables) unplug_cable(c.id);
     }
     handle_global_keys();
-    if (!m_opts.then_open.empty() && g_ui.clock + 1e-6 >= m_opts.then_open_at) {
-        std::string tab = std::exchange(m_opts.then_open, {});
-        // A comma list: the next one 3 s later.
-        if (const size_t comma = tab.find(','); comma != std::string::npos) {
-            m_opts.then_open = tab.substr(comma + 1);
-            m_opts.then_open_at = g_ui.clock + 3.0;
-            tab.resize(comma);
-        }
-        const bool test = m_opts.mute && m_opts.data_dir.has_value();
-        if (test && tab.rfind("menu-", 0) == 0) {
-            // A handheld's menu (1-based), as a click on the focused handheld opens it.
-            const int n = std::atoi(tab.c_str() + 5) - 1;
-            if (n >= 0 && n < (int)m_hh.size()) {
-                set_focus(n);
-                open_handheld_menu(*m_hh[n], -1);
-                PV_LOG("--then-open %s: menu of handheld %d open", tab.c_str(), n + 1);
-            } else {
-                PV_LOG("--then-open %s: no such handheld", tab.c_str());
-            }
-        } else if (test && tab == "close-menu") {
-            close_handheld_menu();
-            m_cable_menu = 0;
-        } else if (test && tab == "cable-menu") {
-            // The menu of the first cable, at the middle of its line, as a click there opens it.
-            const DrawnCable* c = nullptr;
-            for (const DrawnCable& d : m_cables)
-                if (d.out_t < 0 && !d.points.empty()) c = &d;
-            if (c) {
-                close_handheld_menu();
-                m_cable_menu = c->id;
-                m_cable_menu_at = c->points[c->points.size() / 2];
-                m_cable_menu_t = 0;
-                PV_LOG("--then-open cable-menu: open at %.0f,%.0f", m_cable_menu_at.x, m_cable_menu_at.y);
-            } else {
-                PV_LOG("--then-open cable-menu: no cable");
-            }
-        } else if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
-            // Open for 3 s, then the rest of the list.
-            open_dex();
-            m_opts.then_open = "pokedex-close" + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
-            m_opts.then_open_at = g_ui.clock + 3.0;
-        } else if (tab == "pokedex-open" && m_opts.mute && m_opts.data_dir) open_dex(); // stays open
-        else if (tab == "pokedex-close" && m_opts.mute && m_opts.data_dir) close_dex();
-        else if (tab.rfind("wait-", 0) == 0) {
-            char* end = nullptr;
-            const double s = std::strtod(tab.c_str() + 5, &end);
-            if (end == tab.c_str() + 5 || *end || !(s >= 0) || s > 3600)
-                PV_LOG("--then-open %s: not a number of seconds from 0 to 3600; not waiting", tab.c_str());
-            else m_opts.then_open_at = g_ui.clock + s;
-        } else if (tab.rfind("turn-off-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
-            // Handheld N (1-based) turned off, as Turn off in its menu does.
-            const int n = std::atoi(tab.c_str() + 9) - 1;
-            if (n >= 0 && n < (int)m_hh.size()) {
-                PV_LOG("--then-open %s: turning off handheld %d", tab.c_str(), n + 1);
-                request_turn_off(*m_hh[n]);
-            } else {
-                PV_LOG("--then-open %s: no such handheld", tab.c_str());
-            }
-        }
-        else if (tab == "volume" && m_opts.mute && m_opts.data_dir && !m_hh.empty()) m_volume_serial = m_hh.back()->serial;
-        else if (tab.rfind("play-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
-            if (const int gi = game_index(tab.substr(5)); gi >= 0) start_game(gi);
-            else PV_LOG("--then-open %s: no such cartridge on the shelf", tab.c_str());
-        }
-        else if ((tab == "key-ctrl-tab" || tab == "key-ctrl-shift-tab") && m_opts.mute && m_opts.data_dir) {
-            // As the keyboard hook hands the shortcut over from a game window in front.
-            PV_LOG("--then-open %s", tab.c_str());
-            host_key_presses.fetch_or(1u << (tab == "key-ctrl-tab" ? app::kHostKeyNextGame : app::kHostKeyPrevGame));
-        }
-        else if (tab.rfind("confirm-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
-            // Stadium's confirm, as Play opens it while games run (also without a Stadium build).
-            if (const int gi = game_index(tab.substr(8)); gi >= 0 && running()) ask_turn_off_for(gi);
-            else PV_LOG("--then-open %s: no such cartridge, or no game running", tab.c_str());
-        }
-        else if (tab == "click-undo" && m_opts.mute && m_opts.data_dir) {
-            PV_LOG("--then-open click-undo: %s", undo_acts() && toast_alpha() >= 1.0 ? "the pill is shown" : "no Undo pill shown");
-            m_click_undo = 2;
-        }
-        else if (tab.rfind("pad-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
-            inject_pad(tab);
-            if (!m_opts.then_open.empty()) m_opts.then_open_at = g_ui.clock + 0.4; // presses come quicker than tabs
-        }
-        else if (tab == "undo" && m_opts.mute && m_opts.data_dir) {
-            PV_LOG("--then-open undo: %s", undo_offered() ? "Undo pressed" : "no Undo offered");
-            undo_last();
-        }
-        else if (tab == "fullscreen" && m_opts.mute && m_opts.data_dir) toggle_fullscreen();
-        else if (tab.rfind("front-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
-            // Who is in front, as if so (a desktop nobody sees has no foreground window): the strip's look.
-            const std::string who = tab.substr(6);
-            if (who == "app") m_front_test = (int)app::frame::Front::Host;
-            else if (who == "game") m_front_test = (int)app::frame::Front::Game;
-            else if (who == "other") m_front_test = (int)app::frame::Front::Other;
-            else if (who == "real") m_front_test = -1;
-            else PV_LOG("--then-open %s: not front-app, front-game, front-other or front-real (nothing changed)", tab.c_str());
-        }
-        else if (tab == "library") switch_tab(Tab::Library);
-        else if (tab == "saves") switch_tab(Tab::Saves);
-        else if (tab == "settings") switch_tab(Tab::Settings);
-        else PV_LOG("--then-open %s: no such tab", tab.c_str());
-    }
+    run_then_open();
     handle_pad_menu();
 
     refresh_dex();
@@ -632,6 +533,165 @@ void HostApp::run_frame() {
     focus_game_or_host();
     if (std::exchange(m_pad_state_log, false)) log_pad_state();
     if (std::exchange(m_save_config_later, false)) save_config();
+}
+
+bool HostApp::test_folder_answer(const char* purpose, std::filesystem::path& dir) {
+    dir.clear();
+    if (!test_offline()) return false;
+    for (auto it = m_opts.pick_folder.begin(); it != m_opts.pick_folder.end(); ++it) {
+        if (it->first != purpose) continue;
+        dir = it->second;
+        m_opts.pick_folder.erase(it);
+        PV_LOG("--pick-folder: the %s folder dialog answered with %s", purpose, platform::path_utf8(dir).c_str());
+        return true;
+    }
+    PV_LOG("--pick-folder: no %s answer left; the folder dialog is cancelled", purpose);
+    return true;
+}
+
+void HostApp::run_then_open(bool setup) {
+    if (m_opts.then_open.empty() || g_ui.clock + 1e-6 < m_opts.then_open_at) return;
+    if (setup) {
+        // On the setup steps only presses, waits and the game runtime's steps; the rest waits for the shelf.
+        const std::string next = m_opts.then_open.substr(0, m_opts.then_open.find(','));
+        if (next.rfind("pad-", 0) != 0 && next.rfind("wait-", 0) != 0 && next != "runtime-folder") return;
+    }
+    std::string tab = std::exchange(m_opts.then_open, {});
+    // A comma list: the next one 3 s later.
+    if (const size_t comma = tab.find(','); comma != std::string::npos) {
+        m_opts.then_open = tab.substr(comma + 1);
+        m_opts.then_open_at = g_ui.clock + 3.0;
+        tab.resize(comma);
+    }
+    const bool test = m_opts.mute && m_opts.data_dir.has_value();
+    if (test && tab.rfind("menu-", 0) == 0) {
+        // A handheld's menu (1-based), as a click on the focused handheld opens it.
+        const int n = std::atoi(tab.c_str() + 5) - 1;
+        if (n >= 0 && n < (int)m_hh.size()) {
+            set_focus(n);
+            open_handheld_menu(*m_hh[n], -1);
+            PV_LOG("--then-open %s: menu of handheld %d open", tab.c_str(), n + 1);
+        } else {
+            PV_LOG("--then-open %s: no such handheld", tab.c_str());
+        }
+    } else if (test && tab == "close-menu") {
+        close_handheld_menu();
+        m_cable_menu = 0;
+    } else if (test && tab == "cable-menu") {
+        // The menu of the first cable, at the middle of its line, as a click there opens it.
+        const DrawnCable* c = nullptr;
+        for (const DrawnCable& d : m_cables)
+            if (d.out_t < 0 && !d.points.empty()) c = &d;
+        if (c) {
+            close_handheld_menu();
+            m_cable_menu = c->id;
+            m_cable_menu_at = c->points[c->points.size() / 2];
+            m_cable_menu_t = 0;
+            PV_LOG("--then-open cable-menu: open at %.0f,%.0f", m_cable_menu_at.x, m_cable_menu_at.y);
+        } else {
+            PV_LOG("--then-open cable-menu: no cable");
+        }
+    } else if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
+        // Open for 3 s, then the rest of the list.
+        open_dex();
+        m_opts.then_open = "pokedex-close" + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+        m_opts.then_open_at = g_ui.clock + 3.0;
+    } else if (tab == "pokedex-open" && m_opts.mute && m_opts.data_dir) open_dex(); // stays open
+    else if (tab == "pokedex-close" && m_opts.mute && m_opts.data_dir) close_dex();
+    else if (tab.rfind("wait-", 0) == 0 && tab != "wait-runtime") {
+        char* end = nullptr;
+        const double s = std::strtod(tab.c_str() + 5, &end);
+        if (end == tab.c_str() + 5 || *end || !(s >= 0) || s > 3600)
+            PV_LOG("--then-open %s: not a number of seconds from 0 to 3600; not waiting", tab.c_str());
+        else m_opts.then_open_at = g_ui.clock + s;
+    } else if (tab.rfind("turn-off-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+        // Handheld N (1-based) turned off, as Turn off in its menu does.
+        const int n = std::atoi(tab.c_str() + 9) - 1;
+        if (n >= 0 && n < (int)m_hh.size()) {
+            PV_LOG("--then-open %s: turning off handheld %d", tab.c_str(), n + 1);
+            request_turn_off(*m_hh[n]);
+        } else {
+            PV_LOG("--then-open %s: no such handheld", tab.c_str());
+        }
+    }
+    else if (tab == "volume" && m_opts.mute && m_opts.data_dir && !m_hh.empty()) m_volume_serial = m_hh.back()->serial;
+    else if (tab.rfind("play-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+        if (const int gi = game_index(tab.substr(5)); gi >= 0) start_game(gi);
+        else PV_LOG("--then-open %s: no such cartridge on the shelf", tab.c_str());
+    }
+    else if ((tab == "key-ctrl-tab" || tab == "key-ctrl-shift-tab") && m_opts.mute && m_opts.data_dir) {
+        // As the keyboard hook hands the shortcut over from a game window in front.
+        PV_LOG("--then-open %s", tab.c_str());
+        host_key_presses.fetch_or(1u << (tab == "key-ctrl-tab" ? app::kHostKeyNextGame : app::kHostKeyPrevGame));
+    }
+    else if (tab.rfind("confirm-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+        // Stadium's confirm, as Play opens it while games run (also without a Stadium build).
+        if (const int gi = game_index(tab.substr(8)); gi >= 0 && running()) ask_turn_off_for(gi);
+        else PV_LOG("--then-open %s: no such cartridge, or no game running", tab.c_str());
+    }
+    else if (tab == "click-undo" && m_opts.mute && m_opts.data_dir) {
+        PV_LOG("--then-open click-undo: %s", undo_acts() && toast_alpha() >= 1.0 ? "the pill is shown" : "no Undo pill shown");
+        m_click_undo = 2;
+    }
+    else if (tab.rfind("pad-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+        if (!inject_pad(tab) && m_onboarding) {
+            // A press the setup step did not take would leave the rest landing on the wrong buttons.
+            PV_LOG("--then-open %s: not taken on the setup step; the rest of the list is dropped", tab.c_str());
+            m_opts.then_open.clear();
+        }
+        if (!m_opts.then_open.empty()) m_opts.then_open_at = g_ui.clock + 0.4; // presses come quicker than tabs
+    }
+    else if (tab == "undo" && m_opts.mute && m_opts.data_dir) {
+        PV_LOG("--then-open undo: %s", undo_offered() ? "Undo pressed" : "no Undo offered");
+        undo_last();
+    }
+    else if (tab == "fullscreen" && m_opts.mute && m_opts.data_dir) toggle_fullscreen();
+    else if (tab.rfind("front-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+        // Who is in front, as if so (a desktop nobody sees has no foreground window): the strip's look.
+        const std::string who = tab.substr(6);
+        if (who == "app") m_front_test = (int)app::frame::Front::Host;
+        else if (who == "game") m_front_test = (int)app::frame::Front::Game;
+        else if (who == "other") m_front_test = (int)app::frame::Front::Other;
+        else if (who == "real") m_front_test = -1;
+        else PV_LOG("--then-open %s: not front-app, front-game, front-other or front-real (nothing changed)", tab.c_str());
+    }
+    else if (tab == "runtime-folder" && test) {
+        // The game runtime step's "Use a folder", as its button does (the folder comes from --pick-folder).
+        if (m_onboarding && m_onboard_step == kOnboardRuntimeStep && m_runtime && !m_runtime->busy()) {
+            PV_LOG("--then-open runtime-folder: Use a folder");
+            runtime_pick_folder();
+        } else {
+            PV_LOG("--then-open runtime-folder: not on the game runtime step, or a job runs; the rest of the list is dropped");
+            m_opts.then_open.clear();
+        }
+    }
+    else if (tab == "wait-runtime" && test) {
+        // The list waits while the game runtime is being installed (or its job has not begun yet), at most
+        // 10 minutes; when the install ends anything but ready, the rest is dropped (no press may land on
+        // Try again or Download). The state is read afresh, not from the last frame's copy.
+        if (m_wait_runtime_until < 0) m_wait_runtime_until = g_ui.clock + 600.0;
+        const app::RuntimeStatus now = m_runtime ? m_runtime->status() : app::RuntimeStatus{};
+        const bool ready = m_runtime && now.installed_set > 0 && now.bad_files.empty() &&
+                           (now.state == app::RuntimeState::Ready || now.state == app::RuntimeState::UpdateAvailable);
+        const bool ended_badly = now.state == app::RuntimeState::Failed || now.state == app::RuntimeState::Damaged;
+        if (ready) {
+            m_wait_runtime_until = -1;
+            PV_LOG("--then-open wait-runtime: the game runtime is ready");
+            if (!m_opts.then_open.empty()) m_opts.then_open_at = g_ui.clock + 1.0;
+        } else if (!m_runtime || ended_badly || g_ui.clock >= m_wait_runtime_until) {
+            PV_LOG("--then-open wait-runtime: the game runtime is not ready (state %d, error %d%s); the rest of the list is dropped",
+                   (int)now.state, (int)now.error, ended_badly || !m_runtime ? "" : ", 10 minutes passed");
+            m_wait_runtime_until = -1;
+            m_opts.then_open.clear();
+        } else { // busy, paused, or the job not begun yet
+            m_opts.then_open = "wait-runtime" + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+            m_opts.then_open_at = g_ui.clock + 0.5;
+        }
+    }
+    else if (tab == "library") switch_tab(Tab::Library);
+    else if (tab == "saves") switch_tab(Tab::Saves);
+    else if (tab == "settings") switch_tab(Tab::Settings);
+    else PV_LOG("--then-open %s: no such tab", tab.c_str());
 }
 
 void HostApp::draw_current_page(bool stage) {

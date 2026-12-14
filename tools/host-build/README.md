@@ -29,7 +29,12 @@ tools/host-build/build.sh
    It also writes `App/Resource.rc` without the optional engine fonts and soundfont, draws an original ball icon, and writes `pvcore.vcxproj` (`src/app` and `src/platform` as one static library), `host_tests.vcxproj`, `pv-firewall.vcxproj` (the firewall helper), `firewall-check.vcxproj` (the by-hand firewall check) and `link-check.vcxproj` on top of it, and `all.proj`, which builds a list of them. A file is only rewritten when its content changes.
 4. **Build.** `build.bat` opens a VS 2022 developer prompt with `-vcvars_ver=14.44` and refuses any other toolset, then runs `msbuild all.proj /m` with `SIV3D_0_6_16` set to the unpacked SDK: the projects side by side, each one compiling on every core (`/MP`), only what changed.
 5. **Test.** `build.sh` runs `host_tests.exe`. When the tests, the files they read and the folders they are given are the same as when they last passed, they are not run again.
-6. **Install.** `PokeVault.exe`, `pv-firewall.exe`, `games.json`, `runtime.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `firewall-check.exe`, `firewall-check.bat`, a copy of `pv-firewall.exe` and `runtime.json` go to `firewall-check\` beside the build folder (see "Checking the firewall rule by hand" in the main README). With `PV_LINK_CHECK=1`, `link-check.exe` goes to `link-check\` beside the build folder (see "Window checks" and "Checking the link cable in the game runtime" in the [main README](../../README.md)); it is not part of the app.
+6. **Install.** `PokeVault.exe`, `pv-firewall.exe`, `games.json`, `runtime.json`, `assets\fonts`, `assets\sounds` and `THIRD-PARTY-NOTICES.txt` go to the app folder. `firewall-check.exe`, `firewall-check.bat`, a copy of `pv-firewall.exe` and `runtime.json` go to `firewall-check\` beside the build folder (see "Checking the firewall rule by hand" in the main README). With `PV_LINK_CHECK=1`, `link-check.exe` goes to `link-check\` beside the build folder (see "Window checks" and "Checking the link cable in the game runtime" in the [main README](../../README.md)); it is not part of the app. Its `journey` command runs one library from a fresh install through every leg (see "The whole journey" there), for example:
+
+   ```
+   link-check.exe journey --app D:\pv\app --root D:\pv\journey-1 --runtime-from D:\pv\runtime-archives ^
+     --runtime-dir D:\pv\retroarch --roms D:\pv\roms --save-a D:\pv\saves\red_viridian_pc_pokedex.sav
+   ```
 
 The build log is `build.log` in the build folder. A successful build has `HOST_BUILD_EXIT=0` and ends with the time of each stage (prepare, toolchain, compile, tests, install).
 

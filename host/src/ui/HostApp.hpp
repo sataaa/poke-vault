@@ -61,6 +61,11 @@ struct StartupOptions {
     std::string sign_in_user;   // --sign-in-user NAME: the sign-in card opens with this name filled in (checks)
     double sign_out_at = -1;    // --sign-out-at S: Sign out is pressed S seconds after the start (checks)
     bool inert_account = false; // --inert-account: muted games get the stored account with achievements off (checks)
+    // --pick-folder: the answers of the folder dialogs (checks), each for one dialog: runtime=DIR (the game
+    // runtime's "Use a folder") or roms=DIR (the ROMs folder). Once given, no real dialog opens: a dialog
+    // without an answer left is cancelled, and nothing is downloaded.
+    std::deque<std::pair<std::string, std::filesystem::path>> pick_folder;
+    bool pick_folder_given = false;
 };
 
 struct DetectedController {
@@ -335,7 +340,14 @@ private:
     // Controllers that may move the host UI, and what they pressed this frame (g_ui.pad_nav).
     void update_pad_nav();
     app::nav::Gate pad_gate() const;
-    void inject_pad(const std::string& what); // --then-open pad-<slot>-<button> (checks)
+    bool inject_pad(const std::string& what); // --then-open pad-<slot>-<button> (checks): false if not taken by the host UI
+    void run_then_open(bool setup = false);   // the next --then-open step, when its time has come (setup: only the setup's steps)
+    static constexpr int kOnboardRuntimeStep = 1; // setup steps: Name, Game runtime, ROMs folder, Firewall
+    // --pick-folder (checks): true when the dialog is answered by the list; `dir` is then the answer, or empty
+    // when the list has none for that dialog (as Cancel).
+    bool test_folder_answer(const char* purpose, std::filesystem::path& dir);
+    bool test_offline() const { return m_opts.pick_folder_given && m_opts.mute && m_opts.data_dir.has_value(); }
+    double m_wait_runtime_until = -1; // --then-open wait-runtime: when waiting ends without a ready runtime
     void log_pad_state();                     // what the host UI shows after a simulated press (checks)
     void toggle_fullscreen();
     // The app's own title strip (HostFrame.cpp): above the page, drawn the same whether the app
