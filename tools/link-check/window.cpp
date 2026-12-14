@@ -1220,6 +1220,10 @@ private:
         double x1 = 0, y1 = 0, x2 = 0, y2 = 0, size = 0;
         require(sscanf(log.c_str() + at, ": plug ends %lf,%lf and %lf,%lf, size %lf", &x1, &y1, &x2, &y2, &size) == 5,
                 "cannot read the plug end positions");
+        // host.log gives page positions; the page sits below the app's title strip in the picture.
+        const int strip = strip_px();
+        y1 += strip;
+        y2 += strip;
         auto plug_level = [&](double cx, double cy) {
             double sum = 0;
             int n = 0;
@@ -1335,6 +1339,7 @@ private:
             const std::string label = log.substr(at + 12, q - at - 12);
             double x = 0, y = 0, lw = 0, lh = 0;
             require(sscanf(log.c_str() + q, "' at %lf,%lf,%lfx%lf", &x, &y, &lw, &lh) == 4, "cannot read a label box");
+            y += strip_px(); // a page position; the page sits below the app's title strip in the picture
             at = q;
             // The background just left of the label; ink = clearly different from it.
             auto px = [&](int X, int Y) { return &m_last[((size_t)Y * m_last_w + X) * 4]; };
