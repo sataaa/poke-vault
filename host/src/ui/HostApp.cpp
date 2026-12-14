@@ -454,10 +454,28 @@ void HostApp::run_frame() {
                 PV_LOG("--then-open cable-menu: no cable");
             }
         } else if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
+            // Open for 3 s, then the rest of the list.
             open_dex();
-            m_opts.then_open = "pokedex-close";
+            m_opts.then_open = "pokedex-close" + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
             m_opts.then_open_at = g_ui.clock + 3.0;
-        } else if (tab == "pokedex-close" && m_opts.mute && m_opts.data_dir) close_dex();
+        } else if (tab == "pokedex-open" && m_opts.mute && m_opts.data_dir) open_dex(); // stays open
+        else if (tab == "pokedex-close" && m_opts.mute && m_opts.data_dir) close_dex();
+        else if (tab.rfind("wait-", 0) == 0) {
+            char* end = nullptr;
+            const double s = std::strtod(tab.c_str() + 5, &end);
+            if (end == tab.c_str() + 5 || *end || !(s >= 0) || s > 3600)
+                PV_LOG("--then-open %s: not a number of seconds from 0 to 3600; not waiting", tab.c_str());
+            else m_opts.then_open_at = g_ui.clock + s;
+        } else if (tab.rfind("turn-off-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+            // Handheld N (1-based) turned off, as Turn off in its menu does.
+            const int n = std::atoi(tab.c_str() + 9) - 1;
+            if (n >= 0 && n < (int)m_hh.size()) {
+                PV_LOG("--then-open %s: turning off handheld %d", tab.c_str(), n + 1);
+                request_turn_off(*m_hh[n]);
+            } else {
+                PV_LOG("--then-open %s: no such handheld", tab.c_str());
+            }
+        }
         else if (tab == "volume" && m_opts.mute && m_opts.data_dir && !m_hh.empty()) m_volume_serial = m_hh.back()->serial;
         else if (tab == "play-pokeyellow" && m_opts.mute && m_opts.data_dir) {
             if (const int yellow = game_index("pokeyellow"); yellow >= 0) start_game(yellow);

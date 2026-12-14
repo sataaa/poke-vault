@@ -47,7 +47,9 @@ public:
     bool owned_by(uint32_t process_id) const;
     bool status(int timeout_ms = 250) const;
     bool request_save_and_status() const; // true when status answered, not a save acknowledgement
-    bool read(uint32_t address, uint32_t length, std::vector<uint8_t>* out) const;
+    // Each request has its own socket, and the reply must name the same command, address and
+    // length, so a late reply can never answer a later request.
+    bool read(uint32_t address, uint32_t length, std::vector<uint8_t>* out, int timeout_ms = 500) const;
 
     // Test tools only. The pad sender may run alongside memory reads.
     bool button(int id, bool down) const;

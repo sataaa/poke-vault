@@ -288,8 +288,9 @@ constexpr const char32_t* kEnglish[] = {
     U"Silver",
     U"Crystal",
     U"No.{}",
-    U"No Pokémon yet. Catch one and save in the game, then turn the game off: it will be waiting here!",
+    U"No Pokémon yet. Saved catches show here, and catches in a running game once it has loaded a save.",
     U"Nothing is missing. You own every Pokémon here!",
+    U"Caught, not saved yet",
     // Transfer Pak
     U"{} · Transfer Pak",
     U"Put a cartridge in the Transfer Pak?",

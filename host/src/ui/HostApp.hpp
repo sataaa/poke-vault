@@ -110,6 +110,9 @@ private:
         bool settled = false;       // it is at its place and size on the stage
         int controller_index = -1;
         bool runtime = false;                // played by the game runtime (cabled through the relay)
+        uint64 dex_read_seq = 0;             // the last memory read the Pokédex took from its session
+        std::optional<app::gen1::OwnedSet> dex_live; // its owned flags as last read; none: not readable
+        std::string dex_logged;              // what host.log last said about them
         mutable bool booting_logged = false; // host.log has said Booting… is shown
     };
 
@@ -310,7 +313,9 @@ private:
     void switch_tab(Tab t);
     // Pokédex overlay
     void load_dex_pictures();
-    void refresh_dex(); // owned species, read again only when the library changes
+    void refresh_dex(); // owned species: saves read again when the library changes, running games while open
+    void read_live_dex();
+    void pop_dex_tile(int number);
     void open_dex();
     void close_dex();
     void set_dex_filter(app::dex::Filter f);
@@ -543,7 +548,15 @@ private:
     ScrollArea m_dex_sc; // the grid (design pixels)
     uint64 m_dex_rev = 0;
     int m_dex_size = app::dex::kGen1Size, m_dex_owned = 0;
-    app::dex::Owners m_dex_owners{};
+    app::dex::Owners m_dex_owners{};    // committed saves and running games
+    app::dex::Owners m_dex_committed{}; // committed saves only
+    app::dex::Owners m_dex_unsaved{};   // per species: the games that caught it since their last save
+    app::dex::Owners m_dex_announced{}; // per species: the games whose unsaved catch has popped
+    std::map<std::string, app::gen1::OwnedSet> m_dex_saved; // committed saves by id: what each owns
+    std::vector<app::dex::LiveGame> m_dex_live; // what the running games said, as merged
+    double m_dex_read_next = 0;         // UI clock of the next live read while open
+    int m_dex_reads = 0;
+    std::array<double, app::dex::kGen2Size> m_dex_pop{}; // UI clock a tile's pop starts; <0 none, inf: when at rest
     std::vector<int> m_dex_list; // the species the filter shows
     Texture m_dex_atlas;         // every picture, in number order
     std::vector<ColorF> m_dex_backgrounds;

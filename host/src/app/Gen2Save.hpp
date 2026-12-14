@@ -24,6 +24,13 @@ constexpr int64_t kDay = 86400;
 
 enum class Layout { None, GoldSilver, Crystal };
 
+// Offsets into the SRAM image. The player data starts with the trainer ID; the game keeps
+// the same bytes, in the same order, in its work RAM while it runs.
+constexpr size_t kPlayerData = 0x2009;
+constexpr size_t kPlayerName = 0x200B; // 11 bytes, as in Gen 1
+// Where the Pokédex caught flags are (32 bytes, bit n-1 = species n); `layout` must not be None.
+size_t caught_offset(Layout layout);
+
 // The 16-bit sum the game would store for this image. `sram` must hold
 // kSramSize bytes; `layout` must not be None.
 uint16_t checksum(const uint8_t* sram, Layout layout);

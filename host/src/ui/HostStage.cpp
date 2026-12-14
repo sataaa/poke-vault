@@ -643,7 +643,10 @@ bool HostApp::game_windows_covered() const {
 void HostApp::place_game_windows() {
     const bool covered = game_windows_covered();
     if (covered != m_last_windows_covered && running() && m_opts.mute && m_opts.data_dir) {
-        PV_LOG("game windows %s; focused game %d", covered ? "covered by host overlay" : "uncovered", m_focus + 1);
+        // The games keep running beneath; the focused one keeps its sound (its level before muting).
+        const double sound = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->audio : 0.0;
+        PV_LOG("game windows %s; focused game %d (sound level %.2f)", covered ? "covered by host overlay" : "uncovered",
+               m_focus + 1, sound);
     }
     m_last_windows_covered = covered;
     const Size client = Scene::Size();

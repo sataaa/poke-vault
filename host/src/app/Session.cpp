@@ -248,6 +248,16 @@ bool Session::read_ram(bool cart_ram, uint32_t address, uint32_t length, std::ve
     return port && port->read_ram(cart_ram, address, length, out);
 }
 
+void Session::request_read(uint32_t address, uint32_t length) {
+    std::lock_guard<std::mutex> lock(m_read_mutex);
+    m_read_wanted = std::make_pair(address, length);
+}
+
+Session::MemoryRead Session::last_read() const {
+    std::lock_guard<std::mutex> lock(m_read_mutex);
+    return m_last_read;
+}
+
 int Session::closing_budget_ms() const {
     return app::closing_budget_ms(has_own_save(game_id()), (int)m_settings.paks.size());
 }
@@ -774,6 +784,21 @@ void Session::runtime_worker() {
             const bool answered = commands->status();
             if (!m_turn_off && !heartbeat.record(steady_ms(), answered, kHeartbeatSilenceMs))
                 return finish(SessionEnd::Crashed, SessionProblem::NoHeartbeat, "GET_STATUS timed out");
+        }
+        if (commands && !m_turn_off) {
+            std::optional<std::pair<uint32_t, uint32_t>> span;
+            {
+                std::lock_guard<std::mutex> lock(m_read_mutex);
+                span = std::exchange(m_read_wanted, std::nullopt);
+            }
+            if (span) {
+                std::vector<uint8_t> bytes;
+                if (!commands->read(span->first, span->second, &bytes, kReadTimeoutMs)) bytes.clear();
+                std::lock_guard<std::mutex> lock(m_read_mutex);
+                m_last_read.address = span->first;
+                m_last_read.bytes = std::move(bytes);
+                m_last_read.sequence = ++m_read_sequence;
+            }
         }
     }
 

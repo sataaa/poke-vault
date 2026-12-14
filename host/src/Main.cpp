@@ -25,7 +25,9 @@
 // --then-open      test option: <tab>@T changes to that tab (library, saves, settings) when the UI clock
 //                  reaches T seconds, as a click on the tab does; a comma list opens the next one 3 s
 //                  later; with --mute and --data-dir also menu-N (handheld N's menu), cable-menu (the
-//                  first cable's menu) and close-menu
+//                  first cable's menu), close-menu, pokedex (open for 3 s), pokedex-open (stays open) and
+//                  pokedex-close, turn-off-N (handheld N); wait-S in the list waits S seconds more before
+//                  the next one
 // --mute           every game is muted, whatever Settings say (checks and other unattended runs)
 // --turn-off-at    test option: every game is turned off S seconds after the app started (as Turn off in
 //                  its menu does)

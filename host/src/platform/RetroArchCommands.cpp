@@ -226,8 +226,8 @@ bool RetroArchCommands::request_save_and_status() const {
     return false;
 }
 
-bool RetroArchCommands::read(uint32_t address, uint32_t length, std::vector<uint8_t>* out) const {
-    return retroarch::memory_reply(query(port(), retroarch::read_request(address, length), 500), address, length, out);
+bool RetroArchCommands::read(uint32_t address, uint32_t length, std::vector<uint8_t>* out, int timeout_ms) const {
+    return retroarch::memory_reply(query(port(), retroarch::read_request(address, length), timeout_ms), address, length, out);
 }
 
 bool RetroArchCommands::button(int id, bool down) const {

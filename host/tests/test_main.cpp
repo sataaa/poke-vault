@@ -2353,6 +2353,7 @@ static std::vector<uint8_t> owning(const std::string& game, const std::vector<in
     std::vector<uint8_t> d = gen1 ? make_sram(kRed, 0, 1, 0, 0) : make_gen2(crystal);
     const size_t flags = gen1 ? 0x25A3 : crystal ? 0x2A27 : 0x2A4C;
     for (int n : species) d[flags + (n - 1) / 8] |= (uint8_t)(1 << ((n - 1) % 8));
+    d[gen1 ? app::gen1::kPlayerId : app::gen2::kPlayerData] = 0x12; // a trainer ID
     if (gen1) {
         d[0x3523] = app::gen1::checksum(d.data());
     } else {
@@ -2458,6 +2459,204 @@ static void test_dex_gen2() {
     CHECK(dex_size(games) == 151 && owned_count(o, dex_size(games)) == 2);
     CHECK(list_species(o, 151, Filter::Owned) == (std::vector<int>{1, 25}));
     CHECK(list_species(o, 151, Filter::All).back() == 151);
+}
+
+// What a running game's work RAM holds in the live span, built from a save the way the game
+// loads it: the trainer name and the owned flags (Gen 1 keeps them apart, Gen 2 together).
+static std::vector<uint8_t> live_bytes(const std::string& game, const std::vector<uint8_t>& save) {
+    const auto span = app::dex::live_span(game);
+    std::vector<uint8_t> ram(span.length, 0);
+    if (game == "pokegold" || game == "pokesilver" || game == "pokecrystal") {
+        std::copy(save.begin() + app::gen2::kPlayerData, save.begin() + app::gen2::kPlayerData + span.length, ram.begin());
+        return ram;
+    }
+    const uint32_t lower = game == "pokeyellow" ? 1 : 0;
+    std::copy(save.begin() + app::gen1::kPlayerName, save.begin() + app::gen1::kPlayerName + 11, ram.begin());
+    std::copy(save.begin() + app::gen1::kOwned, save.begin() + app::gen1::kPlayerId + 2,
+              ram.begin() + (0xD2F7 - lower - span.address));
+    return ram;
+}
+
+static void test_dex_live_spans() {
+    using namespace app::dex;
+    // pret symbols: wPlayerName .. wPlayerID + 2 (Gen 1), wPlayerData .. wPokedexCaught + 32 (Gen 2).
+    struct Want { const char* game; uint32_t from, end; };
+    for (const Want& w : {Want{"pokered", 0xD158, 0xD359 + 2}, Want{"pokeblue", 0xD158, 0xD359 + 2},
+                          Want{"pokeyellow", 0xD157, 0xD358 + 2}, Want{"pokegold", 0xD1A1, 0xDBE4 + 32},
+                          Want{"pokesilver", 0xD1A1, 0xDBE4 + 32}, Want{"pokecrystal", 0xD47B, 0xDE99 + 32}}) {
+        const MemorySpan s = live_span(w.game);
+        CHECK(s.address == w.from && s.address + s.length == w.end);
+        // One read request, inside one bank of work RAM, and nothing but a read.
+        CHECK(s.address >= 0xD000 && s.address + s.length <= 0xE000);
+        const std::string request = platform::retroarch::read_request(s.address, s.length);
+        CHECK(request.rfind("READ_CORE_MEMORY ", 0) == 0);
+    }
+    for (const char* other : {"pokestadium", "pokestadium2", "", "pokeruby"}) CHECK(live_span(other).length == 0);
+    CHECK(!live_owned("pokestadium", std::vector<uint8_t>(16, 0)));
+}
+
+static void test_dex_live_owned() {
+    using namespace app::dex;
+    for (const char* game : {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"}) {
+        const bool gen1 = game_slot(game) < kFirstGen2Slot;
+        const std::vector<int> species = gen1 ? std::vector<int>{1, 25, 151} : std::vector<int>{1, 25, 151, 152, 251};
+        const auto save = owning(game, species);
+        app::gen1::Info info;
+        CHECK(gen1 ? app::gen1::parse(save, &info) : app::gen2::parse(save, &info));
+        // Loaded from the save, the live flags are the save's flags: nothing new.
+        const auto ram = live_bytes(game, save);
+        const auto live = live_owned(game, ram);
+        CHECK(live && *live == info.owned);
+
+        // A catch: one more flag in memory.
+        auto caught = ram;
+        const size_t flags = gen1 ? (0xD2F7 - (std::string(game) == "pokeyellow") - live_span(game).address)
+                                  : (std::string(game) == "pokecrystal" ? 0x2A27 : 0x2A4C) - app::gen2::kPlayerData;
+        caught[flags + 3] |= 0x02; // species 26
+        const auto more = live_owned(game, caught);
+        CHECK(more && more->count() == info.owned.count() + 1 && (*more)[25]);
+
+        // Power on, title screen, no save loaded: work RAM was cleared, so no name.
+        CHECK(!live_owned(game, std::vector<uint8_t>(ram.size(), 0)));
+        CHECK(!live_owned(game, std::vector<uint8_t>(ram.size(), 0xFF)));
+        // Red, Blue and Yellow put a placeholder name in for the title screen; the trainer ID stays 0.
+        auto title = std::vector<uint8_t>(ram.size(), 0);
+        std::copy(ram.begin() + (gen1 ? 0 : 2), ram.begin() + (gen1 ? 11 : 13), title.begin() + (gen1 ? 0 : 2));
+        CHECK(!live_owned(game, title));
+        auto no_id = ram;
+        const size_t id = gen1 ? 0xD359 - (std::string(game) == "pokeyellow") - live_span(game).address : 0;
+        no_id[id] = no_id[id + 1] = 0;
+        CHECK(!live_owned(game, no_id));
+        no_id[id + 1] = 1;
+        CHECK(live_owned(game, no_id));
+        auto no_end = ram;
+        for (size_t i = 0; i < 11; i++) no_end[(gen1 ? 0 : 2) + i] = 0x80;
+        CHECK(!live_owned(game, no_end));
+        auto stray = ram;
+        stray[(gen1 ? 0 : 2) + 1] = 0x05;
+        CHECK(!live_owned(game, stray));
+        // A flag past the last species: not the owned flags.
+        auto beyond = ram;
+        beyond[flags + (gen1 ? 18 : 31)] |= 0x80;
+        CHECK(!live_owned(game, beyond));
+        // A short or missing answer.
+        CHECK(!live_owned(game, {}));
+        CHECK(!live_owned(game, std::vector<uint8_t>(ram.begin(), ram.end() - 1)));
+    }
+    // Gen 1 owned flags stop at 151 even when read as more.
+    auto ram = live_bytes("pokered", owning("pokered", {151}));
+    const auto live = live_owned("pokered", ram);
+    CHECK(live && live->count() == 1 && (*live)[150]);
+}
+
+static void test_dex_live_merge() {
+    using namespace app::dex;
+    Owners committed{};
+    committed[0] = kRedDot;               // Bulbasaur in the Red save being played
+    committed[3] = kBlueDot;              // Charmander in a Blue save
+    committed[151] = kGoldDot;            // Chikorita in the Gold save being played
+    app::gen1::OwnedSet red_save, gold_save;
+    red_save.set(0);
+    gold_save.set(151);
+    const std::map<std::string, app::gen1::OwnedSet> saved = {{"pokered-1", red_save}, {"pokegold-1", gold_save}};
+    app::gen1::OwnedSet red, gold;
+    red.set(0);                           // already saved
+    red.set(24);                          // Pikachu: caught, not saved yet
+    red.set(3);                           // Charmander: Blue has it saved, Red not
+    gold.set(151);                        // saved
+    gold.set(250);                        // Celebi: not saved yet
+    Owners unsaved{};
+    unsaved[7] = 0xFF;                    // stale values are cleared
+    const Owners merged = merge_live(
+        committed, {{"pokered", "pokered-1", red}, {"pokegold", "pokegold-1", gold}, {"pokestadium", "x", red}}, saved, &unsaved);
+    CHECK(merged[0] == kRedDot && merged[24] == kRedDot && merged[3] == (kRedDot | kBlueDot));
+    CHECK(merged[151] == kGoldDot && merged[250] == kGoldDot);
+    CHECK(unsaved[0] == 0 && unsaved[24] == kRedDot && unsaved[3] == kRedDot && unsaved[151] == 0 && unsaved[250] == kGoldDot);
+    CHECK(unsaved[7] == 0);
+    CHECK(owned_count(merged, 251) == 5 && owned_count(committed, 251) == 3);
+    CHECK(list_species(merged, 151, Filter::Owned) == (std::vector<int>{1, 4, 25}));
+    // The committed owners are the base: nothing live, nothing changes.
+    CHECK(merge_live(committed, {}, saved, &unsaved) == committed && owned_count(unsaved, 251) == 0);
+    CHECK(merge_live(committed, {{"pokered", "pokered-1", {}}}, saved, nullptr) == committed);
+    // Two running games of the same kind add to one dot.
+    app::gen1::OwnedSet other;
+    other.set(24);
+    CHECK(merge_live(committed, {{"pokered", "pokered-1", red}, {"pokered", "pokered-2", other}}, saved, &unsaved)[24] == kRedDot &&
+          unsaved[24] == kRedDot);
+
+    // Unsaved is judged against the save being played: a second Red save owning Pikachu does not hide it.
+    Owners both = committed;
+    both[24] = kRedDot;
+    auto with_other = saved;
+    with_other["pokered-2"] = other; // the second Red save owns Pikachu
+    merge_live(both, {{"pokered", "pokered-1", red}}, with_other, &unsaved);
+    CHECK(unsaved[24] == kRedDot);
+    // Once the played save has it, it is saved.
+    with_other["pokered-1"] = red;
+    merge_live(both, {{"pokered", "pokered-1", red}}, with_other, &unsaved);
+    CHECK(owned_count(unsaved, 251) == 0);
+    // A save the library does not know (blank, damaged): everything live is unsaved.
+    merge_live(committed, {{"pokered", "pokered-9", red}}, saved, &unsaved);
+    CHECK(unsaved[0] == kRedDot && unsaved[24] == kRedDot);
+}
+
+static void test_dex_live_keep_or_drop() {
+    using namespace app::dex;
+    app::gen1::OwnedSet before;
+    before.set(3);
+    const auto save = owning("pokered", {1, 25});
+    const auto ram = live_bytes("pokered", save);
+    // No answer: what the game said before stands.
+    CHECK(next_live(before, "pokered", {}) == before);
+    CHECK(!next_live(std::nullopt, "pokered", {}));
+    // An answer in no readable state: dropped.
+    CHECK(!next_live(before, "pokered", std::vector<uint8_t>(ram.size(), 0)));
+    // A readable answer replaces it.
+    const auto now = next_live(before, "pokered", ram);
+    CHECK(now && now->count() == 2 && (*now)[0] && (*now)[24] && !(*now)[3]);
+    // A finished session adds nothing; a running one adds its flags.
+    CHECK(!live_contribution(now, true) && live_contribution(now, false) == now);
+    CHECK(!live_contribution(std::nullopt, false));
+}
+
+static void test_dex_pop_once() {
+    using namespace app::dex;
+    Owners unsaved{}, announced{};
+    unsaved[24] = kRedDot;
+    // Closed: nothing pops, nothing is announced.
+    CHECK(catches_to_pop(unsaved, false, &announced).empty() && announced[24] == 0);
+    // Opened: Pikachu pops once, not again on the next refresh or the next opening.
+    CHECK(catches_to_pop(unsaved, true, &announced) == (std::vector<int>{25}));
+    CHECK(catches_to_pop(unsaved, true, &announced).empty());
+    CHECK(catches_to_pop(unsaved, false, &announced).empty());
+    CHECK(catches_to_pop(unsaved, true, &announced).empty());
+    // Another game catching the same species pops it for that game.
+    unsaved[24] = kRedDot | kCrystalDot;
+    CHECK(catches_to_pop(unsaved, true, &announced) == (std::vector<int>{25}));
+    CHECK(catches_to_pop(unsaved, true, &announced).empty());
+    // Red saves it (or Red's game ends): forgotten for Red only.
+    unsaved[24] = kCrystalDot;
+    CHECK(catches_to_pop(unsaved, true, &announced).empty() && announced[24] == kCrystalDot);
+    // Caught again in Red later (a new session): pops again.
+    unsaved[24] = kRedDot | kCrystalDot;
+    unsaved[0] = kBlueDot;
+    CHECK(catches_to_pop(unsaved, true, &announced) == (std::vector<int>{1, 25}));
+    // Forgotten while closed too.
+    unsaved = Owners{};
+    CHECK(catches_to_pop(unsaved, false, &announced).empty() && owned_count(announced, 251) == 0);
+}
+
+static void test_dex_replies_matched() {
+    namespace ra = platform::retroarch;
+    std::vector<uint8_t> out;
+    // A reply is taken only for the request it answers: same command, same address, same length.
+    CHECK(ra::memory_reply("READ_CORE_MEMORY d158 50 51", 0xD158, 2, &out) && out == (std::vector<uint8_t>{0x50, 0x51}));
+    CHECK(!ra::memory_reply("READ_CORE_MEMORY d2f7 50 51", 0xD158, 2, &out) && out.empty());
+    CHECK(!ra::memory_reply("READ_CORE_MEMORY d158 50", 0xD158, 2, &out));
+    CHECK(!ra::memory_reply("READ_CORE_MEMORY d158 50 51 52", 0xD158, 2, &out));
+    CHECK(!ra::memory_reply("GET_STATUS PLAYING game_boy,pokered,crc32=0", 0xD158, 2, &out));
+    CHECK(!ra::status_reply("READ_CORE_MEMORY d158 50 51"));
+    CHECK(ra::status_reply("GET_STATUS PLAYING game_boy,pokered,crc32=0"));
 }
 
 static void test_dex_saves_not_counted() {
@@ -4309,6 +4508,12 @@ int main(int argc, char** argv) {
         {"dex_names_and_size", test_dex_names_and_size},
         {"dex_union", test_dex_union},
         {"dex_gen2", test_dex_gen2},
+        {"dex_live_spans", test_dex_live_spans},
+        {"dex_live_owned", test_dex_live_owned},
+        {"dex_live_merge", test_dex_live_merge},
+        {"dex_live_keep_or_drop", test_dex_live_keep_or_drop},
+        {"dex_pop_once", test_dex_pop_once},
+        {"dex_replies_matched", test_dex_replies_matched},
         {"dex_saves_not_counted", test_dex_saves_not_counted},
         {"dex_follows_the_library", test_dex_follows_the_library},
         {"dex_gen1_pictures", test_dex_gen1_pictures},

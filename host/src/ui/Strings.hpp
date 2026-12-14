@@ -283,6 +283,7 @@ enum class Str : int {
     DexNumber,
     DexNoneOwned,
     DexNoneMissing,
+    DexUnsaved,
     // Transfer Pak
     PakKicker,
     PakTitle,
