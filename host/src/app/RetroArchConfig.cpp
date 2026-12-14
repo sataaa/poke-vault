@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include "../platform/Fs.hpp"
 
@@ -127,10 +128,34 @@ const std::vector<std::string>& online_keys() {
     return keys;
 }
 
+bool config_value_ok(const std::string& v) {
+    if (v.empty()) return false;
+    for (char c : v)
+        if ((unsigned char)c < 0x20 || c == 0x7F || c == '"' || c == '\\') return false;
+    return true;
+}
+
+std::vector<std::string> hardcore_conflicts(const Settings& settings) {
+    std::vector<std::string> bad;
+    for (const auto& [k, v] : settings) {
+        const bool conflict =
+            ((k == "network_remote_enable" || k == "network_remote_enable_user_p1" || k == "video_frame_delay_auto" ||
+              k == "rewind_enable" || k == "run_ahead_enabled" || k == "preemptive_frames_enable" || k == "savestate_auto_load" ||
+              k == "cheevos_test_unofficial") && v != "false") ||
+            (k == "network_remote_base_port") || (k == "video_frame_delay" && v != "0") ||
+            (k == "video_swap_interval" && std::atof(v.c_str()) > 1) || (k == "video_black_frame_insertion" && v != "0") ||
+            ((k == "fastforward_ratio" || k == "slowmotion_ratio") && std::atof(v.c_str()) != 1.0);
+        if (conflict) bad.push_back(k);
+    }
+    return bad;
+}
+
 Settings retroarch_settings(const RetroArchSession& s) {
     const fs::path& rt = s.runtime;
     const fs::path& d = s.dir;
-    const bool test_pad = s.muted && s.command_port && s.test_pad_port && s.test_pad_port != s.command_port;
+    // The test pad: muted checks only, never with achievements.
+    const bool achievements = s.account && s.account->achievements();
+    const bool test_pad = s.muted && !achievements && s.command_port && s.test_pad_port && s.test_pad_port != s.command_port;
     Settings o = {
         // Read only from the install; written only into the session folder.
         {"config_save_on_exit", "false"},
@@ -291,6 +316,18 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"wifi_enabled", "false"},
         {"core_info_cache_enable", "false"},
     };
+    if (s.account && config_value_ok(s.account->user) && config_value_ok(s.account->token)) {
+        // The player's account, in this session's config only (it is scrubbed when the game runs).
+        // An inert account keeps achievements off.
+        for (auto it = o.begin(); it != o.end(); ++it) {
+            if (it->first == "cheevos_enable") it->second = achievements ? "true" : "false";
+            if (it->first == "cheevos_hardcore_mode_enable") {
+                it->second = achievements && s.account->hardcore ? "true" : "false";
+                it = o.insert(it + 1, {"cheevos_username", s.account->user});
+                it = o.insert(it + 1, {"cheevos_token", s.account->token});
+            }
+        }
+    }
     if (s.controller_index > 0)
         o.emplace_back("input_player1_joypad_index", std::to_string(s.controller_index));
     if (s.command_port) o.emplace_back("network_cmd_port", std::to_string(s.command_port));

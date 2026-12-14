@@ -180,7 +180,8 @@ def gen_plain_projects(proj: pathlib.Path) -> None:
                      plain_vcxproj("firewall-check", "Application", rel_sources(proj, "firewall-check"),
                                    includes=["link-check"], refs=["pvcore"]))
     write_if_changed(proj / "link-check.vcxproj",
-                     plain_vcxproj("link-check", "Application", rel_sources(proj, "link-check"), refs=["pvcore"]))
+                     plain_vcxproj("link-check", "Application", rel_sources(proj, "link-check"),
+                                   includes=["tests"], refs=["pvcore"]))
     names = ["PokeVault", "pvcore", "host_tests", "pv-firewall", "firewall-check", "link-check"]
     write_if_changed(proj / "all.proj", all_proj(names))
 

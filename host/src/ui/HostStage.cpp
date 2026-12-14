@@ -197,6 +197,8 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
         rt.controller_index = app::free_controller_slot(taken);
         rt.force_mute = m_opts.mute;
         rt.test_channel = m_opts.test_pads && m_opts.mute;
+        rt.account = session_account(); // none in muted runs (an inert one for the checks)
+        rt.account_live = m_ra_live;
         s.runtime = rt;
         const app::GameGain gain = app::game_gain(1.0, m_cfg.app_volume, m_opts.mute); // a new game takes focus
         s.volume = m_cfg.app_volume;

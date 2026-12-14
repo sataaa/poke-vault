@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
 #include "../app/DexPictures.hpp"
 #include "../app/LinkBroker.hpp"
@@ -55,6 +56,10 @@ struct StartupOptions {
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
     bool test_pads = false;     // --test-pads: with --mute and --data-dir, games in the game runtime get the test channel
     double unplug_at = -1;      // --unplug-at S: every cable is taken out S seconds after the start, as its menu does
+    std::string achievements_server; // --achievements-server http://127.0.0.1:<port>/...: muted checks' pretend sign-in service
+    std::string sign_in_user;   // --sign-in-user NAME: the sign-in card opens with this name filled in (checks)
+    double sign_out_at = -1;    // --sign-out-at S: Sign out is pressed S seconds after the start (checks)
+    bool inert_account = false; // --inert-account: muted games get the stored account with achievements off (checks)
 };
 
 struct DetectedController {
@@ -68,7 +73,8 @@ String pad_label(app::ControllerKind kind, int code);
 
 class HostApp {
 public:
-    static constexpr int kSettingsRuntimeRow = 7; // the Game runtime row on the Settings page
+    static constexpr int kSettingsRuntimeRow = 7;      // the Game runtime row on the Settings page
+    static constexpr int kSettingsAchievementsRow = 8; // the RetroAchievements row (opens the same page at its block)
     explicit HostApp(StartupOptions opts);
     ~HostApp();
 
@@ -80,7 +86,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -98,6 +104,7 @@ private:
         double off_t = -1;  // power-off animation clock; -1 = not powering off
         RectF fly_from;     // where the cart left the shelf or the top row
         bool seat_played = false, power_played = false;
+        app::AchievementsNote ra_note = app::AchievementsNote::None; // the last one told to the player
         std::optional<app::SessionOutcome> ended;
         std::optional<app::ControllerChoice> pad; // its own controller ("Use another controller")
         double x = 0, k = 0; // animated shell left edge and Game Boy scale
@@ -250,6 +257,8 @@ private:
         bool enabled;
         int id;
         double font;
+        bool toggle = false; // drawn as a switch showing `on`
+        bool on = false;
     };
     void init_runtime();
     void poll_runtime();
@@ -272,6 +281,17 @@ private:
     void draw_firewall_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave);
     // The Firewall rule row of the Game runtime page and the lines under it; returns the next y.
     double draw_firewall_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
+    // RetroAchievements (HostAchievements.cpp)
+    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802;
+    void init_achievements();
+    void poll_achievements();
+    double draw_achievements_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
+    void achievements_page_press(int id);
+    void open_sign_in();
+    void draw_sign_in_modal(double scale);
+    void sign_out();
+    void clear_sign_in_card(); // the job dropped and the password cleared: the card is gone
+    std::optional<app::SessionAccount> session_account() const; // what a game started now plays with
     void firewall_page_press(int id);
     void finish_onboarding();
     void draw_dock();
@@ -541,6 +561,20 @@ private:
     bool m_rt_details = false;
     double m_rt_copied_t = -1;
     bool m_rt_check_done = false; // Check files just finished without finding anything
+    std::optional<app::cheevos::Account> m_ra;           // signed in (kept encrypted in the data folder)
+    std::unique_ptr<app::cheevos::LoginJob> m_ra_job;    // a sign-in on its way
+    String m_ra_user, m_ra_pass;                          // the sign-in card's fields (the password is cleared once sent)
+    std::shared_ptr<std::atomic<bool>> m_ra_live;         // false once signed out; starting games look at it
+    bool m_ra_refused = false;                            // RetroArch's log says the service refused the token
+    bool m_ra_signing_out = false;                        // Sign out pressed, the account file not gone yet
+    double m_ra_retry_t = -1;                             // seconds to the next try at removing it
+    bool m_ra_card_was_open = false;
+    int m_ra_field = 0;                                   // 0 username, 1 password, 2 Show, 3 Cancel, 4 Sign in
+    bool m_ra_show = false;
+    String m_ra_line;                                     // the card's gentle line
+    bool m_rt_at_ra = false;                              // the page opens with the RetroAchievements block focused
+    int m_rt_return_row = kSettingsRuntimeRow;            // the Settings row Back returns to
+    int m_rt_logged_end = -1;                             // where host.log last said the page's content ends
     bool m_autostarting = false;  // --play: the recomp games start without the runtime
     bool m_autostart_waiting = false; // --play waits for the ROMs folder scan
     bool m_autostart_scanned = false; // ... once

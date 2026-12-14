@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -15,6 +16,10 @@ namespace retroarch {
 std::string read_request(uint32_t address, uint32_t length);
 bool memory_reply(std::string_view text, uint32_t address, uint32_t length, std::vector<uint8_t>* out);
 bool status_reply(std::string_view text);
+// Whether a test tool may drive the session that runs with this config on this command port:
+// never one with achievements on (cheevos_enable "true"), never without a config to look at, and
+// never with a config of another session (its network_cmd_port must be this port).
+bool tools_may_attach(std::string_view session_config, uint16_t command_port);
 
 struct Heartbeat {
     int64_t last_answer;
@@ -38,9 +43,12 @@ public:
     RetroArchCommands(const RetroArchCommands&) = delete;
     RetroArchCommands& operator=(const RetroArchCommands&) = delete;
 
+    // With achievements, only GET_STATUS, SAVE_FILES and memory reads ever go out.
     bool open(bool test_mode = false, bool achievements = false);
     // Test tools only: talk to a game another program started with these ports (pad_port 0: none).
-    bool attach(uint16_t command_port, uint16_t pad_port);
+    // The session's retroarch.cfg is read now; refused when it has achievements on or belongs to
+    // another command port.
+    bool attach(uint16_t command_port, uint16_t pad_port, const std::filesystem::path& session_config);
     uint16_t port() const;
     uint16_t pad_port() const;
     // Check after startup, before trusting responses on this port.
@@ -51,7 +59,7 @@ public:
     // length, so a late reply can never answer a later request.
     bool read(uint32_t address, uint32_t length, std::vector<uint8_t>* out, int timeout_ms = 500) const;
 
-    // Test tools only. The pad sender may run alongside memory reads.
+    // Test tools only, never with achievements. The pad sender may run alongside memory reads.
     bool button(int id, bool down) const;
     bool write(uint32_t address, const std::vector<uint8_t>& bytes) const;
     bool screenshot() const;

@@ -5,6 +5,7 @@
 //                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
 //                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads]
+//                 [--achievements-server URL] [--sign-in-user NAME] [--sign-out-at S] [--inert-account]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
@@ -36,6 +37,12 @@
 //                  its menu does)
 // --test-pads      test option (with --mute and --data-dir): every game in the game runtime gets the test
 //                  channel (memory reads and a network pad, achievements off); host.log names its ports
+// --achievements-server  test option (with --mute and --data-dir): sign in at http://127.0.0.1:<port>/...
+//                  (a pretend service of the checks) instead of RetroAchievements; nothing else is accepted
+// --sign-in-user   test option (with --mute and --data-dir): the sign-in card opens with this name filled in
+// --sign-out-at    test option (with --mute and --data-dir): Sign out is pressed S seconds after the start
+// --inert-account  test option (with --mute and --data-dir): games get the stored account in their
+//                  config with achievements off, so its clean-up can be checked (RetroArch never signs in)
 // --settings-walk  test option: on Settings the keyboard focus goes through every row, one every
 //                  0.4 s, and host.log says whether each row was fully visible
 // --confirm-close  test option (with --mute and --data-dir): the close box closes without asking
@@ -44,6 +51,7 @@
 //                  Right and Enter on Turn off and close
 #include <Siv3D.hpp>
 
+#include "app/Achievements.hpp"
 #include "app/Paths.hpp"
 #include "platform/Fs.hpp"
 #include "platform/Log.hpp"
@@ -91,6 +99,10 @@ ui::StartupOptions parse_args() {
         else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--unplug-at" && has_value) o.unplug_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--test-pads") o.test_pads = true;
+        else if (a == U"--achievements-server" && has_value) o.achievements_server = args[++i].toUTF8();
+        else if (a == U"--sign-in-user" && has_value) o.sign_in_user = args[++i].toUTF8();
+        else if (a == U"--sign-out-at" && has_value) o.sign_out_at = ParseOr<double>(args[++i], -1.0);
+        else if (a == U"--inert-account") o.inert_account = true;
         else if (a == U"--ui-freeze" && has_value) o.ui_freeze = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--then-open" && has_value) {
             const Array<String> parts = args[++i].split(U'@');
@@ -102,6 +114,9 @@ ui::StartupOptions parse_args() {
     if (!o.mute || !o.data_dir) o.answer_close.clear();
     o.test_pads = o.test_pads && o.mute && o.data_dir.has_value();
     if (!(o.mute && o.data_dir.has_value())) o.unplug_at = -1; // test option, like --test-pads
+    // The pretend sign-in service of the checks: on this PC only, for muted runs on their own data.
+    if (!app::cheevos::test_server_allowed(o.achievements_server, o.mute, o.data_dir.has_value())) o.achievements_server.clear();
+    if (!(o.mute && o.data_dir.has_value())) o.sign_out_at = -1, o.sign_in_user.clear(), o.inert_account = false;
     return o;
 }
 

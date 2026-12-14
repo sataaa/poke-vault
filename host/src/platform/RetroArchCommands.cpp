@@ -2,6 +2,8 @@
 
 #include <charconv>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 
 #include "../app/LoopbackPort.hpp"
 
@@ -70,6 +72,35 @@ bool status_reply(std::string_view text) {
     return state == "PLAYING" || state == "PAUSED";
 }
 
+bool tools_may_attach(std::string_view cfg, uint16_t command_port) {
+    if (cfg.empty() || !command_port) return false;
+    bool on = false, same_port = false;
+    const std::string port_value = "\"" + std::to_string(command_port) + "\"";
+    size_t start = 0;
+    while (start < cfg.size()) {
+        size_t end = cfg.find('\n', start);
+        if (end == std::string_view::npos) end = cfg.size();
+        std::string_view line = cfg.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.remove_suffix(1);
+        auto value_of = [&](std::string_view key, std::string_view* value) {
+            if (line.rfind(key, 0) != 0) return false;
+            std::string_view rest = line.substr(key.size());
+            while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
+            if (rest.empty() || rest.front() != '=') return false;
+            rest.remove_prefix(1);
+            while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
+            *value = rest;
+            return true;
+        };
+        std::string_view v;
+        if (value_of("cheevos_enable", &v)) on = v.find("true") != std::string_view::npos;
+        if (value_of("network_cmd_port", &v)) same_port = v == port_value;
+    }
+    return !on && same_port;
+}
+
 } // namespace retroarch
 
 #ifdef _WIN32
@@ -130,6 +161,7 @@ struct RetroArchCommands::Impl {
     app::LoopbackPort command, pad;
     std::unique_ptr<UdpSocket> sender;
     bool started = false;
+    bool achievements = false;
     ~Impl() {
         sender.reset();
         if (started) WSACleanup();
@@ -145,6 +177,7 @@ bool RetroArchCommands::open(bool test_mode, bool achievements) {
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data)) return false;
     p->started = true;
+    p->achievements = achievements;
     if (!p->command.claim(free_udp_port)) return false;
     if (test_mode && !achievements) {
         if (!p->pad.claim(free_udp_port)) return false;
@@ -155,8 +188,13 @@ bool RetroArchCommands::open(bool test_mode, bool achievements) {
     return true;
 }
 
-bool RetroArchCommands::attach(uint16_t command_port, uint16_t pad_port) {
-    if (m_impl || !command_port) return false;
+bool RetroArchCommands::attach(uint16_t command_port, uint16_t pad_port, const std::filesystem::path& session_config) {
+    std::string cfg;
+    {
+        std::ifstream in(session_config, std::ios::binary);
+        if (in) cfg.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (m_impl || !command_port || !retroarch::tools_may_attach(cfg, command_port)) return false;
     auto p = std::make_unique<Impl>();
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data)) return false;
@@ -231,6 +269,7 @@ bool RetroArchCommands::read(uint32_t address, uint32_t length, std::vector<uint
 }
 
 bool RetroArchCommands::button(int id, bool down) const {
+    if (!m_impl || m_impl->achievements) return false;
     if (!pad_port() || id < 0 || id > 15) return false;
     // Network gamepad packet on Windows: player, device, index, RetroPad id, state, padding.
     struct Packet { int32_t player, device, index, id; uint16_t state, padding; };
@@ -240,6 +279,7 @@ bool RetroArchCommands::button(int id, bool down) const {
 }
 
 bool RetroArchCommands::write(uint32_t address, const std::vector<uint8_t>& bytes) const {
+    if (!m_impl || m_impl->achievements) return false;
     if (!pad_port() || bytes.empty() || bytes.size() > 256 || bytes.size() - 1 > UINT32_MAX - address) return false;
     char buffer[64];
     std::snprintf(buffer, sizeof buffer, "WRITE_CORE_MEMORY %x", address);
@@ -253,12 +293,14 @@ bool RetroArchCommands::write(uint32_t address, const std::vector<uint8_t>& byte
 }
 
 bool RetroArchCommands::screenshot() const {
+    if (!m_impl || m_impl->achievements) return false;
     if (!pad_port()) return false;
     UdpSocket socket;
     return socket.connect_to(port()) && socket.send_text("SCREENSHOT");
 }
 
 bool RetroArchCommands::fast_forward() const {
+    if (!m_impl || m_impl->achievements) return false;
     if (!pad_port()) return false;
     UdpSocket socket;
     return socket.connect_to(port()) && socket.send_text("FAST_FORWARD");
