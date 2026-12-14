@@ -119,7 +119,7 @@ void HostApp::update_rumble(const Handheld* h) {
 // ---------------------------------------------------------------------------
 
 void HostApp::draw_stadium_stage(Handheld& h) {
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const app::TvLayout l = app::tv_layout(W, (int)H, px(124));
 
     const double collapse = g_ui.animations ? clamp01(m_stage_t / kCollapse) : 1.0;
@@ -275,7 +275,7 @@ void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2
 
 void HostApp::draw_stadium_modal(double scale) {
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const RectF card{W / 2 - px(460), H / 2 - px(200), px(920), px(400)};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);

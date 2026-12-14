@@ -159,6 +159,14 @@ inline void test_nav_hints() {
     HintPage saves; // Saves or Settings: Choose, not Play; no Manage there
     saves.manage = true;
     CHECK((labels(saves) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Tabs, HintLabel::Menu}));
+    HintPage strip = shelf; // the keys on the title strip's buttons: their own three, no Undo
+    strip.frame = true;
+    CHECK((labels(strip) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back, HintLabel::Tabs}));
+    CHECK(app::nav::hint_items(strip)[2].button == app::nav::Button::Down);
+    HintPage strip_stage = strip; // on the stage the games have the room: no bar, as for the rest of it
+    strip_stage.stage = true;
+    strip_stage.shelf = false;
+    CHECK(labels(strip_stage).empty());
     using app::nav::HintDevice;
     CHECK(app::nav::hint_device(HintDevice::Keys, false, true, ControllerKind::XInput) == HintDevice::XInput);
     CHECK(app::nav::hint_device(HintDevice::XInput, true, false, ControllerKind::XInput) == HintDevice::Keys);

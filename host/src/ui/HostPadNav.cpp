@@ -5,6 +5,7 @@
 
 #include "../app/HostNav.hpp"
 #include "../platform/Log.hpp"
+#include "../platform/HostWindow.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
 #include "TipKeys.hpp"
@@ -121,17 +122,17 @@ void HostApp::inject_pad(const std::string& what) {
 
 void HostApp::log_pad_state() {
     static const char* tabs[] = {"library", "saves", "settings"};
-    static const char* zones[] = {"content", "tabs", "row"};
+    static const char* zones[] = {"content", "tabs", "row", "frame"};
     std::string carts;
     for (const auto& g : m_games)
         if (g.game.platform == "gb") carts += " " + g.game.id + "=" + m_library->cartridge_save(g.game.id);
     PV_LOG("host UI: tab %s, zone %s, tab focus %d, Pokedex %s, dialog %d, theme %s, settings row %d, saves row %d col %d, "
-           "selected %s, games %zu, saves of the selected cart %zu;%s",
+           "selected %s, games %zu, saves of the selected cart %zu;%s; frame focus %d",
            tabs[(int)m_tab], zones[(int)m_zone], m_tab_focus, m_dex_open ? "open" : "closed", (int)m_modal, m_cfg.theme.c_str(),
            m_set_focus, m_sv_row, m_sv_col,
            m_selected >= 0 && m_selected < (int)m_games.size() ? m_games[m_selected].game.id.c_str() : "none", m_hh.size(),
            m_selected >= 0 && m_selected < (int)m_games.size() ? m_library->saves_for_game(m_games[m_selected].game.id).size() : 0,
-           carts.c_str());
+           carts.c_str(), m_frame_focus);
 }
 
 // ---------------------------------------------------------------------------
@@ -140,8 +141,23 @@ void HostApp::log_pad_state() {
 
 void HostApp::toggle_fullscreen() {
     const bool on = !Window::GetState().fullscreen;
+    void* w = s3d::Platform::Windows::Window::GetHWND();
+    // Fullscreen has no title strip and no frame; the strip comes back with the window. The window
+    // procedure is told first, both ways (going on, it notes whether the window was maximised),
+    // and then what the engine really did.
+    platform::frame::set_fullscreen(w, on);
     Window::SetFullscreen(on);
-    PV_LOG("fullscreen %s", on ? "on (borderless)" : "off");
+    const bool now = Window::GetState().fullscreen;
+    if (now != on) platform::frame::set_fullscreen(w, now);
+    if (!now) {
+        // The smallest window again, and maximised again if it was (on the next frames, once the
+        // engine has put the window back).
+        const app::frame::Size min = app::frame::min_inside(platform::frame::dpi(w));
+        Window::SetMinimumFrameBufferSize(Size{min.w, min.h});
+        if (platform::frame::maximized_before_fullscreen() && on == now) m_remax_until = Scene::Time() + 3.0;
+    }
+    PV_LOG("fullscreen %s (style %08lx)%s", now ? "on (borderless)" : "off", platform::frame::style(w),
+           now != on ? ": the window did not change" : "");
 }
 
 void HostApp::toggle_ui_sounds() {
@@ -268,7 +284,21 @@ void HostApp::draw_hint_bar() {
     page.shelf = m_tab == Tab::Library && !running() && !m_games.empty();
     page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.platform == "gb";
     page.undo = undo_acts();
+    page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
     const std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
+    if (m_opts.data_dir) { // for the checks: what the bar lists, when that changes
+        static const char* names[] = {"Play", "Choose", "Back", "Close", "Tabs", "Menu", "Manage", "Filter", "Undo"};
+        uint64 key = 1;
+        std::string list;
+        for (const auto& it : items) {
+            key = key * 16 + (uint64)it.label + 1;
+            list += (list.empty() ? "" : ", ") + std::string(names[(int)it.label]);
+        }
+        if (key != m_hint_logged) {
+            m_hint_logged = key;
+            PV_LOG("hint bar: %s", list.empty() ? "none" : list.c_str());
+        }
+    }
     if (items.empty()) return;
     const app::nav::HintDevice device = g_ui.hint_device;
     auto key = [&](B b) -> String {
@@ -277,6 +307,7 @@ void HostApp::draw_hint_bar() {
         case B::Back:
         case B::Menu: return tr(Str::KeyEsc);
         case B::Undo: return tr(Str::KeyCtrl) + U"+Z";
+        case B::Down: return tr(Str::BtnDown);
         default: return U"";
         }
     };

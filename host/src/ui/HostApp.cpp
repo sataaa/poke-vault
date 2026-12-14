@@ -6,6 +6,7 @@
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "../platform/Win32Util.hpp"
+#include "../platform/HostWindow.hpp"
 #include "Strings.hpp"
 #include "TipKeys.hpp"
 
@@ -170,6 +171,13 @@ void HostApp::focus_game_or_host() {
     // The host kept the keys of a focused game in the game runtime: its handheld shows no glow.
     m_host_has_game_keys = keyboard && h && h->runtime && st.host_foreground && !st.focused_foreground &&
                            m_pending_game_focus != h->serial;
+}
+
+app::frame::Front HostApp::front_now() const {
+    void* front = nullptr;
+    const unsigned long pid = platform::frame::foreground_process(&front);
+    return app::frame::classify_front(front, s3d::Platform::Windows::Window::GetHWND(), is_game_window(static_cast<HWND>(front)), pid,
+                                      platform::frame::own_process());
 }
 
 void HostApp::init() {
@@ -338,7 +346,7 @@ void HostApp::switch_tab(Tab t) {
 
 RectF HostApp::content_area() const {
     const double top = running() ? px(124) : px(72);
-    return RectF{0, top, (double)Scene::Width(), Scene::Height() - top};
+    return RectF{0, top, (double)page_w(), page_h() - top};
 }
 
 // Whether the focused game gets the keyboard: the stage is shown and no host UI uses the keys.
@@ -353,7 +361,7 @@ bool HostApp::game_has_keyboard() const {
 // ---------------------------------------------------------------------------
 
 void HostApp::update_layout() {
-    const double w = Scene::Width(), h = Scene::Height();
+    const double w = page_w(), h = page_h();
     g_ui.u = std::clamp(std::min(w / 1920.0, h / 1080.0), 2.0 / 3.0, 3.0);
 }
 
@@ -362,7 +370,27 @@ void HostApp::frame() {
     const double start = (double)Time::GetMicrosec() / 1e6;
     if (m_frame_stamp >= 0) m_slow_frame = std::max(m_slow_frame, start - m_frame_stamp);
     m_frame_stamp = start;
-    run_frame();
+    update_window_frame();
+    if (frame_shown()) {
+        // The whole UI is drawn into the page picture, in page coordinates (the pointer too), and
+        // the picture goes below the title strip.
+        // The picture grows in steps through a drag (not a new one on every frame); only the page's
+        // part of it is drawn.
+        const Size have = m_ui_rt.size();
+        const app::frame::Size want = app::frame::texture_size(g_ui.page.x, g_ui.page.y, have.x, have.y, m_frame_settled);
+        if (want.w != have.x || want.h != have.y) m_ui_rt = MSRenderTexture{Size{want.w, want.h}};
+        {
+            const ScopedRenderTarget2D target{m_ui_rt.clear(T().bg)};
+            const Transformer2D page{Mat3x2::Identity(), Mat3x2::Translate(0, g_ui.page_top)};
+            run_frame();
+        }
+        Graphics2D::Flush();
+        m_ui_rt.resolve();
+        m_ui_rt(0, 0, g_ui.page).draw(0, g_ui.page_top);
+        draw_window_frame();
+    } else {
+        run_frame();
+    }
     m_slow_work = std::max(m_slow_work, (double)Time::GetMicrosec() / 1e6 - start);
 }
 
@@ -377,6 +405,7 @@ void HostApp::run_frame() {
     m_click_undo_now = m_click_undo > 0;
     if (m_click_undo > 0) g_ui.test_pointer = m_click_undo-- == 2 ? ix::Pointer{true, true, false} : ix::Pointer{false, false, true};
     begin_frame_input();
+    offer_frame_tip();
     update_layout();
     m_tab_t += dt;
     m_modal_t += dt;
@@ -410,7 +439,7 @@ void HostApp::run_frame() {
         m_ports = app::assign_ports(m_ports, connected, app::pad_key(m_cfg.controller.kind, m_cfg.controller.index));
     }
 
-    draw_background(Scene::Rect());
+    draw_background(page_rect());
 
     poll_roms();
     handle_dropped_files();
@@ -523,6 +552,15 @@ void HostApp::run_frame() {
             undo_last();
         }
         else if (tab == "fullscreen" && m_opts.mute && m_opts.data_dir) toggle_fullscreen();
+        else if (tab.rfind("front-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+            // Who is in front, as if so (a desktop nobody sees has no foreground window): the strip's look.
+            const std::string who = tab.substr(6);
+            if (who == "app") m_front_test = (int)app::frame::Front::Host;
+            else if (who == "game") m_front_test = (int)app::frame::Front::Game;
+            else if (who == "other") m_front_test = (int)app::frame::Front::Other;
+            else if (who == "real") m_front_test = -1;
+            else PV_LOG("--then-open %s: not front-app, front-game, front-other or front-real (nothing changed)", tab.c_str());
+        }
         else if (tab == "library") switch_tab(Tab::Library);
         else if (tab == "saves") switch_tab(Tab::Saves);
         else if (tab == "settings") switch_tab(Tab::Settings);
@@ -607,9 +645,11 @@ void HostApp::draw_page_layer(bool stage) {
         draw_current_page(stage);
         return;
     }
-    const Size size = Scene::Size();
-    if (m_page_rt[0].size() != size) {
-        for (auto& rt : m_page_rt) rt = MSRenderTexture{size};
+    // As the picture of the whole UI: it grows in steps through a drag; only the page's part is drawn.
+    const Size size = page_size(), have = m_page_rt[0].size();
+    const app::frame::Size want = app::frame::texture_size(size.x, size.y, have.x, have.y, m_frame_settled);
+    if (want.w != have.x || want.h != have.y) {
+        for (auto& rt : m_page_rt) rt = MSRenderTexture{Size{want.w, want.h}};
         m_page_last = m_page_snap = -1;
         m_page_t = -1;
     }
@@ -619,19 +659,19 @@ void HostApp::draw_page_layer(bool stage) {
     {
         // The page with the background under it: an opaque picture, drawn as the window would be.
         const ScopedRenderTarget2D target{m_page_rt[into].clear(T().bg)};
-        draw_background(Scene::Rect());
+        draw_background(page_rect());
         draw_current_page(stage);
     }
     Graphics2D::Flush();
     m_page_rt[into].resolve();
     m_page_last = into;
     if (b.active) {
-        m_page_rt[m_page_snap].draw(0, 0);
-        m_page_rt[into].draw(px(b.new_dx), 0, ColorF{1, b.new_alpha});
+        m_page_rt[m_page_snap](0, 0, size).draw(0, 0);
+        m_page_rt[into](0, 0, size).draw(px(b.new_dx), 0, ColorF{1, b.new_alpha});
     } else {
         m_page_t = -1;
         m_page_snap = -1;
-        m_page_rt[into].draw(0, 0);
+        m_page_rt[into](0, 0, size).draw(0, 0);
     }
 }
 
@@ -915,6 +955,10 @@ void HostApp::handle_global_keys() {
             g_ui.play(Sfx::Tick);
         } else if (m_tab == Tab::Settings && m_rt_page && m_zone == Zone::Content) {
             close_runtime_page(); // Back to Settings, on the Game runtime row
+        } else if (m_zone == Zone::Frame) {
+            m_zone = Zone::Tabs; // back from the title strip's buttons to the tabs
+            m_keys_used_frame = Scene::FrameCount();
+            g_ui.play(Sfx::Tick);
         } else if (!esc && m_zone != Zone::Tabs) {
             // B with nothing to close: nothing.
         } else {
@@ -958,9 +1002,18 @@ void HostApp::handle_global_keys() {
         g_ui.play(Sfx::Tick);
         return;
     }
-    if (m_zone == Zone::Tabs) {
-        if (nav_left() || nav_right() || nav_enter() || key_space() || nav_down())
+    if (m_zone == Zone::Frame) {
+        handle_frame_keys();
+    } else if (m_zone == Zone::Tabs) {
+        if (nav_left() || nav_right() || nav_enter() || key_space() || nav_down() || nav_up())
             m_keys_used_frame = Scene::FrameCount(); // the page below must not act on the same press
+        if (nav_up() && frame_shown() && !frame_blocked()) {
+            // The title strip's buttons sit above the tabs.
+            m_zone = Zone::Frame;
+            m_frame_focus = 0;
+            g_ui.play(Sfx::Tick);
+            return;
+        }
         if (nav_left() && m_tab_focus == 0 && running() && !m_games.empty()) {
             // The top-row cartridges sit left of the tabs.
             m_zone = Zone::Row;
@@ -980,8 +1033,14 @@ void HostApp::handle_global_keys() {
             m_zone = Zone::Content;
             return;
         }
-        if (nav_left() || nav_right() || nav_enter() || key_space() || nav_down())
+        if (nav_left() || nav_right() || nav_enter() || key_space() || nav_down() || nav_up())
             m_keys_used_frame = Scene::FrameCount();
+        if (nav_up() && frame_shown() && !frame_blocked()) { // above the top-row carts too
+            m_zone = Zone::Frame;
+            m_frame_focus = 0;
+            g_ui.play(Sfx::Tick);
+            return;
+        }
         m_row_focus = std::clamp(m_row_focus, 0, (int)m_games.size() - 1);
         if (nav_left() && m_row_focus > 0) {
             m_row_focus--;
@@ -1256,7 +1315,7 @@ RectF HostApp::draw_profile(const Vec2& rc) {
 
 void HostApp::draw_top_bar() {
     const Theme& t = T();
-    const RectF bar{0, 0, (double)Scene::Width(), px(72)};
+    const RectF bar{0, 0, (double)page_w(), px(72)};
     bar.draw(t.band);
     draw_texture_pattern(bar, t.band_texture);
     double x = px(24);
@@ -1274,7 +1333,7 @@ void HostApp::draw_top_row(double reveal) {
     const Theme& t = T();
     const double h = px(124);
     const double y0 = -h * (1.0 - reveal);
-    const RectF row{0, y0, (double)Scene::Width(), h};
+    const RectF row{0, y0, (double)page_w(), h};
     m_row_band = row;
     const s3d::RoundRect shape{row.x, row.y - px(28), row.w, row.h + px(28), px(28)};
     shape.drawShadow(Vec2{0, px(6)}, px(18), 0, t.shadow);
@@ -1369,7 +1428,7 @@ void HostApp::draw_library() {
 void HostApp::draw_shelf(double alpha, double offset_y) {
     const Theme& t = T();
     const ScopedColorMul2D fade{ColorF{1, alpha}};
-    const double W = Scene::Width();
+    const double W = page_w();
     const double x0 = std::round((W - px(1344)) / 2);
     const double top = px(72) + offset_y;
     const int n = (int)m_games.size();
@@ -1517,8 +1576,8 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     edge_fades(RectF{0, band.y - px(40), W, band.h + px(60)}, Axis::X, m_shelf_sc.offset(), max_scroll, t.bg);
     if (live) { // for the window check: how the row first shows
         char state[160];
-        snprintf(state, sizeof state, "shelf: %d cart(s) at %dx%d, %.0f of %.0f px scrolled, edge fade %s%s", n, Scene::Width(),
-                 Scene::Height(), m_shelf_sc.offset(), max_scroll, m_shelf_sc.offset() > 0.5 ? "left " : "",
+        snprintf(state, sizeof state, "shelf: %d cart(s) at %dx%d, %.0f of %.0f px scrolled, edge fade %s%s", n, page_w(),
+                 page_h(), m_shelf_sc.offset(), max_scroll, m_shelf_sc.offset() > 0.5 ? "left " : "",
                  max_scroll - m_shelf_sc.offset() > 0.5 ? "right" : "");
         if (m_shelf_logged != state) {
             m_shelf_logged = state;
@@ -1583,14 +1642,14 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::None) return;
     if (m_modal == Modal::TransferPak) return draw_transfer_pak();
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     RectF{0, 0, W, H}.draw(t.scrim);
     const double k = g_ui.animations ? ease_out(m_modal_t / 0.16) : 1.0;
     const double scale = 0.96 + 0.04 * k;
     const ScopedColorMul2D fade{ColorF{1, g_ui.animations ? k : 1.0}};
 
     if (m_modal == Modal::ConfirmClose) {
-        const RectF box{Arg::center = Scene::Center(), px(670) * scale, px(270) * scale};
+        const RectF box{Arg::center = page_rect().center(), px(670) * scale, px(270) * scale};
         box.rounded(px(26)).draw(T().surface);
         text_center(tr(Str::CloseGamesTitle), 34, Vec2{box.center().x, box.y + box.h * 0.22}, T().ink);
         text_box(tr(Str::CloseGamesBody), 22,

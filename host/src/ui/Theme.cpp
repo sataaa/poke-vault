@@ -21,6 +21,8 @@ Theme make_pokeball() {
     t.band_ink = hex6(0xFFF4F7);
     t.band_muted = hex6(0xCDBFC6);
     t.band_texture = hex(0xFFFFFF09);
+    t.band_hover = hex(0xFFFFFF1F); // 12 % white over the dark band
+    t.band_press = hex(0x00000033); // 20 % black
     t.h_bar = ColorF{0, 0};
     t.focus = hex6(0xFFB300);
     t.focus_edge = hex6(0xB87D00);
@@ -79,6 +81,8 @@ Theme make_ultraball() {
     t.band_ink = hex6(0xF5F1E6);
     t.band_muted = hex6(0xB9B4A8);
     t.band_texture = hex(0xFFFFFF08);
+    t.band_hover = hex(0xFFFFFF1C); // 11 % white: the band is almost black
+    t.band_press = hex(0x00000066); // 40 % black: the press still shows on it
     t.h_bar = hex6(0xF5C518);
     t.focus = hex6(0xF5C518);
     t.focus_edge = hex6(0xFFF3C2);

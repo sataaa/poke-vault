@@ -2020,6 +2020,7 @@ static void test_json() {
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
 #include "nav_tests.hpp"
+#include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
 
@@ -4544,6 +4545,13 @@ int main(int argc, char** argv) {
         {"tooltips", nav_tests::test_tooltips},
         {"undo_saves", nav_tests::test_undo_saves},
         {"cart_drop", nav_tests::test_cart_drop},
+        {"frame_hits", frame_tests::test_frame_hits},
+        {"frame_min_size", frame_tests::test_frame_min_size},
+        {"frame_maximized", frame_tests::test_frame_maximized},
+        {"frame_front", frame_tests::test_frame_front},
+        {"frame_classify_front", frame_tests::test_frame_classify_front},
+        {"frame_click_queue", frame_tests::test_frame_click_queue},
+        {"frame_texture_size", frame_tests::test_frame_texture_size},
         {"sha1_crc_inflate", rom_tests::test_sha1_crc_inflate},
         {"zip_reading", rom_tests::test_zip_reading},
         {"rom_identify_and_resemble", rom_tests::test_identify_and_resemble},

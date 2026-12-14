@@ -459,6 +459,10 @@ enum class Str : int {
     UiSoundsOnToast,
     UiSoundsOffToast,
     PadLbRb,
+    FrameMinimize,
+    FrameMaximize,
+    FrameRestore,
+    FrameClose,
     Count
 };
 

@@ -28,7 +28,7 @@ void HostApp::draw_onboarding() {
     const double dt = g_ui.dt;
     m_onboard_t += dt;
     m_step_t += dt;
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
 
     auto go_to = [&](int step) {
         m_onboard_dir = step > m_onboard_step ? 1 : -1;

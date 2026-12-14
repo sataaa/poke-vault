@@ -474,6 +474,11 @@ constexpr const char32_t* kEnglish[] = {
     U"UI sounds on",
     U"UI sounds off",
     U"LB/RB",
+    // The title strip's buttons
+    U"Minimise",
+    U"Maximise",
+    U"Restore",
+    U"Close",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

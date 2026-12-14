@@ -29,6 +29,7 @@
 #include "../app/Session.hpp"
 #include "../app/Stage.hpp"
 #include "../app/TransferPak.hpp"
+#include "../app/WindowFrame.hpp"
 #include "Widgets.hpp"
 
 namespace pv::ui {
@@ -80,7 +81,7 @@ public:
 private:
     enum class Tab { Library, Saves, Settings };
     enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms };
-    enum class Zone { Content, Tabs, Row }; // Row: the top-row cartridges (keyboard)
+    enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
     // Stadium is one too; it is always alone there, and drawn as a TV and its console.
@@ -323,6 +324,16 @@ private:
     void inject_pad(const std::string& what); // --then-open pad-<slot>-<button> (checks)
     void log_pad_state();                     // what the host UI shows after a simulated press (checks)
     void toggle_fullscreen();
+    // The app's own title strip (HostFrame.cpp): above the page, drawn the same whether the app
+    // or one of its game windows is in front.
+    void update_window_frame();  // its geometry, the page below it, who is in front
+    void draw_window_frame();
+    void frame_button(app::frame::Button b, const char* how); // minimise, maximise/restore, close
+    void handle_frame_keys();
+    void offer_frame_tip();                // after the frame's input starts: tooltips of the buttons
+    app::frame::Front front_now() const;   // who has the foreground (HostApp.cpp: it knows the game windows)
+    bool frame_shown() const { return m_frame.strip > 0; }
+    bool frame_blocked() const; // something open has the keys: not the strip's buttons
     void toggle_ui_sounds();
     RectF draw_quick_mute(double right, double cy); // returns its rectangle
     void draw_hint_bar();
@@ -431,6 +442,25 @@ private:
     int m_row_seen = -1;       // the keyboard focus the top row last followed
     double m_tab_t = 0; // time since the visible page changed
     MSRenderTexture m_page_rt[2]; // the page layer: the live page, and the old page while it fades
+    // The title strip and the page below it: the whole UI is drawn into the page picture, which
+    // goes below the strip (scissors and layers then keep page coordinates).
+    MSRenderTexture m_ui_rt;
+    app::frame::Geometry m_frame;
+    app::frame::Front m_front = app::frame::Front::Host;
+    int m_frame_focus = 0;                // 0..2: minimise, maximise, close (Zone::Frame)
+    std::array<motion::Fade, 3> m_frame_hover, m_frame_press;
+    motion::Fade m_frame_dim;
+    app::frame::Button m_frame_pointed = app::frame::Button::Count; // under the pointer this frame
+    std::string m_frame_logged, m_frame_line; // the frame's host.log line: last logged, as it is now
+    unsigned m_frame_dpi = 0;
+    unsigned long m_frame_style = 0;
+    double m_frame_seen_at = 0;  // when the frame last changed
+    bool m_frame_settled = false; // unchanged for a moment (not in the middle of a drag)
+    int m_front_logged = -1;
+    uint64 m_hint_logged = 0; // the hint bar's items as last logged (checks only)
+    int m_sysmenu_logged = 0;
+    double m_remax_until = 0, m_remax_asked = 0; // after fullscreen: maximised again until then (0: nothing to do)
+    int m_front_test = -1;       // --then-open front-<app|game|other>: who is in front, as if so (-1: as it is)
     int m_page_last = -1;         // the layer the page was drawn into last
     int m_page_snap = -1;         // the old page's layer during a change
     double m_page_t = -1;         // time into the page change, -1: none

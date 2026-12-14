@@ -164,7 +164,7 @@ String HostApp::gentle_bind_message(app::BindResult r, app::GbButton other) cons
 void HostApp::draw_settings() {
     const Theme& t = T();
     const RectF area = content_area();
-    const double W = Scene::Width();
+    const double W = page_w();
     const double x0 = std::round((W - px(1344)) / 2);
     const double col_w = px(640);
     // The page scrolls (shared scroller) when it is taller than the window leaves room for;
@@ -599,7 +599,7 @@ void HostApp::draw_settings() {
             const auto [a, b] = m_set_spans[m_set_focus];
             const double shown_top = m_set_sc.offset(), shown_bottom = shown_top + view_h;
             const bool whole = a >= shown_top - 0.5 && b <= shown_bottom + 0.5;
-            PV_LOG("settings walk %dx%d row %d %s (%.0f-%.0f in %.0f-%.0f)", Scene::Width(), Scene::Height(), m_set_focus,
+            PV_LOG("settings walk %dx%d row %d %s (%.0f-%.0f in %.0f-%.0f)", page_w(), page_h(), m_set_focus,
                    whole ? "fully visible" : "cut off", a, b, shown_top, shown_bottom);
             m_set_focus = (m_set_focus + 1) % kRowCount;
             m_zone = Zone::Content;

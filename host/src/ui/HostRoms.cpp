@@ -252,7 +252,7 @@ bool HostApp::draw_roms_progress(const RectF& r, bool cancel_focused) {
 // The library with no cartridges: one card, one explanation, one primary button.
 void HostApp::draw_empty_state() {
     const Theme& t = T();
-    const double W = Scene::Width();
+    const double W = page_w();
     const RectF card{std::round((W - px(960)) / 2), px(72 + 116), px(960), px(470)};
     const RectF body = card_with_header(card, tr(Str::EmptyKicker), tr(Str::EmptyTitle), t.accent);
     const double x = body.x + px(40), w = body.w - px(80);
@@ -304,7 +304,7 @@ void HostApp::draw_empty_state() {
 
 void HostApp::draw_not_recognised_modal(double scale) {
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const RectF card{W / 2 - px(560), H / 2 - px(330), px(1120), px(660)};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
@@ -346,7 +346,7 @@ void HostApp::draw_not_recognised_modal(double scale) {
 
 void HostApp::draw_confirm_roms_modal(double scale) {
     const Theme& t = T();
-    const double W = Scene::Width(), H = Scene::Height();
+    const double W = page_w(), H = page_h();
     const RectF card{W / 2 - px(460), H / 2 - px(210), px(920), px(420)};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);

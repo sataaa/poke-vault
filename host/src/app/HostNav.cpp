@@ -125,6 +125,10 @@ std::vector<HintItem> hint_items(const HintPage& p) {
         h = {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}};
         return h; // nothing of the page under a dialog, Undo neither
     }
+    if (p.frame) { // the title strip's buttons (they leave as a dialog or the Pokédex opens)
+        h = {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}, {Button::Down, HintLabel::Tabs}};
+        return h;
+    }
     if (p.dex) {
         h = {{Button::TabNext, HintLabel::Filter}, {Button::Back, HintLabel::Close}};
     } else {

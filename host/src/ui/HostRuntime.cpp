@@ -285,7 +285,7 @@ void HostApp::draw_runtime_page() {
     const Theme& t = T();
     const app::RuntimeStatus& s = m_rt;
     const RectF area = content_area();
-    const double W = Scene::Width();
+    const double W = page_w();
     const double cw = px(1100);
     const double x0 = std::round((W - cw) / 2);
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
