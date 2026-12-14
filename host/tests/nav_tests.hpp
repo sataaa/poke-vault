@@ -8,6 +8,8 @@
 
 #include "app/Config.hpp"
 #include "app/HostNav.hpp"
+#include "app/RetroArchConfig.hpp"
+#include "app/Stage.hpp"
 #include "ui/Interaction.hpp"
 
 namespace nav_tests {
@@ -175,58 +177,67 @@ inline void test_nav_hints() {
     CHECK(app::nav::hint_device(HintDevice::Keys, true, true, ControllerKind::XInput) == HintDevice::XInput);
 }
 
-// The rule that feeds a controller to a recompiled game and the rule that keeps it off the host
-// UI are one: over many random stages, a controller whose buttons reach a game is never the host's.
-inline void test_nav_routing_agrees() {
-    std::mt19937 rng(28);
-    auto coin = [&]() { return (rng() & 1) != 0; };
-    int fed_pads = 0;
-    for (int round = 0; round < 3000; round++) {
-        app::InputRouting r;
-        r.window_active = true;
-        r.keyboard_to_focus = coin();
-        r.pads_to_games = coin();
-        const int n = (int)(rng() % 5);
-        r.focus = n ? (int)(rng() % (n + 1)) - 1 : -1;
-        std::vector<int> keys;
-        for (int k = 0; k < 4; k++) keys.push_back(app::pad_key(coin() ? ControllerKind::XInput : ControllerKind::Generic, k));
-        r.settings_pad = coin() ? -1 : keys[rng() % 4];
-        r.menu_pad = rng() % 4 == 0 ? keys[rng() % 4] : -1;
-        for (int i = 0; i < n; i++) {
-            r.live.push_back(rng() % 4 != 0);
-            r.fed.push_back(rng() % 3 != 0);
-            r.assigned.push_back(rng() % 3 == 0 ? keys[rng() % 4] : -1);
-        }
-        for (int key : keys) r.pads.push_back({key, 0xFFu});
-        const std::vector<uint32_t> out = app::route_input(r);
-        app::nav::Gate g;
-        g.window_active = true;
-        app::nav::add_routed_pads(g, r, keys);
-        for (int key : keys) {
-            app::InputRouting one = r;
-            one.keyboard = 0;
-            one.pads = {{key, 0xFFu}};
-            const std::vector<uint32_t> alone = app::route_input(one);
-            const bool reaches = std::any_of(alone.begin(), alone.end(), [](uint32_t m) { return m != 0; });
-            const int game = app::pad_game(r, key);
-            CHECK(reaches == (game >= 0));
-            if (game >= 0) CHECK(alone[game] != 0 && (out[game] & 0xFFu) != 0);
-            const auto kind = key >= app::pad_key(ControllerKind::Generic, 0) ? ControllerKind::Generic : ControllerKind::XInput;
-            if (reaches) {
-                fed_pads++;
-                CHECK(app::nav::pad_use(g, kind, key % 16, key) != app::nav::Use::Host);
-            }
-        }
-        // A handheld the host does not feed (a game in the game runtime) gets no buttons from it.
-        for (int i = 0; i < n; i++)
-            if (!r.fed[i]) CHECK(out[i] == 0);
-    }
-    CHECK(fed_pads > 100);
-    // A game in the game runtime that is still booting holds its slot as one that runs.
+// A game in the game runtime that is still booting holds its slot as one that runs.
+inline void test_nav_booting_slot() {
     app::nav::Gate g;
     g.window_active = true;
     g.runtime_slots = {1}; // its handheld exists from its start, with its slot
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, app::pad_key(ControllerKind::XInput, 1)) == app::nav::Use::Game);
+}
+
+// The host UI and a game never both take a controller. Random games in the game runtime (handhelds
+// or Stadium alone), each given its slot as the app gives it; which controllers RetroArch reads
+// is taken from each game's own config (its joypad driver and player 1's index; with a controller
+// that is not XInput connected, the runtime's order of controllers is not known, so any). The
+// gate the app builds must give those to the games and every other one to the host UI.
+inline void test_nav_routing_agrees() {
+    using app::nav::Use;
+    std::mt19937 rng(32);
+    int read_by_games = 0, host = 0;
+    for (int round = 0; round < 3000; round++) {
+        const bool stadium = rng() % 4 == 0;
+        const int games = stadium ? 1 : (int)(rng() % 5);
+        std::vector<int> taken;
+        app::nav::Gate g;
+        g.window_active = true;
+        std::vector<bool> reads_xinput(4, false);
+        bool any_runtime = false;
+        for (int i = 0; i < games; i++) {
+            app::RetroArchSession s;
+            s.dir = "C:\\x";
+            s.runtime = "C:\\rt";
+            s.core = stadium ? "mupen64plus_next" : "gambatte";
+            s.controller_index = app::free_controller_slot(taken);
+            taken.push_back(s.controller_index);
+            const app::Settings cfg = app::retroarch_settings(s);
+            std::string driver, index = "0";
+            for (const auto& [k, v] : cfg) {
+                if (k == "input_joypad_driver") driver = v;
+                if (k == "input_player1_joypad_index") index = v;
+            }
+            if (driver == "xinput") {
+                any_runtime = true;
+                reads_xinput[(size_t)std::stoi(index)] = true;
+            }
+            g.runtime_slots.push_back(s.controller_index); // as pad_gate builds it
+        }
+        if (stadium)
+            for (int key : app::stadium_ports(taken[0]))
+                if (key >= 0) g.game_pads.push_back(key);
+        std::vector<std::pair<ControllerKind, int>> connected;
+        for (int i = 0; i < 4; i++)
+            if (rng() % 3) connected.push_back({ControllerKind::XInput, i});
+        for (int i = 0; i < 2; i++)
+            if (rng() % 4 == 0) connected.push_back({ControllerKind::Generic, i}), g.generic_connected = true;
+        for (const auto& [kind, index] : connected) {
+            const bool may_read = any_runtime && (kind == ControllerKind::Generic || g.generic_connected ||
+                                                  (kind == ControllerKind::XInput && reads_xinput[(size_t)index]));
+            const Use use = app::nav::pad_use(g, kind, index, app::pad_key(kind, index));
+            CHECK(use == (may_read ? Use::Game : Use::Host));
+            (may_read ? read_by_games : host)++;
+        }
+    }
+    CHECK(read_by_games > 500 && host > 500);
 }
 
 // Which controllers may move the host UI. The game runtime reads XInput slots in the background,
@@ -261,7 +272,15 @@ inline void test_nav_gate() {
     g.runtime_slots = {0, 1};
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Game);
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 2, app::pad_key(ControllerKind::XInput, 2)) == Use::Host);
-    // A recompiled game the host feeds, and a controller driving a handheld menu.
+    // Stadium on slot 0: only port 1's controller is the game's; the others move the host UI.
+    g.runtime_slots = {0};
+    for (int key : app::stadium_ports(0))
+        if (key >= 0) g.game_pads.push_back(key);
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Game);
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Host);
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 2, app::pad_key(ControllerKind::XInput, 2)) == Use::Host);
+    g.game_pads.clear();
+    // A controller on a port of Stadium's console, and a controller driving a handheld menu.
     g.runtime_slots.clear();
     g.game_pads = {x1};
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Game);

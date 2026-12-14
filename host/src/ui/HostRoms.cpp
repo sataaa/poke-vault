@@ -110,7 +110,6 @@ void HostApp::rebuild_games() {
     std::vector<std::string> duplicates;
     std::vector<app::InstalledGame> carts =
         app::carts_from(path_from_utf8(m_rv.folder), m_rv.files, m_catalog, m_rv.missing, &duplicates);
-    app::attach_builds(carts, m_builds);
     bool same = carts.size() == m_games.size();
     for (size_t i = 0; same && i < carts.size(); i++) same = carts[i].game.id == m_games[i].game.id;
     if (same) { // nothing moves: indices held by running games stay right
@@ -252,6 +251,11 @@ bool HostApp::draw_roms_progress(const RectF& r, bool cancel_focused) {
 // The library with no cartridges: one card, one explanation, one primary button.
 void HostApp::draw_empty_state() {
     const Theme& t = T();
+    // The clickables are logged after three frames in a row of this page: a frame of another page
+    // starts the count again.
+    const uint64 frame = Scene::FrameCount();
+    if (m_empty_drawn_frame + 1 != frame) m_empty_clicks_wait = m_opts.log_clickables && m_empty_logged == "no ROMs folder" ? 3 : 0;
+    m_empty_drawn_frame = frame;
     const double W = page_w();
     const RectF card{std::round((W - px(960)) / 2), px(72 + 116), px(960), px(470)};
     const RectF body = card_with_header(card, tr(Str::EmptyKicker), tr(Str::EmptyTitle), t.accent);
@@ -283,6 +287,19 @@ void HostApp::draw_empty_state() {
         const String choose = tr(Str::RomsChoose);
         const RectF pb{bx, box.y + px(48), pill_width(choose, 22, 32), px(52)};
         if (pill_button(pb, choose, ButtonKind::Primary, keys, true, 22) || (keys && nav_enter())) pick_roms_folder();
+        // For the window check: what can be clicked on the page besides the top bar and the dock,
+        // once the card has been drawn for a few frames.
+        if (m_empty_clicks_wait > 0 && --m_empty_clicks_wait == 0) {
+            const RectF body = content_area(), dock = pokedex_dock_rect();
+            int others = 0, button = 0;
+            for (const RectF& r : clickables_last_frame()) {
+                if (!r.intersects(body) || r.intersects(dock)) continue;
+                if (std::abs(r.x - pb.x) < 1 && std::abs(r.y - pb.y) < 1 && std::abs(r.w - pb.w) < 1 && std::abs(r.h - pb.h) < 1) button++;
+                else others++;
+            }
+            PV_LOG("library: on the empty library page, besides the top bar and the dock: %d Choose button(s), %d other clickable(s)",
+                   button, others);
+        }
     }
     const double fy = box.y + box.h + px(30);
     text_left_center(tr(Str::EmptyNothingCopied), 20, Vec2{x, fy}, t.ink_muted);
@@ -298,6 +315,7 @@ void HostApp::draw_empty_state() {
     const std::string state = scanning ? "scanning" : m_rv.folder.empty() ? "no ROMs folder" : m_rv.missing ? "folder not found" : "nothing recognised";
     if (state != m_empty_logged) {
         m_empty_logged = state;
+        m_empty_clicks_wait = m_opts.log_clickables && state == "no ROMs folder" ? 3 : 0;
         PV_LOG("library: the Choose your ROMs folder card (%s)", state.c_str());
     }
 }
@@ -442,8 +460,7 @@ double HostApp::cart_drop(int game, bool* landed) {
 app::PlayRoute HostApp::route(int game) const {
     if (game < 0 || game >= (int)m_games.size()) return app::PlayRoute::None;
     const app::InstalledGame& g = m_games[game];
-    return app::play_route(g.game.platform, g.game.core, app::has_session_layout(g.game.id), !g.source.file.empty(),
-                           g.has_build());
+    return app::play_route(g.game.platform, g.game.core, app::has_session_layout(g.game.id), !g.source.file.empty());
 }
 
 String HostApp::cart_block_reason(int game) const {

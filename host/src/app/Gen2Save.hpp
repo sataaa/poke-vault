@@ -50,9 +50,8 @@ bool never_saved(const std::vector<uint8_t>& sram);
 // comes back empty or in the 48-byte form. False for any other size.
 bool split(const std::vector<uint8_t>& file, std::vector<uint8_t>* sram, std::vector<uint8_t>* block);
 
-// 48-byte block -> engine .rtc. False when `block` has another size.
-bool engine_from_block(const std::vector<uint8_t>& block, std::vector<uint8_t>* rtc);
-// Engine .rtc -> 48-byte block. False when `rtc` is not a valid engine clock.
+// Engine .rtc (the clock file of the app's earlier recompiled games, still found in old data
+// folders) -> 48-byte block. False when `rtc` is not a valid engine clock.
 bool block_from_engine(const std::vector<uint8_t>& rtc, std::vector<uint8_t>* block);
 
 // Gambatte keeps only a time base (signed 64-bit, little-endian): the clock reads now - base.

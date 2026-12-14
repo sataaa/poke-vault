@@ -10,10 +10,25 @@ roms/
 *.rtc
 *.state*
 *.srm
+*.zip
+*.7z
 baserom*
-# ROM-derived recompiler output
+# ROM-derived output of older working trees
 generated/
 *_generated/
+
+# --- Game runtime and what it leaves: never part of the repository ---
+/retroarch/
+/runtime/
+/runtime-test/
+/RetroArch*.7z
+/staging/
+/stage/
+/sessions/
+/cache/
+/rom-cache/
+*.cache
+*.log
 
 # --- Build output ---
 build/

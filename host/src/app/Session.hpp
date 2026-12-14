@@ -1,6 +1,6 @@
-// One running game, from boot to power off. All process and pipe work runs
-// on the session's own worker thread; the UI only flips flags and reads
-// state, so it never waits on a game.
+// One running game in the game runtime, from boot to power off. All process and command work
+// runs on the session's own worker thread; the UI only flips flags and reads state, so it never
+// waits on a game.
 #pragma once
 
 #include <array>
@@ -15,8 +15,6 @@
 #include <vector>
 
 #include "Catalogue.hpp"
-#include "../platform/PadBits.hpp"
-#include "LinkBroker.hpp"
 #include "RetroArchConfig.hpp"
 #include "SaveLibrary.hpp"
 #include "SessionPolicy.hpp"
@@ -39,10 +37,7 @@ enum class SessionProblem {
     SavePrepareFailed,   // technical: error
     SpawnFailed,         // technical: error
     NoConnect,           // technical: error
-    HandshakeFailed,     // technical: error
-    GameError,           // see game_error / game_error_text
     Exited,              // the process ended unexpectedly; see exit_code
-    PipeClosed,
     NoHeartbeat,
     NoPicture,
     ExitFailed,          // turned off, but the game did not exit cleanly
@@ -54,10 +49,8 @@ struct SessionOutcome {
     std::string technical;          // raw technical text (paths, OS messages), may be empty
     bool has_exit_code = false;
     uint32_t exit_code = 0;
-    uint32_t game_error = 0;        // error code the game reported, 0 if none
-    std::string game_error_text;    // the game's own text for it
     int paks = 0;                   // how many cartridges its Transfer Pak had
-    bool rom_problem = false;       // the ROM was missing or the game rejected it
+    bool rom_problem = false;       // the ROM was missing or could not be read
     std::string commit_error;       // set when storing the saves failed
     std::string failed_save;        // the save that was in the way of storing or starting
     std::vector<std::string> not_restored; // saves that kept new bytes although storing failed
@@ -106,8 +99,7 @@ enum class AchievementsNote {
 struct PakCart {
     int port = 1; // 1-4
     std::string save_id, game_id;
-    fs::path rom; // the installed ROM of that game (its recompiled build's copy)
-    RomSource source; // the game's ROM in the ROMs folder (the game runtime)
+    RomSource source; // the game's ROM in the ROMs folder
 };
 
 struct SessionSettings {
@@ -116,11 +108,9 @@ struct SessionSettings {
     std::vector<PakCart> paks; // their saves are stored together with save_id, all or none
     int volume = 80;
     bool muted = false;
-    uint64_t log_frame_hash_at = 0; // verification aid: log the hash of this frame, 0 = off
-    LinkBroker* links = nullptr;    // link cables; must outlive the session
-    uint64_t link_id = 0;           // this game's number there (and in `relay`)
-    platform::LinkRelay* relay = nullptr; // game runtime: the link cable relay; must outlive the session
-    std::optional<RuntimeGame> runtime; // set: the game runs in the game runtime, not on its build
+    uint64_t link_id = 0;           // this game's number in `relay`
+    platform::LinkRelay* relay = nullptr; // the link cable relay; must outlive the session
+    std::optional<RuntimeGame> runtime; // the game runtime: a session without it does not start
 };
 
 class Session {
@@ -142,15 +132,10 @@ public:
     void request_turn_off(bool closing_app = false);
     // Ends the game now, even mid-save. The working copy is set aside.
     void request_kill();
-    void set_pad(uint32_t buttons); // a Game Boy's buttons
-    void set_ports(const platform::pad::Ports& ports);
-    // Whether the game runs the motor of the controller in `port`.
-    bool rumble(int port) const;
     void set_volume(int percent, bool muted);
-    // A game in the game runtime: where its window goes (the drawn screen in the host window's
-    // client area, physical pixels, for that client size) and whether it may be seen now.
+    // Where the game's window goes (the drawn screen in the host window's client area, physical
+    // pixels, for that client size) and whether it may be seen now.
     void place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible);
-    bool on_runtime() const { return m_settings.runtime.has_value(); }
     bool window_shown() const;
     void* game_window() const;
 
@@ -166,11 +151,11 @@ public:
     const std::string& save_id() const { return m_settings.save_id; }
     const std::vector<PakCart>& paks() const { return m_settings.paks; }
     std::string instance_id() const;
-    // Reads game memory while the game runs, even when linked. For the checks in
-    // tools/link-check; the app never calls it. Waits for the game.
-    bool read_ram(bool cart_ram, uint32_t address, uint32_t length, std::vector<uint8_t>* out);
+    // Reads console memory while the game runs (a session with the command interface). For the
+    // checks in tools/link-check; the app never calls it. Waits for the game.
+    bool read_ram(uint32_t address, uint32_t length, std::vector<uint8_t>* out);
 
-    // A game in the game runtime, running: its worker reads this span of memory soon, once,
+    // A running game: its worker reads this span of memory soon, once,
     // beside the heartbeat, so the UI never waits on the game. No read once a turn off is asked. Only a memory read goes out,
     // which achievements allow. A newer request replaces one not yet read. Without a command
     // interface nothing is read.
@@ -208,8 +193,7 @@ private:
     std::optional<std::pair<uint32_t, uint32_t>> m_read_wanted;
     MemoryRead m_last_read;
     std::atomic<uint64_t> m_read_sequence{0};
-    mutable std::mutex m_mutex; // guards m_outcome, m_instance_id, m_ports
-    platform::pad::Ports m_ports = platform::pad::initial_ports();
+    mutable std::mutex m_mutex; // guards m_outcome, m_instance_id
     std::optional<SessionOutcome> m_outcome;
     std::string m_instance_id;
 };

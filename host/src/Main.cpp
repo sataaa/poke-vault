@@ -1,17 +1,16 @@
 // Poke Vault host entry point.
 //
 //   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--link <gameA>,<gameB>]
-//                 [--pak <saveId>[,<saveId>...]] [--log-frame-hash N] [--runtime-dir DIR]
+//                 [--pak <saveId>] [--runtime-dir DIR]
 //                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
-//                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads]
+//                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads] [--log-clickables]
 //                 [--achievements-server URL] [--sign-in-user NAME] [--sign-out-at S] [--inert-account]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
 // --link           with --play: join those two with a link cable once both run
-// --pak            with --play pokestadium or pokestadium2: the saves in ports 1-4 of its Transfer Pak (- = empty port)
-// --log-frame-hash write the hash of the host's own copy of frame N to host.log
+// --pak            with --play pokestadium or pokestadium2: the save in the Transfer Pak of controller 1
 // --runtime-dir    keep the game runtime in DIR instead of <exe dir>\..\retroarch
 // --open           start on the game runtime setup step, the firewall setup step (-continue: and press
 //                  Continue once), on Settings -> Game runtime, on Settings, on Saves, or with the
@@ -37,6 +36,8 @@
 //                  its menu does)
 // --test-pads      test option (with --mute and --data-dir): every game in the game runtime gets the test
 //                  channel (memory reads and a network pad, achievements off); host.log names its ports
+// --log-clickables test option: the empty library page writes to host.log what can be clicked on it
+//                  besides the top bar and the Pokedex dock (it changes nothing else)
 // --achievements-server  test option (with --mute and --data-dir): sign in at http://127.0.0.1:<port>/...
 //                  (a pretend service of the checks) instead of RetroAchievements; nothing else is accepted
 // --sign-in-user   test option (with --mute and --data-dir): the sign-in card opens with this name filled in
@@ -83,7 +84,6 @@ ui::StartupOptions parse_args() {
         else if (a == U"--pak" && has_value) {
             for (const String& id : args[++i].split(U',')) o.pak.push_back(id.trimmed().toUTF8());
         }
-        else if (a == U"--log-frame-hash" && has_value) o.log_frame_hash_at = ParseOr<uint64>(args[++i], 0);
         else if (a == U"--runtime-dir" && has_value) o.runtime_dir = platform::path_from_utf8(args[++i].toUTF8());
         else if (a == U"--roms-dir" && has_value) o.roms_dir = platform::path_from_utf8(args[++i].toUTF8());
         else if (a == U"--open" && has_value) o.open = args[++i].toUTF8();
@@ -99,6 +99,7 @@ ui::StartupOptions parse_args() {
         else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--unplug-at" && has_value) o.unplug_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--test-pads") o.test_pads = true;
+        else if (a == U"--log-clickables") o.log_clickables = true;
         else if (a == U"--achievements-server" && has_value) o.achievements_server = args[++i].toUTF8();
         else if (a == U"--sign-in-user" && has_value) o.sign_in_user = args[++i].toUTF8();
         else if (a == U"--sign-out-at" && has_value) o.sign_out_at = ParseOr<double>(args[++i], -1.0);

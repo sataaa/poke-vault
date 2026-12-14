@@ -93,7 +93,7 @@ void HostApp::read_live_dex() {
         int asked = 0;
         for (auto& hp : m_hh) {
             Handheld& h = *hp;
-            if (!h.session || !h.session->on_runtime() || h.session->phase() != app::SessionPhase::Running) continue;
+            if (!h.session || h.session->phase() != app::SessionPhase::Running) continue;
             const dex::MemorySpan span = dex::live_span(h.session->game_id());
             if (!span.length) continue;
             h.session->request_read(span.address, span.length);
@@ -189,11 +189,10 @@ void HostApp::open_dex() {
 void HostApp::close_dex() {
     if (!m_dex_open) return;
     m_dex_open = false;
-    // The key that closed it must not also act on the page or reach the game.
+    // The key that closed it must not also act on the page. A game only reads keys while its own
+    // window is in front, and the overlay closes in the app's window; Esc and F1-F4 never reach a
+    // game anyway (the keyboard hook keeps them).
     m_keys_used_frame = Scene::FrameCount();
-    m_dex_swallow.clear();
-    for (int code = 0x08; code <= 0xFE; code++)
-        if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) m_dex_swallow.push_back(code);
     g_ui.play(Sfx::Seat);
 }
 

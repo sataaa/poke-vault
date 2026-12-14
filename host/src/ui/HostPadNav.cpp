@@ -45,17 +45,13 @@ app::nav::Gate HostApp::pad_gate() const {
     g.capturing = m_capture_row >= 0;
     // Every game in the game runtime holds its slot from its start (booting included) until its
     // window closes.
-    for (const auto& h : m_hh)
-        if (h->runtime) g.runtime_slots.push_back(h->controller_index);
+    for (const auto& h : m_hh) g.runtime_slots.push_back(h->controller_index);
     for (const auto& c : m_controllers)
         if (c.kind == app::ControllerKind::Generic) g.generic_connected = true;
-    // The recompiled games: the controllers the host feeds them, by the rule it feeds them by.
+    // Stadium: the controllers in its ports.
     const app::InputRouting r = routing();
-    std::vector<int> keys;
-    for (const auto& c : m_controllers) keys.push_back(app::pad_key(c.kind, c.index));
-    app::nav::add_routed_pads(g, r, keys);
     if (stadium() && r.pads_to_games)
-        for (int key : m_ports)
+        for (int key : stadium_ports())
             if (key >= 0) g.game_pads.push_back(key);
     g.menu_pad = m_menu_open ? m_menu_pad : -1;
     return g;
@@ -174,6 +170,7 @@ RectF HostApp::draw_quick_mute(double right, double cy) {
     const Theme& t = T();
     const double d = px(44);
     const RectF r{right - d, cy - d / 2, d, d};
+    note_clickable(r);
     const Feel f = feel(tipkey::kQuickMute, r.mouseOver());
     const RoundRect rr = r.rounded(d / 2);
     rr.draw(ColorF{1, 0.08});

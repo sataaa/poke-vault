@@ -138,62 +138,31 @@ struct TvLayout {
 // high window, more in a higher one, and twice below kShortWindowHeight.
 TvLayout tv_layout(double window_w, int window_h, double top);
 
-// Which controller (its pad_key) plays which port; -1: nobody.
+// Which controller (its pad_key) plays which port of Stadium's console; -1: nobody.
 using PortPads = std::array<int, 4>;
-// Follows the connected controllers. Each one keeps its port for as long as it is
-// connected. The Settings controller belongs in port 1; without it the first one
-// does. The others take the lowest free port in the order in which they appear.
-PortPads assign_ports(const PortPads& previous, const std::vector<int>& connected, int settings_pad);
-
-struct PortRouting {
-    bool window_active = false; // nothing reaches the game while the window is in the background
-    bool keyboard = false;      // the host UI is not using the keyboard
-    bool pads = false;          // the stage is shown with nothing over it
-    platform::pad::Port keys;   // the keyboard as a controller; it plays port 1
-    PortPads ports{-1, -1, -1, -1};
-    std::vector<std::pair<int, platform::pad::Port>> controllers;
-    int menu_pad = -1;          // the controller that has the menu open
-};
-// What each port sees. Port 1 is always plugged in, the others while they have a controller.
-platform::pad::Ports route_ports(const PortRouting& r);
+// The game runtime gives Stadium one player: port 1 is the XInput slot it was started with
+// (`runtime_slot`, -1: none) and ports 2-4 are nobody's, so those controllers stay the host's.
+PortPads stadium_ports(int runtime_slot);
 
 // --- input routing
 
 // A controller as the stage knows it: kind and index folded into one key.
 int pad_key(ControllerKind kind, int index);
 
-struct PadState {
-    int key = -1;
-    uint32_t mask = 0; // Game Boy buttons it holds right now
-};
-
 struct InputRouting {
-    bool window_active = false;     // nothing reaches a game while the window is in the background
+    bool window_active = false;     // the host window is in front
     bool keyboard_to_focus = false; // the host UI is not using the keyboard
     bool pads_to_games = false;     // assigned controllers may play (stage shown, no dialog)
     int focus = -1;
-    uint32_t keyboard = 0;          // Game Boy buttons held on the keyboard
     int settings_pad = -1;          // the Settings controller; -1: none chosen, every unassigned one follows focus
-    std::vector<PadState> pads;     // connected controllers
     std::vector<int> assigned;      // per handheld: the key of its own controller, or -1
     std::vector<bool> live;         // per handheld: booting or running (not powering off)
-    std::vector<bool> fed;          // per handheld: the host feeds it buttons (empty: all; a game in the game runtime reads its own slot)
-    int menu_pad = -1;              // the controller that has a handheld menu open: it and the keyboard reach no game
+    int menu_pad = -1;              // the controller that has a handheld menu open
 };
-
-// The handheld the host feeds controller `key`'s buttons to under `r` (window_active aside), -1:
-// none. The one rule route_input plays by, and the one that keeps such a controller off the host
-// UI, so a controller never moves both.
-int pad_game(const InputRouting& r, int key);
 
 // Which assignments survive: each handheld's own controller key (or -1), with
 // any controller that is no longer connected dropped (-1).
 std::vector<int> surviving_assignments(const std::vector<int>& assigned, const std::vector<int>& connected);
-
-// The pad state each handheld receives. The keyboard and the Settings
-// controller (or every unassigned one) drive the focused handheld only; a
-// controller assigned to a handheld drives that one only, focused or not.
-std::vector<uint32_t> route_input(const InputRouting& r);
 
 // The handheld a controller plays: its own one, else the focused one when it is
 // allowed to (the Settings controller, or any when none is chosen). -1: none.
@@ -203,11 +172,6 @@ int pad_target(const InputRouting& r, int pad);
 // stick pressed in (XInput), button 11 on other controllers. -1 when the player
 // bound that button to a Game Boy button.
 int menu_button(const Bindings& b, ControllerKind kind);
-
-// Buttons still held from a menu that has closed. No game sees them until they
-// are released: `hidden` starts as what was held then and loses each bit that is
-// released. Returns what is left of `held`.
-uint32_t without_hidden(uint32_t& hidden, uint32_t held);
 
 // --- link cable
 

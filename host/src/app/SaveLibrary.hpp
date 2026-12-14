@@ -58,7 +58,7 @@ struct SaveSummary {
 SaveSummary summarize_file(const fs::path& file);
 // The same for bytes already read.
 SaveSummary summarize_bytes(std::vector<uint8_t> data);
-// The engine's clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
+// The clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
 // In the library the clock is part of the save file itself.
 fs::path rtc_companion(const fs::path& save_file);
 
@@ -100,18 +100,11 @@ struct SavesMove {
     std::vector<fs::path> left_behind; // originals that were copied but could not be deleted
 };
 
-// The form of the clock file a game with a clock reads beside its working copy.
-enum class ClockFile {
-    Engine,   // the recompiled engine's 40-byte state
-    Gambatte, // Gambatte's 8-byte time base
-};
-
 // One save of a running session and where its working copy is.
 struct SaveUse {
     std::string save_id;
     fs::path working;
     int port = 0; // 1-4: in the Transfer Pak of this port, 0: the save of the game itself
-    ClockFile clock = ClockFile::Engine;
 };
 
 // Result of storing the saves of a session.
@@ -220,9 +213,8 @@ public:
     // Puts a copy of the canonical save at `working`. With no canonical save,
     // makes sure no file is there, so the game starts fresh. A Gen 2 save is
     // split into what the game reads: the 32 KiB save RAM and, when the save has
-    // a clock, the .rtc beside it in the form `clock`.
-    bool prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err,
-                              ClockFile clock = ClockFile::Engine);
+    // a clock, Gambatte's .rtc beside it.
+    bool prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err);
     // True if `working` exists and its bytes differ from the canonical save (clock aside).
     bool differs_from_canonical(const std::string& save_id, const fs::path& working) const;
     // Atomically replaces the canonical save with the working copy, with the

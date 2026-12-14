@@ -142,7 +142,7 @@ void HostApp::focus_game_or_host() {
     const Handheld* h = keyboard ? m_hh[m_focus].get() : nullptr;
     const HWND window = h && h->session ? static_cast<HWND>(h->session->game_window()) : nullptr;
     // An overlay over the game that had the keys closed: the keys go back to it.
-    if (keyboard && !m_keyboard_last && m_keys_were_with_game && h && h->runtime) m_pending_game_focus = h->serial;
+    if (keyboard && !m_keyboard_last && m_keys_were_with_game && h) m_pending_game_focus = h->serial;
     app::ForegroundState st;
     st.host_foreground = foreground == owner;
     st.game_foreground = is_game_window(foreground);
@@ -168,8 +168,8 @@ void HostApp::focus_game_or_host() {
     m_keys_were_with_game = app::keys_were_with_game(m_keys_were_with_game, st, m_host_pick);
     m_host_pick = false;
     m_keyboard_last = keyboard;
-    // The host kept the keys of a focused game in the game runtime: its handheld shows no glow.
-    m_host_has_game_keys = keyboard && h && h->runtime && st.host_foreground && !st.focused_foreground &&
+    // The host kept the keys of a focused game: its handheld shows no glow.
+    m_host_has_game_keys = keyboard && h && st.host_foreground && !st.focused_foreground &&
                            m_pending_game_focus != h->serial;
 }
 
@@ -203,6 +203,8 @@ void HostApp::init() {
     load_dex_pictures();
     apply_theme_and_sound_prefs();
     m_controllers = detect_controllers();
+    stop_leftover_rumble();
+    record_clickables(m_opts.log_clickables);
     if (!quarantined.empty())
         show_toast(fill(tr(Str::StartupSetAside), Format(quarantined.size())));
     if (m_onboarding) {
@@ -233,13 +235,6 @@ void HostApp::autostart() {
             }
     }
     m_autostart_waiting = false;
-    // The recomp games do not use the game runtime yet, so the test option starts them without it.
-    if (!m_opts.autoplay.empty() && !runtime_ready()) PV_LOG("--play: the game runtime is not installed; starting anyway");
-    m_autostarting = true;
-    struct Done {
-        bool& flag;
-        ~Done() { flag = false; }
-    } done{m_autostarting};
     if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || !is_n64(game_index(m_opts.autoplay[0]))))
         PV_LOG("--pak needs --play pokestadium or pokestadium2");
     for (const std::string& id : m_opts.autoplay) {
@@ -251,10 +246,10 @@ void HostApp::autostart() {
         } else if (is_n64(i) && m_hh.empty()) { // without the picker
             std::vector<app::PakCart> paks;
             std::string why;
-            const bool runtime = route(i) == app::PlayRoute::Runtime;
             if (m_games[i].game.transfer_pak_games.empty() && !m_opts.pak.empty())
                 PV_LOG("--pak: %s takes no Game Boy game in games.json", id.c_str());
-            if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why, runtime, m_games[i].game.transfer_pak_games))
+            if (!runtime_ready()) PV_LOG("--play %s: the game runtime is not ready", id.c_str());
+            else if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why, m_games[i].game.transfer_pak_games))
                 start_session(i, std::move(paks));
             else PV_LOG("--pak: %s", why.c_str());
         } else {
@@ -271,28 +266,29 @@ void HostApp::autostart() {
     const auto partners = a >= 0 ? app::link_partners(link_games(), all_cables(), m_hh[a]->serial)
                                  : std::vector<uint64_t>{};
     // Games in the game runtime open their link ports while they start: the cable waits for them.
-    const bool runtime_pair = a >= 0 && b >= 0 && a != b && m_hh[a]->runtime && m_hh[b]->runtime &&
+    const bool runtime_pair = a >= 0 && b >= 0 && a != b && m_hh[a]->live() && m_hh[b]->live() &&
                               app::runtime_link_game(m_opts.autolink[0]) && app::runtime_link_game(m_opts.autolink[1]);
-    if (runtime_pair || (b >= 0 && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end()))
+    if (runtime_pair || (b >= 0 && m_hh[b]->live() && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end()))
         connect_cable(m_hh[a]->serial, m_hh[b]->serial);
     else PV_LOG("--link: these two games cannot be joined");
 }
 
-std::filesystem::path HostApp::install_root() const {
-    if (!m_cfg.install_root.empty()) return path_from_utf8(m_cfg.install_root);
-    return platform::exe_dir() / "games";
-}
-
-// The catalogue, the recompiled builds that are installed, and the ROMs folder they are matched with.
+// The catalogue, and the ROMs folder its games are found in.
 void HostApp::load_games() {
     std::filesystem::path catalog_path = platform::exe_dir() / "games.json";
     std::string err;
     m_catalog = app::parse_games_json(platform::read_text(catalog_path), &err);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
-    auto scan = app::scan_install_root(install_root(), m_catalog);
-    for (auto& s : scan.skipped) PV_LOG("skipped game folder %s", s.c_str());
-    m_builds = std::move(scan.games);
-    PV_LOG("%zu recompiled build(s) under %s", m_builds.size(), path_utf8(install_root()).c_str());
+    // Older versions played games built into <games folder>\<game id>, each with a BUILD-INFO.txt.
+    // Said once per start; never deleted.
+    const std::filesystem::path old_games =
+        m_cfg.old_games_folder.empty() ? platform::exe_dir() / "games" : path_from_utf8(m_cfg.old_games_folder);
+    for (const app::CatalogGame& c : m_catalog) {
+        std::error_code ec;
+        const std::filesystem::path dir = old_games / path_from_utf8(c.id);
+        if (std::filesystem::is_regular_file(dir / "BUILD-INFO.txt", ec))
+            PV_LOG("%s (a game built by an older version) is no longer used; you may delete it", path_utf8(dir).c_str());
+    }
     init_roms();
 }
 
@@ -448,7 +444,6 @@ void HostApp::run_frame() {
                 m_hh[i]->pad.reset();
             }
         }
-        m_ports = app::assign_ports(m_ports, connected, app::pad_key(m_cfg.controller.kind, m_cfg.controller.index));
     }
 
     draw_background(page_rect());
@@ -579,11 +574,12 @@ void HostApp::run_frame() {
         else PV_LOG("--then-open %s: no such tab", tab.c_str());
     }
     handle_pad_menu();
-    forward_input();
 
     refresh_dex();
     const bool modal = m_modal != Modal::None;
     m_undo_feel = Feel{};
+    if (!modal && !m_dex_open && m_dex_k <= 0 && undo_acts() && toast_alpha() >= 1.0)
+        note_clickable(action_toast_button(m_toast, tr(Str::Undo), running()));
     if (modal || m_dex_open || m_dex_k > 0) { // the device covers the page until it is back in the dock
         g_ui.mouse_consumed = true;
     } else if (const RectF ar = action_toast_button(m_toast, tr(Str::Undo), running());
@@ -719,7 +715,6 @@ void HostApp::shutdown() {
     m_closing = true;
     m_runtime.reset(); // stops a download; its partial file waits for the next start
     m_fw.reset();      // waits for a status read (or for Windows' prompt, if one is up)
-    update_rumble(nullptr);
     // Every game saves and exits at the same time, within one shared budget.
     int budget_ms = 1800;
     for (auto& h : m_hh)
@@ -739,7 +734,19 @@ void HostApp::shutdown() {
                o && o->committed ? "save committed" : "no commit");
         h->session.reset();
     }
+    stop_leftover_rumble();
     m_hh.clear();
+}
+
+// A motor left running by an older version, or by a game that was stopped mid-rumble, stops here:
+// on every XInput slot no game runtime holds now.
+void HostApp::stop_leftover_rumble() {
+    for (int slot = 0; slot < 4; slot++) {
+        const bool owned = std::any_of(m_hh.begin(), m_hh.end(), [&](const auto& h) {
+            return h->controller_index == slot && h->session && h->session->phase() != app::SessionPhase::Ended;
+        });
+        if (!owned) XInput(slot).stopVibration();
+    }
 }
 
 
@@ -772,16 +779,11 @@ String HostApp::outcome_details(const app::SessionOutcome& o) const {
     case P::SavePrepareFailed: lines << fill(tr(Str::ProbSavePrepare), tech); break;
     case P::SpawnFailed: lines << fill(tr(Str::ProbSpawn), tech); break;
     case P::NoConnect: lines << fill(tr(Str::ProbNoConnect), tech); break;
-    case P::HandshakeFailed: lines << fill(tr(Str::ProbHandshake), tech); break;
-    case P::GameError: lines << tr(Str::ProbGameError); break;
     case P::Exited: lines << tr(Str::ProbExited); break;
-    case P::PipeClosed: lines << tr(Str::ProbPipeClosed); break;
     case P::NoHeartbeat: lines << tr(Str::ProbNoHeartbeat); break;
     case P::NoPicture: lines << tr(Str::ProbNoPicture); break;
     case P::ExitFailed: lines << tr(Str::ProbExitFailed); break;
     }
-    if (o.game_error != 0)
-        lines << fill(tr(Str::DetGameError), Format(o.game_error) + U" " + u8(o.game_error_text));
     if (o.has_exit_code) lines << fill(tr(Str::DetExitCode), exit_code_label(o.exit_code));
     if (!o.commit_error.empty()) lines << fill(tr(Str::DetCommit), u8(o.commit_error));
     if (!o.backup_error.empty()) lines << fill(tr(Str::DetBackup), u8(o.backup_error));
@@ -824,9 +826,7 @@ void HostApp::open_error(int game_index, const app::SessionOutcome& o) {
     case app::SessionEnd::BootFailed:
         m_err_title = fill(tr(Str::BootFailedTitle), game);
         m_err_body = o.rom_problem
-                         ? tr(o.paks <= 0                                                   ? Str::RomMissingBody
-                              : game_index >= 0 && route(game_index) == app::PlayRoute::Runtime ? Str::PakRomBodyRuntime
-                                                                                                 : Str::PakRomBody)
+                         ? tr(o.paks <= 0 ? Str::RomMissingBody : Str::PakRomBody)
                          : tr(Str::BootFailedBody);
         break;
     case app::SessionEnd::Crashed:
@@ -916,14 +916,6 @@ void HostApp::handle_global_keys() {
                               m_cable_menu == 0;
         const app::FkeyAction action = app::fkey_action(key, (int)m_hh.size(), m_focus, at_games);
         if (action == app::FkeyAction::None || m_hh[key]->off_t >= 0) continue;
-        if (action == app::FkeyAction::ToggleMenu && !m_hh[key]->runtime) {
-            Handheld& h = *m_hh[key];
-            if (h.session && h.session->turn_off_requested()) request_turn_off(h); // still saving: offer Turn off anyway
-            else if (m_menu_open && m_menu_serial == h.serial) close_handheld_menu();
-            else open_handheld_menu(h, -1);
-            g_ui.play(Sfx::Tick);
-            continue;
-        }
         close_volume();
         close_dex();
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
@@ -962,7 +954,6 @@ void HostApp::handle_global_keys() {
             close_handheld_menu();
         } else if (m_cable_menu != 0) {
             m_cable_menu = 0;
-            hide_held_input(-1);
         } else if (m_cart_menu >= 0) {
             m_cart_menu = -1;
         } else if (m_zone == Zone::Row) {
@@ -1178,20 +1169,8 @@ app::InputRouting HostApp::routing() const {
     for (const auto& h : m_hh) {
         r.assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
         r.live.push_back(h->live());
-        r.fed.push_back(!h->runtime); // the game runtime reads its own controller slot
     }
     return r;
-}
-
-// Buttons held while a menu closes belong to the menu: no game sees them until they are released.
-void HostApp::hide_held_input(int pad) {
-    std::vector<int> held;
-    for (int code = 0x08; code <= 0xFE; code++)
-        if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
-    m_keys_hidden |= app::keyboard_mask(m_cfg.bindings, held);
-    if (pad < 0) return;
-    for (const auto& c : m_controllers)
-        if (app::pad_key(c.kind, c.index) == pad) m_pad_hidden[pad] |= read_controller(c.kind, c.index);
 }
 
 // The right stick, pressed in, opens the menu of the handheld that controller
@@ -1228,8 +1207,9 @@ void HostApp::handle_pad_menu() {
             continue;
         }
         if (!pressed || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
-        // In Stadium every controller that has a port can open the menu.
-        const bool in_port = std::find(m_ports.begin(), m_ports.end(), key) != m_ports.end();
+        // In Stadium the controller in port 1 (the one the game runtime reads) opens the menu.
+        const app::PortPads ports = stadium_ports();
+        const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
         const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
         if (target < 0) continue;
         Handheld& h = *m_hh[target];
@@ -1241,36 +1221,6 @@ void HostApp::handle_pad_menu() {
         m_menu_pad_held = read_controller(c.kind, c.index);
         g_ui.play(Sfx::Tick);
     }
-}
-
-void HostApp::forward_input() {
-    std::erase_if(m_dex_swallow, [](int code) { return !Input{InputDeviceType::Keyboard, (uint8)code}.pressed(); });
-    Handheld* n64 = stadium();
-    update_rumble(n64);
-    if (m_hh.empty()) return;
-    if (n64) {
-        forward_stadium_input(*n64);
-        return;
-    }
-    app::InputRouting r = routing();
-    if (r.window_active) {
-        if (r.keyboard_to_focus || m_keys_hidden) {
-            std::vector<int> held;
-            for (int code = 0x08; code <= 0xFE; code++) {
-                if (app::is_reserved_key(code)) continue; // F1-F4 and Esc stay with the host
-                if (std::find(m_dex_swallow.begin(), m_dex_swallow.end(), code) != m_dex_swallow.end()) continue;
-                if (Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
-            }
-            r.keyboard = app::without_hidden(m_keys_hidden, app::keyboard_mask(m_cfg.bindings, held));
-        }
-        for (const auto& c : m_controllers) {
-            const int key = app::pad_key(c.kind, c.index);
-            r.pads.push_back({key, app::without_hidden(m_pad_hidden[key], read_controller(c.kind, c.index))});
-        }
-    }
-    const std::vector<uint32_t> pads = app::route_input(r);
-    for (size_t i = 0; i < m_hh.size(); i++)
-        if (m_hh[i]->session) m_hh[i]->session->set_pad(pads[i]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1391,6 +1341,8 @@ void HostApp::draw_top_row(double reveal) {
             const auto& g = m_games[i];
             const bool n64 = g.game.platform != "gb";
             const RectF base = n64 ? RectF{x, y0 + px(9), px(119), px(99)} : RectF{x, y0 + px(2), px(92), px(106)};
+            if (const double l = Max(base.x, view.x), r = Min(base.x + base.w, view.x + view.w); r > l)
+                note_clickable(RectF{l, base.y, r - l, base.h}); // the part of it that the row shows
             const Feel f = feel(kRowCartKey + (uint64)i, base.mouseOver() && view.mouseOver());
             if (m_row_lift.size() != m_games.size()) m_row_lift.assign(m_games.size(), motion::Spring{});
             m_row_lift[i].step((f.over ? motion::kCartHoverLift : 0.0) - (f.held ? motion::kCartPressDip : 0.0), g_ui.dt,
@@ -1550,6 +1502,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         const RectF base{x, cy + px(320) - h - (1 - motion::ease_out(drop)) * px(160), w, h};
         // The selected cart stands 20 px up, a hovered one rises 6 px; a pressed one dips 2 px.
         // Carts are told apart by their place in the row, as they move while held.
+        if (live) note_clickable(base.stretched(px(20), 0, 0, 0));
         const Feel feel_i = feel(kShelfCartKey + (uint64)i, base.stretched(px(20), 0, 0, 0).mouseOver(), live);
         const double lift = (i == m_selected ? motion::kCartLift : feel_i.over ? motion::kCartHoverLift : 0.0) -
                             (feel_i.held ? motion::kCartPressDip : 0.0);

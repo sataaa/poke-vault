@@ -38,6 +38,11 @@ HostApp::Handheld* HostApp::stadium() const {
     return nullptr;
 }
 
+app::PortPads HostApp::stadium_ports() const {
+    const Handheld* h = stadium();
+    return app::stadium_ports(h ? h->controller_index : -1);
+}
+
 // Turns every running game off. `game` starts when all of them ended cleanly.
 void HostApp::turn_off_and_start(int game) {
     if (game < 0 || game >= (int)m_games.size()) return;
@@ -56,62 +61,6 @@ void HostApp::turn_off_and_start(int game) {
     for (auto& h : m_hh)
         if (h->off_t < 0 && h->session && !h->session->turn_off_requested()) h->session->request_turn_off();
     g_ui.play(Sfx::Tick);
-}
-
-// ---------------------------------------------------------------------------
-// controllers
-// ---------------------------------------------------------------------------
-
-void HostApp::forward_stadium_input(Handheld& h) {
-    if (!h.session) return;
-    app::PortRouting r;
-    r.window_active = Window::GetState().focused;
-    r.keyboard = game_has_keyboard();
-    r.pads = m_tab == Tab::Library && page_has_keys();
-    r.ports = m_ports;
-    r.menu_pad = m_menu_open ? m_menu_pad : -1;
-    // What is held while a menu, a dialog or another page has the input stays hidden until it is released.
-    std::vector<int> held;
-    for (int code = 0x08; code <= 0xFE; code++)
-        if (!app::is_reserved_key(code) && Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) held.push_back(code);
-    if (!r.window_active || !r.keyboard) m_n64_keys_hidden = held;
-    auto is_hidden = [&](int code) {
-        return std::find(m_n64_keys_hidden.begin(), m_n64_keys_hidden.end(), code) != m_n64_keys_hidden.end();
-    };
-    std::erase_if(m_n64_keys_hidden, [&](int code) { return std::find(held.begin(), held.end(), code) == held.end(); });
-    std::erase_if(held, is_hidden);
-    r.keys = app::n64_keyboard(m_cfg.bindings, held);
-    for (const auto& c : m_controllers) {
-        const int key = app::pad_key(c.kind, c.index);
-        const auto now = app::n64_controller(m_cfg.bindings, c.kind, controller_state(c.kind, c.index));
-        platform::pad::Port& hidden = m_n64_pads_hidden[key];
-        if (!r.window_active || !r.pads || key == r.menu_pad) hidden = now;
-        r.controllers.push_back({key, app::n64_without_hidden(hidden, now)});
-    }
-    h.session->set_ports(app::route_ports(r));
-}
-
-void HostApp::hide_n64_input() {
-    m_n64_keys_hidden.clear();
-    for (int code = 0x08; code <= 0xFE; code++)
-        if (!app::is_reserved_key(code) && Input{InputDeviceType::Keyboard, (uint8)code}.pressed()) m_n64_keys_hidden.push_back(code);
-    for (const auto& c : m_controllers)
-        m_n64_pads_hidden[app::pad_key(c.kind, c.index)] =
-            app::n64_controller(m_cfg.bindings, c.kind, controller_state(c.kind, c.index));
-}
-
-// Xbox-style controllers vibrate while the game runs the motor of their port.
-void HostApp::update_rumble(const Handheld* h) {
-    const bool on_stage = h && h->live() && Window::GetState().focused && m_tab == Tab::Library && page_has_keys() && !m_menu_open;
-    for (int i = 0; i < (int)m_rumbling.size(); i++) {
-        bool want = false;
-        for (int port = 0; on_stage && port < (int)m_ports.size(); port++)
-            want = want || (m_ports[port] == app::pad_key(app::ControllerKind::XInput, i) && h->session->rumble(port));
-        if (want == m_rumbling[i]) continue;
-        m_rumbling[i] = want;
-        if (want) XInput(i).setVibration(XInputVibration{0.6, 0.6});
-        else XInput(i).stopVibration();
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -268,9 +217,10 @@ void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2
 
     // Four ports; a ring marks the ones that somebody plays.
     rect(34, 62, 332, 72).rounded(26 * k).draw(ColorF{0, 0.20});
-    for (int port = 0; port < (int)m_ports.size(); port++) {
+    const app::PortPads ports = stadium_ports();
+    for (int port = 0; port < (int)ports.size(); port++) {
         const Vec2 c = at(82 + port * 78.7, 98);
-        const bool plugged = port == 0 || m_ports[port] >= 0;
+        const bool plugged = port == 0 || ports[port] >= 0;
         Circle{c, 23 * k}.draw(ColorF{0, 0.45});
         Circle{c, 23 * k}.drawFrame(2.5 * k, 0, plugged ? t.power_led : ColorF{1, 0.22});
         text_center(Format(port + 1), 17 * k / g_ui.u, c, plugged ? ColorF{1} : ColorF{1, 0.45});

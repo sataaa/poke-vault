@@ -2,11 +2,10 @@
 
 namespace pv::app {
 
-PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom,
-                     bool has_build) {
+PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom) {
     if (has_session_layout && has_rom && ((system == "gb" && core == "gambatte") || (system == "n64" && core == "mupen64plus_next")))
         return PlayRoute::Runtime;
-    return has_build ? PlayRoute::Build : PlayRoute::None;
+    return PlayRoute::None;
 }
 
 bool has_session_layout(const std::string& game_id) {
@@ -15,12 +14,6 @@ bool has_session_layout(const std::string& game_id) {
     // cartridge without its clock block, which stays in the library).
     return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || f == SaveFormat::Stadium;
 }
-
-ClockFile session_clock_file(bool runtime) { return runtime ? ClockFile::Gambatte : ClockFile::Engine; }
-
-bool flush_allows_commit(bool acked, uint32_t status) { return acked && status == 0; }
-
-bool commits_after_flush(bool flush_ok, int paks) { return flush_ok && paks == 0; }
 
 OffTimes off_times(bool has_own_save, bool closing) {
     if (!closing) return {3000, 2000};

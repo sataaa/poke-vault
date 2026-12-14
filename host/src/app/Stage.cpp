@@ -167,35 +167,9 @@ TvLayout tv_layout(double window_w, int window_h, double top) {
     return t;
 }
 
-PortPads assign_ports(const PortPads& previous, const std::vector<int>& connected, int settings_pad) {
-    auto is_connected = [&](int key) { return std::find(connected.begin(), connected.end(), key) != connected.end(); };
-    PortPads out = previous;
-    for (int& key : out)
-        if (key >= 0 && !is_connected(key)) key = -1;
-    auto place = [&](int key) {
-        if (std::find(out.begin(), out.end(), key) != out.end()) return;
-        const auto free = std::find(out.begin(), out.end(), -1);
-        if (free != out.end()) *free = key;
-    };
-    if (settings_pad >= 0 && is_connected(settings_pad) && out[0] != settings_pad) {
-        const int other = out[0];
-        std::replace(out.begin(), out.end(), settings_pad, -1);
-        out[0] = settings_pad;
-        if (other >= 0) place(other);
-    }
-    for (int key : connected) place(key);
-    return out;
-}
-
-platform::pad::Ports route_ports(const PortRouting& r) {
-    platform::pad::Ports out = platform::pad::initial_ports();
-    for (size_t i = 0; i < out.size(); i++)
-        if (r.ports[i] >= 0) out[i].plugged = true;
-    if (!r.window_active) return out;
-    for (size_t i = 0; i < out.size() && r.pads; i++)
-        for (const auto& [key, state] : r.controllers)
-            if (key >= 0 && key == r.ports[i] && key != r.menu_pad) out[i] = n64_merge(out[i], state);
-    if (r.keyboard && r.menu_pad < 0) out[0] = n64_merge(out[0], r.keys);
+PortPads stadium_ports(int runtime_slot) {
+    PortPads out{-1, -1, -1, -1};
+    if (runtime_slot >= 0) out[0] = pad_key(ControllerKind::XInput, runtime_slot);
     return out;
 }
 
@@ -208,29 +182,6 @@ std::vector<int> surviving_assignments(const std::vector<int>& assigned, const s
     std::vector<int> out = assigned;
     for (int& key : out)
         if (key >= 0 && std::find(connected.begin(), connected.end(), key) == connected.end()) key = -1;
-    return out;
-}
-
-int pad_game(const InputRouting& r, int key) {
-    const int n = (int)r.live.size();
-    if (key < 0 || key == r.menu_pad) return -1;
-    auto fed = [&](int i) { return i >= 0 && i < n && r.live[i] && (r.fed.empty() || (i < (int)r.fed.size() && r.fed[i])); };
-    for (int i = 0; i < n && i < (int)r.assigned.size(); i++)
-        if (r.assigned[i] == key) return r.pads_to_games && fed(i) ? i : -1; // its own handheld only
-    // Unassigned: the Settings controller (or any, with none chosen) follows the keyboard to the focus.
-    if (!r.keyboard_to_focus || (r.settings_pad >= 0 && key != r.settings_pad)) return -1;
-    return fed(r.focus) ? r.focus : -1;
-}
-
-std::vector<uint32_t> route_input(const InputRouting& r) {
-    const int n = (int)r.live.size();
-    std::vector<uint32_t> out(n, 0);
-    if (!r.window_active) return out;
-    const bool focus_fed = r.focus >= 0 && r.focus < n && r.live[r.focus] &&
-                           (r.fed.empty() || (r.focus < (int)r.fed.size() && r.fed[r.focus]));
-    if (r.keyboard_to_focus && focus_fed && r.menu_pad < 0) out[r.focus] |= r.keyboard;
-    for (const auto& p : r.pads)
-        if (const int i = pad_game(r, p.key); i >= 0) out[i] |= p.mask;
     return out;
 }
 
@@ -247,11 +198,6 @@ int menu_button(const Bindings& b, ControllerKind kind) {
     const int code = kind == ControllerKind::XInput ? xi::RThumb : 11;
     const auto& bound = b.pad(kind);
     return std::find(bound.begin(), bound.end(), code) == bound.end() ? code : -1;
-}
-
-uint32_t without_hidden(uint32_t& hidden, uint32_t held) {
-    hidden &= held;
-    return held & ~hidden;
 }
 
 CableEnds cable_ends(double ax, double ay, double ka, double bx, double by, double kb) {

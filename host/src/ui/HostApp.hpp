@@ -19,7 +19,7 @@
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
 #include "../app/DexPictures.hpp"
-#include "../app/LinkBroker.hpp"
+#include "../app/LinkRules.hpp"
 #include "../platform/LinkRelay.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
@@ -37,10 +37,10 @@ namespace pv::ui {
 
 struct StartupOptions {
     std::optional<std::filesystem::path> data_dir; // --data-dir: use another data root
-    uint64 log_frame_hash_at = 0;                   // --log-frame-hash N: log the host's copy of frame N
     std::vector<std::string> autoplay;              // --play <gameId>[,<gameId>...]: start those carts at start
     std::vector<std::string> autolink;              // --link <gameA>,<gameB>: with --play, join those two
-    std::vector<std::string> pak;                   // --pak <saveId>[,...]: with --play pokestadium or pokestadium2, its ports (- = empty)
+    std::vector<std::string> pak;                   // --pak <saveId>: with --play pokestadium or pokestadium2, the save in the
+                                                    // Transfer Pak of port 1 (the only one the game runtime has)
     std::optional<std::filesystem::path> runtime_dir; // --runtime-dir: the game runtime folder (default <exe dir>\..\retroarch)
     std::string open;                               // --open setup-runtime | setup-firewall[-continue] | game-runtime | settings
     std::string firewall_stub; // --firewall-stub <rule>,<answer>: no real prompt or rule (rule ok|missing|stale, answer accept|decline|refuse)
@@ -54,6 +54,7 @@ struct StartupOptions {
     bool mute = false;          // --mute: every game is muted (checks and other runs without a listener)
     double turn_off_at = -1;    // --turn-off-at S: turn every game off S seconds after the start (wall clock)
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
+    bool log_clickables = false; // --log-clickables: the empty library page logs its clickables
     bool test_pads = false;     // --test-pads: with --mute and --data-dir, games in the game runtime get the test channel
     double unplug_at = -1;      // --unplug-at S: every cable is taken out S seconds after the start, as its menu does
     std::string achievements_server; // --achievements-server http://127.0.0.1:<port>/...: muted checks' pretend sign-in service
@@ -117,17 +118,16 @@ private:
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
         int controller_index = -1;
-        bool runtime = false;                // played by the game runtime (cabled through the relay)
         uint64 dex_read_seq = 0;             // the last memory read the Pokédex took from its session
         std::optional<app::gen1::OwnedSet> dex_live; // its owned flags as last read; none: not readable
         std::string dex_logged;              // what host.log last said about them
         mutable bool booting_logged = false; // host.log has said Booting… is shown
     };
 
-    // One drawn link cable. The broker says which cables exist; this follows it
+    // One drawn link cable. The relay says which cables exist; this follows it
     // and outlives it by the unplug animation.
     struct DrawnCable {
-        uint64 id = 0, a = 0, b = 0; // broker id, handheld serials
+        uint64 id = 0, a = 0, b = 0; // cable id, handheld serials
         double in_t = -1;            // plug-in clock; -1: the new handheld is still rising
         double out_t = -1;           // unplug clock; -1: still connected
         int clicks = 0;              // plug clicks played
@@ -173,10 +173,9 @@ private:
     void start_arrival(); // the found carts drop onto the shelf one by one
     double cart_drop(int game, bool* landed); // 0..1 how far the cart has dropped in; 1 when it is not dropping
     String cart_block_reason(int game) const; // why this cart cannot start now, empty when it can
-    app::PlayRoute route(int game) const;     // the game runtime, its recompiled build, or not yet
+    app::PlayRoute route(int game) const;     // the game runtime, or not yet
     void apply_theme_and_sound_prefs();
     void save_config();
-    std::filesystem::path install_root() const;
     int game_index(const std::string& id) const;
 
     // --- frame parts
@@ -186,7 +185,6 @@ private:
     void update_handhelds();
     void update_handheld(Handheld& h, int index);
     void log_frame_rates();
-    void forward_input();
     void draw_top_bar();
     void draw_top_row(double reveal);
     void draw_tabs(const Vec2& left_center, bool in_pill);
@@ -213,9 +211,6 @@ private:
     void draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& offset, double open);
     void draw_console(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered);
     void draw_stadium_modal(double scale);
-    void forward_stadium_input(Handheld& h);
-    void update_rumble(const Handheld* h); // null: every motor off
-    void hide_n64_input(); // what is held now is not for the game, until it is released
     // The Transfer Pak picker (HostTransferPak.cpp)
     enum class PakPhase { Choose, Leaving, Loading };
     void open_transfer_pak(int game);
@@ -234,7 +229,6 @@ private:
     std::vector<MenuEntry> handheld_menu_entries(const Handheld& h) const;
     void open_handheld_menu(Handheld& h, int pad);
     void close_handheld_menu();
-    void hide_held_input(int pad);
     void handle_pad_menu();
     void draw_cart_menu();
     // A top-row cart dragged down onto the stage (HostStage.cpp).
@@ -306,7 +300,7 @@ private:
     void connect_cable(uint64 a, uint64 b);
     void unplug_cable(uint64 cable);
     void update_cables();
-    std::vector<app::Cable> all_cables() const; // the recompiled builds' and the game runtime's
+    std::vector<app::Cable> all_cables() const; // the relay's cables
     void layout_cables(const std::vector<RectF>& shells);
     void draw_cables();
     void draw_cable_menu();
@@ -396,11 +390,9 @@ private:
     app::DataPaths m_paths;
     app::Config m_cfg;
     std::unique_ptr<app::SaveLibrary> m_library;
-    app::LinkBroker m_links; // the sessions use it: it outlives them
     platform::LinkRelay m_relay; // the game runtime's cables; the sessions use it: it outlives them
     std::vector<app::InstalledGame> m_games;
     std::vector<app::CatalogGame> m_catalog;  // games.json
-    std::vector<app::InstalledGame> m_builds; // recompiled builds under the install root
 
     // stage: handhelds left to right in start order
     std::vector<std::unique_ptr<Handheld>> m_hh;
@@ -416,17 +408,14 @@ private:
     double m_frame_stamp = -1;
 
     // Pokémon Stadium
-    app::PortPads m_ports{-1, -1, -1, -1}; // which controller plays which port
-    std::array<bool, 4> m_rumbling{};      // per XInput controller
-    std::vector<int> m_n64_keys_hidden;    // keys held since the game could not see them, until released
-    std::map<int, platform::pad::Port> m_n64_pads_hidden; // the same per controller
+    void stop_leftover_rumble(); // every XInput slot no game holds
+    app::PortPads stadium_ports() const; // which controller plays which port of Stadium's console
     int m_confirm_start = -1;              // the game the confirm dialog is about
 
     // Transfer Pak picker
     app::pak::Picker m_pak;
     int m_pak_game = -1;                   // the game it starts
     std::vector<std::string> m_pak_takes;  // the games that game's Transfer Pak takes (catalogue)
-    bool m_pak_runtime = false;            // that game runs in the game runtime: its offers and ports
     PakPhase m_pak_phase = PakPhase::Choose;
     double m_pak_t = 0;                    // time in this phase
     bool m_pak_start = false;              // after Leaving: start without cartridges
@@ -499,8 +488,6 @@ private:
     int m_menu_nav = 0;           // this frame's controller step: -1 up, 1 down
     bool m_menu_confirm = false;  // this frame: the controller's A
     std::map<int, bool> m_pad_stick;     // per controller: its menu button is down
-    std::map<int, uint32> m_pad_hidden;  // per controller: buttons still held from a menu
-    uint32 m_keys_hidden = 0;            // the same for the keyboard
     double m_menu_t = 0;
 
     // top-row cart menu (and keyboard focus in the top row)
@@ -575,7 +562,6 @@ private:
     bool m_rt_at_ra = false;                              // the page opens with the RetroAchievements block focused
     int m_rt_return_row = kSettingsRuntimeRow;            // the Settings row Back returns to
     int m_rt_logged_end = -1;                             // where host.log last said the page's content ends
-    bool m_autostarting = false;  // --play: the recomp games start without the runtime
     bool m_autostart_waiting = false; // --play waits for the ROMs folder scan
     bool m_autostart_scanned = false; // ... once
 
@@ -674,7 +660,6 @@ private:
     std::vector<int> m_dex_list; // the species the filter shows
     Texture m_dex_atlas;         // every picture, in number order
     std::vector<ColorF> m_dex_backgrounds;
-    std::vector<int> m_dex_swallow; // keys still held from the overlay: no game sees them until released
 
     // ROMs folder
     std::unique_ptr<app::RomScanner> m_roms;
@@ -689,6 +674,8 @@ private:
     int m_roms_focus = 0;              // the ROMs step and the empty state: keyboard focus
     double m_scan_shown_t = 0;         // how long a watch scan has run (shown after 0.5 s)
     std::string m_empty_logged, m_shelf_logged; // what host.log last said about the library page
+    uint64 m_empty_drawn_frame = 0;              // the last frame that drew the empty library page
+    int m_empty_clicks_wait = 0;                 // frames until the empty library's clickables are logged
 
     // Backups / delete dialogs
     std::string m_sv_target;

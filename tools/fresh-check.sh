@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# fresh-check.sh -- does the README alone give a working app, and does one save survive the
-# whole trip? Runs in WSL on a PC that can already build Poke Vault.
+# fresh-check.sh -- does the README alone give a working app? Runs in WSL on a PC that can
+# already build Poke Vault.
 #
-#   tools/fresh-check.sh build              clone, then run the "Build everything" commands of the clone's README
+# What it proves: a clone of the repository, built with only the commands of the README's
+# "Building from source" section (plus a build of link-check, which a player's build leaves out),
+# gives a PokeVault.exe that passes the window checks below with your game runtime, ROMs and saves.
+# It does not prove anything about a released download, or about a PC without Visual Studio.
+#
+#   tools/fresh-check.sh build              clone, then run the "Building from source" commands of the clone's README
 #   tools/fresh-check.sh build --update     the same in the clone that is there, after git pull
-#   tools/fresh-check.sh build --recomp     also the paused "Recompiled games" builds (hours; only for the
-#                                           recompiled games, which nothing else needs); --update works with it
-#   tools/fresh-check.sh journey [SEED]     link-check journey three times in a row, with the fresh install
-#                                           (needs build --recomp)
-#   tools/fresh-check.sh window             PokeVault.exe itself: first start, two linked games, Stadium, and
-#                                           Stadium in the game runtime with an end in the middle of storing
-#                                           (needs build --recomp)
+#   tools/fresh-check.sh window             PokeVault.exe itself from the fresh install: first start, a
+#                                           game over its drawn screen, Red and Blue with a cable, and
+#                                           Stadium and Stadium 2 in the game runtime, with an end in the
+#                                           middle of storing
 #   tools/fresh-check.sh verify-untouched   your own app, saves and ROMs are as they were before `build`
 #
 # Environment (all optional):
@@ -18,14 +20,13 @@
 #   PV_USER_ROOT    your own PV_ROOT, only read   (default $PV_ROOT, else /mnt/d/games/poke-vault)
 #   PV_REPO_URL, PV_REPO_BRANCH   what to clone   (default this repository on GitHub, its current branch)
 #   PV_SAVE_A, PV_SAVE_B   a Red and a Blue save that stand in the Viridian Pokémon Center with the
-#                   Pokédex and one Charmander, Blue's at level 6, Red's bag empty and one Potion
-#                   in its item PC
+#                   Pokédex and a party
 #                   (default $PV_USER_ROOT/build/reference/saves/{red,blue}_viridian_pc_pokedex.sav)
 #   PV_ROMS         your ROMs folder, only read   (default $PV_USER_ROOT/roms)
 #   PV_RUNTIME      the game runtime folder, only read (default $PV_USER_ROOT/retroarch)
 #
 # `build` runs in a shell with an empty home folder and only the programs of a bare Ubuntu and
-# of the packages that the README names. Without --recomp it never builds a recompiled game. That is not a new PC: libraries, headers and the
+# of the packages that the README names. That is not a new PC: libraries, headers and the
 # Visual Studio components that are installed here are still there.
 # Everything is written below PV_FRESH; evidence\ has the logs, lists and pictures.
 set -euo pipefail
@@ -46,50 +47,30 @@ log() { printf '\n[fresh-check] %s\n' "$*"; }
 die() { printf '[fresh-check] ERROR: %s\n' "$*" >&2; exit 2; }
 win() { wslpath -w "$1"; }
 
-# Nothing here may disturb a game you are playing.
+# Nothing here may disturb a game you are playing, and nothing of an earlier run may be left.
+# A RetroArch of your own is left alone: only one started from this check's folders stops it.
+# Poke Vault runs once per user, so any PokeVault.exe would keep the fresh one from starting.
 refuse_while_running() {
-    local list exe
+    local list fresh_win
     # tasklist.exe can hang for minutes while a big compile runs; Get-Process answers in seconds.
-    list="$(timeout 300 powershell.exe -NoProfile -NonInteractive -Command '(Get-Process).ProcessName' | tr -d '\r')" \
+    list="$(timeout 300 powershell.exe -NoProfile -NonInteractive -Command \
+        'Get-Process | ForEach-Object { $_.ProcessName + "|" + $_.Path }' | tr -d '\r')" \
         || die "cannot list the running programs"
     [[ -n "$list" ]] || die "the list of running programs is empty"
-    for exe in PokeVault.exe $(python3 -I -c 'import json,sys; print(*(g["exe"] for g in json.load(open(sys.argv[1]))["games"] if g.get("exe")))' "$REPO/protocol/games.json"); do
-        if grep -qixF "${exe%.exe}" <<< "$list"; then die "$exe is running. Close it and start this again."; fi
-    done
+    if grep -qi '^PokeVault|' <<< "$list"; then die "PokeVault.exe is running. Close it and start this again."; fi
+    fresh_win="$(win "$FRESH")"
+    if grep -i '^retroarch|' <<< "$list" | cut -d'|' -f2- | grep -qiF "$fresh_win\\"; then
+        die "a retroarch.exe from $fresh_win is still running (from an earlier check). Close it and start this again."
+    fi
 }
 
-# --- the trip of one save, and the window
+# --- the window
 
 LINK_CHECK="$FRESH/build/link-check/link-check.exe"
-RECOMP_MARK="$FRESH/recomp-built"
-need_recomp() { [[ -f "$RECOMP_MARK" ]] || die "this needs the recompiled games: run build --recomp first (paused builds, hours)"; }
 
-journey() { # [SEED]: three journeys in a row, each with an empty data folder
-    local seed="${1:-$(date +%s)}" n data out passed=0
-    [[ $seed =~ ^[0-9]+$ ]] || die "SEED must be a number"
-    need_recomp
+window() { # the real PokeVault.exe on a desktop nobody sees, each check with an empty data folder
+    local out="$EVIDENCE/window" name
     [[ -x "$LINK_CHECK" ]] || die "no $LINK_CHECK: run build first"
-    refuse_while_running
-    for n in 1 2 3; do
-        data="$FRESH/journey/data-$n" out="$EVIDENCE/journey-$n"
-        rm -rf "$data" "$out" # this step's own folders from an earlier run
-        mkdir -p "$data"
-        log "journey $n of 3, seed $((seed + n))"
-        if "$LINK_CHECK" journey --install-root "$(win "$FRESH/app")" --data-dir "$(win "$data")" --save-a "$(win "$SAVE_A")" \
-            --save-b "$(win "$SAVE_B")" --out "$(win "$out")" --seed "$((seed + n))" | tr -d '\r'; then
-            passed=$((passed + 1))
-        else
-            log "FAIL: journey $n, see $out"
-            return 1
-        fi
-    done
-    log "PASS: $passed journeys in a row; evidence in $EVIDENCE/journey-{1,2,3}"
-}
-
-window() { # the real PokeVault.exe on a desktop nobody sees, with copies of the last journey's data folder
-    local from="$FRESH/journey/data-3" out="$EVIDENCE/window" name
-    need_recomp
-    [[ -f "$from/PokeVault/library.json" ]] || die "no data folder of a journey in $from: run journey first"
     refuse_while_running
     rm -rf "$FRESH/window" "$out"
     mkdir -p "$out"
@@ -102,26 +83,25 @@ window() { # the real PokeVault.exe on a desktop nobody sees, with copies of the
             | tr -d '\r' || { log "FAIL: window $*, see $out"; return 1; }
     }
     check onboarding onboarding
-    check link link --from "$(win "$from")" --roms "$(win "$ROMS")"
-    check stadium stadium --from "$(win "$from")" --roms "$(win "$ROMS")" --runtime-dir "$(win "$RUNTIME")"
-    # Stadium in the game runtime; then the app ended between storing Stadium's own save and Red's.
     local rt=(--save-a "$(win "$SAVE_A")" --save-b "$(win "$SAVE_B")" --runtime-dir "$(win "$RUNTIME")" --roms "$(win "$ROMS")")
+    # Red's window over its drawn screen; Red and Blue with a cable between them.
+    check embed embed "${rt[@]}"
+    check cable cable "${rt[@]}"
+    # Stadium in the game runtime; then the app ended between storing Stadium's own save and Red's.
     check n64 n64 "${rt[@]}"
     check n64-interrupt n64-interrupt "${rt[@]}"
     # Stadium 2 with Red, then Gold (gen2\gold_party_clock.sav beside the Red save).
     check n64-2 n64-2 "${rt[@]}"
     log "PASS: window checks; pictures in $out"
-    play_test "$from"
+    play_test
 }
 
-play_test() { # <data folder>: play-test.bat for the checks by hand, with a copy of the test saves
+play_test() { # play-test.bat for the checks by hand, with a data folder of its own
     rm -rf "$FRESH/play-test-data"
-    mkdir -p "$FRESH/play-test-data"
-    cp -r "$1/PokeVault" "$FRESH/play-test-data/"
-    rm -rf "$FRESH/play-test-data/PokeVault/logs"
+    mkdir -p "$FRESH/play-test-data/PokeVault"
     printf '{"version":1,"profileName":"Tester"}' > "$FRESH/play-test-data/PokeVault/config.json"
     printf '%s\r\n' '@echo off' \
-        'rem The fresh install with a copy of the test saves. Your own library is not used.' \
+        'rem The fresh install with a data folder of its own. Your own library is not used.' \
         'set "LOCALAPPDATA=%~dp0play-test-data"' \
         'start "" "%~dp0app\PokeVault.exe"' > "$FRESH/play-test.bat"
     log "for the checks by hand: $(win "$FRESH/play-test.bat")"
@@ -165,8 +145,8 @@ verify_untouched() {
 
 # --- the build
 
-# A section of the README: "Build everything", or with --recomp also "Recompiled games (paused, optional)".
-SECTIONS=("## Build everything")
+# The section of the README that is run.
+SECTIONS=("## Building from source")
 readme_section() { # [heading]
     awk -v want="${1:-${SECTIONS[0]}}" '/^## /{on = ($0 == want)} on' "$CLONE/README.md"
 }
@@ -200,20 +180,18 @@ make_shell() {
     ls "$bin" > "$EVIDENCE/shell-programs.txt"
 }
 in_shell() { # <command line>
-    # What cmd.exe needs to start, and no packages that vcpkg kept from an earlier build.
+    # What cmd.exe needs to start.
     env -i HOME="$FRESH_HOME" USER="$USER" LANG=C.UTF-8 TERM=dumb \
         PATH="$FRESH_HOME/.local/bin:$FRESH/shell:/mnt/c/Windows/System32" \
         WSL_INTEROP="${WSL_INTEROP:-}" WSL_DISTRO_NAME="${WSL_DISTRO_NAME:-}" \
-        VCPKG_BINARY_SOURCES=clear WSLENV=VCPKG_BINARY_SOURCES \
         PV_ROOT="$FRESH" bash -c "cd '$CLONE' && $1"
 }
 
 build() {
-    local url branch commands line begin took g want section update=0 recomp=0
+    local url branch commands line begin took section update=0
     for line in "$@"; do
         case "$line" in
             --update) update=1 ;;
-            --recomp) recomp=1; SECTIONS+=("## Recompiled games (paused, optional)") ;;
             *) die "unknown option $line" ;;
         esac
     done
@@ -234,27 +212,16 @@ build() {
     if [[ $update == 1 ]]; then
         git -C "$CLONE" pull -q --ff-only || die "cannot update $CLONE"
     else
-        for line in home build app roms shell; do
+        for line in home build app shell; do
             [[ ! -e "$FRESH/$line" ]] || die "$FRESH/$line is there already. Delete it for a fresh build, or use build --update."
         done
         mkdir -p "$FRESH_HOME"
         log "cloning $url, branch $branch"
         git clone -q --branch "$branch" "$url" "$CLONE"
-        mkdir -p "$FRESH/roms"
-        if [[ $recomp == 1 ]]; then # only the recompiled games are built from ROMs
-            log "copying your ROM zips"
-            compgen -G "$USER_ROOT/roms/*.zip" >/dev/null || die "no ROM zips in $USER_ROOT/roms"
-            cp "$USER_ROOT"/roms/*.zip "$FRESH/roms/"
-        fi
     fi
     log "commit $(git -C "$CLONE" log -1 --format='%H %s')"
     make_shell "$FRESH/shell"
-    rm -f "$RECOMP_MARK"
     for section in "${SECTIONS[@]}"; do
-        if readme_section "$section" | grep -q 'pipx install cmake'; then
-            in_shell 'pipx install cmake' || die "pipx install cmake failed"
-            in_shell 'cmake --version' | head -1
-        fi
         commands="$(readme_commands "$section")" || die "the README must have one sh block under $section"
         while read -r line; do
             [[ -n "$line" ]] || continue
@@ -266,24 +233,16 @@ build() {
         done <<< "$commands"
     done
 
-    # What the README promises: the app, and with --recomp every game, from the pinned commits.
+    # What the README promises: the app.
     [[ -f "$FRESH/app/PokeVault.exe" ]] || { log "FAIL: no PokeVault.exe"; return 1; }
-    if [[ $recomp != 1 ]]; then
-        log "PASS: built and installed from $(git -C "$CLONE" rev-parse HEAD) without recompiled games; $(du -sh "$FRESH" | cut -f1) in $FRESH"
-        return 0
-    fi
-    for g in $(python3 -I -c 'import json,sys; print(*(g["id"] for g in json.load(open(sys.argv[1]))["games"] if g.get("exe")))' "$CLONE/protocol/games.json"); do
-        if [[ "$g" == pokestadium ]]; then want="$(. "$CLONE/tools/stadium-build/pins.env" && echo "game=$STADIUM_REPO@$STADIUM_COMMIT")"
-        else want="$(. "$CLONE/tools/gb-build/pins.env" && echo "engine=$GB_ENGINE_REPO@$GB_ENGINE_COMMIT")"; fi
-        grep -qxF "$want" "$FRESH/app/games/$g/BUILD-INFO.txt" || { log "FAIL: $g is not installed from $want"; return 1; }
-        echo "  $g: $want"
-    done
-    touch "$RECOMP_MARK"
+    # The window step needs link-check, which a player's build leaves out.
+    log "$ PV_LINK_CHECK=1 PV_SKIP_TESTS=1 tools/host-build/build.sh"
+    in_shell 'PV_LINK_CHECK=1 PV_SKIP_TESTS=1 tools/host-build/build.sh' < /dev/null || { log "FAILED: the build of link-check"; return 1; }
     log "PASS: built and installed from $(git -C "$CLONE" rev-parse HEAD); $(du -sh "$FRESH" | cut -f1) in $FRESH"
 }
 
 case "${1:-}" in
-    build|journey|window|verify-untouched) step="$1"; shift ;;
+    build|window|verify-untouched) step="$1"; shift ;;
     *) sed -n '2,/^set -euo pipefail/{/^set -euo/!p}' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
 mkdir -p "$EVIDENCE"

@@ -163,6 +163,8 @@ struct FeelState {
     uint64 frame = 0;
 };
 std::unordered_map<uint64, FeelState> g_feel; // per clickable, while it is drawn
+Array<RectF> g_clickables_now, g_clickables_last; // asked about this frame, and in the last one
+bool g_record_clickables = false;
 
 } // namespace
 
@@ -193,6 +195,8 @@ void begin_frame_input() {
     if (keys || g_ui.pad_nav) g_ui.focus_visible = true;
     else if (mouse_down() || MouseR.down() || moved) g_ui.focus_visible = false;
     g_ui.tip = {}; // offered again by this frame's controls
+    g_clickables_last.swap(g_clickables_now);
+    g_clickables_now.clear();
     // Forget the clickables that were not drawn lately.
     const uint64 now = Scene::FrameCount();
     std::erase_if(g_feel, [&](const auto& kv) { return kv.second.frame + 2 < now; });
@@ -226,7 +230,30 @@ Feel feel(uint64 key, bool over, bool enabled) {
     return f;
 }
 
-Feel feel(const RectF& r, bool enabled) { return feel(key_of(r), r.mouseOver(), enabled); }
+void record_clickables(bool on) {
+    g_record_clickables = on;
+    if (!on) g_clickables_now.clear(), g_clickables_last.clear();
+}
+
+void note_clickable(const RectF& r) {
+    if (!g_record_clickables) return;
+    // Its bounding box on the page, through any rotation or scale in force.
+    const Mat3x2 m = Graphics2D::GetLocalTransform();
+    const Vec2 c[4] = {m.transformPoint(r.tl()), m.transformPoint(r.tr()), m.transformPoint(r.br()), m.transformPoint(r.bl())};
+    double x0 = c[0].x, y0 = c[0].y, x1 = c[0].x, y1 = c[0].y;
+    for (const Vec2& v : c) x0 = Min(x0, v.x), y0 = Min(y0, v.y), x1 = Max(x1, v.x), y1 = Max(y1, v.y);
+    const RectF box{x0, y0, x1 - x0, y1 - y0};
+    for (const RectF& seen : g_clickables_now)
+        if (Abs(seen.x - box.x) < 0.5 && Abs(seen.y - box.y) < 0.5 && Abs(seen.w - box.w) < 0.5 && Abs(seen.h - box.h) < 0.5)
+            return; // asked twice in a frame
+    g_clickables_now << box;
+}
+
+Feel feel(const RectF& r, bool enabled) {
+    if (enabled) note_clickable(r);
+    return feel(key_of(r), r.mouseOver(), enabled);
+}
+const Array<RectF>& clickables_last_frame() { return g_clickables_last; }
 bool clicked(const RectF& r) { return feel(r).fired; }
 bool held_now(const RectF& r) {
     return g_ui.press.busy() && g_ui.press.owner() == key_of(r) && mouse_held() && r.mouseOver();

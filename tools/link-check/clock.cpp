@@ -204,7 +204,7 @@ Played play(const Rig& rig, app::SaveLibrary& lib, const std::string& instance, 
     const fs::path working = app::session_save_file(dir, app::save_content_name(rig.rom, rig.inner));
     Played out;
     out.started = unix_now();
-    app::SessionSaves saves(lib, instance, {app::SaveUse{sid, working, 0, app::ClockFile::Gambatte}});
+    app::SessionSaves saves(lib, instance, {app::SaveUse{sid, working, 0}});
     check(saves.open() == app::SessionSaves::Open::Ok, "the save cannot be opened: " + saves.error());
 
     platform::RetroArchCommands channel;

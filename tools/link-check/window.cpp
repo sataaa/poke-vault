@@ -12,7 +12,7 @@
 //   motion       a profile, the UI clock in fixed steps and stopped at set times (--ui-step, --ui-freeze):
 //                a tab change pictured before, halfway and after, and the new tab opened directly;
 //                halfway must blend the two pages, after must equal the direct picture, and with
-//                Animations off the change must be a cut. With --games (Red and Blue in <app>\games):
+//                Animations off the change must be a cut. With --games (Red and Blue from --roms):
 //                Red and Blue started and joined by a cable, pictured at set times of the start;
 //                with --reference-app the same pictures of that app must match (the cart seat,
 //                power on, shelf collapse and cable plug kept), but for the selected cart's lift
@@ -20,14 +20,15 @@
 //                at 1280x720 (the smallest window) and 1920x720 every row must be reached and be fully
 //                visible while focused, the ROMs folder and Game runtime rows among them
 //   roms         a profile and --roms (the player's ROMs folder, only read): with no ROMs folder the
-//                "Choose your ROMs folder" card; a folder of hard links (under --out) to one supported dump
+//                "Choose your ROMs folder" card, whose button is the only thing to click besides the tabs
+//                and the dock (--runtime-dir: with that game runtime installed); a folder of hard links (under --out) to one supported dump
 //                and one other revision shows one cart and "Not recognised (1)" naming the file and the
 //                game it resembles; the whole --roms folder at 1280x720 shows the leftmost carts with an
 //                edge fade on the right only. Nothing in --roms may change, and no file of a ROM's size
 //                may appear in the data folder
 //   embed        a profile, Red's cartridge holding --save-a, and the installed game runtime (--runtime-dir):
-//                Red plays in RetroArch inside the handheld screen. With --reference-app (a build that plays
-//                Red on its recompiled build) the start is pictured at 0.1 s steps in both and must match.
+//                Red plays in RetroArch inside the handheld screen. With --reference-app (another build of the
+//                app, such as the last release) the start is pictured at 0.1 s steps in both and must match.
 //                A watch on this desktop (WinEvent hooks on RetroArch's windows and a look every 16 ms) sees
 //                no RetroArch window visible before the hand-over, and every visible one exactly on the drawn
 //                screen, borderless, owned by the app and with the game's picture; only the app and its game
@@ -87,10 +88,7 @@
 //                with a time stamp) scrubbed at the next start and still refused by the test tools, and one left
 //                after the start scrubbed by Sign out; Sign out removes the token; the Game runtime page shows
 //                everything at 1280x720 signed in and out
-//   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
-//                (link, stadium and motion --games read the games from --roms)
-//   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>: Red's save is
-//                stored with a change beyond Stadium's boot bytes, or kept as unchanged
+//   (motion --games reads the games from --roms)
 //
 // Each case refuses a data folder that is not empty, and stops when PokeVault.exe or a game is
 // running already; it never closes a program it did not start.
@@ -104,7 +102,7 @@
 #include <shellapi.h>
 #include <set>
 
-#include "StadiumSteps.hpp"
+#include "Png.hpp"
 #include "app/Json.hpp"
 #include "platform/FirstFrame.hpp"
 
@@ -129,7 +127,7 @@ namespace {
 
 struct WindowOptions {
     std::string what;
-    fs::path app, data, out, from, save_a, save_b, runtime, reference_app, roms, gen2_saves, gold;
+    fs::path app, data, out, save_a, save_b, runtime, reference_app, roms, gen2_saves, gold;
     // menus: the two games joined by the cable, and the window's inside (at this size the old
     // background drawing turned the first glyphs of the menu labels into solid boxes)
     std::string pair = "pokegold,pokecrystal";
@@ -141,8 +139,8 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|link|stadium --app DIR --data-dir DIR --out DIR\n"
-            "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements --app DIR --data-dir DIR --out DIR\n"
+            "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n",
             why);
     return 2;
@@ -205,7 +203,7 @@ private:
     HANDLE m_job = NULL, m_process = NULL;
     DWORD m_pid = 0;
     HDESK m_desk = NULL;
-    std::string m_red, m_blue; // save ids in the copied library
+    std::string m_red, m_blue; // save ids of the imported saves
     std::vector<uint8_t> m_last;          // the last picture, BGRA
     int m_last_w = 0, m_last_h = 0;
     std::vector<uint8_t> m_seed_library; // when set, each fresh profile starts with this library (a finished ROMs scan)
@@ -235,22 +233,7 @@ private:
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
-            o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex" || o.what == "pad" ||
-            o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2" || o.what == "achievements") {
-            config = profile;
-        } else if (o.what != "onboarding") {
-            require(fs::exists(o.from / "PokeVault" / "library.json"), "--from needs the data folder of a journey");
-            fs::copy(o.from / "PokeVault", paths.root, fs::copy_options::recursive, ec);
-            require(!ec, "cannot copy " + o.from.string() + ": " + ec.message());
-            fs::remove_all(paths.logs(), ec);
-            config = profile;
-            app::SaveLibrary library(paths);
-            std::string err;
-            library.load(&err);
-            m_red = library.cartridge_save("pokered");
-            m_blue = library.cartridge_save("pokeblue");
-        }
+        if (o.what != "onboarding") config = profile;
         std::ofstream(paths.config(), std::ios::binary) << config;
     }
 
@@ -373,7 +356,7 @@ private:
         m_last = bgra;
         m_last_w = width;
         m_last_h = height;
-        stadium::write_png_bgra(o.out / (name + ".png"), bgra.data(), (uint32_t)width, (uint32_t)height, (uint32_t)width * 4);
+        pictures::write_png_bgra(o.out / (name + ".png"), bgra.data(), (uint32_t)width, (uint32_t)height, (uint32_t)width * 4);
         size_t differ = 0;
         for (size_t i = 4; i < bgra.size(); i += 4) differ += memcmp(&bgra[i], &bgra[0], 3) != 0;
         say("picture %s.png %dx%d%s", name.c_str(), width, height, ok ? "" : " (PrintWindow failed)");
@@ -776,14 +759,23 @@ private:
         const std::string before = listing(o.roms);
         require(!before.empty(), o.roms.string() + " holds no files");
         // No ROMs folder yet.
-        HWND w = start(L"");
+        HWND w = start(L" --log-clickables");
         std::string log = wait_log("library: the Choose your ROMs folder card (no ROMs folder)", 20);
+        // The card's one primary button is the only thing to click besides the tabs and the dock. The app
+        // counts every enabled clickable it asked about by rectangle and the ones it notes by hand (shelf,
+        // top row, quick mute, speakers, Undo); a control that only asks by key and notes nothing (the
+        // Transfer Pak picker, the cable ends, none of them on this page) is not seen.
+        log = wait_log("library: on the empty library page, besides the top bar and the dock: ", 20);
+        const std::string clickables = last_line(log, "library: on the empty library page");
+        say("  %s", clickables.c_str());
+        require(clickables.find(": 1 Choose button(s), 0 other clickable(s)") != std::string::npos,
+                "the empty library offers more than the Choose your ROMs folder button");
         Sleep(1500);
         require(capture(w, "roms-no-folder"), "the empty library picture is empty");
         resize_client(w, 1280, 720);
         require(capture(w, "roms-no-folder-720"), "the empty library picture is empty");
         close_normally(w, 30);
-        say("  no ROMs folder: the Choose your ROMs folder card");
+        say("  no ROMs folder: the Choose your ROMs folder card%s", o.runtime.empty() ? "" : ", with the game runtime installed");
 
         // One supported dump and another revision of a game, as hard links under --out.
         const fs::path links = o.out / "roms-one-bad";
@@ -834,7 +826,7 @@ private:
             require(!it->is_regular_file(e2) || it->file_size(e2) < 256 * 1024,
                     it->path().string() + " is as big as a ROM: nothing of a ROM may be written");
         }
-        say("PASS window roms: the Choose your ROMs folder card with no folder; Not recognised (1) names the other revision and the "
+        say("PASS window roms: the Choose your ROMs folder card with no folder, its button the only clickable besides the tabs and the dock; Not recognised (1) names the other revision and the "
             "game it resembles; 8 carts at 1280x720 start at the left with an edge fade on the right; the ROMs folder unchanged, "
             "no ROM bytes written");
     }
@@ -2531,7 +2523,7 @@ private:
         m_own_appdata = true;
         const std::wstring play = L" --play pokered --mute";
         // The start, pictured at 0.1 s steps with the UI clock stopped; the same pictures of
-        // the reference app (Red on its recompiled build) must match.
+        // the reference app (another build of the app) must match.
         // The ROMs folder is looked through once first, so that each pictured start has its carts at once.
         fresh_profile(true);
         const HWND scan = start(L" --mute");
@@ -2550,7 +2542,7 @@ private:
             if (!same_strip_as_reference(app_strip, name)) continue;
             const size_t d = differing(now, ref, 8), all = now.size() / 4;
             say("  %s: %zu of %zu pixels differ from the reference app", name, d, all);
-            require(d <= all / 1000, std::string(name) + ": the start does not look as it did with the recompiled game");
+            require(d <= all / 1000, std::string(name) + ": the start does not look as it does in the reference app");
             compared++;
         }
 
@@ -2636,7 +2628,7 @@ private:
                 if (cx < 0 || cy < 0 || cx >= m_last_w || cy >= m_last_h) continue;
                 memcpy(&comp[((size_t)cy * m_last_w + cx) * 4], &gpx[((size_t)y * pw + x) * 4], 4);
             }
-        stadium::write_png_bgra(o.out / "embed-live.png", comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
+        pictures::write_png_bgra(o.out / "embed-live.png", comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
         say("  the game window: %dx%d (%dx) at %ld,%ld in the app's window, on the drawn screen; picture embed-live.png", gw, gh,
             gw / 160, in_client.left, in_client.top);
         Sleep(2000);
@@ -2663,7 +2655,7 @@ private:
         std::vector<uint8_t> fp;
         int fw = 0, fh = 0;
         require(watch.first_picture(&fp, &fw, &fh), "no picture of the first visible moment");
-        stadium::write_png_bgra(o.out / "embed-first-visible.png", fp.data(), (uint32_t)fw, (uint32_t)fh, (uint32_t)fw * 4);
+        pictures::write_png_bgra(o.out / "embed-first-visible.png", fp.data(), (uint32_t)fw, (uint32_t)fh, (uint32_t)fw * 4);
         require(fw == gw && fh == gh && platform::is_first_frame((const uint32_t*)fp.data(), fp.size() / 4),
                 "the first time a RetroArch window could be seen it did not show the game at its size");
         say("  no flash: %d looks at 16 ms steps and %zu window events; a RetroArch window could be seen %zu times, the first at %.3f s, "
@@ -2822,7 +2814,7 @@ private:
         std::vector<uint8_t> px;
         int pw = 0, ph = 0;
         require(window_picture(game, &px, &pw, &ph), "no picture of the game window");
-        stadium::write_png_bgra(o.out / (name + ".png"), px.data(), (uint32_t)pw, (uint32_t)ph, (uint32_t)pw * 4);
+        pictures::write_png_bgra(o.out / (name + ".png"), px.data(), (uint32_t)pw, (uint32_t)ph, (uint32_t)pw * 4);
         return px;
     }
 
@@ -3805,20 +3797,10 @@ private:
             "start and by Sign out; Sign out removed the token; the Game runtime page fits 1280x720 signed in and out");
     }
 
+    // onboarding: the first start, pictured every 5 s.
     void plain() {
-        std::wstring options;
-        int sessions = 0;
-        if (o.what == "link") options = L" --play pokered,pokeblue --link pokered,pokeblue", sessions = 2;
-        if (o.what == "stadium") options = L" --play pokestadium --pak " + wide(m_red), sessions = 1;
-        options += L" --mute"; // every game run of a check is muted
-        std::vector<uint8_t> red_before;
-        app::SaveLibrary reader(paths);
-        std::string load_error;
-        if (o.what == "stadium") {
-            reader.load(&load_error);
-            red_before = read_file(reader.canonical_path(m_red));
-        }
-        const HWND w = start(options);
+        const HWND w = start(L" --mute"); // every game run of a check is muted
+
         int good = 0;
         for (int t = 5; t <= o.seconds; t += 5) {
             Sleep(5000);
@@ -3827,30 +3809,9 @@ private:
             good += capture(w, name);
         }
         require(good > 0, "every picture is empty");
-        const std::string log = text_of(paths.host_log());
-        if (o.what == "link")
-            require(log.find("--link") == std::string::npos && log.find("link cable 1 plugged in") != std::string::npos &&
-                        log.find("could not be connected") == std::string::npos,
-                    "the cable was not plugged in (see host.log)");
-        if (o.what == "stadium") require(log.find("--pak") == std::string::npos, "the Transfer Pak was refused (see host.log)");
         close_normally(w, 40);
-        // Stadium checks the Game Pak in port 1 and writes its boot bytes to it. Those alone are no
-        // change: Red's save is stored again only when it changed beyond them, and otherwise the
-        // library says it was unchanged.
-        if (o.what == "stadium") {
-            const std::vector<uint8_t> red_after = read_file(reader.canonical_path(m_red));
-            const bool beyond = red_after.size() != red_before.size() ||
-                                !std::equal(red_before.begin() + std::min<size_t>(0x20, red_before.size()), red_before.end(),
-                                            red_after.begin() + std::min<size_t>(0x20, red_after.size()));
-            const bool unchanged = red_after == red_before &&
-                                   text_of(paths.host_log()).find("save '" + m_red + "' unchanged by the session: not stored") != std::string::npos;
-            require(!red_before.empty() && (beyond || unchanged),
-                    "Red's save is neither stored with a change beyond Stadium's boot bytes nor kept as unchanged");
-        }
-        const std::string ended = sessions ? sessions_in_log(sessions) : "";
         no_locks_left();
-        say("PASS window %s: %d pictures with content, closed by its close message, no process left, no lock%s", o.what.c_str(), good,
-            ended.c_str());
+        say("PASS window %s: %d pictures with content, closed by its close message, no process left, no lock", o.what.c_str(), good);
     }
 };
 
@@ -3862,8 +3823,8 @@ int window_main(int argc, char** argv) {
     WindowOptions o;
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
-    if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements")
+    if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -3875,7 +3836,6 @@ int window_main(int argc, char** argv) {
         else if (a == "--app") o.app = argv[++i];
         else if (a == "--data-dir") o.data = argv[++i];
         else if (a == "--out") o.out = argv[++i];
-        else if (a == "--from") o.from = argv[++i];
         else if (a == "--seconds") o.seconds = atoi(argv[++i]);
         else if (a == "--no-pad") o.no_pad = true;
         else if (a == "--save-a") o.save_a = argv[++i];
@@ -3894,8 +3854,7 @@ int window_main(int argc, char** argv) {
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
-    if ((o.what == "link" || o.what == "stadium") && o.from.empty()) return usage_window("--from is needed");
-    if ((o.what == "link" || o.what == "stadium" || o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" ||
+    if ((o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" ||
          o.what == "dex" || (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
@@ -3917,7 +3876,7 @@ int window_main(int argc, char** argv) {
         fprintf(stderr, "the data folder %s is not empty\n", o.data.string().c_str());
         return 2;
     }
-    if (const std::string running = running_user_programs(o.app); !running.empty()) {
+    if (const std::string running = running_user_programs(); !running.empty()) {
         fprintf(stderr, "running:%s. Close it and start this again; nothing was closed.\n", running.c_str());
         return 2;
     }

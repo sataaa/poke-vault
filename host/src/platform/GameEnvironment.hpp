@@ -11,8 +11,8 @@ namespace pv::platform {
 
 using GameVariables = std::vector<std::pair<std::wstring, std::wstring>>;
 
-// A copy of an environment block without the variables that change how a
-// recompiled game runs (PSR_*, RECOMP_*), plus `extra`: a game only gets what the host gives it.
+// A copy of an environment block without the variables earlier versions of the app gave
+// their games (PSR_*, RECOMP_*), plus `extra`: a game only gets what the host gives it.
 inline std::vector<wchar_t> game_environment(const wchar_t* block, const GameVariables& extra = {}) {
     auto starts = [](const std::wstring& entry, const std::wstring& prefix) {
         if (entry.size() < prefix.size()) return false;

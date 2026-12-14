@@ -66,7 +66,7 @@ bool HostApp::at_cap() const { return !app::can_start_another((int)m_hh.size());
 
 void HostApp::set_focus(int index) {
     if (index < 0 || index >= (int)m_hh.size()) return;
-    m_pending_game_focus = m_hh[index]->runtime ? m_hh[index]->serial : 0;
+    m_pending_game_focus = m_hh[index]->serial;
     if (index == m_focus) return;
     m_focus = index;
     g_ui.play(Sfx::Tick);
@@ -100,8 +100,7 @@ bool HostApp::start_game(int index) {
                m_games[index].folder_missing ? "its ROMs folder is not there" : "this version cannot play it yet");
         return false;
     }
-    // --play starts recompiled builds without the game runtime; a game in the runtime needs it.
-    if ((way == app::PlayRoute::Runtime || !m_autostarting) && !runtime_ready()) {
+    if (!runtime_ready()) {
         show_toast(play_block_reason());
         g_ui.play(Sfx::Error);
         PV_LOG("Play: %s refused, the game runtime is not ready", m_games[index].game.id.c_str());
@@ -152,6 +151,12 @@ bool HostApp::start_game(int index) {
 
 bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     const app::InstalledGame& g = m_games[index];
+    if (!runtime_ready()) { // before any handheld is made
+        show_toast(play_block_reason());
+        g_ui.play(Sfx::Error);
+        PV_LOG("Play: %s refused, the game runtime is not ready", g.game.id.c_str());
+        return false;
+    }
     const std::string save_id = m_library->cartridge_save(g.game.id);
     if (m_library->is_locked(save_id)) {
         show_toast(tr(Str::SvLockedToast));
@@ -165,7 +170,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     s.paks = std::move(paks);
     s.volume = 0; // fades in as it takes focus
     s.muted = true;
-    if (route(index) == app::PlayRoute::Runtime && m_runtime) {
+    if (m_runtime) {
         if (m_fw && m_fw->status().working) {
             show_toast(tr(Str::FwWaiting));
             return false;
@@ -204,16 +209,13 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
         s.volume = m_cfg.app_volume;
         s.muted = gain.muted;
     }
-    s.log_frame_hash_at = m_opts.log_frame_hash_at;
     auto h = std::make_unique<Handheld>();
     h->serial = m_next_serial++;
     h->game = index;
-    // A game in the game runtime is joined through the relay, a recompiled build through the broker.
-    h->runtime = s.runtime.has_value();
     if (s.runtime) h->controller_index = s.runtime->controller_index;
+    // Its cable goes through the relay.
     s.link_id = h->serial;
-    if (h->runtime) s.relay = &m_relay;
-    else s.links = &m_links;
+    s.relay = &m_relay;
     h->session = std::make_unique<app::Session>(*m_library, s);
     h->session->start();
     // The first cart leaves the shelf; later ones leave the top row.
@@ -226,13 +228,12 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     }
     m_hh.push_back(std::move(h));
     m_focus = app::focus_after_start((int)m_hh.size()); // a newly started game takes focus
-    m_pending_game_focus = m_hh.back()->runtime ? m_hh.back()->serial : 0;
+    m_pending_game_focus = m_hh.back()->serial;
     if (m_tab != Tab::Library) switch_tab(Tab::Library);
     m_zone = Zone::Content;
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
-    if (is_n64(index)) hide_n64_input(); // the press that started it
     PV_LOG("Play: %s (save %s), %zu running", g.game.id.c_str(), save_id.c_str(), m_hh.size());
     return true;
 }
@@ -322,7 +323,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
         const app::GameGain gain = app::game_gain(h.audio, m_cfg.app_volume, m_opts.mute);
         h.session->set_volume(gain.volume, gain.muted);
     }
-    const bool glow = focused && m_zone == Zone::Content && page_has_keys() && !(h.runtime && m_host_has_game_keys);
+    const bool glow = focused && m_zone == Zone::Content && page_has_keys() && !m_host_has_game_keys;
     h.glow = app::fade_toward(h.glow, glow ? 1.0 : 0.0, dt, g_ui.animations ? kGlowFade : kQuickFade);
 
     if (h.session && h.session->finished() && h.off_t < 0) {
@@ -498,7 +499,7 @@ void HostApp::draw_stage() {
     }
     if (!cart_menu_click && hover >= 0 && feel(shells[hover]).fired) click_running_game(hover, kSeat + kPowerOn);
     // The first three times: after 600 ms on a shell, how its screen and shell answer a click.
-    if (hover >= 0 && !g_ui.mouse_consumed && (m_cfg.shell_tips < 3 || m_shell_tip_showing) && !m_menu_open && m_hh[hover]->runtime &&
+    if (hover >= 0 && !g_ui.mouse_consumed && (m_cfg.shell_tips < 3 || m_shell_tip_showing) && !m_menu_open &&
         m_hh[hover]->live())
         tooltip_offer(tipkey::kShell | m_hh[hover]->serial, shells[hover], tr(Str::TipShell), false, 0.6);
     // A press on no handheld and no control of the stage: the host is picked on purpose.
@@ -530,6 +531,7 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
         if (!m_hh[i]->live()) continue;
         const Circle speaker = badge(i);
         const bool over = speaker.mouseOver();
+        note_clickable(speaker.boundingRect());
         const Feel press = feel(tipkey::kSpeaker | m_hh[i]->serial, over);
         if (press.hover > 0) speaker.drawFrame(px(2), 0, with_alpha(theme.focus, press.hover));
         if (press.press > 0) speaker.draw(with_alpha(theme.focus, 0.15 * press.press));
@@ -645,11 +647,11 @@ void HostApp::click_running_game(int index, double boot_animation) {
 
 bool HostApp::game_windows_covered() const {
     return m_tab != Tab::Library || m_modal != Modal::None || m_dex_open || m_dex_k > 0 || m_menu_open || m_cart_menu >= 0 ||
-           m_cable_menu != 0 || m_page_t >= 0 || (stadium() != nullptr && !stadium()->runtime) || m_drag_cart >= 0 ||
+           m_cable_menu != 0 || m_page_t >= 0 || m_drag_cart >= 0 ||
            m_drag_back >= 0;
 }
 
-// A game in the game runtime shows its own window exactly over its drawn screen, only when the
+// A game shows its own window exactly over its drawn screen, only when the
 // power-on line has fully opened, its first frame is there (the window thread checks) and nothing
 // of the host is drawn over that place. Otherwise the host draws its last still there.
 void HostApp::place_game_windows() {
@@ -670,7 +672,7 @@ void HostApp::place_game_windows() {
     const int top = g_ui.page_top;
     for (auto& hp : m_hh) {
         Handheld& h = *hp;
-        if (!h.session || !h.session->on_runtime()) continue;
+        if (!h.session) continue;
         const RectF& r = h.screen;
         const bool visible = !covered && r.w > 0 && h.screen_open && h.settled && h.off_t < 0 &&
                              !h.session->turn_off_requested() && m_opts.ui_step <= 0;
@@ -807,7 +809,6 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
 }
 
 void HostApp::open_handheld_menu(Handheld& h, int pad) {
-    if (m_menu_open && m_menu_pad >= 0 && m_menu_pad != pad) hide_held_input(m_menu_pad);
     m_menu_open = true;
     m_menu_serial = h.serial;
     m_menu_controllers = false;
@@ -823,7 +824,6 @@ void HostApp::open_handheld_menu(Handheld& h, int pad) {
 void HostApp::close_handheld_menu() {
     if (!m_menu_open) return;
     m_menu_open = false;
-    hide_held_input(m_menu_pad);
     m_menu_pad = -1;
 }
 
@@ -1017,18 +1017,15 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
 std::vector<app::LinkGame> HostApp::link_games() const {
     std::vector<app::LinkGame> out;
     for (const auto& h : m_hh) {
-        // A game in the game runtime can take a cable once its link port is open.
-        const bool live = h->live() && !h->session->turn_off_requested() && (!h->runtime || m_relay.has_port(h->serial));
-        out.push_back({h->serial, h->game >= 0 ? m_games[h->game].game.id : std::string(), live, h->runtime});
+        // A game can take a cable once its link port is open.
+        const bool live = h->live() && !h->session->turn_off_requested() && m_relay.has_port(h->serial);
+        out.push_back({h->serial, h->game >= 0 ? m_games[h->game].game.id : std::string(), live});
     }
     return out;
 }
 
 std::vector<app::Cable> HostApp::all_cables() const {
-    std::vector<app::Cable> out = m_links.cables();
-    for (app::Cable& c : out) c.talking = c.plugged; // a recompiled build talks as soon as it is told
-    for (const app::Cable& c : m_relay.cables()) out.push_back(c);
-    return out;
+    return m_relay.cables();
 }
 
 String HostApp::handheld_name(uint64 serial) const {
@@ -1045,10 +1042,7 @@ void HostApp::start_connected(int index) {
 
 // `a`: the handheld the cable starts from.
 void HostApp::connect_cable(uint64 a, uint64 b) {
-    bool runtime = false;
-    for (const auto& h : m_hh)
-        if (h->serial == a) runtime = h->runtime;
-    const uint64 id = runtime ? m_relay.connect(a, b) : m_links.connect(a, b);
+    const uint64 id = m_relay.connect(a, b);
     if (id == 0) { // one of them has just stopped or been joined to another
         PV_LOG("the link cable could not be connected");
         show_toast(tr(Str::CableFailed));
@@ -1063,11 +1057,10 @@ void HostApp::connect_cable(uint64 a, uint64 b) {
 }
 
 void HostApp::unplug_cable(uint64 cable) {
-    if (cable >= app::CableRelay::kFirstCable) m_relay.unplug(cable);
-    else m_links.unplug(cable);
+    m_relay.unplug(cable);
 }
 
-// Follows the broker: a cable is drawn from the moment both games were told, and
+// Follows the relay: a cable is drawn from the moment both games were told, and
 // springs back when it is gone, whoever took it out.
 void HostApp::update_cables() {
     if (m_cables.empty()) return;
@@ -1093,22 +1086,17 @@ void HostApp::update_cables() {
         if (!it->plugged || (m_opts.ui_step > 0 && g_ui.clock < 0.3)) continue;
         c.plugged = true;
         c.in_t = c.in_t < 0 ? 0 : c.in_t + dt;
-        // A relay cable clicks once, when the games talk; a recompiled build's as before.
-        const bool relay = c.id >= app::CableRelay::kFirstCable;
-        if (c.clicks == 0) {
-            c.clicks = 1;
-            if (!relay) g_ui.play(Sfx::Seat);
-        }
+        // A cable clicks once, when the games talk.
+        if (c.clicks == 0) c.clicks = 1;
         const bool seated = c.in_t >= g_ui.dur(kPlugIn) + (g_ui.animations ? 0.0 : 0.12);
         if (c.clicks == 1 && seated) {
             c.clicks = 2;
-            if (!relay) g_ui.play(Sfx::Seat);
             if (!it->talking) PV_LOG("link cable %llu: connecting, the plug ends pulse", (unsigned long long)c.id);
         }
-        // Both games talk: one plug tick and the toast (at once for a recompiled build).
+        // Both games talk: one plug tick and the toast.
         if (c.clicks == 2 && it->talking && !c.talking) {
             c.talking = true;
-            if (relay) g_ui.play(Sfx::Seat);
+            g_ui.play(Sfx::Seat);
             show_link_toast(tr(Str::CableConnected), c.names);
             PV_LOG("link cable %llu: the games talk", (unsigned long long)c.id);
         }
@@ -1249,7 +1237,6 @@ void HostApp::draw_cable_menu() {
     if ((!fresh && pressed.fired) || key) {
         unplug_cable(m_cable_menu);
         m_cable_menu = 0;
-        hide_held_input(-1);
         g_ui.mouse_consumed = true;
     } else if (!fresh && mouse_down()) {
         if (!menu.mouseOver()) m_cable_menu = 0;
@@ -1301,15 +1288,14 @@ void HostApp::draw_cart_menu() {
     // Stadium runs alone, and one start waits at a time.
     const bool replace = gb && stadium() != nullptr;
     const bool can_start = !m_pending.waiting() && (!gb || replace || !at_cap());
-    // Red, Blue and Yellow can also start joined to the focused game.
-    const bool new_runtime = route(m_cart_menu) == app::PlayRoute::Runtime;
-    const bool link = (new_runtime ? app::runtime_link_game(g.game.id) : app::has_link_cable(g.game.id)) && !replace;
+    // The Game Boy games can also start joined to the focused game.
+    const bool link = app::runtime_link_game(g.game.id) && !replace;
     const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
     app::LinkGame focused;
     for (const app::LinkGame& lg : link_games())
         if (fh && lg.game == fh->serial) focused = lg;
     const app::LinkRefusal refusal =
-        app::start_connected_refusal(g.game.id, fh ? &focused : nullptr, all_cables(), at_cap(), new_runtime);
+        app::start_connected_refusal(g.game.id, fh ? &focused : nullptr, all_cables(), at_cap());
     const bool can_connect = link && refusal == app::LinkRefusal::None;
     const String focus_name = fh ? handheld_name(fh->serial) : String();
     String note;
@@ -1372,12 +1358,10 @@ void HostApp::draw_cart_menu() {
     if (mouse_down() && menu.mouseOver()) g_ui.mouse_consumed = true;
     if (hit && can_start) {
         start_game(m_cart_menu);
-        hide_held_input(-1);
         return;
     }
     if (connect_hit && can_connect) {
         start_connected(m_cart_menu);
-        hide_held_input(-1);
         return;
     }
     // A click outside closes it (a click on another cart opens that one instead).
@@ -1388,16 +1372,15 @@ void HostApp::draw_cart_menu() {
 // it can, or when the reason is not about `target` (the cap, a cart with no cable).
 String HostApp::link_refusal_note(int game, const Handheld* target) const {
     const auto& g = m_games[game];
-    const bool new_runtime = route(game) == app::PlayRoute::Runtime;
     app::LinkGame lg;
     for (const app::LinkGame& l : link_games())
         if (target && l.game == target->serial) lg = l;
-    const app::LinkRefusal refusal = app::start_connected_refusal(g.game.id, target ? &lg : nullptr, all_cables(), at_cap(), new_runtime);
+    const app::LinkRefusal refusal = app::start_connected_refusal(g.game.id, target ? &lg : nullptr, all_cables(), at_cap());
     const String name = target ? handheld_name(target->serial) : String();
     if (refusal == app::LinkRefusal::FocusHasCable) return fill(tr(Str::FocusHasCable), name);
-    // Turning off only when it is (a game in the game runtime that is still booting, or has no
-    // block rule, has no link port yet and is not turning off).
-    if (refusal == app::LinkRefusal::FocusNotLinkable && app::linkable(lg) && lg.runtime == new_runtime && target &&
+    // Turning off only when it is (a game that is still booting, or has no block rule, has no link
+    // port yet and is not turning off).
+    if (refusal == app::LinkRefusal::FocusNotLinkable && app::linkable(lg) && target &&
         target->session && target->session->turn_off_requested())
         return fill(tr(Str::FocusTurningOff), name);
     if (refusal == app::LinkRefusal::FocusNotLinkable) return fill(tr(Str::FocusNoCable), name);
@@ -1468,9 +1451,8 @@ void HostApp::update_cart_drag() {
         if (m_hh[i]->live() && m_shells[i].contains(p)) over = i;
     bool can_connect = false;
     String refused; // why it cannot start joined to the handheld it is over
-    const bool new_runtime = route(game) == app::PlayRoute::Runtime;
     if (over >= 0 && can_start) {
-        const bool cable = (new_runtime ? app::runtime_link_game(g.game.id) : app::has_link_cable(g.game.id)) && !replace;
+        const bool cable = app::runtime_link_game(g.game.id) && !replace;
         if (!gb) refused = tr(Str::StadiumRunsAlone);
         else if (cable) refused = link_refusal_note(game, m_hh[over].get());
         else refused = fill(tr(Str::FocusNoCable), u8(app::cart_label(g.game.title).name));

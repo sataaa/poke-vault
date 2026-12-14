@@ -45,7 +45,7 @@
 #include <string>
 #include <vector>
 
-#include "LinkBroker.hpp"
+#include "LinkRules.hpp"
 
 namespace pv::app {
 
@@ -74,7 +74,7 @@ public:
     static constexpr double kSameExchange = 0.003; // a request this soon after the game's answer is that exchange
     static constexpr double kWaitNotice = 5.0; // a cable that waits this long names the silent game
     static constexpr uint8_t kAnswer = 0x80, kEmpty = 0xFF;
-    // Its cable ids never meet the recompiled broker's.
+    // The first cable id (ids are never 0, which means no cable).
     static constexpr uint64_t kFirstCable = 1ull << 40;
 
     // Off only to compare with a relay that stacks requests behind a silent game (checks).

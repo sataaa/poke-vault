@@ -61,8 +61,6 @@ std::vector<InstalledGame> carts_from(const fs::path& folder, const std::vector<
                                       const std::vector<CatalogGame>& catalog, bool folder_missing,
                                       std::vector<std::string>* duplicates = nullptr);
 
-// Adds the recompiled builds found under the install root to the carts of the same game.
-void attach_builds(std::vector<InstalledGame>& carts, const std::vector<InstalledGame>& builds);
 
 // A cartridge's ROM bytes, read from the ROMs folder into memory (unpacked from its .zip) and
 // checked against its SHA-1.
