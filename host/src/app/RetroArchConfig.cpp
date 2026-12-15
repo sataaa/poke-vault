@@ -391,6 +391,9 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"mupen64plus-cpucore", "dynamic_recompiler"},
             {"mupen64plus-parallel-rdp-upscaling", "1x"},
             {"mupen64plus-aspect", "4:3"},
+            // Stadium's 480i screens: both fields in one frame, so the picture holds still
+            // instead of shaking by a line (the core's advice: only at 1x, as here).
+            {"mupen64plus-parallel-rdp-deinterlace-method", "Weave"},
             // One cartridge for the whole core: only controller 1 may hold it, the others never
             // (they would write the same file).
             {"mupen64plus-pak1", s.transfer_pak ? "transfer" : "none"},
