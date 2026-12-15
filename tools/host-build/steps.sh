@@ -17,6 +17,15 @@ fetch() { # fetch <url> <sha256> <file name>
     mv "$out.part" "$out"
 }
 
+pv_unzip() { # pv_unzip <zip> <folder>: unzip where it exists (WSL), else 7-Zip (Windows runners)
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$1" -d "$2"
+    else
+        mkdir -p "$2"
+        7z x -y -bd -o"$2" "$1" >/dev/null
+    fi
+}
+
 # Every pinned input, each checked against its SHA-256 (also when it is already in $DL).
 fetch_inputs() {
     mkdir -p "$DL"
@@ -32,13 +41,13 @@ unpack_siv3d() {
     SDK="$BUILD/sdk"
     if [[ "$(cat "$SDK/.sha256" 2>/dev/null)" != "$SIV3D_SDK_SHA256" ]]; then
         rm -rf "$SDK" && mkdir -p "$SDK"
-        unzip -q "$DL/OpenSiv3D_SDK_$SIV3D_VERSION.zip" -d "$SDK"
+        pv_unzip "$DL/OpenSiv3D_SDK_$SIV3D_VERSION.zip" "$SDK"
         echo "$SIV3D_SDK_SHA256" > "$SDK/.sha256"
     fi
     TPL="$BUILD/template"
     if [[ "$(cat "$TPL/.sha256" 2>/dev/null)" != "$SIV3D_TEMPLATE_SHA256" ]]; then
         rm -rf "$TPL" && mkdir -p "$TPL"
-        unzip -q "$DL/OpenSiv3D_$SIV3D_VERSION.zip" -d "$TPL"
+        pv_unzip "$DL/OpenSiv3D_$SIV3D_VERSION.zip" "$TPL"
         echo "$SIV3D_TEMPLATE_SHA256" > "$TPL/.sha256"
     fi
 }
@@ -71,7 +80,7 @@ stage_assets() {
     cp "$DL/KosugiMaru-LICENSE.txt" "$STAGE/assets/fonts/LICENSE-KosugiMaru.txt"
     local snd_dir="$BUILD/sounds-unpacked"
     rm -rf "$snd_dir" && mkdir -p "$snd_dir"
-    unzip -q "$DL/kenney_interfaceSounds.zip" -d "$snd_dir"
+    pv_unzip "$DL/kenney_interfaceSounds.zip" "$snd_dir"
     snd() { cp "$snd_dir/Audio/$1.ogg" "$STAGE/assets/sounds/$2.ogg"; }
     snd tick_001 tick
     snd click_002 seat
