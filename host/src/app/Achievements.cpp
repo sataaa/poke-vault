@@ -148,6 +148,8 @@ void wipe(std::string& s) {
     s.clear();
 }
 
+void append_form_value(std::string& out, const std::string& s) { append_encoded(out, s); }
+
 std::string url_encode(const std::string& s) {
     std::string out;
     out.reserve(s.size() * 3);

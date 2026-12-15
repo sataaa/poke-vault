@@ -2,7 +2,8 @@
 //
 //   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--link <gameA>,<gameB>]
 //                 [--pak <saveId>] [--runtime-dir DIR]
-//                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
+//                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves
+//                         |achievements|sign-in|achievement-list]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
 //                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads] [--relay-trace]
 //                 [--log-clickables]
@@ -16,7 +17,9 @@
 // --runtime-dir    keep the game runtime in DIR instead of <exe dir>\..\retroarch
 // --open           start on the game runtime setup step, the firewall setup step (-continue: and press
 //                  Continue once), on Settings -> Game runtime, on Settings, on Saves, or with the
-//                  Not recognised list of the ROMs folder open (not-recognised)
+//                  Not recognised list of the ROMs folder open (not-recognised); on the Game runtime
+//                  page at its RetroAchievements block (achievements), with the sign-in card open
+//                  (sign-in) or with the achievements view open (achievement-list)
 // --roms-dir       read the games from DIR in this run, without storing it as the ROMs folder
 // --firewall-stub  test option: the firewall rules and Windows' prompt are pretended (the rule there
 //                  at start, and the prompt's answer); nothing is elevated and no rule changes
@@ -46,12 +49,15 @@
 //                  read, connection, reset and decision to logs\relay-trace.log (new at each start)
 // --log-clickables test option: the empty library page writes to host.log what can be clicked on it
 //                  besides the top bar and the Pokedex dock (it changes nothing else)
-// --achievements-server  test option (with --mute and --data-dir): sign in at http://127.0.0.1:<port>/...
-//                  (a pretend service of the checks) instead of RetroAchievements; nothing else is accepted
+// --achievements-server  test option (with --mute and --data-dir): sign in and ask for the achievements
+//                  view at http://127.0.0.1:<port>/... (a pretend service of the checks) instead of
+//                  RetroAchievements; nothing else is accepted. Without it a muted run asks nothing
+//                  for the view
 // --sign-in-user   test option (with --mute and --data-dir): the sign-in card opens with this name filled in
 // --sign-out-at    test option (with --mute and --data-dir): Sign out is pressed S seconds after the start
 // --inert-account  test option (with --mute and --data-dir): games get the stored account in their
-//                  config with achievements off, so its clean-up can be checked (RetroArch never signs in)
+//                  config with achievements off, so its clean-up can be checked (RetroArch never signs in);
+//                  their log is read for unlocks as with the account
 // --pick-folder    test option (with --mute and --data-dir): "runtime=DIR|roms=DIR": the game runtime's
 //                  "Use a folder" dialog and the ROMs folder dialog are answered from the list instead of
 //                  being shown (the setup steps of a check); a dialog with no answer left is cancelled, no

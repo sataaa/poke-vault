@@ -277,6 +277,7 @@ void HostApp::draw_hint_bar() {
     page.onboarding = m_onboarding;
     page.transfer_pak = m_modal == Modal::TransferPak;
     page.modal = m_modal != Modal::None;
+    page.scroll = m_modal == Modal::Achievements && m_rp_focus == 1;
     page.dex = m_dex_open;
     page.stage = running() && m_tab == Tab::Library;
     page.shelf = m_tab == Tab::Library && !running() && !m_games.empty();
@@ -285,7 +286,7 @@ void HostApp::draw_hint_bar() {
     page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
     const std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
     if (m_opts.data_dir) { // for the checks: what the bar lists, when that changes
-        static const char* names[] = {"Play", "Choose", "Back", "Close", "Tabs", "Menu", "Manage", "Filter", "Undo"};
+        static const char* names[] = {"Play", "Choose", "Back", "Close", "Tabs", "Menu", "Manage", "Filter", "Undo", "Scroll"};
         uint64 key = 1;
         std::string list;
         for (const auto& it : items) {
@@ -326,6 +327,7 @@ void HostApp::draw_hint_bar() {
         case L::Menu: return tr(Str::HintMenu);
         case L::Manage: return tr(Str::HintManage);
         case L::Filter: return tr(Str::HintFilter);
+        case L::Scroll: return tr(Str::HintScroll);
         default: return tr(Str::HintUndo);
         }
     };

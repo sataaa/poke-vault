@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "AchievementProgress.hpp"
 #include "Catalogue.hpp"
 #include "RetroArchConfig.hpp"
 #include "SaveLibrary.hpp"
@@ -141,6 +142,9 @@ public:
 
     SessionPhase phase() const { return m_phase.load(); }
     AchievementsNote achievements_note() const { return m_ra_note.load(); }
+    // The unlocks RetroArch wrote to its log since the last call (a game with the account: its
+    // log is read about once a second while it runs, and once more when it has ended).
+    std::vector<cheevos::Unlock> take_unlocks();
     bool turn_off_requested() const { return m_turn_off.load(); }
     bool finished() const { return m_phase.load() == SessionPhase::Ended; }
     double seconds_since_start() const;
@@ -188,6 +192,8 @@ private:
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
     std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};
+    mutable std::mutex m_unlock_mutex; // guards m_unlocks
+    std::vector<cheevos::Unlock> m_unlocks;
     std::atomic<int64_t> m_start_ms{0};
     mutable std::mutex m_read_mutex; // guards m_read_wanted, m_last_read
     std::optional<std::pair<uint32_t, uint32_t>> m_read_wanted;

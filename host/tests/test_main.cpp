@@ -2064,6 +2064,7 @@ static void test_json() {
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
 #include "achievements_tests.hpp"
+#include "achievement_progress_tests.hpp"
 
 static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
@@ -4588,6 +4589,18 @@ int main(int argc, char** argv) {
         {"achievements_hardcore_setting", achievements_tests::test_hardcore_setting},
 #ifdef _WIN32
         {"achievements_sign_in_loopback", achievements_tests::test_sign_in_loopback},
+#endif
+        {"achievement_unlock_lines", achievement_progress_tests::test_unlock_lines},
+        {"achievement_one_line", achievement_progress_tests::test_one_line},
+        {"achievement_log_tail", achievement_progress_tests::test_log_tail},
+        {"achievement_requests_and_replies", achievement_progress_tests::test_requests_and_replies},
+        {"achievement_transport_results", achievement_progress_tests::test_transport_results},
+        {"achievement_fetch_progress", achievement_progress_tests::test_fetch_progress},
+        {"achievement_merge_progress", achievement_progress_tests::test_merge_progress},
+        {"achievement_progress_asks", achievement_progress_tests::test_progress_asks},
+        {"achievement_progress_file", achievement_progress_tests::test_progress_file},
+#ifdef _WIN32
+        {"achievement_progress_loopback", achievement_progress_tests::test_progress_loopback},
 #endif
         {"firewall_evaluate", firewall_tests::test_firewall_evaluate},
         {"firewall_helper_args", firewall_tests::test_firewall_helper_args},

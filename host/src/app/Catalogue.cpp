@@ -44,6 +44,9 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
             r.rom_size = (uint64_t)a["romSize"].as_number(0);
             r.rom_sha1 = a["romSha1"].as_string("");
             for (char& ch : r.rom_sha1) ch = (char)std::tolower((unsigned char)ch);
+            r.rom_md5 = a["romMd5"].as_string("");
+            for (char& ch : r.rom_md5) ch = (char)std::tolower((unsigned char)ch);
+            if (r.rom_md5.size() != 32) r.rom_md5.clear();
             for (char& ch : r.zip_sha256) ch = (char)std::tolower((unsigned char)ch);
             if (r.rom_sha1.size() == 40) c.accepted.push_back(std::move(r));
         }

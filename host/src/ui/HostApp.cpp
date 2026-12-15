@@ -261,10 +261,11 @@ void HostApp::init() {
         g_ui.play(Sfx::Chime);
     } else {
         if (m_opts.open == "game-runtime") open_runtime_page();
-        else if (m_opts.open == "achievements" || m_opts.open == "sign-in") {
+        else if (m_opts.open == "achievements" || m_opts.open == "sign-in" || m_opts.open == "achievement-list") {
             m_rt_at_ra = true;
             open_runtime_page();
             if (m_opts.open == "sign-in") open_sign_in();
+            if (m_opts.open == "achievement-list") open_achievement_list();
         }
         else if (m_opts.open == "settings") switch_tab(Tab::Settings);
         else if (m_opts.open == "saves") switch_tab(Tab::Saves);
@@ -368,6 +369,7 @@ void HostApp::save_config() {
 void HostApp::show_toast(const String& s) {
     m_toast = s;
     m_toast_games.clear();
+    m_toast_star = false;
     m_toast_t = 0;
     m_toast_len = kToast;
     m_undo = UndoKind::None;
@@ -375,6 +377,7 @@ void HostApp::show_toast(const String& s) {
 
 void HostApp::show_link_toast(const String& message, const String& games) {
     m_toast_logged = false;
+    m_toast_star = false;
     m_toast = message;
     m_toast_games = games;
     m_toast_t = 0;
@@ -1754,6 +1757,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);
+    if (m_modal == Modal::Achievements) return draw_achievement_list_modal(scale);
 
     if (m_modal == Modal::MidSave) {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};
@@ -1864,7 +1868,8 @@ void HostApp::draw_toast() {
         toast(m_toast, clamp01(a), running());
         return;
     }
-    const RectF r = link_toast(m_toast, m_toast_games, clamp01(a), running());
+    const RectF r = m_toast_star ? unlock_toast(m_toast, m_toast_games, clamp01(a), running())
+                                 : link_toast(m_toast, m_toast_games, clamp01(a), running());
     if (m_toast_t >= 0.12 && !m_toast_logged) {
         // For the window check: the toast never covers a game screen.
         m_toast_logged = true;
@@ -1877,7 +1882,7 @@ void HostApp::draw_toast() {
             screens += b;
             covers = covers || r.intersects(h->screen);
         }
-        PV_LOG("link toast '%s' at %.0f,%.0f,%.0fx%.0f; game screens%s; %s", m_toast.toUTF8().c_str(), r.x, r.y, r.w, r.h,
+        PV_LOG("%s toast '%s' at %.0f,%.0f,%.0fx%.0f; game screens%s; %s", m_toast_star ? "achievement" : "link", m_toast.toUTF8().c_str(), r.x, r.y, r.w, r.h,
                screens.empty() ? " none" : screens.c_str(), covers ? "COVERS A SCREEN" : "clear of every screen");
     }
 }

@@ -246,6 +246,8 @@ RectF hint_bar(const std::vector<Hint>& hints);
 // Link cable toast: an icon disc, the message and the two games in muted text.
 // Returns where it is drawn.
 RectF link_toast(const String& message, const String& games, double alpha, bool top);
+// Achievement toast: a star disc, the message and a muted line under it. Returns where it is drawn.
+RectF unlock_toast(const String& message, const String& detail, double alpha, bool top);
 // The little cable with a plug at each end, centred on `c`.
 void cable_icon(const Vec2& c, double scale, const ColorF& color);
 

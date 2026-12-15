@@ -584,6 +584,26 @@ RectF link_toast(const String& message, const String& games, double alpha, bool 
     return r;
 }
 
+RectF unlock_toast(const String& message, const String& detail, double alpha, bool top) {
+    if (alpha <= 0) return {};
+    const Theme& t = T();
+    // As wide as its text, never wider than the page (a long name is shrunk, then cut).
+    const double frame = px(14 + 44 + 14 + 34);
+    const double tw = std::min(std::max(text_width(message, 24), text_width(detail, 20)), page_w() - px(48) - frame);
+    const double w = frame + tw, h = px(88);
+    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(122), w, h};
+    RoundRect rr = r.rounded(h / 2);
+    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
+    rr.draw(with_alpha(t.toast_bg, alpha));
+    const Vec2 disc{r.x + px(20 + 22), r.center().y};
+    Circle{disc, px(22)}.draw(with_alpha(t.focus, 0.22 * alpha));
+    Shape2D::Star(px(14), disc).draw(with_alpha(t.focus, alpha));
+    const double x = disc.x + px(22 + 14);
+    text_fit(message, 24, 16, Vec2{x, r.center().y - px(15)}, tw, with_alpha(t.toast_ink, alpha));
+    text_fit(detail, 20, 14, Vec2{x, r.center().y + px(17)}, tw, with_alpha(t.toast_muted, alpha));
+    return r;
+}
+
 namespace {
 
 constexpr double kToastActionGap = 18;

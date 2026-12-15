@@ -40,6 +40,9 @@ void wipe(std::string& s);
 
 // Form encoding (RFC 3986 unreserved characters kept, the rest %XX).
 std::string url_encode(const std::string& s);
+// Appends `s` form-encoded; `out` must have room for it (no reallocation, so no copy of a secret
+// is left behind in freed memory).
+void append_form_value(std::string& out, const std::string& s);
 // The sign-in request's body: r=login2&u=<user>&p=<password>, built in one buffer that never
 // grows (no copies of the password are left behind in freed memory).
 std::string login_form(const std::string& user, const std::string& password);

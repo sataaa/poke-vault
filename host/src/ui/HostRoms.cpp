@@ -114,6 +114,7 @@ void HostApp::rebuild_games() {
     for (size_t i = 0; same && i < carts.size(); i++) same = carts[i].game.id == m_games[i].game.id;
     if (same) { // nothing moves: indices held by running games stay right
         m_games = std::move(carts);
+        m_rp_asks_dirty = true;
         m_games_stale = false;
         return;
     }
@@ -130,6 +131,7 @@ void HostApp::rebuild_games() {
     for (size_t i = 0; i < m_games.size() && i < m_lift.size() && i < m_row_lift.size(); i++)
         lifts[m_games[i].game.id] = {m_lift[i], m_row_lift[i]};
     m_games = std::move(carts);
+    m_rp_asks_dirty = true;
     m_library->set_installed(m_games);
     m_lift.assign(m_games.size(), motion::Spring{});
     m_row_lift.assign(m_games.size(), motion::Spring{});
