@@ -151,11 +151,29 @@ inline void mark(int side, const std::string& what) {
     if (g_mark) g_mark(side, what);
 }
 
+// Checks: each side, once both are seated, waits this many seconds before it uses its console.
+inline std::atomic<int> g_console_delay_s[2] = {0, 0};
+// The meetings at which both press A at the console again (counted apart from the others).
+inline const std::string kConsoleAgain = "the console again";
 // The steps of one side, the same for both generations.
 template <class P>
 inline void play_side(P& p, int i, const std::string& mode, linkplay::Meeting& meeting, std::atomic<int>& in_room,
                std::atomic<int>& at_center, const std::atomic<bool>& plugged, bool battle, int* result) {
     p.set_room(battle);
+    p.note = [i](const std::string& what) { mark(i, what); };
+    // The hooks hold this call's meeting: gone with it, whichever way the call ends.
+    struct Unhook {
+        P& p;
+        ~Unhook() {
+            p.note = nullptr;
+            if constexpr (requires { p.console_again; }) p.console_again = nullptr;
+        }
+    } unhook{p};
+    if constexpr (requires { p.use_console(); })
+        p.console_again = [&p, &meeting, i] {
+            meeting.meet_keyed(i, kConsoleAgain, 90, "the console again");
+            p.use_console();
+        };
     auto connect = [&](bool again) {
         p.walk_to_counter();
         meeting.meet(i, {}, 180, "the counter");
@@ -176,7 +194,18 @@ inline void play_side(P& p, int i, const std::string& mode, linkplay::Meeting& m
         p.choose_room(battle);
         mark(i, "chose the room");
         in_room++;
-        p.sit_down();
+        if constexpr (requires { p.use_console(); }) {
+            // Both seated before either uses the console: the game that drives the clock waits
+            // for the other only about 13 s, and walking to the seats can differ by more.
+            p.go_to_seat();
+            mark(i, "at its seat");
+            meeting.meet(i, {}, 90, "the seats");
+            if (const int late = g_console_delay_s[i]; late > 0) p.wait_frames(late * 60); // checks: pressed that late
+            p.use_console();
+        } else {
+            p.sit_down();
+        }
+        mark(i, "at the console, the link started");
         meeting.meet(i, {}, 90, "the table");
     };
     p.boot();

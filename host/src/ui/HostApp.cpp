@@ -26,6 +26,7 @@ using platform::path_utf8;
 namespace {
 
 constexpr double kToast = 2.6;
+constexpr uint64_t kRelayTraceCap = 64ull << 20; // --relay-trace: the most it writes
 
 // The keyboard hook runs on a thread of its own, so a slow frame never makes Windows drop
 // it. The frame loop gives it the game windows; it hands back the keys it took.
@@ -83,6 +84,54 @@ String fill(const String& pattern, const String& arg) { return pattern.replaced(
 
 HostApp::HostApp(StartupOptions opts) : m_opts(std::move(opts)) {
     m_paths = m_opts.data_dir ? app::DataPaths{*m_opts.data_dir} : app::DataPaths::standard();
+    if (m_opts.relay_trace) start_relay_trace();
+}
+
+// Checks only (muted, own data): every frame of the cables in logs\relay-trace.log, written by the
+// relay's thread after it let go of its lock, at most kRelayTraceCap bytes; the file closes with the relay.
+void HostApp::start_relay_trace() {
+    std::error_code ec;
+    std::filesystem::create_directories(m_paths.logs(), ec);
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, (m_paths.logs() / "relay-trace.log").c_str(), L"w") != 0 || !f) {
+        PV_LOG("relay trace: cannot write %s", platform::path_utf8(m_paths.logs() / "relay-trace.log").c_str());
+        return;
+    }
+    setvbuf(f, nullptr, _IOFBF, 1 << 16);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(f, "relay clock %.4f s at %02u:%02u:%02u.%03u local time\n", m_relay.clock(), st.wHour, st.wMinute, st.wSecond,
+            st.wMilliseconds);
+    fflush(f);
+    std::shared_ptr<FILE> file(f, [](FILE* p) { fclose(p); });
+    struct State {
+        double flushed = 0;
+        uint64_t bytes = 0;
+        bool full = false;
+    };
+    auto state = std::make_shared<State>();
+    // Called by the relay's thread outside the relay's lock, one line at a time.
+    m_relay.set_trace([this, file, state](const std::string& line) {
+        if (state->full) return;
+        if (!line.empty()) {
+            if (state->bytes + line.size() + 1 > kRelayTraceCap) {
+                fputs("relay trace truncated: it reached its size limit\n", file.get());
+                fflush(file.get());
+                state->full = true;
+                return;
+            }
+            fputs(line.c_str(), file.get());
+            fputc('\n', file.get());
+            state->bytes += line.size() + 1;
+        }
+        // At most a quarter second behind, so a check that ends the app still finds the last lines.
+        const double t = m_relay.clock();
+        if (t - state->flushed >= 0.25) {
+            fflush(file.get());
+            state->flushed = t;
+        }
+    });
+    PV_LOG("relay trace: %s", platform::path_utf8(m_paths.logs() / "relay-trace.log").c_str());
 }
 
 HostApp::~HostApp() { stop_key_hook(); }

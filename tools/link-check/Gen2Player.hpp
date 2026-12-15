@@ -34,6 +34,36 @@ public:
     const Gen2Ram r2;
 
     void set_room(bool battle) { m_battle = battle; }
+
+    // At its console with no link (the game gave up waiting for the other one): checked not to be
+    // linking (buttons back with the player, and no transfer of its own clock under way on the
+    // serial port; a game on the other one's clock keeps its port armed while it stands), read
+    // twice a few frames apart; noted with the screen and the link state, then pressed again (with
+    // the other side when the check meets them).
+    void press_console_again(const std::array<std::string, 18>& s) {
+        uint8_t lock = 0, sc = 0;
+        for (int k = 0; k < 2; k++) {
+            if (k) wait_frames(5);
+            lock = byte(r2.joypad_disable);
+            sc = byte(0xFF02);
+            check2(lock == 0 && (sc & 0x81) != 0x81, "a press again at the console while the game is still linking");
+        }
+        represses++;
+        if (note) {
+            char st[96];
+            snprintf(st, sizeof st, "stands at the console with no link (joypad lock %02X, SC %02X)", lock, sc);
+            std::string text = st + where();
+            for (const auto& row : s) text += "\n    |" + row + "|";
+            note(text);
+        }
+        if (console_again) console_again(); // both press again together
+        else use_console();
+        if (note) note("pressed A at the console again");
+    }
+    // What the player does when it stands at the console with no link: the check meets the other
+    // side there and both press A again. Empty: press again alone.
+    std::function<void()> console_again;
+    int represses = 0; // presses again at the console
     bool map_is(uint8_t number) {
         const auto m = bytes(r2.map_group, 2);
         return m[0] == kCableClub && m[1] == number;
@@ -114,6 +144,11 @@ public:
 
     // Walks to the own seat and uses the console. Returns once the link starts.
     void sit_down() {
+        go_to_seat();
+        use_console();
+    }
+    // To the own seat, facing the console.
+    void go_to_seat() {
         m_stage = Stage::Room;
         wait2(30, "standing in the room", [&] { return still(); });
         // The partner's sprite stands on the left seat when this game follows the other's clock.
@@ -121,6 +156,11 @@ public:
         const uint8_t seat_x = left_seat ? 3 : 6;
         walk_to(seat_x, 4);
         face(left_seat ? kRight : kLeft, left_seat ? kFaceRight : kFaceLeft);
+    }
+    // A at the console, until the link starts ("PLEASE WAIT"). The game waits for the other one
+    // only so long (about 13 s for the game that drives the clock): two players who sit down far
+    // apart in time must press again together.
+    void use_console() {
         wait2(60, "the console", [&] {
             const auto s = screen();
             if (has(s, "PLEASE WAIT") || at_trade_screen2(s) || byte(r2.battle_mode) != 0) return true;
@@ -157,7 +197,7 @@ public:
             if (!any_text(s) && still()) {
                 if (++idle >= 100) {
                     idle = 0;
-                    tap(kA);
+                    press_console_again(s);
                     return false;
                 }
             } else {
@@ -212,9 +252,22 @@ public:
 
     // One battle with the first move each turn. 1 won, -1 lost, 0 draw, back in the room.
     int battle(const std::function<void()>& turn) {
+        int idle = 0;
         wait2(120, "the start of the battle", [&] {
             if (byte(r2.battle_mode) != 0) return true;
             const auto s = screen();
+            // Standing at the console with no text: the game gave up waiting for the other one
+            // (it waits about as long as a person would; the other was still walking to its
+            // seat). A person presses A at the console again, and so does the player.
+            if (!any_text(s) && !arrow2(s) && map_is(kColosseum2) && still()) {
+                if (++idle >= 100) {
+                    idle = 0;
+                    press_console_again(s);
+                    return false;
+                }
+            } else {
+                idle = 0;
+            }
             if (arrow2(s)) tap(kA);
             else wait_frames(4);
             return false;
@@ -232,7 +285,7 @@ public:
                 unsigned w = 0, l = 0, d = 0;
                 if (sscanf(s[4].c_str(), "%u %u %u", &w, &l, &d) == 3) result = w ? 1 : l ? -1 : 0;
             }
-            if (result != 2) {
+            if (result == 1 || result == -1 || result == 0) {
                 // The game takes the players back to the second floor after the link.
                 // Back in the room (the console ends the link), or downstairs.
                 if (byte(r2.battle_mode) == 0 && (map_is(kColosseum2) || map_is(kPokecenter2F)) && still() && !text_box(s) &&
@@ -259,6 +312,10 @@ public:
                 tap(kA);
                 asked = false;
             } else if (has(s, "FIGHT")) {
+                if (battle_start_only) {
+                    result = 3;
+                    return true;
+                }
                 if (!asked) {
                     asked = true;
                     m_turns2++;

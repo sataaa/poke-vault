@@ -3,6 +3,8 @@
 // on real loopback connections (POSIX only; the Windows build runs the rules and the real games).
 #pragma once
 
+#include <algorithm>
+
 #include "app/CableRelay.hpp"
 #include "platform/LinkRelay.hpp"
 
@@ -555,6 +557,70 @@ inline void run_sockets(const std::function<void(bool, int)>& check) {
     bool logged = false;
     for (const auto& l : lines) logged = logged || l.find("taken out") != std::string::npos;
     check(logged, __LINE__);
+    // The trace (checks): connections, reads, frames and decisions, the log's lines, each with the
+    // relay's clock, in order; empty lines now and then while nothing happens.
+    {
+        std::vector<std::string> trace; // outlives the relay, whose thread writes to it
+        std::mutex tm;
+        pv::platform::LinkRelay traced;
+        traced.set_log([](const std::string&) {});
+        traced.set_trace([&](const std::string& l) {
+            std::lock_guard<std::mutex> lock(tm);
+            trace.push_back(l);
+        });
+        const uint16_t p1 = traced.open_port(1);
+        Client c(p1);
+        check(c.fd >= 0 && c.send_byte(0x42) == 0xFF, __LINE__);
+        auto at = [&](const char* what) {
+            for (size_t i = 0; i < trace.size(); i++)
+                if (trace[i].find(what) != std::string::npos) return (int)i;
+            return -1;
+        };
+        // Until the answer's line and an idle line are there (the writer runs after the relay's loop).
+        std::unique_lock<std::mutex> tl(tm);
+        for (const auto end = steady_clock::now() + seconds(3);
+             (at("g1 <- answer  FF/80") < 0 || std::count(trace.begin(), trace.end(), std::string()) < 1) &&
+             steady_clock::now() < end;) {
+            tl.unlock();
+            std::this_thread::sleep_for(milliseconds(10));
+            tl.lock();
+        }
+        const int port = at("log      link port of game 1: 127.0.0.1:"), accept = at("g1 accept   connection"),
+                  read = at("g1 read     2 bytes"), request = at("g1 -> request 42/00"), answer = at("g1 <- answer  FF/80");
+        check(port >= 0 && port < accept && accept < read && read < request && request < answer, __LINE__);
+        check(at("no peer") > request, __LINE__);
+        double t = -1;
+        check(read >= 0 && sscanf(trace[read].c_str(), "%lf", &t) == 1 && t > 0 && t < 10, __LINE__);
+        check(std::count(trace.begin(), trace.end(), std::string()) >= 1, __LINE__);
+        // Never going back in time.
+        double last = -1;
+        bool ordered = true;
+        for (const std::string& l : trace) {
+            double x = 0;
+            if (l.empty() || sscanf(l.c_str(), "%lf", &x) != 1) continue;
+            ordered = ordered && x >= last;
+            last = x;
+        }
+        check(ordered, __LINE__);
+        tl.unlock();
+        traced.close_port(1);
+    }
+    // No trace asked for (or taken back before the first port): the writer is never called.
+    {
+        std::atomic<int> calls{0};
+        pv::platform::LinkRelay quiet;
+        quiet.set_log([](const std::string&) {});
+        quiet.set_trace([&](const std::string&) { calls++; });
+        quiet.set_trace(nullptr);
+        const uint16_t p1 = quiet.open_port(1);
+        Client c(p1);
+        check(c.fd >= 0 && c.send_byte(0x42) == 0xFF, __LINE__);
+        // Long enough for idle lines (every 0.25 s), which would have come by now.
+        const auto end = steady_clock::now() + milliseconds(600);
+        while (steady_clock::now() < end && calls == 0) std::this_thread::sleep_for(milliseconds(10));
+        quiet.close_port(1);
+        check(calls == 0, __LINE__);
+    }
 }
 #endif
 

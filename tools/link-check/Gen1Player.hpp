@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <random>
 #include <stdexcept>
@@ -67,6 +68,26 @@ public:
         }
         return m_brought[1 - side][round % 2];
     }
+    // A meeting of its own kind (`key`), counted apart from the others: a side that never comes
+    // to one cannot shift the meetings after it. Throws when the other one does not come.
+    void meet_keyed(int side, const std::string& key, int seconds, const char* what) {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        auto& rounds = m_keyed[key];
+        const uint64_t round = rounds[side]++;
+        m_cv.notify_all();
+        const auto end = Clock::now() + std::chrono::seconds(seconds);
+        while (rounds[1 - side] <= round) {
+            if (m_cancelled) throw std::runtime_error("the other player stopped");
+            if (m_cv.wait_until(lock, end) == std::cv_status::timeout && rounds[1 - side] <= round)
+                throw std::runtime_error(std::string("the other game never came to: ") + what);
+        }
+    }
+    // How often each side came to the meetings of that kind.
+    std::array<uint64_t, 2> keyed_count(const std::string& key) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_keyed.find(key);
+        return it == m_keyed.end() ? std::array<uint64_t, 2>{0, 0} : it->second;
+    }
     void cancel() {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_cancelled = true;
@@ -76,6 +97,7 @@ public:
 private:
     std::mutex m_mutex;
     std::condition_variable m_cv;
+    std::map<std::string, std::array<uint64_t, 2>> m_keyed;
     uint64_t m_round[2] = {0, 0};
     std::vector<uint8_t> m_brought[2][2];
     bool m_cancelled = false;
@@ -89,6 +111,10 @@ struct Interrupted : std::runtime_error { // stop() was called
 
 class Player {
 public:
+    // battle() returns 3 as soon as the first FIGHT menu shows (the battle started), without fighting.
+    bool battle_start_only = false;
+    // Says what the player did of its own accord (for the marks of a check); may be empty.
+    std::function<void(const std::string&)> note;
     Player(Game& game, const std::string& game_id, uint32_t seed, uint32_t tiles = kTileMap)
         : m_game(game), ram(Ram::of(game_id)), m_tiles(tiles), m_rng(seed) {}
 
@@ -341,13 +367,17 @@ public:
             if (has(s, "YOU WIN")) result = 1;
             else if (has(s, "YOU LOSE")) result = -1;
             else if (has(s, " DRAW ")) result = 0;
-            if (result != 2) {
+            if (result == 1 || result == -1 || result == 0) {
                 if (byte(ram.in_battle) == 0 && byte(ram.map) == kMapColosseum && byte(ram.link_state) == 1) return true;
                 wait_frames(6);
             } else if (has(s, "TYPE/")) { // the list of moves
                 tap(kA);
                 asked = false;
             } else if (has(s, "FIGHT")) {
+                if (battle_start_only) {
+                    result = 3;
+                    return true;
+                }
                 if (!asked) {
                     asked = true;
                     m_turns++;

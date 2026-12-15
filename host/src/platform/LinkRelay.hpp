@@ -48,18 +48,36 @@ public:
 
     // Where its lines go (host.log by default). Set before the first port opens.
     void set_log(std::function<void(const std::string&)> log);
-    // Checks: every frame and every decision of the relay, one line each.
+    // Checks: every frame and every decision of the relay, one line each, with the relay's clock
+    // (seconds since it was made; never going back); its log lines, each read and each failed write
+    // go there too. The lines are queued under the relay's lock and handed over by its thread after
+    // it let go of the lock, so a slow writer never holds the cables. An empty line, about every
+    // 0.25 s, says only that time passed (the writer may flush then).
     void set_trace(std::function<void(const std::string&)> trace);
+    // The relay's clock, in seconds since it was made (the time of every trace line).
+    double clock() const { return now(); }
 
 private:
     struct Impl;
     void run();
     double now() const;
+    // A line for the log, and for the trace when there is one (m_mutex held). `t`: the relay's
+    // clock of the loop that says it (-1: now).
+    void say(const std::string& line, double t = -1);
+    void flush_rules_log(double t = -1);
+    // A line of the trace at relay time `t` (-1: now), when there is a trace (m_mutex held).
+    void trace_line(double t, const char* format, ...);
+    // Hands the queued trace lines to the writer (m_mutex not held).
+    void deliver_trace(std::vector<std::string>& lines);
 
     std::unique_ptr<Impl> m_impl;
-    mutable std::mutex m_mutex; // guards m_rules, m_impl's sockets and m_ports
+    mutable std::mutex m_mutex; // guards m_rules, m_impl's sockets and m_ports, m_tracing, m_trace_queue
     app::CableRelay m_rules;
-    std::function<void(const std::string&)> m_log, m_trace;
+    std::function<void(const std::string&)> m_log;
+    bool m_tracing = false;
+    std::vector<std::string> m_trace_queue;
+    std::mutex m_trace_mutex; // guards m_trace (the writer runs outside m_mutex)
+    std::function<void(const std::string&)> m_trace;
     std::atomic<bool> m_stop{false};
     std::thread m_thread;
 };
