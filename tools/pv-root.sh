@@ -10,7 +10,7 @@ pv_on_windows_drive() { # <absolute path>
     [[ "$1/" =~ ^/mnt/[a-z]/ && "$(wslpath -w "${1:0:6}" 2>/dev/null)" =~ ^[A-Za-z]: ]]
 }
 pv_refuse() {
-    echo "ERROR: $* Set PV_ROOT to a folder on a Windows drive, such as /mnt/c/poke-vault (see README.md)." >&2
+    echo "ERROR: $* Set PV_ROOT to a folder on a Windows drive, such as /mnt/c/poke-vault (see docs/building.md)." >&2
     exit 2
 }
 if [[ -n "$PV_ROOT_IS_SET" ]]; then

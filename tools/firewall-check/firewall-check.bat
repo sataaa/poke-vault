@@ -2,7 +2,7 @@
 rem firewall-check.bat [retroarch.exe] [roms folder] [saves folder]
 rem Checks, by hand and once, that the game runtime still answers on 127.0.0.1 when the Windows
 rem firewall blocks every incoming connection to its retroarch.exe. Windows asks for permission
-rem once to add the rule (and once more if you remove it at the end). See README.md.
+rem once to add the rule (and once more if you remove it at the end). See docs/building.md.
 rem Defaults: retroarch\retroarch.exe and saves\ beside this file, roms\ two folders up.
 setlocal
 set HERE=%~dp0
