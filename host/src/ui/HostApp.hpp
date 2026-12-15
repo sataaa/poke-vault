@@ -56,6 +56,7 @@ struct StartupOptions {
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
     bool log_clickables = false; // --log-clickables: the empty library page logs its clickables
     bool test_pads = false;     // --test-pads: with --mute and --data-dir, games in the game runtime get the test channel
+    bool relay_trace = false;   // --relay-trace: with --mute and --data-dir, the cable relay writes logs\relay-trace.log
     double unplug_at = -1;      // --unplug-at S: every cable is taken out S seconds after the start, as its menu does
     std::string achievements_server; // --achievements-server http://127.0.0.1:<port>/...: muted checks' pretend sign-in service
     std::string sign_in_user;   // --sign-in-user NAME: the sign-in card opens with this name filled in (checks)
@@ -397,6 +398,7 @@ private:
     bool controller_button(app::ControllerKind kind, int index, int code) const;
     app::InputRouting routing() const; // who plays what, without the buttons
     String gentle_bind_message(app::BindResult r, app::GbButton other) const;
+    void start_relay_trace(); // --relay-trace
 
     StartupOptions m_opts;
     app::DataPaths m_paths;

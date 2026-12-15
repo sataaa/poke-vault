@@ -108,8 +108,8 @@
 //   From here every game runs from --runtime-dir: the firewall rule names one program path, and only
 //   an administrator can add one. The same data folder throughout.
 //   4 Red-Yellow, 5 Gold-Silver: both started and joined by the app's cable, played over their test
-//                  channels at real speed: their first Pokemon traded, then a battle (Red-Yellow on a
-//                  second visit; Gold-Silver walk out, save, and battle after a new start);
+//                  channels at real speed: their first Pokemon traded, then a battle on a second visit
+//                  to the Cable Club in the same start;
 //                  both saves stored valid with the traded parties (every field a trade keeps), one winner
 //   6 Stadium      save A in the Transfer Pak, past the title; save A comes back unchanged
 //   7 Red          continues with save A: the party (the traded Pokemon) in memory as stored
@@ -168,15 +168,21 @@ struct WindowOptions {
     bool games = false;
     bool no_pad = false; // n64: no test channel is expected (no verified firewall rule here)
     int seconds = 40;
+    std::string mode = "battle-start"; // gen2-link: battle-start | battle | trade-battle
+    int runs = 1;                      // gen2-link: starts in a row
+    bool no_trace = false;             // gen2-link, journey: --no-trace: the app's relay writes no trace
+    int late_console = 0;              // gen2-link: --late-console S: one side uses its console S seconds after the other (both seated)
+    int late_side = 0;                 // gen2-link: --late-side 0|1: which one is late (0 Gold, 1 Silver)
 };
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
+            "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
             "       link-check journey --app DIR --root NEW_DIR --runtime-from DIR --runtime-dir DIR --roms DIR --save-a RED.sav\n"
-            "                  [--save-b YELLOW.sav] [--gold GOLD.sav] [--silver SILVER.sav]\n",
+            "                  [--save-b YELLOW.sav] [--gold GOLD.sav] [--silver SILVER.sav] [--no-trace]\n",
             why);
     return 2;
 }
@@ -222,6 +228,7 @@ public:
             else if (o.what == "n64-2") n64_2();
             else if (o.what == "achievements") achievements();
             else if (o.what == "journey") journey();
+            else if (o.what == "gen2-link") gen2_link();
             else if (o.what == "onboarding") {
                 plain();
                 enter_on_name();
@@ -4071,15 +4078,264 @@ private:
         say("  saves: A in Red (%s), B in Yellow (%s), Gold (%s), Silver (%s)", m_red.c_str(), m_yellow.c_str(), m_gold.c_str(), m_silver.c_str());
     }
 
+    int m_represses[2] = {-1, -1}; // presses again at the console of each side in the last linked start
+
+    // The app's relay trace of the start that just ended, beside its pictures.
+    void keep_trace(const std::string& picture) {
+        if (o.no_trace) return;
+        const fs::path from = paths.logs() / "relay-trace.log", to = o.out / (picture + "-relay-trace.log");
+        std::error_code ec;
+        if (!fs::exists(from, ec)) {
+            say("  (no relay trace to keep: %s is missing)", from.string().c_str());
+            return;
+        }
+        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        if (ec) say("  (the relay trace could not be kept: %s)", ec.message().c_str());
+    }
+
+    // Seconds since midnight of a "hh:mm:ss.mmm" stamp; -1 when it is not one.
+    static double clock_of(const std::string& t) {
+        unsigned h, m, sec, ms;
+        return sscanf(t.c_str(), "%u:%u:%u.%u", &h, &m, &sec, &ms) == 4 ? h * 3600.0 + m * 60 + sec + ms / 1000.0 : -1;
+    }
+
+    // A press again at the console is the game's own wait running out (the other one came too late),
+    // never cover for a stall: allowed only when the start was made late on purpose (--late-console of
+    // at least 14 s), or when the relay's trace shows the giving up first: the game that drives the
+    // clock repeated one byte for at least 10 s and the other answered only "no data" (FE), and that
+    // ended before the first player stood at its console with no link.
+    void represses_allowed(const std::string& picture, const char* label) {
+        if (m_represses[0] <= 0 && m_represses[1] <= 0) return;
+        const std::string what = std::string(label) + ": pressed again at the console (" + std::to_string(m_represses[0]) + ", " +
+                                 std::to_string(m_represses[1]) + ")";
+        if (o.late_console >= 14) {
+            say("  %s, as asked (--late-console %d)", what.c_str(), o.late_console);
+            return;
+        }
+        double first_idle = -1;
+        {
+            std::istringstream in(text_of(o.out / (picture + "-marks.log")));
+            for (std::string line; std::getline(in, line);)
+                if (line.find("stands at the console with no link") != std::string::npos) {
+                    first_idle = clock_of(line.substr(0, 12));
+                    break;
+                }
+        }
+        require(!o.no_trace, what + " in a run without a trace: nothing shows that the game gave up first");
+        const std::string trace = text_of(o.out / (picture + "-relay-trace.log"));
+        double zero_clock = -1, zero_local = -1;
+        {
+            const size_t at = trace.find("relay clock ");
+            char local[16] = {};
+            if (at != std::string::npos && sscanf(trace.c_str() + at, "relay clock %lf s at %12s", &zero_clock, local) == 2)
+                zero_local = clock_of(local);
+        }
+        require(first_idle >= 0 && zero_local >= 0, what + ": the marks or the trace's start time cannot be read");
+        // Runs of one repeated request answered FE, in local time; the last one that ended before
+        // the first press again.
+        std::istringstream in(trace);
+        double run_from = -1, run_to = -1, gave_up_local = -1;
+        std::string run_byte, pending;
+        auto run_ended = [&] {
+            const double end = zero_local + (run_to - zero_clock);
+            if (run_from >= 0 && run_to - run_from >= 10 && end <= first_idle) gave_up_local = end;
+        };
+        for (std::string line; std::getline(in, line);) {
+            double t = 0;
+            char g[8] = {}, kind[16] = {}, frame[8] = {};
+            if (sscanf(line.c_str(), "%lf %7s -> %15s %7s", &t, g, kind, frame) != 4) continue;
+            const std::string k = kind, f = frame;
+            if (k == "request") {
+                if (f.substr(0, 2) != run_byte) {
+                    run_ended();
+                    run_byte = f.substr(0, 2);
+                    run_from = t;
+                }
+                pending = run_byte;
+            } else if (k == "answer" && !pending.empty()) {
+                if (f.substr(0, 2) == "FE") run_to = t;
+                else run_from = -1, run_byte.clear();
+                pending.clear();
+            }
+        }
+        run_ended();
+        require(gave_up_local >= 0,
+                what + " without --late-console 14 or more, and the trace does not show the game giving up first");
+        say("  %s: the game gave up waiting first (one byte answered only with no data for 10 s or more, ended %.1f s before)", what.c_str(),
+            first_idle - gave_up_local);
+    }
+
+    // One start of two games joined by the app's cable (--relay-trace on), played over their test
+    // channels at real speed: `mode` as play_side knows it (battle-start: both at the first FIGHT
+    // menu); `then_save`: out of the room and saved. Afterwards both sessions ended clean and each
+    // stored save holds `want`. The relay's trace and the players' marks are kept beside `picture`
+    // in --out. Returns the first game's battle result.
+    int linked_start(const std::string ids[2], const std::string saves[2], const linklegs::Party want[2], const std::string& mode,
+                     bool then_save, const std::string& picture, const std::string& tag) {
+        const std::string& a = ids[0];
+        const std::string& b = ids[1];
+        int results[2] = {2, 2};
+        m_represses[0] = m_represses[1] = -1; // not known until both players are through
+        const size_t mark = log_size();
+        const std::wstring pair = wide(a + "," + b);
+        const HWND w = start(L" --play " + pair + L" --link " + pair + L" --mute --test-pads" + (o.no_trace ? L"" : L" --relay-trace"));
+        // The players' marks, in local time beside the trace's first line.
+        std::ofstream marks(o.out / (picture + "-marks.log"));
+        std::mutex marks_m;
+        auto stamp = [] {
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            char b[16];
+            snprintf(b, sizeof b, "%02u:%02u:%02u.%03u", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+            return std::string(b);
+        };
+        linklegs::g_mark = [&](int side, const std::string& what) {
+            std::lock_guard<std::mutex> lock(marks_m);
+            marks << stamp() << " side " << side << " (" << ids[side] << "): " << what << "\n" << std::flush;
+        };
+        struct Unmark {
+            ~Unmark() { linklegs::g_mark = nullptr; }
+        } unmark;
+        // Whichever way this start ends: the app closed (as the close box does, else ended with its
+        // games), then the relay's trace kept in --out.
+        struct Ending {
+            WindowCheck& c;
+            HWND w;
+            std::string picture;
+            ~Ending() {
+                try {
+                    if (c.m_process) {
+                        try {
+                            c.close_normally(w, 60);
+                        } catch (const std::exception& e) {
+                            c.say("  (the app did not close normally: %s; ended)", e.what());
+                            c.end_app();
+                        }
+                    }
+                    c.keep_trace(picture);
+                } catch (...) {
+                }
+            }
+        } ending{*this, w, picture};
+        wait_live_games(w, 2, 60);
+        wait_log_after(mark, "plugged in (connecting)", 60);
+        platform::RetroArchCommands ch[2];
+        for (int i = 0; i < 2; i++) attach_game(ch[i], ids[i] + "-1");
+        linkplay::Meeting meeting;
+        std::atomic<int> in_room{0}, at_center{0};
+        const std::atomic<bool> plugged{true}; // the app joined them as both started
+        std::mutex m;
+        linkplay::Player* active[2] = {nullptr, nullptr};
+        std::string errors[2];
+        std::thread players[2];
+        const bool battle = mode == "battle" || mode == "battle-start";
+        for (int i = 0; i < 2; i++)
+            players[i] = std::thread([&, i] {
+                linkplay::RuntimePad pad(ch[i]);
+                auto side = [&](auto& p) {
+                    {
+                        std::lock_guard<std::mutex> lock(m);
+                        active[i] = &p;
+                    }
+                    try {
+                        p.battle_start_only = mode == "battle-start";
+                        linklegs::play_side(p, i, mode, meeting, in_room, at_center, plugged, battle, &results[i]);
+                        linklegs::mark(i, "done");
+                        if (then_save) {
+                            p.leave_room();
+                            p.save_game();
+                        }
+                    } catch (const linkplay::Interrupted&) {
+                        errors[i] = "stopped: the other game failed\n" + p.last_screen();
+                    } catch (const std::exception& e) {
+                        errors[i] = std::string(e.what()) + "\n" + p.last_screen();
+                        linklegs::mark(i, "FAILED: " + std::string(e.what()));
+                    }
+                    std::lock_guard<std::mutex> lock(m);
+                    active[i] = nullptr;
+                    if (!errors[i].empty()) {
+                        meeting.cancel();
+                        if (active[1 - i]) active[1 - i]->stop();
+                    }
+                };
+                try {
+                    if (linklegs::gen2(ids[i])) {
+                        linkplay::Gen2Player p(pad, ids[i], 41 + i);
+                        side(p);
+                    } else {
+                        linkplay::Player p(pad, ids[i], 41 + i);
+                        side(p);
+                    }
+                } catch (const std::exception& e) {
+                    // The player could not even be made: the other side must not wait for it.
+                    std::lock_guard<std::mutex> lock(m);
+                    errors[i] = e.what();
+                    meeting.cancel();
+                    if (active[1 - i]) active[1 - i]->stop();
+                }
+            });
+        for (auto& t : players) t.join();
+        require_app_running();
+        if (!errors[0].empty() || !errors[1].empty()) {
+            // Where each game stands, and whether it still runs (its divider moves) or is blocked.
+            for (int i = 0; i < 2; i++) {
+                std::vector<uint8_t> d1, d2, at;
+                const bool r1 = ch[i].read(0xFF04, 1, &d1);
+                Sleep(100);
+                const bool r2 = ch[i].read(0xFF04, 1, &d2);
+                std::string state = !r1 || !r2 ? "does not answer memory reads" : d1 != d2 ? "runs" : "is blocked (its divider stands)";
+                if (linklegs::gen2(ids[i])) {
+                    const linkplay::Gen2Ram r = linkplay::Gen2Ram::of(ids[i]);
+                    std::vector<uint8_t> map, link, battle;
+                    if (ch[i].read(r.map_group, 2, &map) && ch[i].read(r.serial_status, 1, &link) && ch[i].read(r.battle_mode, 1, &battle) &&
+                        map.size() == 2 && link.size() == 1 && battle.size() == 1) {
+                        char b[80];
+                        snprintf(b, sizeof b, "; map %u.%u, link %02X, battle %02X", map[0], map[1], link[0], battle[0]);
+                        state += b;
+                    }
+                }
+                say("  after the failure %s %s", ids[i].c_str(), state.c_str());
+                linklegs::mark(i, "after the failure: " + state);
+            }
+            capture(w, picture + "-failed");
+            require(false, "the " + tag + " leg failed (" + mode + "):\n  " + a + ": " + errors[0] + "\n  " + b + ": " + errors[1]);
+        }
+        // A battle that was fought: each game saw its end (won or lost), and they agree.
+        if (mode == "battle-start")
+            require(results[0] == 3 && results[1] == 3, "the battle did not start on both games");
+        else if (mode != "trade")
+            require((results[0] == 1 || results[0] == -1) && results[0] == -results[1],
+                    "the battle did not end with one winner both games agree on (" + std::to_string(results[0]) + ", " +
+                        std::to_string(results[1]) + ")");
+        // Both pressed again at the console as often (they meet for it); how often is checked by the caller.
+        {
+            const auto n = meeting.keyed_count(linklegs::kConsoleAgain);
+            m_represses[0] = (int)n[0];
+            m_represses[1] = (int)n[1];
+            require(n[0] == n[1], "the two games pressed again at the console a different number of times (" +
+                                      std::to_string(n[0]) + ", " + std::to_string(n[1]) + ")");
+        }
+        require(capture(w, picture), "cannot capture the games");
+        close_normally(w, 60); // the guard keeps the trace
+        sessions_clean_since(mark, 2);
+        no_locks_left();
+        // The trade is stored; a battle changes nothing a trade carries.
+        for (int i = 0; i < 2; i++) {
+            const std::vector<uint8_t> now = sram_of(ids[i], saves[i]);
+            require(linklegs::valid_save(ids[i], now), ids[i] + "'s stored save is not valid");
+            const std::string d = linklegs::party_differences(ids[i], want[i], linklegs::party_in_save(ids[i], now));
+            require(d.empty(), ids[i] + "'s stored save does not hold the party of one trade (" + d + ")");
+        }
+        return results[0];
+    }
+
     // 4./5. Two games joined by the app's cable, played over their test channels at real speed: a
-    // trade of the first Pokémon each and a battle. The first generation battles on a second visit
-    // in the same start; the second trades, walks out and saves, and battles after a new start (see
-    // the battle right after a trade in the README). Afterwards the library holds both saves valid,
+    // trade of the first Pokémon each, then out of the room (a reset in the first generation, out of
+    // the door in the second) and back in for a battle, in the same start. Afterwards the library holds both saves valid,
     // each with the other's Pokémon (everything a trade carries unchanged), and both games agree on
     // who won.
     void journey_link(const std::string& a, const std::string& sa, const std::string& b, const std::string& sb, const std::string& tag) {
         const std::string ids[2] = {a, b}, saves[2] = {sa, sb};
-        const bool second_gen = linklegs::gen2(a);
         linklegs::Party start_party[2];
         for (int i = 0; i < 2; i++) {
             start_party[i] = linklegs::party_in_save(ids[i], sram_of(ids[i], saves[i]));
@@ -4087,99 +4343,86 @@ private:
         }
         linklegs::Party want[2] = {start_party[0], start_party[1]};
         linklegs::trade_first(want[0], want[1]);
-        // One start of both: `mode` as play_side knows it; `then_save`: out of the room and saved.
-        auto session = [&](const std::string& mode, bool then_save, const std::string& picture) {
-            int results[2] = {2, 2};
-            const size_t mark = log_size();
-            const std::wstring pair = wide(a + "," + b);
-            const HWND w = start(L" --play " + pair + L" --link " + pair + L" --mute --test-pads");
-            wait_live_games(w, 2, 60);
-            wait_log_after(mark, "plugged in (connecting)", 60);
-            platform::RetroArchCommands ch[2];
-            for (int i = 0; i < 2; i++) attach_game(ch[i], ids[i] + "-1");
-            linkplay::Meeting meeting;
-            std::atomic<int> in_room{0}, at_center{0};
-            const std::atomic<bool> plugged{true}; // the app joined them as both started
-            std::mutex m;
-            linkplay::Player* active[2] = {nullptr, nullptr};
-            std::string errors[2];
-            std::thread players[2];
-            for (int i = 0; i < 2; i++)
-                players[i] = std::thread([&, i] {
-                    linkplay::RuntimePad pad(ch[i]);
-                    auto side = [&](auto& p) {
-                        {
-                            std::lock_guard<std::mutex> lock(m);
-                            active[i] = &p;
-                        }
-                        try {
-                            linklegs::play_side(p, i, mode, meeting, in_room, at_center, plugged, mode == "battle", &results[i]);
-                            if (then_save) {
-                                p.leave_room();
-                                p.save_game();
-                            }
-                        } catch (const linkplay::Interrupted&) {
-                            errors[i] = "stopped: the other game failed";
-                        } catch (const std::exception& e) {
-                            errors[i] = std::string(e.what()) + "\n" + p.last_screen();
-                        }
-                        std::lock_guard<std::mutex> lock(m);
-                        active[i] = nullptr;
-                        if (!errors[i].empty()) {
-                            meeting.cancel();
-                            if (active[1 - i]) active[1 - i]->stop();
-                        }
-                    };
-                    try {
-                        if (linklegs::gen2(ids[i])) {
-                            linkplay::Gen2Player p(pad, ids[i], 41 + i);
-                            side(p);
-                        } else {
-                            linkplay::Player p(pad, ids[i], 41 + i);
-                            side(p);
-                        }
-                    } catch (const std::exception& e) {
-                        // The player could not even be made: the other side must not wait for it.
-                        std::lock_guard<std::mutex> lock(m);
-                        errors[i] = e.what();
-                        meeting.cancel();
-                        if (active[1 - i]) active[1 - i]->stop();
-                    }
-                });
-            for (auto& t : players) t.join();
-            require_app_running();
-            if (!errors[0].empty() || !errors[1].empty()) {
-                capture(w, picture + "-failed");
-                require(false, "the " + tag + " leg failed (" + mode + "):\n  " + a + ": " + errors[0] + "\n  " + b + ": " + errors[1]);
-            }
-            // A battle that was fought: each game saw its end (won or lost), and they agree.
-            if (mode != "trade")
-                require((results[0] == 1 || results[0] == -1) && results[0] == -results[1],
-                        "the battle did not end with one winner both games agree on (" + std::to_string(results[0]) + ", " +
-                            std::to_string(results[1]) + ")");
-            require(capture(w, picture), "cannot capture the games");
-            close_normally(w, 60);
-            sessions_clean_since(mark, 2);
-            no_locks_left();
-            // The trade is stored; a battle changes nothing a trade carries.
-            for (int i = 0; i < 2; i++) {
-                const std::vector<uint8_t> now = sram_of(ids[i], saves[i]);
-                require(linklegs::valid_save(ids[i], now), ids[i] + "'s stored save is not valid");
-                const std::string d = linklegs::party_differences(ids[i], want[i], linklegs::party_in_save(ids[i], now));
-                require(d.empty(), ids[i] + "'s stored save does not hold the party of one trade (" + d + ")");
-            }
-            return results[0];
-        };
-        int won = 2;
-        if (second_gen) {
-            session("trade", true, "journey-" + tag + "-trade");
-            won = session("battle", false, "journey-" + tag + "-battle");
-        } else {
-            won = session("trade-battle", false, "journey-" + tag + "-after");
+        const int won = linked_start(ids, saves, want, "trade-battle", false, "journey-" + tag + "-after", tag);
+        represses_allowed("journey-" + tag + "-after", tag.c_str());
+        say("  %s and %s: traded their first Pokemon and battled (%s won) on the app's cable, the battle on a second "
+            "visit in the same start; the library holds both saves valid with the traded parties; pressed again at the "
+            "console: %d, %d", a.c_str(), b.c_str(), won > 0 ? a.c_str() : b.c_str(), std::max(0, m_represses[0]),
+            std::max(0, m_represses[1]));
+    }
+
+    // Gold and Silver joined by the app's cable, --runs starts in a row, each from the start saves
+    // (gen2\gold_cable.sav, gen2\silver_cable.sav beside --save-a, or --gold/--silver): --mode
+    // battle-start (both reach the first FIGHT menu, then the app closes), battle (a whole battle),
+    // or trade-battle (a trade, out of the room and back in, and a battle, in one start). Each start's
+    // relay trace and marks are kept in --out. Stops at the first failure.
+    void gen2_link() {
+        m_own_appdata = true;
+        fresh_profile(true);
+        const std::string ids[2] = {"pokegold", "pokesilver"};
+        const fs::path files[2] = {o.gold, o.silver};
+        {
+            std::string err;
+            std::vector<app::InstalledGame> installed;
+            for (const auto& g : journey_catalog())
+                if (g.id == ids[0] || g.id == ids[1]) installed.push_back({g});
+            require(installed.size() == 2, "games.json lacks Gold or Silver");
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed(installed);
         }
-        say("  %s and %s: traded their first Pokemon and battled (%s won) on the app's cable%s; the library holds both saves "
-            "valid with the traded parties", a.c_str(), b.c_str(), won > 0 ? a.c_str() : b.c_str(),
-            second_gen ? " (the battle after a new start)" : " (the battle on a second visit)");
+        const auto t0 = Clock::now();
+        std::vector<double> times;
+        int represses[2] = {0, 0};
+        for (int run = 1; run <= o.runs; run++) {
+            std::string saves[2];
+            {
+                std::string err;
+                app::SaveLibrary library(paths);
+                library.load(&err);
+                require(err.empty(), "library.json cannot be read: " + err);
+                for (int i = 0; i < 2; i++) {
+                    require(library.import_save(ids[i], files[i], &saves[i], &err) == app::SaveEdit::Ok,
+                            "cannot import " + files[i].string() + ": " + err);
+                    if (library.cartridge_save(ids[i]) != saves[i]) library.swap(ids[i], saves[i]);
+                    require(library.cartridge_save(ids[i]) == saves[i], "the imported save is not in " + ids[i] + "'s cartridge");
+                }
+            }
+            linklegs::Party want[2];
+            for (int i = 0; i < 2; i++) want[i] = linklegs::party_in_save(ids[i], sram_of(ids[i], saves[i]));
+            if (o.mode == "trade-battle" || o.mode == "trade-save-battle") linklegs::trade_first(want[0], want[1]);
+            const auto t = Clock::now();
+            const std::string name = "gen2-" + o.mode + "-" + std::to_string(run);
+            // The late press of --late-console, for this run only.
+            struct Late {
+                Late(int side, int s) { linklegs::g_console_delay_s[side] = s; }
+                ~Late() { linklegs::g_console_delay_s[0] = linklegs::g_console_delay_s[1] = 0; }
+            } late{o.late_side, o.late_console};
+            const std::string tag = "gold-silver run " + std::to_string(run);
+            auto one = [&](const std::string& mode, bool then_save, const std::string& picture) {
+                const int r = linked_start(ids, saves, want, mode, then_save, picture, tag);
+                represses_allowed(picture, (tag + " " + mode).c_str());
+                represses[0] += m_represses[0];
+                represses[1] += m_represses[1];
+                return r;
+            };
+            int won = 2;
+            if (o.mode == "trade-save-battle") {
+                // The trade, out of the door and saved; then the battle after a new start of both.
+                one("trade", true, name + "-trade");
+                won = one("battle", false, name + "-battle");
+            } else {
+                won = one(o.mode, false, name);
+            }
+            times.push_back(seconds_since(t));
+            say("  run %d/%d passed in %.0f s%s", run, o.runs, times.back(),
+                o.mode == "battle-start" ? " (both at the first FIGHT menu)" : won > 0 ? " (Gold won)" : " (Silver won)");
+        }
+        std::string all;
+        for (double x : times) all += " " + std::to_string((int)x);
+        say("PASS window gen2-link: %d %s starts in a row on the app's cable, no hang (%.0f s; per start:%s); pressed again at "
+            "the console: Gold %d, Silver %d",
+            o.runs, o.mode.c_str(), seconds_since(t0), all.c_str(), represses[0], represses[1]);
     }
 
     // 6./8. Stadium or Stadium 2 with save A in the Transfer Pak, taken past its title on the test
@@ -4395,12 +4638,16 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
         if (a == "--games") {
             o.games = true;
+            continue;
+        }
+        if (a == "--no-trace") {
+            o.no_trace = true;
             continue;
         }
         if (i + 1 >= argc) return usage_window(("missing value or unknown option: " + a).c_str());
@@ -4420,6 +4667,10 @@ int window_main(int argc, char** argv) {
         else if (a == "--root") o.root = argv[++i];
         else if (a == "--runtime-from") o.runtime_from = argv[++i];
         else if (a == "--pair") o.pair = argv[++i];
+        else if (a == "--mode") o.mode = argv[++i];
+        else if (a == "--runs") o.runs = atoi(argv[++i]);
+        else if (a == "--late-console") o.late_console = atoi(argv[++i]);
+        else if (a == "--late-side") o.late_side = atoi(argv[++i]);
         else if (a == "--size") {
             const std::string v = argv[++i];
             if (sscanf(v.c_str(), "%dx%d", &o.width, &o.height) != 2) return usage_window("--size is WxH");
@@ -4471,6 +4722,18 @@ int window_main(int argc, char** argv) {
     if (o.what == "dex" && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("dex needs --save-a (Red's save) and --runtime-dir (an installed game runtime); "
                             "--gen2-saves DIR adds Gold and Crystal");
+    if (o.what == "gen2-link") {
+        if (o.save_a.empty() || o.runtime.empty() || o.roms.empty())
+            return usage_window("gen2-link needs --save-a (beside gen2\\gold_cable.sav and gen2\\silver_cable.sav), --runtime-dir and --roms");
+        if (o.mode != "battle-start" && o.mode != "battle" && o.mode != "trade-battle" && o.mode != "trade-save-battle")
+            return usage_window("--mode is battle-start, battle, trade-battle or trade-save-battle");
+        if (o.late_console < 0 || o.late_console > 80) return usage_window("--late-console must be 0 to 80");
+        if (o.late_side != 0 && o.late_side != 1) return usage_window("--late-side is 0 (Gold) or 1 (Silver)");
+        if (o.runs < 1 || o.runs > 50) return usage_window("--runs must be 1 to 50");
+        const fs::path saves = fs::path(o.save_a).parent_path() / "gen2";
+        if (o.gold.empty()) o.gold = saves / "gold_cable.sav";
+        if (o.silver.empty()) o.silver = saves / "silver_cable.sav";
+    }
     // The cable check: Blue's save beside Red's unless given.
     if ((o.what == "cable" || o.what == "n64-interrupt") && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
     // Stadium 2's Gold save (with its clock block) beside Red's unless given.

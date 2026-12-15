@@ -4,7 +4,8 @@
 //                 [--pak <saveId>] [--runtime-dir DIR]
 //                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
-//                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads] [--log-clickables]
+//                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads] [--relay-trace]
+//                 [--log-clickables]
 //                 [--achievements-server URL] [--sign-in-user NAME] [--sign-out-at S] [--inert-account]
 //                 [--pick-folder runtime=DIR|roms=DIR]
 //
@@ -41,6 +42,8 @@
 //                  its menu does)
 // --test-pads      test option (with --mute and --data-dir): every game in the game runtime gets the test
 //                  channel (memory reads and a network pad, achievements off); host.log names its ports
+// --relay-trace    test option (with --mute and --data-dir): the link cable relay writes every frame,
+//                  read, connection, reset and decision to logs\relay-trace.log (new at each start)
 // --log-clickables test option: the empty library page writes to host.log what can be clicked on it
 //                  besides the top bar and the Pokedex dock (it changes nothing else)
 // --achievements-server  test option (with --mute and --data-dir): sign in at http://127.0.0.1:<port>/...
@@ -118,6 +121,7 @@ ui::StartupOptions parse_args() {
         else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--unplug-at" && has_value) o.unplug_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--test-pads") o.test_pads = true;
+        else if (a == U"--relay-trace") o.relay_trace = true;
         else if (a == U"--log-clickables") o.log_clickables = true;
         else if (a == U"--achievements-server" && has_value) o.achievements_server = args[++i].toUTF8();
         else if (a == U"--sign-in-user" && has_value) o.sign_in_user = args[++i].toUTF8();
@@ -137,6 +141,7 @@ ui::StartupOptions parse_args() {
         o.pick_folder_given = false;
     }
     o.test_pads = o.test_pads && o.mute && o.data_dir.has_value();
+    o.relay_trace = o.relay_trace && o.mute && o.data_dir.has_value();
     if (!(o.mute && o.data_dir.has_value())) o.unplug_at = -1; // test option, like --test-pads
     // The pretend sign-in service of the checks: on this PC only, for muted runs on their own data.
     if (!app::cheevos::test_server_allowed(o.achievements_server, o.mute, o.data_dir.has_value())) o.achievements_server.clear();

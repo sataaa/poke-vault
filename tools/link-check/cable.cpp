@@ -302,7 +302,7 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
     FILE* trace = _wfopen((dir / "relay-trace.log").c_str(), L"w");
     relay.set_trace([&](const std::string& line) {
         std::lock_guard<std::mutex> lock(log_m);
-        if (trace) fprintf(trace, "%s\n", line.c_str());
+        if (trace && !line.empty()) fprintf(trace, "%s\n", line.c_str());
     });
     g_mark = [&](int side, const std::string& what) {
         std::lock_guard<std::mutex> lock(log_m);
