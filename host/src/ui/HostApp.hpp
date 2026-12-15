@@ -32,6 +32,7 @@
 #include "../app/Stage.hpp"
 #include "../app/TransferPak.hpp"
 #include "../app/WindowFrame.hpp"
+#include "Strings.hpp"
 #include "Widgets.hpp"
 
 namespace pv::ui {
@@ -51,8 +52,11 @@ struct StartupOptions {
     double then_open_at = 0;
     bool confirm_close = false; // available to muted runs with isolated data only
     std::deque<std::string> answer_close; // --answer-close: esc|close for each close confirmation, in turn
+    std::deque<std::string> answer_restart; // --answer-restart: cancel|restart for each restart dialog (and keep|restart
+                                            // for each offer back to the Super Game Boy), in turn
     bool settings_walk = false; // --settings-walk: Settings focus walks the rows, host.log says what was visible
     bool mute = false;          // --mute: every game is muted (checks and other runs without a listener)
+    bool no_sgb = false;        // --no-sgb: with --mute and --data-dir, Red and Blue start on Gambatte (checks of other things)
     double turn_off_at = -1;    // --turn-off-at S: turn every game off S seconds after the start (wall clock)
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
     bool log_clickables = false; // --log-clickables: the empty library page logs its clickables
@@ -94,7 +98,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -130,6 +134,15 @@ private:
         std::optional<app::gen1::OwnedSet> dex_live; // its owned flags as last read; none: not readable
         std::string dex_logged;              // what host.log last said about them
         mutable bool booting_logged = false; // host.log has said Booting… is shown
+        // Red and Blue: on mGBA as a Super Game Boy (8:7 picture with its border), or on Gambatte.
+        bool sgb = false;
+        bool from_sgb = false; // on Gambatte for a cable after starting as a Super Game Boy: an unplug offers the way back
+        enum class Restart { None, ToGambatte, ToSgb };
+        Restart restart = Restart::None; // turning off to start again on the other core
+        double restart_t = -1;           // when that was asked (Scene::Time), for the restart's time in host.log
+        bool restarting = false;         // started again: its last still shows until the new window does
+        bool drawn_sgb = false;          // the screen shape drawn: the old one while restarting (no stretched still)
+        bool off_wanted = false;         // turned off by the player while a restart was under way: it ends
     };
 
     // One drawn link cable. The relay says which cables exist; this follows it
@@ -301,6 +314,7 @@ private:
     // once a minute each (10 s with `all`). Signed in only; a muted run asks only its pretend service.
     void refresh_progress(bool all);
     void poll_progress();                 // the look at the service, the unlocks the games report, their toasts
+    bool take_session_unlocks(Handheld& h); // its session's new unlocks: toasts and the view's list (true: it changed)
     void forget_progress();               // signed out: the view's file and the waiting toasts go
     const std::vector<app::cheevos::GameAsk>& progress_asks(); // the shelf's games and their ROMs' hashes (kept until the shelf changes)
     void draw_achievement_list_modal(double scale);
@@ -314,8 +328,30 @@ private:
     void draw_toast();
 
     // --- actions
-    bool start_game(int index);
-    bool start_session(int index, std::vector<app::PakCart> paks);
+    // `cable`: it starts for a link cable (Red and Blue then on Gambatte, not as a Super Game Boy).
+    bool start_game(int index, bool cable = false);
+    bool start_session(int index, std::vector<app::PakCart> paks, bool cable = false);
+    // A session for cart `index` in the game runtime, at the handheld scale `k` with that controller
+    // slot, numbered `link_id` on the cable relay; nullptr (and a toast) when it cannot start.
+    // `chosen`: the core it starts on.
+    std::unique_ptr<app::Session> make_session(int index, std::vector<app::PakCart> paks, bool cable, double k,
+                                               int controller_index, uint64 link_id, app::CoreChoice* chosen);
+    // Super Game Boy and the cable (HostRelink.cpp): a cable into a game on mGBA starts it again on
+    // Gambatte, after the player's yes; an unplug offers the way back.
+    void plug_cable(uint64 a, uint64 b); // into two games that can take it now
+    void ask_relink(uint64 a, uint64 b, int start_game);
+    bool restart_handheld(Handheld& h, bool to_sgb); // false: it cannot restart now
+    app::CableSide cable_side(const Handheld& h) const;
+    bool sgb_allowed() const; // the installed runtime has mGBA and no check asked for Gambatte
+    bool restart_pending() const; // a relink waits, or a game is turning off to start again
+    void queue_sgb_offer(const std::vector<uint64>& serials); // after a cable is gone
+    void decline_sgb_offer(const char* how); // Keep playing: the games offered are not asked again
+    int take_restart_answer(); // --answer-restart: 1 restart, -1 cancel/keep, 0 none yet
+    bool relaunch(Handheld& h); // its old session ended: the new one starts (false: it ends as any turn off)
+    void update_relink();
+    void draw_relink_modal(double scale);
+    void draw_sgb_offer_modal(double scale);
+    String handheld_names(const std::vector<uint64>& serials, Str one, Str two) const;
     void start_connected(int index);
     void connect_cable(uint64 a, uint64 b);
     void unplug_cable(uint64 cable);
@@ -459,6 +495,17 @@ private:
 
     // link cables
     std::vector<DrawnCable> m_cables;
+    // A cable that waits for games to start again on Gambatte: the dialog's question, then the plug.
+    struct Relink {
+        uint64 a = 0, b = 0;          // the games it joins (b: 0 while a cart to start connected waits)
+        std::vector<uint64> restart;  // the games on mGBA that start again on Gambatte
+        int start_game = -1;          // a cart started connected to `a`, once the player said yes
+    };
+    Relink m_relink_ask;
+    std::optional<Relink> m_relink;
+    std::vector<uint64> m_sgb_offer; // after an unplug: games offered the way back to the Super Game Boy
+    double m_sgb_offer_at = -1;      // when the offer opens (after the unplug's animation)
+    double m_relink_t = -1;          // when the relink was confirmed (Scene::Time): it gives up after 90 s
     uint64 m_cable_menu = 0; // cable whose one-item menu is open, 0 = none
     Vec2 m_cable_menu_at{0, 0};
     double m_cable_menu_t = 0;
@@ -539,6 +586,7 @@ private:
     Modal m_modal = Modal::None;
     double m_modal_t = 0;
     uint64 m_midsave_serial = 0; // the handheld the mid-save warning is about
+    std::string m_midsave_instance; // ... and its session then (a restart replaces the session)
     String m_err_title, m_err_body, m_err_details;
     String m_note_kicker, m_note_title, m_note_body;
     bool m_err_long = false; // the text needs more lines

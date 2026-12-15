@@ -1,5 +1,7 @@
 #include "SessionPolicy.hpp"
 
+#include "CableRelay.hpp"
+
 namespace pv::app {
 
 PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom) {
@@ -16,6 +18,29 @@ bool has_session_layout(const std::string& game_id) {
     // Gen 3: the 128 KiB flash as mGBA's .srm (its clock is the computer's).
     return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || f == SaveFormat::Stadium ||
            is_gen3_format(f);
+}
+
+bool super_game_boy_game(const std::string& game_id) { return game_id == "pokered" || game_id == "pokeblue"; }
+
+CoreChoice core_for_start(const CatalogGame& game, bool with_cable, bool sgb_allowed) {
+    if (!with_cable && sgb_allowed && game.super_game_boy && game.platform == "gb" && game.core == "gambatte" &&
+        super_game_boy_game(game.id))
+        return {"mgba", true};
+    return {game.core, false};
+}
+
+bool restart_allowed(SessionEnd end, const std::string& commit_error) {
+    return end == SessionEnd::TurnedOff && commit_error.empty();
+}
+
+RelaunchStep relaunch_step(SessionEnd end, const std::string& commit_error, bool unlocks_taken, bool closing,
+                           bool turn_off_wanted) {
+    if (closing || turn_off_wanted || !restart_allowed(end, commit_error)) return RelaunchStep::End;
+    return unlocks_taken ? RelaunchStep::Start : RelaunchStep::Wait;
+}
+
+bool wants_link_port(const std::string& game_id, bool super_game_boy, bool has_relay) {
+    return has_relay && !super_game_boy && runtime_link_game(game_id);
 }
 
 OffTimes off_times(bool has_own_save, bool closing) {

@@ -5,6 +5,12 @@
 
 namespace pv::app {
 
+ScreenRect handheld_screen_rect(double sx, double sy, double hs, ScreenShape shape) {
+    const double h = shape == ScreenShape::GameBoyAdvance ? 320 : shape == ScreenShape::SuperGameBoy ? 420 : 432;
+    const double y = 50 + (432 - h) / 2;
+    return {std::round(sx + 50 * hs), std::round(sy + y * hs), std::round(480 * hs), std::round(h * hs)};
+}
+
 namespace {
 
 constexpr double kShellW3 = 580, kShellH3 = 712; // shell at 3x

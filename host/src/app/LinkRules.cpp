@@ -33,4 +33,27 @@ std::vector<uint64_t> link_partners(const std::vector<LinkGame>& games, const st
     return out;
 }
 
+bool can_take_cable(const CableSide& g) {
+    if (!g.live || g.has_cable || !runtime_link_game(g.id)) return false;
+    return g.super_game_boy ? g.cable_possible : g.has_port;
+}
+
+RelinkPlan plan_relink(const CableSide& a, const CableSide& b) {
+    RelinkPlan p;
+    if (a.game == b.game || !can_take_cable(a) || !can_take_cable(b)) {
+        p.refused = true;
+        return p;
+    }
+    for (const CableSide* g : {&a, &b})
+        if (g->super_game_boy && (g->id == "pokered" || g->id == "pokeblue")) p.restart.push_back(g->game);
+    p.plug_now = p.restart.empty();
+    return p;
+}
+
+bool start_connected_asks_first(const CableSide& partner) { return partner.super_game_boy; }
+
+bool sgb_offer_eligible(bool from_sgb, bool live, bool turning_off, bool restart_pending, bool has_cable) {
+    return from_sgb && live && !turning_off && !restart_pending && !has_cable;
+}
+
 } // namespace pv::app

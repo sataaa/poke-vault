@@ -68,6 +68,11 @@
 // --answer-close   test option (with --mute and --data-dir): esc,close,... answers each close confirmation
 //                  in turn, 1 s after it opened: esc as Esc handed over by the keyboard hook, close as
 //                  Right and Enter on Turn off and close
+// --no-sgb        test option (with --mute and --data-dir): Red and Blue start on Gambatte, as before the
+//                  Super Game Boy colours (the checks of other things)
+// --answer-restart test option (with --mute and --data-dir): cancel,restart,keep,... answers each
+//                  dialog that restarts a game on the other core (plugging a cable into a Super Game Boy
+//                  game, and the offer back after the unplug) in turn, 1 s after it opened
 #include <Siv3D.hpp>
 
 #include "app/Achievements.hpp"
@@ -122,8 +127,13 @@ ui::StartupOptions parse_args() {
             for (const String& answer : args[++i].split(U','))
                 if (!answer.trimmed().isEmpty()) o.answer_close.push_back(answer.trimmed().toUTF8());
         }
+        else if (a == U"--answer-restart" && has_value) {
+            for (const String& answer : args[++i].split(U','))
+                if (!answer.trimmed().isEmpty()) o.answer_restart.push_back(answer.trimmed().toUTF8());
+        }
         else if (a == U"--settings-walk") o.settings_walk = true;
         else if (a == U"--mute") o.mute = true;
+        else if (a == U"--no-sgb") o.no_sgb = true;
         else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--unplug-at" && has_value) o.unplug_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--test-pads") o.test_pads = true;
@@ -143,10 +153,12 @@ ui::StartupOptions parse_args() {
     o.confirm_close = o.confirm_close && o.mute && o.data_dir.has_value();
     if (!o.mute || !o.data_dir) {
         o.answer_close.clear();
+        o.answer_restart.clear();
         o.pick_folder.clear();
         o.pick_folder_given = false;
     }
     o.test_pads = o.test_pads && o.mute && o.data_dir.has_value();
+    o.no_sgb = o.no_sgb && o.mute && o.data_dir.has_value();
     o.relay_trace = o.relay_trace && o.mute && o.data_dir.has_value();
     if (!(o.mute && o.data_dir.has_value())) o.unplug_at = -1; // test option, like --test-pads
     // The pretend sign-in service of the checks: on this PC only, for muted runs on their own data.

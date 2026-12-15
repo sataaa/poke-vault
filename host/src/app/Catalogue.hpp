@@ -28,6 +28,9 @@ struct CatalogGame {
     std::vector<AcceptedRom> accepted;
     std::vector<std::string> transfer_pak_games; // games whose cartridge its Transfer Pak takes
     uint64_t own_save_size = 0;                  // its own save (Nintendo 64), 0: none
+    // A Super Game Boy enhanced cartridge that starts on mGBA in Super Game Boy mode when no
+    // cable is plugged in (Red and Blue only; see super_game_boy_game).
+    bool super_game_boy = false;
     // A handheld's game (Game Boy or Game Boy Advance): a cartridge with saves, drawn on the stage.
     bool handheld() const { return platform == "gb" || platform == "gba"; }
     bool gba() const { return platform == "gba"; }

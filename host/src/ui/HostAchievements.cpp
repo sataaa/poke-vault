@@ -384,32 +384,43 @@ void HostApp::show_unlock_toast(const String& message, const String& detail) {
     m_toast_len = 4.0; // longer than other toasts: a name to read
 }
 
+// The unlocks a game's session reported since the last look: a toast each, and the view's list.
+// True when the list changed.
+bool HostApp::take_session_unlocks(Handheld& hh) {
+    Handheld* h = &hh;
+    bool changed = false;
+    const std::string game = h->session->game_id();
+    for (const app::cheevos::Unlock& u : h->session->take_unlocks()) {
+        if (!m_ra) continue; // signed out since: nothing of it is shown or kept
+        const uint64 seq = ++m_rp_seq;
+        m_rp_seen.push_back({seq, {game, u}});
+        m_rp_ran[game] = seq;
+        changed = app::cheevos::apply_unlock(m_rp, game, u) || changed;
+        String detail = h->game >= 0 && h->game < (int)m_games.size() ? u8(m_games[h->game].game.title) : String();
+        for (const auto& g : m_rp)
+            if (g.game == game)
+                for (const auto& a : g.achievements)
+                    if (a.id == u.id)
+                        detail = a.points == 1 ? format_str(tr(Str::RaUnlockPoint), {detail})
+                                               : format_str(tr(Str::RaUnlockPoints), {detail, Format(a.points)});
+        queue_unlock_toast(format_str(tr(Str::RaUnlockToast), {u8(u.title)}), detail);
+        PV_LOG("achievement toast queued: %u (%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "casual");
+    }
+    return changed;
+}
+
 void HostApp::poll_progress() {
     using app::cheevos::FetchResult;
     // What the games with the account report: a toast each, and the view's list follows.
     bool changed = false;
     for (auto& h : m_hh) {
         if (!h->session) continue;
-        const std::string& game = h->session->game_id();
-        for (const app::cheevos::Unlock& u : h->session->take_unlocks()) {
-            if (!m_ra) continue; // signed out since: nothing of it is shown or kept
-            const uint64 seq = ++m_rp_seq;
-            m_rp_seen.push_back({seq, {game, u}});
-            m_rp_ran[game] = seq;
-            changed = app::cheevos::apply_unlock(m_rp, game, u) || changed;
-            String detail = h->game >= 0 && h->game < (int)m_games.size() ? u8(m_games[h->game].game.title) : String();
-            for (const auto& g : m_rp)
-                if (g.game == game)
-                    for (const auto& a : g.achievements)
-                        if (a.id == u.id)
-                            detail = a.points == 1 ? format_str(tr(Str::RaUnlockPoint), {detail})
-                                                   : format_str(tr(Str::RaUnlockPoints), {detail, Format(a.points)});
-            queue_unlock_toast(format_str(tr(Str::RaUnlockToast), {u8(u.title)}), detail);
-            PV_LOG("achievement toast queued: %u (%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "casual");
-        }
-        if (h->session->finished() && !h->ra_end_seen) {
+        const bool finished = h->session->finished();
+        changed = take_session_unlocks(*h) || changed;
+        if (finished && !h->ra_end_seen) {
+            changed = take_session_unlocks(*h) || changed; // the last ones, written as it ended
             h->ra_end_seen = true;
-            if (m_ra) m_rp_ran[game] = ++m_rp_seq;
+            if (m_ra) m_rp_ran[h->session->game_id()] = ++m_rp_seq;
         }
     }
     if (changed && m_ra) {

@@ -7,6 +7,7 @@
       "system": "gb",
       "core": "gambatte",
       "coreOptions": {},
+      "superGameBoy": true,
       "transferPakGames": [],
       "platform": "gb",
       "accepted": [
@@ -27,6 +28,7 @@
       "system": "gb",
       "core": "gambatte",
       "coreOptions": {},
+      "superGameBoy": true,
       "transferPakGames": [],
       "platform": "gb",
       "accepted": [

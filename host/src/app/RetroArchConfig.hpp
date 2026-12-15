@@ -48,14 +48,18 @@ struct RetroArchSession {
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
     bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak
+    bool super_game_boy = false;      // a Game Boy game on mGBA as a Super Game Boy (Red, Blue): no L and R
     // Achievements on: exactly the four cheevos_ settings change, and no test pad is ever written.
     std::optional<SessionAccount> account;
 };
 
 // Whether a core is a Nintendo 64 one (its controller, its renderer, its Transfer Pak).
 bool is_n64_core(const std::string& core);
-// Whether a core is the Game Boy Advance one (mGBA: its L and R buttons, its options).
+// Whether a core is the Game Boy Advance one (mGBA). It also plays Red and Blue as a Super Game
+// Boy; gba_session tells the two apart.
 bool is_gba_core(const std::string& core);
+// A Game Boy Advance game: mGBA without the Super Game Boy (its L and R buttons, its options).
+bool gba_session(const RetroArchSession& s);
 
 // The session folder's parts, created before the start.
 std::vector<std::string> session_subfolders();
