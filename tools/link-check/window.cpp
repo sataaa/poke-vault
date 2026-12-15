@@ -90,6 +90,34 @@
 //                everything at 1280x720 signed in and out
 //   (motion --games reads the games from --roms)
 //
+// link-check journey (the same program, below): one library from a fresh install through every leg,
+// with the real PokeVault.exe on this desktop nobody sees. Under --root (a new folder): data\ (the
+// app's data folder), retroarch\ (the fresh install) and evidence\ (pictures and the log).
+//   1 setup        the setup steps from the first start: the name typed in, the game runtime from
+//                  --runtime-from (a folder of the pinned archives, or an unpacked RetroArch) into
+//                  retroarch\, the ROMs folder (--roms), and the firewall step pretended (no prompt, no
+//                  rule changes), each through its step's button; the folder dialogs are answered by
+//                  --pick-folder. config.json then holds the profile and the ROMs folder, the scan knows
+//                  Red, Yellow, Gold, Silver, Stadium and Stadium 2, and the fresh install holds the same
+//                  programs as --runtime-dir
+//   2 fresh install  Red from the fresh install: without a firewall rule of its own it starts without
+//                  the command interface, shows its picture and closes clean
+//   3 saves        --save-a into Red's cartridge, --save-b into Yellow's (default: Yellow's Viridian save
+//                  beside --save-a), --gold and --silver (default gen2\gold_cable.sav, gen2\silver_cable.sav
+//                  beside --save-a) into theirs
+//   From here every game runs from --runtime-dir: the firewall rule names one program path, and only
+//   an administrator can add one. The same data folder throughout.
+//   4 Red-Yellow, 5 Gold-Silver: both started and joined by the app's cable, played over their test
+//                  channels at real speed: their first Pokemon traded, then a battle (Red-Yellow on a
+//                  second visit; Gold-Silver walk out, save, and battle after a new start);
+//                  both saves stored valid with the traded parties (every field a trade keeps), one winner
+//   6 Stadium      save A in the Transfer Pak, past the title; save A comes back unchanged
+//   7 Red          continues with save A: the party (the traded Pokemon) in memory as stored
+//   8 Stadium 2    save A in the Transfer Pak, past the title, a Potion put into the staged copy's bag
+//                  while it runs (as moving an item in its Lab leaves it): stored as save A
+//   9 Red          continues with save A: the party and the Potion in memory
+// Each leg's wall time is printed. Every run is muted, achievements off.
+//
 // Each case refuses a data folder that is not empty, and stops when PokeVault.exe or a game is
 // running already; it never closes a program it did not start.
 // Winsock 2 before windows.h (Common.hpp), for the pretend sign-in service.
@@ -120,6 +148,10 @@
 #include "app/SaveLibrary.hpp"
 #include "platform/RetroArchCommands.hpp"
 #include "app/Achievements.hpp"
+#include "app/RuntimeInstall.hpp"
+#include "LinkLegs.hpp"
+
+#include <mutex>
 
 #include <random>
 
@@ -128,6 +160,7 @@ namespace {
 struct WindowOptions {
     std::string what;
     fs::path app, data, out, save_a, save_b, runtime, reference_app, roms, gen2_saves, gold;
+    fs::path root, runtime_from, silver; // the journey: its fresh root, the offline runtime folder, Silver's save
     // menus: the two games joined by the cable, and the window's inside (at this size the old
     // background drawing turned the first glyphs of the menu labels into solid boxes)
     std::string pair = "pokegold,pokecrystal";
@@ -141,7 +174,9 @@ int usage_window(const char* why) {
     fprintf(stderr,
             "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
-            "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n",
+            "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
+            "       link-check journey --app DIR --root NEW_DIR --runtime-from DIR --runtime-dir DIR --roms DIR --save-a RED.sav\n"
+            "                  [--save-b YELLOW.sav] [--gold GOLD.sav] [--silver SILVER.sav]\n",
             why);
     return 2;
 }
@@ -186,6 +221,11 @@ public:
             else if (o.what == "n64-interrupt") n64_interrupt();
             else if (o.what == "n64-2") n64_2();
             else if (o.what == "achievements") achievements();
+            else if (o.what == "journey") journey();
+            else if (o.what == "onboarding") {
+                plain();
+                enter_on_name();
+            }
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -212,6 +252,17 @@ private:
     size_t m_log_from = 0;                // how long host.log was when the app last started: its lines come after
     int m_strip = -1;                     // the title strip of the app last started, in pixels (-1: not known yet)
     int m_frozen_strip = 0;               // the title strip of the app of the last frozen() picture
+    fs::path m_runtime_override;          // the journey's fresh install, while the app runs on it
+    bool m_watch_app = false;             // waits fail at once when the app ended by itself (the journey)
+
+    // While m_watch_app: the app started last must still run.
+    void require_app_running() {
+        if (!m_watch_app || !m_process) return;
+        if (WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT) return;
+        DWORD code = 0;
+        GetExitCodeProcess(m_process, &code);
+        throw Failure("PokeVault.exe ended by itself (code " + std::to_string(code) + ")");
+    }
 
     void say(const char* format, ...) {
         char buf[3000];
@@ -233,7 +284,7 @@ private:
         std::string config = "{\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         const std::string profile =
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
-        if (o.what != "onboarding") config = profile;
+        if (o.what != "onboarding" && o.what != "journey") config = profile; // the journey goes through setup
         std::ofstream(paths.config(), std::ios::binary) << config;
     }
 
@@ -260,8 +311,8 @@ private:
         std::wstring cmd = quoted((app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
         if (options.find(L"--mute") != std::wstring::npos)
             cmd += (m_confirm_close ? L" --confirm-close" : L"") + std::wstring(L" --data-dir ") + quoted(paths.root.wstring());
-        // The cases that start games read them from the ROMs folder.
-        if (!o.roms.empty() && o.what != "roms") cmd += L" --roms-dir " + quoted(o.roms.wstring());
+        // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
+        if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = L"pokevault-check";
         {
             std::error_code ec;
@@ -421,7 +472,10 @@ private:
     }
 
     // The game runtime folder this check gives the app: its own, unless --runtime-dir names one.
-    fs::path runtime_dir() const { return o.runtime.empty() ? o.data / "retroarch" : o.runtime; }
+    fs::path runtime_dir() const {
+        if (!m_runtime_override.empty()) return m_runtime_override;
+        return o.runtime.empty() ? o.data / "retroarch" : o.runtime;
+    }
 
     // What the app last started wrote to host.log (not the lines of an earlier start).
     std::string log_since_start() const {
@@ -729,6 +783,7 @@ private:
         for (;;) {
             const std::string log = text_of(paths.host_log());
             if (log.find(what) != std::string::npos) return log;
+            require_app_running();
             require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
             Sleep(250);
         }
@@ -2824,6 +2879,7 @@ private:
         for (;;) {
             const std::string t = text_of(paths.host_log());
             if (t.size() > mark && t.find(what, mark) != std::string::npos) return t.substr(mark);
+            require_app_running();
             require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
             Sleep(250);
         }
@@ -3797,6 +3853,521 @@ private:
             "start and by Sign out; Sign out removed the token; the Game runtime page fits 1280x720 signed in and out");
     }
 
+    // --- the journey: one library from a fresh install through every leg -------------------
+
+    std::string m_yellow, m_gold, m_silver;      // save ids of the journey's other start saves
+    std::vector<std::pair<std::string, double>> m_legs; // each leg and its wall time
+
+    void leg(const std::string& name, const std::function<void()>& body) {
+        const auto t0 = Clock::now();
+        say("leg %s", name.c_str());
+        body();
+        m_legs.push_back({name, seconds_since(t0)});
+        say("  leg %s passed in %.0f s", name.c_str(), seconds_since(t0));
+    }
+
+    std::vector<app::CatalogGame> journey_catalog() const {
+        const auto text = read_file(o.app / "games.json");
+        std::string err;
+        return app::parse_games_json(std::string(text.begin(), text.end()), &err);
+    }
+
+    // The RAM part of a stored save: a second-generation save may carry the library's clock block.
+    std::vector<uint8_t> sram_of(const std::string& game, const std::string& save_id) {
+        app::SaveLibrary reader(paths);
+        std::string err;
+        reader.load(&err);
+        const std::vector<uint8_t> all = read_file(reader.canonical_path(save_id));
+        if (!linklegs::gen2(game)) return all;
+        std::vector<uint8_t> sram, block;
+        require(app::gen2::split(all, &sram, &block), game + "'s stored save is not a save with or without a clock block");
+        return sram;
+    }
+
+    // host.log since `mark`: exactly `want` sessions ended, each clean with its saves stored.
+    void sessions_clean_since(size_t mark, int want) {
+        std::istringstream log(text_of(paths.host_log()).substr(mark));
+        std::string line, found;
+        int n = 0;
+        while (std::getline(log, line)) {
+            if (line.find("session ended") == std::string::npos) continue;
+            n++;
+            found += "\n  " + line.substr(std::min<size_t>(24, line.size()));
+            require(line.find("session ended (1, problem 0), committed=1") != std::string::npos, "a session did not end clean:" + found);
+        }
+        require(n == want, std::to_string(n) + " sessions ended, not " + std::to_string(want) + found);
+    }
+
+    // The test channel of a game the app started (its latest start).
+    void attach_game(platform::RetroArchCommands& ch, const std::string& instance) {
+        uint16_t c = 0, d = 0;
+        test_ports(instance, &c, &d);
+        require(ch.attach(c, d, session_cfg_file(instance)), "cannot reach the test channel of " + instance);
+    }
+
+    // A folder as the app logs it, for comparing: preferred separators, normalised, no trailing separator, lower case.
+    static std::string folder_key(const fs::path& p) {
+        std::string s = platform::path_utf8(fs::path(p).make_preferred().lexically_normal());
+        while (s.size() > 3 && (s.back() == '\\' || s.back() == '/')) s.pop_back();
+        for (char& c : s) c = (char)std::tolower((unsigned char)c);
+        return s;
+    }
+    // The lines of `log` that hold `what`, each without its time stamp and line end.
+    static std::vector<std::string> log_lines_with(const std::string& log, const std::string& what) {
+        std::vector<std::string> out;
+        std::istringstream in(log);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t at = line.find(what);
+            if (at != std::string::npos) out.push_back(line.substr(at));
+        }
+        return out;
+    }
+    // A download began: "runtime: install started" with no " from <folder>" (an install from a folder names it).
+    static bool download_started(const std::string& log) {
+        for (const std::string& l : log_lines_with(log, "runtime: install started"))
+            if (l.rfind("runtime: install started from ", 0) != 0) return true;
+        return log.find("--pick-folder: no download in a check") != std::string::npos;
+    }
+
+    // 1. Setup on a fresh root: the profile name typed in, the game runtime from the offline folder,
+    // the ROMs folder, and the firewall step (pretended: no prompt, no rule changes), each through
+    // its step's own button. The fresh install must be complete and hold the same programs as the
+    // install the games then run from.
+    void journey_setup() {
+        const fs::path rt = runtime_dir();
+        require(!fs::exists(rt), rt.string() + " is there already: the root is not fresh");
+        const std::wstring steps = L"pad-1-a,runtime-folder,wait-runtime,pad-1-a,pad-1-a,wait-5,pad-1-a,wait-2,pad-1-a,wait-3,pad-1-a";
+        const HWND w = start(L" --mute --firewall-stub missing,accept --pick-folder " +
+                             quoted(L"runtime=" + o.runtime_from.wstring() + L"|roms=" + o.roms.wstring()) + L" --then-open " + steps + L"@6");
+        // The firewall step must be pretended before anything is pressed: a real one would change a rule.
+        wait_log("firewall: stubbed (missing,accept)", 20);
+        Sleep(2500);
+        type_chars(w, "Tester");
+        const auto t0 = Clock::now();
+        for (;;) {
+            const std::string log = text_of(paths.host_log());
+            if (log.find("setup steps done") != std::string::npos) break;
+            require(log.find("the rest of the list is dropped") == std::string::npos, "the game runtime was not installed: " +
+                                                                                           last_line(log, "--then-open wait-runtime"));
+            // The press that submits the name must not also press the next step's Download.
+            require(!download_started(log), "a press reached Download (refused: the check is offline)");
+            require_app_running();
+            require(seconds_since(t0) < 300, "setup did not finish within 300 s (" + last_line(log, "--then-open") + ")");
+            Sleep(250);
+        }
+        const std::string roms = platform::path_utf8(fs::path(o.roms).make_preferred().lexically_normal());
+        for (const auto until = Clock::now() + std::chrono::seconds(90);;) {
+            // "shelf: <n> cartridge(s) from <folder>", the last one (other shelf lines tell its layout)
+            const std::string log = text_of(paths.host_log());
+            const size_t at = log.rfind(" cartridge(s) from ");
+            const size_t line = at == std::string::npos ? std::string::npos : log.rfind('\n', at);
+            const std::string shelf = at == std::string::npos ? "" : log.substr(line + 1, log.find('\n', at) - line - 1);
+            const size_t from = shelf.find(" cartridge(s) from ");
+            if (from != std::string::npos && folder_key(shelf.substr(from + 19)) == folder_key(o.roms) &&
+                shelf.find("shelf: 0 ") == std::string::npos)
+                break;
+            require_app_running();
+            require(Clock::now() < until, "the shelf never showed the ROMs folder's carts (" + shelf + ")");
+            Sleep(250);
+        }
+        Sleep(2500);
+        require(capture(w, "journey-1-shelf"), "the shelf picture is empty");
+        close_normally(w, 40);
+        const std::string log = text_of(paths.host_log());
+        require(count_of(log, "--pick-folder: the runtime folder dialog answered with ") == 1 &&
+                    count_of(log, "--pick-folder: the roms folder dialog answered with ") == 1 &&
+                    log.find("answer left; the folder dialog is cancelled") == std::string::npos,
+                "the two folder questions were not each answered once");
+        require(log.find("--then-open wait-runtime: the game runtime is ready") != std::string::npos, "the runtime never reported ready");
+        require(!download_started(log), "a download was started");
+        {
+            const auto started = log_lines_with(log, "runtime: install started from ");
+            require(started.size() == 1 && folder_key(started[0].substr(30)) == folder_key(o.runtime_from),
+                    "the game runtime was not installed once from " + o.runtime_from.string());
+            // Nothing was installed before the game runtime step's own "Use a folder".
+            const size_t use = log.find("--then-open runtime-folder: Use a folder"), install = log.find("runtime: install started");
+            require(use != std::string::npos && install > use, "an install began before \"Use a folder\" was pressed");
+        }
+        // What setup stored.
+        std::string err;
+        const app::Json cfg = app::Json::parse(text_of(paths.config()), &err);
+        require(err.empty() && cfg["profileName"].as_string("") == "Tester" && cfg["setupDone"].as_bool(false),
+                "config.json has no profile or setup is not done");
+        require(folder_key(platform::path_from_utf8(cfg["romsFolder"].as_string(""))) == folder_key(o.roms),
+                "the ROMs folder was not stored: " + cfg["romsFolder"].as_string(""));
+        // The fresh install: the marker and the same programs as the install the games run from.
+        require(fs::is_regular_file(rt / app::RuntimePaths::kMarker), "the fresh install has no marker");
+        for (const char* f : {"retroarch.exe", "cores/gambatte_libretro.dll", "cores/mupen64plus_next_libretro.dll"}) {
+            require(fs::is_regular_file(rt / f) && fs::is_regular_file(o.runtime / f), std::string(f) + " is missing on one side");
+            const auto fresh = read_file(rt / f);
+            require(!fresh.empty() && fresh == read_file(o.runtime / f), std::string(f) + " of the fresh install differs from " + o.runtime.string());
+        }
+        // The library: the ROMs folder and every cart of the journey.
+        app::SaveLibrary library(paths);
+        err.clear();
+        library.load(&err);
+        require(err.empty(), "library.json cannot be read: " + err);
+        std::string folder;
+        std::set<std::string> found;
+        for (const auto& e : library.rom_scan(&folder))
+            if (e.recognised()) found.insert(e.game_id);
+        for (const char* id : {"pokered", "pokeyellow", "pokegold", "pokesilver", "pokestadium", "pokestadium2"})
+            require(found.count(id), std::string("the ROMs folder scan has no ") + id);
+        say("  setup: name typed, game runtime installed from %s into %s (same programs as %s), ROMs folder %s with %zu "
+            "recognised games, firewall step pretended; journey-1-shelf.png",
+            o.runtime_from.string().c_str(), rt.string().c_str(), o.runtime.string().c_str(), roms.c_str(), found.size());
+    }
+
+    // 2. Red from the fresh install itself. It has no firewall rule of its own, so the app starts it
+    // without the command interface (a player who skipped the rule); it must still run and close clean.
+    void journey_fresh_boot() {
+        const size_t mark = log_size();
+        const HWND w = start(L" --play pokered --mute");
+        const std::string t = wait_log_after(mark, "game window shown", 60);
+        require(t.find("no verified block rule; starting without commands") != std::string::npos,
+                "the fresh install's game had the command interface (a firewall rule for it?)");
+        Sleep(4000);
+        const DWORD ra = retroarch_pid(1);
+        require(ra != 0, "no RetroArch is running");
+        const HWND game = only_game_window(w, ra);
+        require(game != NULL, "no game window is visible");
+        const auto px = game_picture(game, "journey-2-fresh-red");
+        require(platform::is_first_frame((const uint32_t*)px.data(), px.size() / 4), "Red from the fresh install shows no picture");
+        close_normally(w, 40);
+        require(text_of(paths.host_log()).substr(mark).find("session ended (1, problem 0)") != std::string::npos,
+                "Red from the fresh install did not end clean");
+        no_locks_left();
+        say("  Red ran from the fresh install without commands and closed clean (journey-2-fresh-red.png)");
+    }
+
+    // 3. The start saves into the library, each into its cartridge (the Saves page's import).
+    void journey_saves() {
+        std::string err;
+        std::vector<app::InstalledGame> installed;
+        for (const auto& g : journey_catalog())
+            if (g.id == "pokered" || g.id == "pokeyellow" || g.id == "pokegold" || g.id == "pokesilver") installed.push_back({g});
+        require(installed.size() == 4, "games.json lacks one of Red, Yellow, Gold and Silver");
+        app::SaveLibrary library(paths);
+        library.load(&err);
+        require(err.empty(), "library.json cannot be read: " + err);
+        library.set_installed(installed);
+        for (const auto& g : installed)
+            require(!library.cartridge_save(g.game.id).empty(), g.game.id + " has no cartridge save after it was installed");
+        std::set<std::string> ids;
+        auto put = [&](const std::string& game, const fs::path& file, std::string* id) {
+            const size_t before = library.saves_for_game(game).size();
+            require(library.import_save(game, file, id, &err) == app::SaveEdit::Ok, "cannot import " + file.string() + ": " + err);
+            require(!id->empty() && ids.insert(*id).second && library.saves_for_game(game).size() == before + 1,
+                    "importing " + file.string() + " did not add one new save (" + *id + ")");
+            if (library.cartridge_save(game) != *id) library.swap(game, *id);
+            require(library.cartridge_save(game) == *id, "the imported save is not in " + game + "'s cartridge");
+        };
+        put("pokered", o.save_a, &m_red);
+        put("pokeyellow", o.save_b, &m_yellow);
+        put("pokegold", o.gold, &m_gold);
+        put("pokesilver", o.silver, &m_silver);
+        say("  saves: A in Red (%s), B in Yellow (%s), Gold (%s), Silver (%s)", m_red.c_str(), m_yellow.c_str(), m_gold.c_str(), m_silver.c_str());
+    }
+
+    // 4./5. Two games joined by the app's cable, played over their test channels at real speed: a
+    // trade of the first Pokémon each and a battle. The first generation battles on a second visit
+    // in the same start; the second trades, walks out and saves, and battles after a new start (see
+    // the battle right after a trade in the README). Afterwards the library holds both saves valid,
+    // each with the other's Pokémon (everything a trade carries unchanged), and both games agree on
+    // who won.
+    void journey_link(const std::string& a, const std::string& sa, const std::string& b, const std::string& sb, const std::string& tag) {
+        const std::string ids[2] = {a, b}, saves[2] = {sa, sb};
+        const bool second_gen = linklegs::gen2(a);
+        linklegs::Party start_party[2];
+        for (int i = 0; i < 2; i++) {
+            start_party[i] = linklegs::party_in_save(ids[i], sram_of(ids[i], saves[i]));
+            require(!start_party[i].mons.empty(), ids[i] + "'s save has no party");
+        }
+        linklegs::Party want[2] = {start_party[0], start_party[1]};
+        linklegs::trade_first(want[0], want[1]);
+        // One start of both: `mode` as play_side knows it; `then_save`: out of the room and saved.
+        auto session = [&](const std::string& mode, bool then_save, const std::string& picture) {
+            int results[2] = {2, 2};
+            const size_t mark = log_size();
+            const std::wstring pair = wide(a + "," + b);
+            const HWND w = start(L" --play " + pair + L" --link " + pair + L" --mute --test-pads");
+            wait_live_games(w, 2, 60);
+            wait_log_after(mark, "plugged in (connecting)", 60);
+            platform::RetroArchCommands ch[2];
+            for (int i = 0; i < 2; i++) attach_game(ch[i], ids[i] + "-1");
+            linkplay::Meeting meeting;
+            std::atomic<int> in_room{0}, at_center{0};
+            const std::atomic<bool> plugged{true}; // the app joined them as both started
+            std::mutex m;
+            linkplay::Player* active[2] = {nullptr, nullptr};
+            std::string errors[2];
+            std::thread players[2];
+            for (int i = 0; i < 2; i++)
+                players[i] = std::thread([&, i] {
+                    linkplay::RuntimePad pad(ch[i]);
+                    auto side = [&](auto& p) {
+                        {
+                            std::lock_guard<std::mutex> lock(m);
+                            active[i] = &p;
+                        }
+                        try {
+                            linklegs::play_side(p, i, mode, meeting, in_room, at_center, plugged, mode == "battle", &results[i]);
+                            if (then_save) {
+                                p.leave_room();
+                                p.save_game();
+                            }
+                        } catch (const linkplay::Interrupted&) {
+                            errors[i] = "stopped: the other game failed";
+                        } catch (const std::exception& e) {
+                            errors[i] = std::string(e.what()) + "\n" + p.last_screen();
+                        }
+                        std::lock_guard<std::mutex> lock(m);
+                        active[i] = nullptr;
+                        if (!errors[i].empty()) {
+                            meeting.cancel();
+                            if (active[1 - i]) active[1 - i]->stop();
+                        }
+                    };
+                    try {
+                        if (linklegs::gen2(ids[i])) {
+                            linkplay::Gen2Player p(pad, ids[i], 41 + i);
+                            side(p);
+                        } else {
+                            linkplay::Player p(pad, ids[i], 41 + i);
+                            side(p);
+                        }
+                    } catch (const std::exception& e) {
+                        // The player could not even be made: the other side must not wait for it.
+                        std::lock_guard<std::mutex> lock(m);
+                        errors[i] = e.what();
+                        meeting.cancel();
+                        if (active[1 - i]) active[1 - i]->stop();
+                    }
+                });
+            for (auto& t : players) t.join();
+            require_app_running();
+            if (!errors[0].empty() || !errors[1].empty()) {
+                capture(w, picture + "-failed");
+                require(false, "the " + tag + " leg failed (" + mode + "):\n  " + a + ": " + errors[0] + "\n  " + b + ": " + errors[1]);
+            }
+            // A battle that was fought: each game saw its end (won or lost), and they agree.
+            if (mode != "trade")
+                require((results[0] == 1 || results[0] == -1) && results[0] == -results[1],
+                        "the battle did not end with one winner both games agree on (" + std::to_string(results[0]) + ", " +
+                            std::to_string(results[1]) + ")");
+            require(capture(w, picture), "cannot capture the games");
+            close_normally(w, 60);
+            sessions_clean_since(mark, 2);
+            no_locks_left();
+            // The trade is stored; a battle changes nothing a trade carries.
+            for (int i = 0; i < 2; i++) {
+                const std::vector<uint8_t> now = sram_of(ids[i], saves[i]);
+                require(linklegs::valid_save(ids[i], now), ids[i] + "'s stored save is not valid");
+                const std::string d = linklegs::party_differences(ids[i], want[i], linklegs::party_in_save(ids[i], now));
+                require(d.empty(), ids[i] + "'s stored save does not hold the party of one trade (" + d + ")");
+            }
+            return results[0];
+        };
+        int won = 2;
+        if (second_gen) {
+            session("trade", true, "journey-" + tag + "-trade");
+            won = session("battle", false, "journey-" + tag + "-battle");
+        } else {
+            won = session("trade-battle", false, "journey-" + tag + "-after");
+        }
+        say("  %s and %s: traded their first Pokemon and battled (%s won) on the app's cable%s; the library holds both saves "
+            "valid with the traded parties", a.c_str(), b.c_str(), won > 0 ? a.c_str() : b.c_str(),
+            second_gen ? " (the battle after a new start)" : " (the battle on a second visit)");
+    }
+
+    // 6./8. Stadium or Stadium 2 with save A in the Transfer Pak, taken past its title on the test
+    // pad (its screens must change along the way). Stadium only looks: save A comes back unchanged.
+    // Stadium 2's run leaves a change in the staged copy, as a Lab item move would (a Potion into the
+    // empty bag): this proves the way back into the library, not the Lab itself, which is checked by
+    // hand. Each keeps a save of its own.
+    std::vector<uint8_t> journey_stadium(const std::string& game, bool change) {
+        const std::vector<uint8_t> save_a = sram_of("pokered", m_red);
+        require(app::gen1::check(save_a) == app::gen1::Check::Ok, "save A is not valid before " + game);
+        std::vector<uint8_t> want = save_a;
+        if (change) {
+            require(want[0x25C9] == 0, "save A's bag is not empty"); // wNumBagItems
+            want[0x25C9] = 1;
+            want[0x25CA] = 0x14; // POTION
+            want[0x25CB] = 1;
+            want[0x25CC] = 0xFF;
+            want[app::gen1::kChecksum] = app::gen1::checksum(want.data());
+        }
+        const size_t mark = log_size();
+        const HWND w = start(L" --play " + wide(game) + L" --pak " + wide(m_red) + L" --mute --test-pads");
+        wait_log_after(mark, "game window shown", 90);
+        const DWORD ra = retroarch_pid(1);
+        require(ra != 0, "no RetroArch is running");
+        const fs::path sav = paths.sessions() / (game + "-1") / "stage" / (game + ".z64.sav");
+        std::vector<uint8_t> staged = read_file(sav);
+        require(staged.size() == save_a.size() && std::equal(save_a.begin() + 0x20, save_a.end(), staged.begin() + 0x20),
+                "the Transfer Pak's staged copy is not the library's save A");
+        Sleep(1500);
+        const HWND game_w = only_game_window(w, ra);
+        require(game_w != NULL, "no game window is visible");
+        platform::RetroArchCommands ch;
+        attach_game(ch, game + "-1");
+        // Start past the intro and the title (RetroPad id 3); the screen must change several times.
+        std::vector<uint8_t> last = game_picture(game_w, "journey-" + game + "-step");
+        int changes = 0;
+        for (int i = 0; i < 8; i++) {
+            for (int f = 0; f < 10; f++, Sleep(16)) ch.button(3, true);
+            for (int f = 0; f < 3; f++, Sleep(5)) ch.button(3, false);
+            Sleep(2500);
+            require_app_running();
+            const std::vector<uint8_t> now = game_picture(game_w, "journey-" + game + "-step");
+            if (now.size() == last.size() && differing(last, now, 8) > now.size() / 4 * 2 / 5) changes++;
+            last = now;
+        }
+        const auto px = game_picture(game_w, "journey-" + game);
+        require(platform::is_first_frame((const uint32_t*)px.data(), px.size() / 4), game + " shows no picture");
+        require(changes >= 2, game + "'s screen changed only " + std::to_string(changes) + " time(s) in 8 presses of Start");
+        if (change) {
+            std::string werr;
+            require(platform::write_file_atomic(sav, want.data(), want.size(), &werr), "cannot change the staged copy: " + werr);
+            Sleep(1500);
+            require(read_file(sav) == want, "the core put its own copy back over the staged save");
+        }
+        close_normally(w, 60);
+        const std::string t = text_of(paths.host_log()).substr(mark);
+        require(t.find("session ended (1, problem 0), committed=1") != std::string::npos, game + "'s session did not end clean");
+        no_locks_left();
+        const std::vector<uint8_t> now = sram_of("pokered", m_red);
+        if (change) require(now == want, "save A in the library is not the changed copy " + game + " left");
+        else require(now == save_a && t.find("save '" + m_red + "' unchanged by the session: not stored") != std::string::npos,
+                     "save A changed although " + game + " only looked");
+        app::SaveLibrary reader(paths);
+        std::string err;
+        reader.load(&err);
+        const std::string own = reader.cartridge_save(game);
+        // Its own save: the record always; the file once the game wrote it. Stadium 2 writes its FlashRAM
+        // at the Game Pak Check; Stadium only from its menu on (the n64-interrupt check covers that).
+        require(!own.empty(), game + " has no save record of its own");
+        std::error_code fec;
+        const fs::path own_file = paths.gamedata(game) / (game + ".sav");
+        const bool written = fs::is_regular_file(own_file, fec) && fs::file_size(own_file, fec) > 0;
+        if (game == "pokestadium2") require(written, "Stadium 2's own save was not stored (" + own_file.string() + ")");
+        say("  %s with save A in the Transfer Pak: past its title, %d screen changes (journey-%s.png); save A %s; its own save "
+            "%s as %s", game.c_str(), changes, game.c_str(), change ? "stored with the Potion (the store path)" : "unchanged",
+            written ? "stored" : "not written yet (recorded)", own.c_str());
+        return now;
+    }
+
+    // 7./9. Red continues with save A: CONTINUE, and its memory holds the save's party (the traded
+    // Pokémon) and bag; the library's save A is the same afterwards.
+    void journey_red_continues(const std::vector<uint8_t>& save_a, const std::string& tag) {
+        const size_t mark = log_size();
+        const HWND w = start(L" --play pokered --mute --test-pads");
+        wait_log_after(mark, "game window shown", 60);
+        platform::RetroArchCommands ch;
+        attach_game(ch, "pokered-1");
+        {
+            linkplay::RuntimePad pad(ch);
+            linkplay::Player player(pad, "pokered", 7);
+            player.boot();
+            const auto party = player.bytes(linkplay::Ram::of("pokered").party, linkplay::kPartyBytes);
+            require(std::equal(party.begin(), party.end(), save_a.begin() + 0x2F2C), "Red's party in memory is not save A's");
+            const auto bag = player.bytes(0xD31D, 4); // wNumBagItems and the first entry
+            require(std::equal(bag.begin(), bag.end(), save_a.begin() + 0x25C9), "Red's bag in memory is not save A's");
+        }
+        const DWORD ra = retroarch_pid(1);
+        require(ra != 0, "no RetroArch is running");
+        const HWND game = only_game_window(w, ra);
+        require(game != NULL, "no game window is visible");
+        const auto shot = game_picture(game, "journey-" + tag);
+        require(platform::is_first_frame((const uint32_t*)shot.data(), shot.size() / 4), "Red shows no picture");
+        close_normally(w, 40);
+        require(text_of(paths.host_log()).substr(mark).find("session ended (1, problem 0)") != std::string::npos, "Red did not end clean");
+        no_locks_left();
+        // Only 0x0000-0x0497 may differ: Red's three sprite decompression buffers (3 x 0x188 bytes), which
+        // the game writes whenever it draws a Pokemon picture and which are outside its checksum. Every
+        // byte from 0x0498 on (the player, bag, party, boxes and the checksum) must be as it was.
+        const std::vector<uint8_t> after = sram_of("pokered", m_red);
+        require(after.size() == save_a.size() && std::equal(save_a.begin() + 0x498, save_a.end(), after.begin() + 0x498),
+                "save A changed beyond the sprite buffers when Red only continued");
+        say("  Red continued with save A: party (%u, the traded Pokemon last) and bag as the library holds them (journey-%s.png)",
+            (unsigned)save_a[0x2F2C], tag.c_str());
+    }
+
+    void journey() {
+        m_own_appdata = true;
+        m_watch_app = true;
+        const auto t0 = Clock::now();
+        m_runtime_override = o.root / "retroarch";
+        leg("setup", [&] { journey_setup(); });
+        leg("fresh-install game", [&] { journey_fresh_boot(); });
+        // Every leg from here runs on the install that has the firewall rule (the rule names one
+        // program path, and only an administrator can add one): the same programs, the same library.
+        m_runtime_override.clear();
+        leg("saves", [&] { journey_saves(); });
+        leg("red-yellow", [&] { journey_link("pokered", m_red, "pokeyellow", m_yellow, "red-yellow"); });
+        leg("gold-silver", [&] { journey_link("pokegold", m_gold, "pokesilver", m_silver, "gold-silver"); });
+        std::vector<uint8_t> a;
+        leg("stadium", [&] { a = journey_stadium("pokestadium", false); });
+        leg("red-after-stadium", [&] { journey_red_continues(a, "red-after-stadium"); });
+        leg("stadium2", [&] { a = journey_stadium("pokestadium2", true); });
+        leg("red-after-stadium2", [&] { journey_red_continues(a, "red-after-stadium2"); });
+        require(!fs::exists(o.data / "appdata" / "RetroArch"), "RetroArch wrote to APPDATA");
+        std::string times;
+        for (const auto& [name, s] : m_legs) times += " " + name + "=" + std::to_string((int)(s + 0.5)) + "s";
+        say("PASS journey in %.0f s:%s", seconds_since(t0), times.c_str());
+    }
+
+    // onboarding, then: Enter on the name step goes to the game runtime step and presses nothing
+    // there (it once also pressed Download in the same frame). Offline (--pick-folder with no answers),
+    // so a press that reached Download would be refused and logged, never fetched.
+    void enter_on_name() {
+        const size_t mark = log_size();
+        const HWND w = start(L" --mute --pick-folder none");
+        wait_log_after(mark, "game runtime:", 20);
+        Sleep(2500);
+        type_chars(w, "Tester");
+        Sleep(500);
+        bool taken = false;
+        for (int tries = 0; tries < 3 && !taken; tries++) {
+            SetForegroundWindow(w);
+            PostMessageW(w, WM_KEYDOWN, VK_RETURN, 0x001C0001);
+            Sleep(120);
+            PostMessageW(w, WM_KEYUP, VK_RETURN, 0xC01C0001);
+            for (int k = 0; k < 8 && !taken; k++) {
+                Sleep(250);
+                taken = text_of(paths.host_log()).find("profile created", mark) != std::string::npos;
+            }
+        }
+        if (!taken) {
+            // The keyboard is read as raw input, which a desktop nobody sees does not deliver: the
+            // controller's A, the same confirm of that step, is pressed instead.
+            say("  Enter could not be delivered on this desktop; the controller's A instead");
+            close_normally(w, 40);
+            const size_t m2 = log_size();
+            const HWND w2 = start(L" --mute --pick-folder none --then-open pad-1-a@6");
+            wait_log_after(m2, "game runtime:", 20);
+            Sleep(2500);
+            type_chars(w2, "Tester");
+            wait_log_after(m2, "profile created", 20);
+            Sleep(4000);
+            const std::string t = text_of(paths.host_log()).substr(m2);
+            require(!download_started(t), "the press that submitted the name also reached Download");
+            capture(w2, "onboarding-after-name");
+            close_normally(w2, 40);
+        } else {
+            Sleep(4000);
+            const std::string t = text_of(paths.host_log()).substr(mark);
+            require(!download_started(t), "Enter on the name step also reached Download");
+            capture(w, "onboarding-after-name");
+            close_normally(w, 40);
+        }
+        no_locks_left();
+        say("PASS window onboarding (name step): %s went to the game runtime step and pressed nothing there (no download)",
+            taken ? "Enter" : "the controller's A");
+    }
+
     // onboarding: the first start, pictured every 5 s.
     void plain() {
         const HWND w = start(L" --mute"); // every game run of a check is muted
@@ -3824,7 +4395,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -3845,12 +4416,47 @@ int window_main(int argc, char** argv) {
         else if (a == "--roms") o.roms = argv[++i];
         else if (a == "--gen2-saves") o.gen2_saves = argv[++i];
         else if (a == "--gold") o.gold = argv[++i];
+        else if (a == "--silver") o.silver = argv[++i];
+        else if (a == "--root") o.root = argv[++i];
+        else if (a == "--runtime-from") o.runtime_from = argv[++i];
         else if (a == "--pair") o.pair = argv[++i];
         else if (a == "--size") {
             const std::string v = argv[++i];
             if (sscanf(v.c_str(), "%dx%d", &o.width, &o.height) != 2) return usage_window("--size is WxH");
         }
         else return usage_window(("unknown option: " + a).c_str());
+    }
+    if (o.what == "journey") {
+        // One fresh root holds everything of the run: the data folder, the fresh install and the evidence.
+        if (o.app.empty() || o.root.empty() || o.runtime_from.empty() || o.runtime.empty() || o.roms.empty() || o.save_a.empty())
+            return usage_window("journey needs --app, --root (a new folder), --runtime-from (the offline game runtime folder), "
+                                "--runtime-dir (the installed game runtime with its firewall rule), --roms and --save-a");
+        if (!o.data.empty() || !o.out.empty()) return usage_window("journey keeps its data and evidence under --root");
+        o.root = fs::absolute(o.root);
+        std::error_code ec;
+        if (fs::exists(o.root) && !fs::is_empty(o.root, ec)) {
+            fprintf(stderr, "%s is not a new folder\n", o.root.string().c_str());
+            return 2;
+        }
+        o.data = o.root / "data";
+        o.out = o.root / "evidence";
+        const fs::path saves = fs::path(o.save_a).parent_path();
+        if (o.save_b.empty()) o.save_b = saves / "yellow_viridian_pc_pokedex.sav";
+        if (o.gold.empty()) o.gold = saves / "gen2" / "gold_cable.sav";
+        if (o.silver.empty()) o.silver = saves / "gen2" / "silver_cable.sav";
+        // Everything the legs read, checked before the first start (fs::status never throws here).
+        auto need = [&](bool ok, const std::string& what) {
+            if (!ok) fprintf(stderr, "journey: %s\n", what.c_str());
+            return ok;
+        };
+        bool ok = need(fs::is_regular_file(o.app / "PokeVault.exe", ec), "no PokeVault.exe in --app " + o.app.string());
+        ok &= need(fs::is_directory(o.runtime_from, ec), "--runtime-from is not a folder: " + o.runtime_from.string());
+        ok &= need(fs::is_regular_file(o.runtime / "retroarch.exe", ec), "--runtime-dir has no retroarch.exe: " + o.runtime.string());
+        ok &= need(fs::is_directory(o.roms, ec), "--roms is not a folder: " + o.roms.string());
+        for (const fs::path& f : {o.save_a, o.save_b, o.gold, o.silver})
+            ok &= need(fs::is_regular_file(f, ec) && fs::file_size(f, ec) >= 0x8000, "not a save file: " + f.string());
+        ok &= need(!fs::exists(o.root, ec) || fs::is_directory(o.root, ec), "--root is not a folder: " + o.root.string());
+        if (!ok) return 2;
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");

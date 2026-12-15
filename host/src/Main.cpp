@@ -6,6 +6,7 @@
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
 //                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads] [--log-clickables]
 //                 [--achievements-server URL] [--sign-in-user NAME] [--sign-out-at S] [--inert-account]
+//                 [--pick-folder runtime=DIR|roms=DIR]
 //
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
@@ -28,7 +29,11 @@
 //                  first cable's menu), close-menu, pokedex (open for 3 s), pokedex-open (stays open) and
 //                  pokedex-close, turn-off-N (handheld N), front-app|game|other (the title strip as if
 //                  that were in front; front-real: as it is); wait-S in the list waits S seconds more
-//                  before the next one
+//                  before the next one. The setup steps take pad-N-... presses too, runtime-folder (the
+//                  game runtime step's "Use a folder") and wait-runtime (the list waits while the game
+//                  runtime is being installed; when the install did not end ready, the rest is dropped);
+//                  other steps wait until setup is done. A press the setup step does not take, or
+//                  runtime-folder off the game runtime step, drops the rest of the list
 // --mute           every game is muted, whatever Settings say (checks and other unattended runs)
 // --turn-off-at    test option: every game is turned off S seconds after the app started (as Turn off in
 //                  its menu does)
@@ -44,6 +49,10 @@
 // --sign-out-at    test option (with --mute and --data-dir): Sign out is pressed S seconds after the start
 // --inert-account  test option (with --mute and --data-dir): games get the stored account in their
 //                  config with achievements off, so its clean-up can be checked (RetroArch never signs in)
+// --pick-folder    test option (with --mute and --data-dir): "runtime=DIR|roms=DIR": the game runtime's
+//                  "Use a folder" dialog and the ROMs folder dialog are answered from the list instead of
+//                  being shown (the setup steps of a check); a dialog with no answer left is cancelled, no
+//                  real dialog opens, and nothing is downloaded
 // --settings-walk  test option: on Settings the keyboard focus goes through every row, one every
 //                  0.4 s, and host.log says whether each row was fully visible
 // --confirm-close  test option (with --mute and --data-dir): the close box closes without asking
@@ -86,6 +95,16 @@ ui::StartupOptions parse_args() {
         }
         else if (a == U"--runtime-dir" && has_value) o.runtime_dir = platform::path_from_utf8(args[++i].toUTF8());
         else if (a == U"--roms-dir" && has_value) o.roms_dir = platform::path_from_utf8(args[++i].toUTF8());
+        else if (a == U"--pick-folder" && has_value) {
+            o.pick_folder_given = true;
+            for (const String& item : args[++i].split(U'|')) {
+                const String t = item.trimmed();
+                const size_t eq = t.indexOf(U'=');
+                if (t.isEmpty() || eq == String::npos) continue; // only purpose=DIR answers
+                const String dir = t.substr(eq + 1).trimmed();
+                if (!dir.isEmpty()) o.pick_folder.emplace_back(t.substr(0, eq).toUTF8(), platform::path_from_utf8(dir.toUTF8()));
+            }
+        }
         else if (a == U"--open" && has_value) o.open = args[++i].toUTF8();
         else if (a == U"--firewall-stub" && has_value) o.firewall_stub = args[++i].toUTF8();
         else if (a == U"--ui-step" && has_value) o.ui_step = std::max(0.0, ParseOr<double>(args[++i], 0.0));
@@ -112,7 +131,11 @@ ui::StartupOptions parse_args() {
         }
     }
     o.confirm_close = o.confirm_close && o.mute && o.data_dir.has_value();
-    if (!o.mute || !o.data_dir) o.answer_close.clear();
+    if (!o.mute || !o.data_dir) {
+        o.answer_close.clear();
+        o.pick_folder.clear();
+        o.pick_folder_given = false;
+    }
     o.test_pads = o.test_pads && o.mute && o.data_dir.has_value();
     if (!(o.mute && o.data_dir.has_value())) o.unplug_at = -1; // test option, like --test-pads
     // The pretend sign-in service of the checks: on this PC only, for muted runs on their own data.

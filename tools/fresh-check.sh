@@ -13,6 +13,9 @@
 #                                           game over its drawn screen, Red and Blue with a cable, and
 #                                           Stadium and Stadium 2 in the game runtime, with an end in the
 #                                           middle of storing
+#   tools/fresh-check.sh journey            one library through setup on a new root (the game runtime from
+#                                           PV_RUNTIME_FROM), Red and Yellow, Gold and Silver traded and in
+#                                           battle on the cable, Stadium and Stadium 2 with save A
 #   tools/fresh-check.sh verify-untouched   your own app, saves and ROMs are as they were before `build`
 #
 # Environment (all optional):
@@ -23,7 +26,11 @@
 #                   Pokédex and a party
 #                   (default $PV_USER_ROOT/build/reference/saves/{red,blue}_viridian_pc_pokedex.sav)
 #   PV_ROMS         your ROMs folder, only read   (default $PV_USER_ROOT/roms)
-#   PV_RUNTIME      the game runtime folder, only read (default $PV_USER_ROOT/retroarch)
+#   PV_RUNTIME      the game runtime folder, only read (default $PV_USER_ROOT/retroarch); the games of the
+#                   journey run from it, so it must be the install that has the firewall rule (journey
+#                   needs it set)
+#   PV_RUNTIME_FROM for journey: a folder with the pinned archives (RetroArch.7z, RetroArch_cores.7z) or an
+#                   unpacked RetroArch, only read; setup installs from it into the journey's own root
 #
 # `build` runs in a shell with an empty home folder and only the programs of a bare Ubuntu and
 # of the packages that the README names. That is not a new PC: libraries, headers and the
@@ -94,6 +101,25 @@ window() { # the real PokeVault.exe on a desktop nobody sees, each check with an
     check n64-2 n64-2 "${rt[@]}"
     log "PASS: window checks; pictures in $out"
     play_test
+}
+
+journey() { # one library through every leg; a new root each time (journey-1, journey-2, ...)
+    local from="${PV_RUNTIME_FROM:-}" n=1 own
+    [[ -x "$LINK_CHECK" ]] || die "no $LINK_CHECK: run build first"
+    [[ -n "${PV_RUNTIME:-}" ]] || die "set PV_RUNTIME to the game runtime that has the firewall rule (the journey's games run from it)"
+    [[ -f "$RUNTIME/retroarch.exe" ]] || die "$RUNTIME has no retroarch.exe"
+    [[ -n "$from" && -d "$from" ]] || die "set PV_RUNTIME_FROM to a folder with the game runtime's archives"
+    [[ -d "$ROMS" ]] || die "no ROMs folder $ROMS"
+    [[ -f "$SAVE_A" ]] || die "no save A $SAVE_A"
+    # Your own app folder is never a journey's root nor written to.
+    own="$(realpath -m "$USER_ROOT/app")"
+    [[ "$(realpath -m "$FRESH")/" != "$own/"* ]] || die "PV_FRESH is inside your own app folder $own"
+    refuse_while_running
+    while [[ -e "$FRESH/journey-$n" ]]; do n=$((n + 1)); done
+    log "journey in $(win "$FRESH/journey-$n")"
+    "$LINK_CHECK" journey --app "$(win "$FRESH/app")" --root "$(win "$FRESH/journey-$n")" --runtime-from "$(win "$from")" \
+        --runtime-dir "$(win "$RUNTIME")" --roms "$(win "$ROMS")" --save-a "$(win "$SAVE_A")" \
+        | tr -d '\r' || { log "FAIL: journey, see $FRESH/journey-$n/evidence"; return 1; }
 }
 
 play_test() { # play-test.bat for the checks by hand, with a data folder of its own
@@ -242,7 +268,7 @@ build() {
 }
 
 case "${1:-}" in
-    build|window|verify-untouched) step="$1"; shift ;;
+    build|window|journey|verify-untouched) step="$1"; shift ;;
     *) sed -n '2,/^set -euo pipefail/{/^set -euo/!p}' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
 mkdir -p "$EVIDENCE"

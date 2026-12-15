@@ -155,6 +155,10 @@ void HostApp::choose_roms_folder(const std::string& folder) {
 }
 
 void HostApp::pick_roms_folder() {
+    if (std::filesystem::path answer; test_folder_answer("roms", answer)) {
+        if (!answer.empty()) choose_roms_folder(path_utf8(answer.make_preferred().lexically_normal()));
+        return;
+    }
     const std::string now = roms_folder();
     const Optional<FilePath> dir = Dialog::SelectFolder(now.empty() ? U"" : u8(now), tr(Str::RomsChoose));
     if (!dir) return;

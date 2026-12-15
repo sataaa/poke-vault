@@ -97,7 +97,7 @@ void HostApp::update_pad_nav() {
 
 // --then-open pad-<n>-<button>: a press of that button on XInput controller n (1-4), judged by the
 // same rule as a real press made while the window is in front. Checks only (muted, own data root).
-void HostApp::inject_pad(const std::string& what) {
+bool HostApp::inject_pad(const std::string& what) {
     const int n = what.size() > 6 ? what[4] - '0' : 0;
     const std::string name = what.size() > 6 ? what.substr(6) : std::string();
     int button = -1;
@@ -105,7 +105,7 @@ void HostApp::inject_pad(const std::string& what) {
         if (name == button_name((app::nav::Button)i)) button = i;
     if (n < 1 || n > 4 || what[5] != '-' || button < 0) {
         PV_LOG("--then-open %s: not pad-<1-4>-<up|down|left|right|a|b|lb|rb|menu|x|y>", what.c_str());
-        return;
+        return false;
     }
     app::nav::Gate g = pad_gate();
     g.window_active = true;
@@ -114,6 +114,7 @@ void HostApp::inject_pad(const std::string& what) {
     if (use == app::nav::Use::Host) m_pad_injected |= app::nav::bit((app::nav::Button)button);
     PV_LOG("--then-open %s: controller %d %s: %s", what.c_str(), n, name.c_str(),
            use == app::nav::Use::Host ? "host UI" : "not for the host UI, a running game reads that controller");
+    return use == app::nav::Use::Host;
 }
 
 void HostApp::log_pad_state() {

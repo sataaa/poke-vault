@@ -58,7 +58,16 @@ void HostApp::init_runtime() {
         return;
     }
     const std::filesystem::path dir = m_opts.runtime_dir ? *m_opts.runtime_dir : app::default_runtime_dir(platform::exe_dir());
-    m_runtime = std::make_unique<app::RuntimeInstall>(std::move(pins), app::RuntimePaths(dir));
+    app::RuntimeInstall::Hooks hooks;
+    if (test_offline()) {
+        // A check that answers the folder dialogs works offline: a press that would download is refused.
+        hooks.fetch = [](const std::string& url, uint64_t, const std::function<bool(const platform::HttpHead&)>&,
+                         const std::function<bool(const void*, size_t)>&, const std::atomic<bool>&) {
+            PV_LOG("--pick-folder: no download in a check (%s)", url.c_str());
+            return platform::HttpOutcome{platform::HttpResult::Offline, 0, "no download in a check"};
+        };
+    }
+    m_runtime = std::make_unique<app::RuntimeInstall>(std::move(pins), app::RuntimePaths(dir), std::move(hooks));
     m_runtime->probe();
     m_rt = m_runtime->status();
     PV_LOG("game runtime: %s in %s (state %d, installed set %d, partial download %s)", m_runtime->pins().name.c_str(),
@@ -88,6 +97,12 @@ String HostApp::play_block_reason() const {
 
 void HostApp::runtime_pick_folder() {
     if (!m_runtime) return;
+    if (std::filesystem::path answer; test_folder_answer("runtime", answer)) {
+        if (answer.empty()) return;
+        m_runtime->use_folder(answer);
+        g_ui.play(Sfx::Tick);
+        return;
+    }
     const Optional<FilePath> dir = Dialog::SelectFolder(U"", tr(Str::RtPickFolder));
     if (!dir) return;
     m_runtime->use_folder(platform::path_from_utf8(dir->toUTF8()));

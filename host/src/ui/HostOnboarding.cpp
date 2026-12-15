@@ -60,7 +60,8 @@ void HostApp::draw_onboarding() {
             return;
         }
     }
-    const bool keys = !m_onboard_leaving && m_step_t > 0.05;
+    bool keys = !m_onboard_leaving && m_step_t > 0.05;
+    const int step_before = m_onboard_step;
     // Esc is Back; on the first step it does nothing.
     if (keys && nav_back() && m_onboard_step > 0 && TextInput::GetEditingText().isEmpty()) {
         go_to(m_onboard_step - 1);
@@ -72,6 +73,8 @@ void HostApp::draw_onboarding() {
         if (!m_name_input.isEmpty()) m_name_error.clear();
         if (nav_enter() && TextInput::GetEditingText().isEmpty()) submit_name();
     }
+    // The press that left the name step must not also press the next step's button.
+    if (m_onboard_step != step_before) keys = false;
 
     // The card pops in on first show (scale 0.96 -> 1 with fade); later steps slide in from the
     // side they come from, and the last one slides left when done.
