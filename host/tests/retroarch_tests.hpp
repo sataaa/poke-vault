@@ -228,6 +228,8 @@ inline void run(const fs::path& golden_dir) {
         CHECK(value_of(no, "mupen64plus-rdp-plugin") == "parallel");
         CHECK(value_of(no, "mupen64plus-rsp-plugin") == "parallel");
         CHECK(value_of(no, "mupen64plus-cpucore") == "dynamic_recompiler");
+        CHECK(value_of(no, "mupen64plus-parallel-rdp-upscaling") == "1x");
+        CHECK(value_of(no, "mupen64plus-parallel-rdp-deinterlace-method") == "Weave"); // steady 480i
         CHECK(value_of(no, "mupen64plus-pak1") == "none"); // no cartridge picked
         n64.transfer_pak = true;
         n64.core_options = {{"mupen64plus-pak2", "transfer"}, {"mupen64plus-pak1", "memory"}}; // an entry cannot change it
