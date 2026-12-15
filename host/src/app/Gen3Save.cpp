@@ -140,6 +140,19 @@ bool parse(const std::vector<uint8_t>& flash, gen1::Info* out) {
     return true;
 }
 
+int owned_count(const std::vector<uint8_t>& flash) {
+    const Slot c = newest_copy(flash);
+    if (!c.trainer) return -1;
+    // The Pokédex in the trainer section at 0x18: 16 bytes, then the owned flags (52 bytes), one bit
+    // per species in National order, species 1 in bit 0.
+    constexpr size_t kOwnedAt = 0x28;
+    constexpr int kSpecies = 386;
+    int n = 0;
+    for (int i = 0; i < kSpecies; i++)
+        if (c.trainer[kOwnedAt + i / 8] & (1 << (i % 8))) n++;
+    return n;
+}
+
 bool never_saved(const std::vector<uint8_t>& flash) {
     return flash.empty() || std::all_of(flash.begin(), flash.end(), [&](uint8_t b) { return b == flash[0]; });
 }

@@ -22,7 +22,7 @@
 // leave out any folder. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -4424,6 +4424,7 @@ static void test_n64_interrupted_store() {
 
 #include "rom_tests.hpp"
 #include "gen3_tests.hpp"
+#include "gen3link_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -4598,6 +4599,12 @@ int main(int argc, char** argv) {
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},
         {"gen3_interrupted_store", gen3_tests::test_gen3_interrupted_store},
+        {"gen3_link_rules", gen3link_tests::test_gen3_link_rules},
+        {"gen3_netplay", gen3link_tests::test_gen3_netplay},
+        {"gen3_link_config", gen3link_tests::test_gen3_link_config},
+        {"gen3_linked_mark", gen3link_tests::test_gen3_linked_mark},
+        {"gen3_catch_warnings", gen3link_tests::test_gen3_catch_warnings},
+        {"gen3_link_steps", gen3link_tests::test_gen3_link_steps},
         {"rom_carts_and_read", rom_tests::test_carts_and_read_rom},
         {"rom_scanner", rom_tests::test_rom_scanner},
         {"rom_scan_kept", rom_tests::test_rom_scan_kept},

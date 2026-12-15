@@ -16,6 +16,7 @@
 
 #include "AchievementProgress.hpp"
 #include "Catalogue.hpp"
+#include "Gen3Link.hpp"
 #include "RetroArchConfig.hpp"
 #include "SaveLibrary.hpp"
 #include "SessionPolicy.hpp"
@@ -115,6 +116,11 @@ struct SessionSettings {
     // Red or Blue on mGBA as a Super Game Boy: no link port (mGBA has no cable); a cable plugged
     // in starts it again on Gambatte.
     bool super_game_boy = false;
+    // A Game Boy Advance game on the link core (game.core is gpSP): the netplay host listens on a
+    // free port of its own choosing (only under a verified block rule), the client connects to
+    // 127.0.0.1 on `netplay_port`, the host's. Achievements are always off.
+    NetplayRole netplay = NetplayRole::None;
+    uint16_t netplay_port = 0;
 };
 
 class Session {
@@ -157,12 +163,20 @@ public:
     const std::string& game_id() const { return m_settings.game.game.id; }
     const std::string& core() const { return m_settings.game.game.core; }
     bool super_game_boy() const { return m_settings.super_game_boy; }
-    // A Super Game Boy game that could take a cable once started again on Gambatte: it runs with
-    // the command interface, so a link port would be allowed (a verified block rule).
+    NetplayRole netplay_role() const { return m_settings.netplay; }
+    // The host's port once it runs (0 before, and for a client).
+    uint16_t netplay_port() const { return m_netplay_port.load(); }
+    // What RetroArch's log says about the link (read about once a second while it runs).
+    NetplayState netplay_state() const { return m_netplay_state.load(); }
+    // A Super Game Boy game that could take a cable once started again on Gambatte, or a Game Boy
+    // Advance game that could link once started again on the link core: it runs with the command
+    // interface, so a port would be allowed (a verified block rule).
     bool cable_possible() const { return m_cable_possible.load(); }
     const std::string& save_id() const { return m_settings.save_id; }
     const std::vector<PakCart>& paks() const { return m_settings.paks; }
     std::string instance_id() const;
+    // The save's working copy in the session folder (empty before the session made it).
+    fs::path working_copy() const;
     // Reads console memory while the game runs (a session with the command interface). For the
     // checks in tools/link-check; the app never calls it. Waits for the game.
     bool read_ram(uint32_t address, uint32_t length, std::vector<uint8_t>* out);
@@ -200,6 +214,8 @@ private:
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
     std::atomic<bool> m_cable_possible{false};
+    std::atomic<uint16_t> m_netplay_port{0};
+    std::atomic<NetplayState> m_netplay_state{NetplayState::Waiting};
     std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};
     mutable std::mutex m_unlock_mutex; // guards m_unlocks
     std::vector<cheevos::Unlock> m_unlocks;
@@ -211,6 +227,7 @@ private:
     mutable std::mutex m_mutex; // guards m_outcome, m_instance_id
     std::optional<SessionOutcome> m_outcome;
     std::string m_instance_id;
+    fs::path m_working; // guarded by m_mutex
 };
 
 } // namespace pv::app

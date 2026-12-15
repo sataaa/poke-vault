@@ -15,6 +15,8 @@
 #include "../platform/RetroArchProcess.hpp"
 #include "../platform/Win32Util.hpp"
 #include "FirewallSetup.hpp"
+#include "Gen3Link.hpp"
+#include "LoopbackPort.hpp"
 #include "N64Stage.hpp"
 #include "RetroArchConfig.hpp"
 #include "TransferPak.hpp"
@@ -163,6 +165,11 @@ std::string Session::instance_id() const {
     return m_instance_id;
 }
 
+fs::path Session::working_copy() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_working;
+}
+
 bool Session::read_ram(uint32_t address, uint32_t length, std::vector<uint8_t>* out) {
     std::shared_ptr<platform::RetroArchCommands> commands;
     {
@@ -242,12 +249,20 @@ void Session::runtime_worker() {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_instance_id = instance;
     }
+    // The link core is not accepted by RetroAchievements: a linked game never has achievements,
+    // and its config never holds the account.
+    const NetplayRole netplay = is_link_core(g.game.core) ? m_settings.netplay : NetplayRole::None;
+    if (is_link_core(g.game.core) && account) {
+        PV_LOG("[%s] achievements off: linked on %s", instance.c_str(), g.game.core.c_str());
+        account.reset();
+    }
 
     // RetroArch's log, read as it grows (RetroArch flushes it after every line): a refused
     // sign-in in the first 90 s, and every unlock, for the whole session. A game with an inert
     // account (the checks) reads it too, though RetroArch never signs in there.
     // (A game that starts without the account after all does not read it.)
-    auto watch_log = [&] { return account.has_value(); };
+    // A linked game reads it too, for the link coming up and going away.
+    auto watch_log = [&] { return account.has_value() || netplay != NetplayRole::None; };
     cheevos::LogTail tail;
     std::set<uint32_t> told; // each unlock once
     bool log_hardcore = false; // what the log said last about hardcore (RetroArch may pause it)
@@ -255,6 +270,13 @@ void Session::runtime_worker() {
     auto look_at_log = [&](bool last) {
         const std::string lines = tail.read_new(session_log_file(session_dir), last);
         if (lines.empty()) return false;
+        if (netplay != NetplayRole::None) {
+            const NetplayState was = m_netplay_state.load(), now = netplay_state_in_log(netplay, lines, was);
+            if (now != was) {
+                PV_LOG("[%s] link: %s", instance.c_str(), now == NetplayState::Joined ? "the other game joined" : "the other game left");
+                m_netplay_state = now;
+            }
+        }
         const bool watch_sign_in = account && account->achievements();
         if (watch_sign_in && m_ra_note.load() == AchievementsNote::None && steady_ms() < watch_until &&
             cheevos::login_refused_in_log(lines)) {
@@ -410,6 +432,10 @@ void Session::runtime_worker() {
     }
     const fs::path working = session_save_file(session_dir, content_name);
     PV_LOG("[%s] working copy %s", instance.c_str(), path_utf8(working).c_str());
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_working = working;
+    }
     // Gold, Silver and Crystal keep their clock in Gambatte's own .rtc beside the working copy.
     uses.push_back(SaveUse{save_id, working, 0});
     if (n64 && !m_settings.paks.empty()) uses.push_back(SaveUse{m_settings.paks[0].save_id, stage.cart_save, 1});
@@ -503,6 +529,24 @@ void Session::runtime_worker() {
     }
     if (!write_text(session_core_options_file(session_dir), core_options_cfg(cfg), &err))
         return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+    // The link: the host listens on a free port (only under a verified block rule: it listens on
+    // every address), the client connects to the host on 127.0.0.1. The port stays reserved in
+    // this app while the game runs.
+    LoopbackPort netplay_port;
+    std::vector<std::string> netplay_args;
+    if (netplay == NetplayRole::Host) {
+        if (!commands_protected(program))
+            return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, "no verified block rule: the link host is not started");
+        if (!netplay_port.claim(platform::free_tcp_port))
+            return finish(SessionEnd::BootFailed, SessionProblem::NoConnectionObjects, "no free port for the link");
+        netplay_args = netplay_arguments(netplay, netplay_port.get());
+        PV_LOG("[%s] link host on port %u", instance.c_str(), (unsigned)netplay_port.get());
+    } else if (netplay == NetplayRole::Client) {
+        netplay_args = netplay_arguments(netplay, m_settings.netplay_port);
+        if (netplay_args.empty())
+            return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, "the link host has no port");
+        PV_LOG("[%s] link client of %s port %u", instance.c_str(), kNetplayAddress, (unsigned)m_settings.netplay_port);
+    }
 
     // 3. Never rely on a cached or simulated rule. Players who skipped the rule
     // can still play and save on exit without opening a listener.
@@ -514,6 +558,7 @@ void Session::runtime_worker() {
     launch.content = content;
     launch.session_dir = session_dir;
     launch.owner = (HWND)rt.owner;
+    launch.arguments = netplay_args;
     std::shared_ptr<platform::RetroArchCommands> commands;
     platform::RetroArchProcess* ra = nullptr;
     for (int attempt = 0;; ++attempt) {
@@ -532,6 +577,9 @@ void Session::runtime_worker() {
                        (unsigned)cfg.test_pad_port);
             }
         } else {
+            // Checked again on every attempt: a link host never starts without the rule.
+            if (netplay == NetplayRole::Host)
+                return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, "no verified block rule: the link host is not started");
             commands.reset();
             cfg.command_port = 0;
             PV_LOG("[%s] no verified block rule; starting without commands", instance.c_str());
@@ -599,7 +647,9 @@ void Session::runtime_worker() {
         m_impl->commands = commands;
     }
     m_has_frame = true;
-    m_cable_possible = m_settings.super_game_boy && commands && runtime_link_game(g.game.id);
+    m_cable_possible = commands && ((m_settings.super_game_boy && runtime_link_game(g.game.id)) ||
+                                    (gen3_link_game(g.game.id) && !is_link_core(g.game.core)));
+    m_netplay_port = netplay_port.get();
     m_phase = SessionPhase::Running;
     PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
     // RetroArch read its config at start and never reads it again: the account leaves it now
@@ -685,6 +735,19 @@ void Session::runtime_worker() {
                 break;
             }
             if (m_kill || steady_ms() - t0 >= limit) break;
+        }
+    }
+    if (exited && exit_allows_commit(true, code) && netplay != NetplayRole::None) {
+        // A linked game: the save is in the file RetroArch's log names last (a netplay client may
+        // have been kept in saves\.netplay\). Copied over the working copy before the commit.
+        const std::string named = save_file_in_log(platform::read_text(session_log_file(session_dir)));
+        const fs::path real = named.empty() ? fs::path() : platform::path_from_utf8(named);
+        std::error_code ec;
+        if (!real.empty() && real.lexically_normal() != working.lexically_normal() && fs::is_regular_file(real, ec)) {
+            fs::copy_file(real, working, fs::copy_options::overwrite_existing, ec);
+            PV_LOG("[%s] save taken from %s%s", instance.c_str(), named.c_str(), ec ? (": " + ec.message()).c_str() : "");
+        } else {
+            PV_LOG("[%s] save in the working copy (RetroArch's log names %s)", instance.c_str(), named.empty() ? "none" : "it");
         }
     }
     if (exited && exit_allows_commit(true, code)) {

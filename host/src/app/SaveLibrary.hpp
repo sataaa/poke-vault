@@ -32,6 +32,10 @@ struct SaveRecord {
     std::string imported_from; // file name it was imported from, if it was
     bool deleted = false;      // deleted: no file, only its backups remain
     std::string deleted_at;    // "YYYY-MM-DD HH:MM"
+    // It was played linked (a Game Boy Advance game on the link core, achievements off). Only the
+    // fact is kept; what it means for achievements is decided elsewhere (hardcore_allowed). A save
+    // restored from its backups, recovered from a set-aside copy or brought back keeps it.
+    bool linked = false;
 };
 
 // The save formats the library reads. Told from the bytes of a save, not its name.
@@ -177,6 +181,8 @@ public:
     // Writes the canonical bytes to `dest`. Allowed while the save is in use. A Gen 3 save is
     // written as the plain 128 KiB flash, without its clock.
     SaveEdit export_save(const std::string& save_id, const fs::path& dest, std::string* err);
+    // Records that the save was played linked (see SaveRecord::linked). Never taken back.
+    bool mark_linked(const std::string& save_id, std::string* err);
     // Puts `save_id` in the game's cartridge. Moves no files.
     SaveEdit swap(const std::string& game_id, const std::string& save_id);
     // Deletes a save that is in no cartridge and not in use. Its bytes become
@@ -272,7 +278,7 @@ private:
     bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err);
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,
-                             std::string* err);
+                             std::string* err, bool linked = false);
     std::set<std::string> finish_storing_locked(const Json& locks);
     void fold_old_clocks_locked();
     void touch() { m_revision++; }

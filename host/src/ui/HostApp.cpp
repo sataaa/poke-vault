@@ -320,6 +320,12 @@ void HostApp::autostart() {
     }
     const int a = handheld_of_game(game_index(m_opts.autolink[0]));
     const int b = handheld_of_game(game_index(m_opts.autolink[1]));
+    // Two Game Boy Advance games: the link is asked for once both run (it restarts them).
+    if (a >= 0 && b >= 0 && a != b && app::gen3_link_game(m_opts.autolink[0]) && app::gen3_link_game(m_opts.autolink[1])) {
+        m_autolink_gen3 = {m_hh[a]->serial, m_hh[b]->serial};
+        PV_LOG("--link: asked for once both games run");
+        return;
+    }
     const auto partners = a >= 0 ? app::link_partners(link_games(), all_cables(), m_hh[a]->serial)
                                  : std::vector<uint64_t>{};
     // Games in the game runtime open their link ports while they start: the cable waits for them.
@@ -521,6 +527,7 @@ void HostApp::run_frame() {
     update_handhelds();
     update_cables();
     update_relink();
+    update_gen3_links();
     if (m_opts.turn_off_at >= 0 && Scene::Time() >= m_opts.turn_off_at) {
         m_opts.turn_off_at = -1;
         PV_LOG("--turn-off-at: turning off %zu game(s)", m_hh.size());
@@ -1094,8 +1101,12 @@ void HostApp::handle_global_keys() {
             close_volume();
         } else if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
-            m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer) { // Esc = Cancel
+            m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
+            m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
+            if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
+            if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
+            if (m_modal == Modal::CatchWarn) PV_LOG("catch warning answered: Cancel (Esc)");
             if (m_modal == Modal::SgbOffer) decline_sgb_offer(" (Esc)");
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
@@ -1801,6 +1812,9 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::ConfirmStadium) return draw_stadium_modal(scale);
     if (m_modal == Modal::Relink) return draw_relink_modal(scale);
     if (m_modal == Modal::SgbOffer) return draw_sgb_offer_modal(scale);
+    if (m_modal == Modal::Gen3Link) return draw_gen3_link_modal(scale);
+    if (m_modal == Modal::Gen3Unplug) return draw_gen3_unplug_modal(scale);
+    if (m_modal == Modal::CatchWarn) return draw_catch_warn_modal(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);

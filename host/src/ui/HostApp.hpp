@@ -20,6 +20,7 @@
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
 #include "../app/DexPictures.hpp"
+#include "../app/Gen3Link.hpp"
 #include "../app/LinkRules.hpp"
 #include "../platform/LinkRelay.hpp"
 #include "../app/Paths.hpp"
@@ -98,7 +99,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -137,12 +138,15 @@ private:
         // Red and Blue: on mGBA as a Super Game Boy (8:7 picture with its border), or on Gambatte.
         bool sgb = false;
         bool from_sgb = false; // on Gambatte for a cable after starting as a Super Game Boy: an unplug offers the way back
-        enum class Restart { None, ToGambatte, ToSgb };
+        // ToLink: a Game Boy Advance game to the link core (gpSP); FromLink: back to mGBA.
+        enum class Restart { None, ToGambatte, ToSgb, ToLink, FromLink };
         Restart restart = Restart::None; // turning off to start again on the other core
         double restart_t = -1;           // when that was asked (Scene::Time), for the restart's time in host.log
         bool restarting = false;         // started again: its last still shows until the new window does
         bool drawn_sgb = false;          // the screen shape drawn: the old one while restarting (no stretched still)
         bool off_wanted = false;         // turned off by the player while a restart was under way: it ends
+        bool link_core = false;          // a Game Boy Advance game on the link core: linked, achievements off
+        mutable bool badge_logged = false; // host.log has said where its achievements-off badge is
     };
 
     // One drawn link cable. The relay says which cables exist; this follows it
@@ -334,13 +338,20 @@ private:
     // A session for cart `index` in the game runtime, at the handheld scale `k` with that controller
     // slot, numbered `link_id` on the cable relay; nullptr (and a toast) when it cannot start.
     // `chosen`: the core it starts on.
+    // `link`: a Game Boy Advance game on the link core, as that part of the link (the client gets
+    // the host's port).
+    struct LinkStart {
+        app::NetplayRole role = app::NetplayRole::None;
+        uint16 port = 0;
+    };
     std::unique_ptr<app::Session> make_session(int index, std::vector<app::PakCart> paks, bool cable, double k,
-                                               int controller_index, uint64 link_id, app::CoreChoice* chosen);
+                                               int controller_index, uint64 link_id, app::CoreChoice* chosen,
+                                               const LinkStart* link = nullptr);
     // Super Game Boy and the cable (HostRelink.cpp): a cable into a game on mGBA starts it again on
     // Gambatte, after the player's yes; an unplug offers the way back.
     void plug_cable(uint64 a, uint64 b); // into two games that can take it now
     void ask_relink(uint64 a, uint64 b, int start_game);
-    bool restart_handheld(Handheld& h, bool to_sgb); // false: it cannot restart now
+    bool restart_handheld(Handheld& h, Handheld::Restart to); // false: it cannot restart now
     app::CableSide cable_side(const Handheld& h) const;
     bool sgb_allowed() const; // the installed runtime has mGBA and no check asked for Gambatte
     bool restart_pending() const; // a relink waits, or a game is turning off to start again
@@ -349,6 +360,25 @@ private:
     int take_restart_answer(); // --answer-restart: 1 restart, -1 cancel/keep, 0 none yet
     bool relaunch(Handheld& h); // its old session ended: the new one starts (false: it ends as any turn off)
     void update_relink();
+    // The Game Boy Advance link (HostGen3Link.cpp): both games restart on the link core after the
+    // player's yes, and back on mGBA when it ends.
+    void ask_gen3_link(uint64 a, uint64 b);
+    void ask_gen3_unplug(uint64 link);
+    void end_gen3_link(uint64 link, const char* why, const String& toast);
+    void update_gen3_links();
+    bool gen3_link_waits(const Handheld& h) const; // a client waiting for its host's port
+    bool have_link_core() const;                   // the installed runtime has gpSP
+    void draw_gen3_link_modal(double scale);
+    void draw_gen3_unplug_modal(double scale);
+    void draw_gen3_badge(const Handheld& h, const RectF& shell, double hs);
+    // Catch-'em-all warnings before a link (signed-in players only): one line per game it concerns.
+    std::vector<String> catch_warnings(const std::vector<std::pair<std::string, std::string>>& games) const; // (game id, save id)
+    std::pair<std::string, std::string> running_save(uint64 serial) const;
+    int gen3_owned(const std::string& save) const; // owned Pokédex count, -1 unreadable
+    bool catch_signed_in() const;                  // an account with achievements on
+    // A Game Boy cable with Blue or Silver: asks first (true: the question is open, nothing happens yet).
+    bool ask_catch_warning(uint64 a, uint64 b, int start_index);
+    void draw_catch_warn_modal(double scale);
     void draw_relink_modal(double scale);
     void draw_sgb_offer_modal(double scale);
     String handheld_names(const std::vector<uint64>& serials, Str one, Str two) const;
@@ -503,6 +533,37 @@ private:
     };
     Relink m_relink_ask;
     std::optional<Relink> m_relink;
+    // A link between two Game Boy Advance games: drawn as a cable once both run on the link core.
+    struct Gen3Link {
+        uint64 id = 0;
+        uint64 host = 0, client = 0; // handheld serials; the host's game leads the link
+        bool joined = false;         // both run on the link core: the cable is drawn
+        bool talking = false;        // RetroArch says the two are linked
+        double t = -1;               // when it was confirmed (Scene::Time)
+        double host_run_t = -1;      // when the host ran on the link core (the wait for the link counts from it)
+        bool host_marked = false, client_marked = false; // the saves' linked mark is written
+    };
+    std::vector<Gen3Link> m_links;
+    uint64 m_next_link_id = 1ull << 40; // never a relay cable's id
+    Gen3Link m_link_ask;                // the link dialog's question
+    std::vector<String> m_link_warn;    // its catch-'em-all lines
+    struct CatchAsk {
+        uint64 a = 0, b = 0;  // connect_cable(a, b), or
+        int start_index = -1; // start_connected(start_index)
+        uint64 partner = 0;   // the focused game it starts beside
+        std::vector<String> lines;
+        std::vector<std::string> saves;
+    };
+    CatchAsk m_catch_ask;
+    bool m_catch_pass = false;           // the next link goes ahead without asking again
+    std::set<std::string> m_catch_told;  // saves whose player said Link anyway this run
+    uint64 m_unplug_ask = 0;            // the link the unplug dialog asks about
+    std::vector<uint64> m_link_returns; // partners of an ended link still to start again on mGBA
+    mutable const void* m_link_core_key = nullptr; // have_link_core()'s cache: the runtime it looked at,
+    mutable double m_link_core_at = -1;            // when,
+    mutable bool m_link_core = false;              // and what it found
+    std::pair<uint64, uint64> m_autolink_gen3{0, 0}; // --link of two Game Boy Advance games, once both run
+    std::set<std::string> m_casual_told; // linked saves told once this run that they earn achievements in casual only
     std::vector<uint64> m_sgb_offer; // after an unplug: games offered the way back to the Super Game Boy
     double m_sgb_offer_at = -1;      // when the offer opens (after the unplug's animation)
     double m_relink_t = -1;          // when the relink was confirmed (Scene::Time): it gives up after 90 s

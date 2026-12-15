@@ -125,7 +125,9 @@ bool RetroArchProcess::spawn(std::string* err) {
     SetInformationJobObject(m_job, JobObjectExtendedLimitInformation, &li, sizeof li);
 
     std::wstring cmd = in_quotes(m_launch.exe.wstring()) + L" --config " + in_quotes(m_launch.config.wstring()) + L" -L " +
-                       in_quotes(m_launch.core.wstring()) + L" " + in_quotes(m_launch.content);
+                       in_quotes(m_launch.core.wstring());
+    for (const std::string& a : m_launch.arguments) cmd += L" " + in_quotes(std::wstring(a.begin(), a.end()));
+    cmd += L" " + in_quotes(m_launch.content);
     std::vector<wchar_t> env;
     {
         wchar_t* block = GetEnvironmentStringsW();
