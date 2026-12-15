@@ -53,6 +53,7 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
         for (const Json& t : g["transferPakGames"].items())
             if (t.is_string()) c.transfer_pak_games.push_back(t.as_string());
         c.own_save_size = (uint64_t)g["ownSaveSize"].as_number(0);
+        c.super_game_boy = g["superGameBoy"].is_bool() && g["superGameBoy"].as_bool();
         if (c.id.empty() || c.accepted.empty()) continue;
         out.push_back(std::move(c));
     }

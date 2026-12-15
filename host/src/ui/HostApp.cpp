@@ -175,7 +175,8 @@ void HostApp::follow_game_foreground() {
         game_windows[i] = window;
         if (!window) continue;
         auto& handheld = *m_hh[i];
-        if (!foreground || window != foreground || !handheld.live()) continue;
+        // A game started again in the background never takes the focus by showing its window.
+        if (!foreground || window != foreground || !handheld.live() || handheld.restarting) continue;
         if (m_pending_game_focus == handheld.serial) m_pending_game_focus = 0;
         if (!m_pending_game_focus && game_has_keyboard()) m_focus = (int)i;
     }
@@ -287,6 +288,11 @@ void HostApp::autostart() {
     m_autostart_waiting = false;
     if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || !is_n64(game_index(m_opts.autoplay[0]))))
         PV_LOG("--pak needs --play pokestadium or pokestadium2");
+    // A --link pair is two games both in --play: only then do they start for the cable.
+    const bool link_pair = m_opts.autolink.size() == 2 && m_opts.autolink[0] != m_opts.autolink[1] &&
+                           std::all_of(m_opts.autolink.begin(), m_opts.autolink.end(), [&](const std::string& l) {
+                               return std::find(m_opts.autoplay.begin(), m_opts.autoplay.end(), l) != m_opts.autoplay.end();
+                           });
     for (const std::string& id : m_opts.autoplay) {
         int i = game_index(id);
         if (i < 0) {
@@ -303,7 +309,8 @@ void HostApp::autostart() {
                 start_session(i, std::move(paks));
             else PV_LOG("--pak: %s", why.c_str());
         } else {
-            start_game(i);
+            // Joined by --link: started for the cable, as a cart started connected (Red and Blue on Gambatte).
+            start_game(i, link_pair && std::find(m_opts.autolink.begin(), m_opts.autolink.end(), id) != m_opts.autolink.end());
         }
     }
     if (m_opts.autolink.empty()) return;
@@ -513,6 +520,7 @@ void HostApp::run_frame() {
     follow_game_foreground();
     update_handhelds();
     update_cables();
+    update_relink();
     if (m_opts.turn_off_at >= 0 && Scene::Time() >= m_opts.turn_off_at) {
         m_opts.turn_off_at = -1;
         PV_LOG("--turn-off-at: turning off %zu game(s)", m_hh.size());
@@ -626,6 +634,21 @@ void HostApp::run_then_open(bool setup) {
         } else {
             PV_LOG("--then-open %s: no such handheld", tab.c_str());
         }
+    } else if (test && tab.rfind("plug-", 0) == 0) {
+        // A cable between handhelds N and M (1-based), as their menu's Connect does.
+        const size_t dash = tab.find('-', 5);
+        const int a = std::atoi(tab.c_str() + 5), b = dash == std::string::npos ? 0 : std::atoi(tab.c_str() + dash + 1);
+        if (a >= 1 && b >= 1 && a != b && a <= (int)m_hh.size() &&
+            b <= (int)m_hh.size()) {
+            PV_LOG("--then-open %s: connecting handhelds %d and %d", tab.c_str(), a, b);
+            connect_cable(m_hh[a - 1]->serial, m_hh[b - 1]->serial);
+        } else {
+            PV_LOG("--then-open %s: no such handhelds", tab.c_str());
+        }
+    } else if (test && tab == "unplug") {
+        const auto cables = all_cables();
+        PV_LOG("--then-open unplug: taking out %zu cable(s)", cables.size());
+        for (const app::Cable& c : cables) unplug_cable(c.id);
     } else if (test && tab == "close-menu") {
         close_handheld_menu();
         m_cable_menu = 0;
@@ -821,7 +844,8 @@ void HostApp::begin_page_change(int dir) {
 
 void HostApp::request_close() {
     if (m_opts.confirm_close || std::none_of(m_hh.begin(), m_hh.end(), [](const auto& h) {
-            return h->session && !h->session->finished();
+            // A game between its two sessions of a restart counts as running.
+            return (h->session && !h->session->finished()) || h->restart != Handheld::Restart::None;
         })) {
         System::Exit();
         return;
@@ -1070,7 +1094,9 @@ void HostApp::handle_global_keys() {
             close_volume();
         } else if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
-            m_modal == Modal::ConfirmRoms) { // Esc = Cancel
+            m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer) { // Esc = Cancel
+            if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
+            if (m_modal == Modal::SgbOffer) decline_sgb_offer(" (Esc)");
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
             // Esc: back to the shelf. The controller's B is the picker's own (dialog_input), once.
@@ -1773,6 +1799,8 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::Backups) return draw_backups_modal(scale);
     if (m_modal == Modal::ConfirmDelete) return draw_delete_modal(scale);
     if (m_modal == Modal::ConfirmStadium) return draw_stadium_modal(scale);
+    if (m_modal == Modal::Relink) return draw_relink_modal(scale);
+    if (m_modal == Modal::SgbOffer) return draw_sgb_offer_modal(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);
@@ -1801,7 +1829,10 @@ void HostApp::draw_modal() {
         if (keep_hit) m_modal = Modal::None;
         if (anyway_hit) {
             m_modal = Modal::None;
-            if (Handheld* h = handheld_by_serial(m_midsave_serial); h && h->session) h->session->request_kill();
+            // Only the session it was about: a game started again since is another one.
+            if (Handheld* h = handheld_by_serial(m_midsave_serial);
+                h && h->session && h->session->instance_id() == m_midsave_instance && !h->session->finished())
+                h->session->request_kill();
         }
         return;
     }

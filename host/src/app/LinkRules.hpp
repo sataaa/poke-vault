@@ -40,4 +40,34 @@ std::vector<uint64_t> link_partners(const std::vector<LinkGame>& games, const st
 // The cable of `game`, or nullptr.
 const Cable* cable_of(const std::vector<Cable>& cables, uint64_t game);
 
+// Red and Blue on mGBA as a Super Game Boy have no cable: a cable plugged into one starts it again
+// on Gambatte first, after the player's yes.
+
+// A running game, as the cable rules see it.
+struct CableSide {
+    uint64_t game = 0;
+    std::string id;
+    bool live = false;            // booting or running, not turning off, no restart under way
+    bool super_game_boy = false;  // on mGBA as a Super Game Boy
+    bool has_port = false;        // its link port is open (Gambatte)
+    bool cable_possible = false;  // on mGBA, a port would be allowed (a verified block rule)
+    bool has_cable = false;
+};
+// Whether it may take a cable now (Connect in its menu, a partner in the list).
+bool can_take_cable(const CableSide& g);
+// A cable between a and b: refused (either cannot take one), plugged now (both on Gambatte), or
+// asked first: the games in `restart` (those on mGBA, Red and Blue only) start again on Gambatte.
+struct RelinkPlan {
+    bool refused = false;
+    bool plug_now = false;
+    std::vector<uint64_t> restart;
+};
+RelinkPlan plan_relink(const CableSide& a, const CableSide& b);
+// A cart started connected to `partner`: the dialog comes first (nothing starts on Cancel) when the
+// partner is on mGBA; otherwise it starts on Gambatte at once.
+bool start_connected_asks_first(const CableSide& partner);
+// After an unplug: a game that left the Super Game Boy for this cable is offered the way back while
+// it runs on, has no cable and nothing else is happening to it.
+bool sgb_offer_eligible(bool from_sgb, bool live, bool turning_off, bool restart_pending, bool has_cable);
+
 } // namespace pv::app

@@ -104,7 +104,7 @@ struct PakCart {
 };
 
 struct SessionSettings {
-    InstalledGame game;
+    InstalledGame game; // game.core: the core it starts on (see core_for_start)
     std::string save_id;
     std::vector<PakCart> paks; // their saves are stored together with save_id, all or none
     int volume = 80;
@@ -112,6 +112,9 @@ struct SessionSettings {
     uint64_t link_id = 0;           // this game's number in `relay`
     platform::LinkRelay* relay = nullptr; // the link cable relay; must outlive the session
     std::optional<RuntimeGame> runtime; // the game runtime: a session without it does not start
+    // Red or Blue on mGBA as a Super Game Boy: no link port (mGBA has no cable); a cable plugged
+    // in starts it again on Gambatte.
+    bool super_game_boy = false;
 };
 
 class Session {
@@ -152,6 +155,11 @@ public:
     bool take_frame(Frame& out, uint64_t after_sequence);
     std::optional<SessionOutcome> outcome() const;
     const std::string& game_id() const { return m_settings.game.game.id; }
+    const std::string& core() const { return m_settings.game.game.core; }
+    bool super_game_boy() const { return m_settings.super_game_boy; }
+    // A Super Game Boy game that could take a cable once started again on Gambatte: it runs with
+    // the command interface, so a link port would be allowed (a verified block rule).
+    bool cable_possible() const { return m_cable_possible.load(); }
     const std::string& save_id() const { return m_settings.save_id; }
     const std::vector<PakCart>& paks() const { return m_settings.paks; }
     std::string instance_id() const;
@@ -191,6 +199,7 @@ private:
     std::atomic<bool> m_turn_off{false}, m_closing{false}, m_kill{false}, m_has_frame{false};
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
+    std::atomic<bool> m_cable_possible{false};
     std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};
     mutable std::mutex m_unlock_mutex; // guards m_unlocks
     std::vector<cheevos::Unlock> m_unlocks;

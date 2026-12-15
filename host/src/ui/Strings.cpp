@@ -545,8 +545,42 @@ constexpr const char32_t* kEnglish[] = {
     U"Game Boy Advance games have no link cable yet. They play on their own.",
     U"{} has no link cable yet: Game Boy Advance games play on their own.",
     U"This game needs the newer game runtime. Update it in Settings → Game runtime.",
+    // Super Game Boy colours and the link cable
+    U"Link cable",
+    U"Restart to connect?",
+    U"{0} restarts to connect: the link cable needs Game Boy Color colours.",
+    U"{0} and {1} restart to connect: the link cable needs Game Boy Color colours.",
+    U"Anything since your last save in the game will be lost. Save in the game first!",
+    U"Restart and connect",
+    U"Back to Super Game Boy colours?",
+    U"{0} can restart with its Super Game Boy colours and border.",
+    U"{0} and {1} can restart with their Super Game Boy colours and border.",
+    U"Restart",
+    U"Restarting…",
+    U"{0} couldn't restart, so the link cable isn't connected.",
+    U"{0} and {1} couldn't restart, so the link cable isn't connected.",
+    U"A game is restarting. Try the link cable again once it's back.",
+    U"{0}: a save from this session was set aside. You can keep it from the Saves tab.",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
+
+// The texts that name one game have {0} and no {1}; those that name two have both (checked when
+// the app is built, so a name is never left out or a placeholder shown).
+constexpr bool has_text(const char32_t* s, const char32_t* part) {
+    for (; *s; ++s) {
+        const char32_t* a = s;
+        const char32_t* b = part;
+        while (*a && *b && *a == *b) ++a, ++b;
+        if (!*b) return true;
+    }
+    return false;
+}
+constexpr bool names_one(Str id) { return has_text(kEnglish[(size_t)id], U"{0}") && !has_text(kEnglish[(size_t)id], U"{1}"); }
+constexpr bool names_two(Str id) { return has_text(kEnglish[(size_t)id], U"{0}") && has_text(kEnglish[(size_t)id], U"{1}"); }
+static_assert(names_one(Str::RelinkLeadOne) && names_two(Str::RelinkLeadTwo), "restart dialog names");
+static_assert(names_one(Str::SgbOfferLeadOne) && names_two(Str::SgbOfferLeadTwo), "Super Game Boy offer names");
+static_assert(names_one(Str::RelinkFailed) && names_two(Str::RelinkFailedTwo), "restart failure names");
+static_assert(names_one(Str::RestartSetAside), "set-aside name");
 
 const std::array<String, (size_t)Str::Count>& english() {
     static const std::array<String, (size_t)Str::Count> s = [] {

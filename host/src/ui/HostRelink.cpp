@@ -1,0 +1,397 @@
+// Red and Blue as a Super Game Boy, and the link cable. Without a cable they run on mGBA with
+// the colours the game sets for each scene and its border; mGBA has no cable, so a cable plugged
+// into one of them starts it again on Gambatte, after the player's yes (Cancel focused). The game
+// turns off as from its menu (saved, stored) and starts again in the same handheld; the cable
+// plugs in once both games run. An unplug, a partner gone or a cable that could not connect offers
+// the way back (Keep playing focused; kept, it is not asked again).
+#include <algorithm>
+#include <utility>
+
+#include "../app/Catalogue.hpp"
+#include "../platform/Log.hpp"
+#include "HostApp.hpp"
+#include "Strings.hpp"
+
+namespace pv::ui {
+
+namespace {
+
+String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+
+constexpr double kRelinkTimeout = 90.0; // seconds for both games to run on Gambatte after the yes
+
+} // namespace
+
+String HostApp::handheld_names(const std::vector<uint64>& serials, Str one, Str two) const {
+    Array<String> names;
+    for (uint64 s : serials) {
+        String n = handheld_name(s);
+        // A handheld without a short name: its game's title (never a blank).
+        for (const auto& h : m_hh)
+            if (n.isEmpty() && h->serial == s && h->game >= 0 && h->game < (int)m_games.size()) n = u8(m_games[h->game].game.title);
+        if (!n.isEmpty()) names << n;
+    }
+    if (names.size() == 1) return format_str(tr(one), {names[0]});
+    if (names.size() >= 2) return format_str(tr(two), {names[0], names[1]});
+    return String();
+}
+
+void HostApp::ask_relink(uint64 a, uint64 b, int start_game) {
+    // One at a time, and never over another dialog: a cable waits for the restart under way.
+    if (restart_pending() || m_modal != Modal::None) {
+        PV_LOG("restart dialog not opened: %s", m_modal != Modal::None ? "another dialog is open" : "a restart is under way");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    Relink q;
+    q.a = a;
+    q.b = b;
+    q.start_game = start_game;
+    // Who restarts: the games on mGBA (Red and Blue only). A cart to start connected is a game on
+    // Gambatte with its port to come.
+    const Handheld* ha = handheld_by_serial(a);
+    if (!ha) return;
+    app::CableSide sa = cable_side(*ha), sb;
+    if (const Handheld* hb = handheld_by_serial(b)) {
+        sb = cable_side(*hb);
+    } else if (start_game >= 0 && start_game < (int)m_games.size()) {
+        sb.game = 0;
+        sb.id = m_games[start_game].game.id;
+        sb.live = sb.has_port = true;
+    }
+    const app::RelinkPlan plan = app::plan_relink(sa, sb);
+    if (plan.refused || plan.restart.empty()) {
+        PV_LOG("restart dialog not opened: a game cannot take the cable now");
+        show_toast(tr(Str::CableFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    std::string who;
+    for (uint64 s : plan.restart) {
+        q.restart.push_back(s);
+        const Handheld* h = handheld_by_serial(s);
+        who += (who.empty() ? "" : ", ") + (h && h->session ? h->session->instance_id() : std::string("?"));
+    }
+    m_relink_ask = q;
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    m_modal = Modal::Relink;
+    m_modal_t = 0;
+    m_modal_focus = 0; // Cancel
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("restart dialog: %s would start again on Gambatte for the cable%s (Cancel focused)", who.c_str(),
+           start_game >= 0 ? (", with " + m_games[start_game].game.id + " started connected").c_str() : "");
+}
+
+bool HostApp::restart_handheld(Handheld& h, bool to_sgb) {
+    if (!h.session || h.off_t >= 0 || h.restart != Handheld::Restart::None || h.session->turn_off_requested() ||
+        h.session->finished())
+        return false;
+    // Not while the mid-save warning about it is open: that warning would then be about another session.
+    if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) return false;
+    h.restart = to_sgb ? Handheld::Restart::ToSgb : Handheld::Restart::ToGambatte;
+    h.restart_t = Scene::Time();
+    if (m_menu_serial == h.serial) close_handheld_menu();
+    if (m_volume_serial == h.serial) close_volume();
+    PV_LOG("restart: %s turns off to start again on %s", h.session->instance_id().c_str(),
+           to_sgb ? "mGBA as a Super Game Boy" : "Gambatte for the cable");
+    h.session->request_turn_off(); // saved and stored, as Turn off does
+    return true;
+}
+
+bool HostApp::relaunch(Handheld& h) {
+    const std::optional<app::SessionOutcome> out = h.session->outcome();
+    const std::string old = h.session->instance_id();
+    if (!out || !app::restart_allowed(out->end, out->commit_error)) {
+        PV_LOG("restart: %s is not started again: it did not turn off cleanly", old.c_str());
+        return false;
+    }
+    // What the turn off left to say is said before it starts again (one toast: a copy set aside first).
+    if (!out->backup_error.empty()) PV_LOG("restart: %s backup not made: %s", old.c_str(), out->backup_error.c_str());
+    if (!out->set_aside.empty()) {
+        PV_LOG("restart: %s working copy set aside", old.c_str());
+        show_toast(handheld_names({h.serial}, Str::RestartSetAside, Str::RestartSetAside));
+    } else if (!out->backup_error.empty()) {
+        show_toast(tr(Str::BackupFailedToast));
+    }
+    const bool to_sgb = h.restart == Handheld::Restart::ToSgb;
+    // Its window is sized for where it stands once the stage settles, not for the slide under way.
+    double k = h.k > 0 ? h.k : 3.0;
+    {
+        const auto slots = app::stage_layout((int)m_hh.size(), m_focus, page_w(), (int)page_h());
+        for (size_t i = 0; i < m_hh.size() && i < slots.size(); i++)
+            if (m_hh[i].get() == &h) k = slots[i].scale;
+    }
+    app::CoreChoice chosen;
+    auto next = make_session(h.game, {}, !to_sgb, k, h.controller_index, h.serial, &chosen);
+    if (!next) {
+        PV_LOG("restart: %s could not start again", old.c_str());
+        return false;
+    }
+    PV_LOG("restart: %s turned off in %.1f s (save stored: %s); starting again on %s%s", old.c_str(),
+           Scene::Time() - h.restart_t, out->committed ? "yes" : "nothing to store", chosen.core.c_str(),
+           chosen.super_game_boy ? " as a Super Game Boy" : "");
+    take_session_unlocks(h);     // the last ones the old session wrote, before it goes
+    h.session = std::move(next); // the old one's worker has ended
+    h.session->start();
+    if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) m_modal = Modal::None, m_midsave_serial = 0;
+    h.from_sgb = !to_sgb;
+    h.sgb = chosen.super_game_boy;
+    h.restart = Handheld::Restart::None;
+    h.restarting = true; // its last still, in its old shape, with Restarting…, until the new window shows
+    h.frame_seq = 0;
+    h.ended.reset();
+    h.ra_note = app::AchievementsNote::None;
+    h.ra_end_seen = false;
+    h.dex_read_seq = 0;
+    h.dex_live.reset();
+    h.log_seq = 0;
+    h.log_time = -1;
+    h.booting_logged = false;
+    h.off_wanted = false;
+    // The keyboard stays with the focused game, this one or another: its window is brought back to
+    // the front once this one shows.
+    if (m_focus >= 0 && m_focus < (int)m_hh.size()) m_pending_game_focus = m_hh[m_focus]->serial;
+    return true;
+}
+
+void HostApp::update_relink() {
+    if (m_relink) {
+        Relink& r = *m_relink;
+        Handheld* a = handheld_by_serial(r.a);
+        Handheld* b = handheld_by_serial(r.b);
+        auto gone = [](const Handheld* h) {
+            return !h || h->off_t >= 0 || (h->session && h->session->turn_off_requested() && h->restart == Handheld::Restart::None);
+        };
+        auto ready = [&](const Handheld* h) {
+            return h->restart == Handheld::Restart::None && h->live() && m_relay.has_port(h->serial);
+        };
+        auto running_without_port = [&](const Handheld* h) {
+            return h->restart == Handheld::Restart::None && h->session && h->session->phase() == app::SessionPhase::Running &&
+                   !m_relay.has_port(h->serial);
+        };
+        const bool timed_out = m_relink_t >= 0 && Scene::Time() - m_relink_t > kRelinkTimeout;
+        if (gone(a) || gone(b) || running_without_port(a) || running_without_port(b) || timed_out) {
+            // Not started again (a failed store, a crash, turned off meanwhile), no port after all, the
+            // partner gone, or not ready in time: no cable. Only the games that failed are named.
+            std::vector<uint64> failed;
+            for (uint64 s : {r.a, r.b}) {
+                const Handheld* h = handheld_by_serial(s);
+                const bool restarted = std::find(r.restart.begin(), r.restart.end(), s) != r.restart.end();
+                if (restarted && (gone(h) || running_without_port(h) || (timed_out && !ready(h)))) failed.push_back(s);
+            }
+            PV_LOG("restart: the link cable is not connected (%s)",
+                   timed_out ? "the games were not ready in time" : "a game did not start again with its link port, or left");
+            const String names = handheld_names(failed, Str::RelinkFailed, Str::RelinkFailedTwo);
+            show_toast(names.isEmpty() ? tr(Str::CableFailed) : names);
+            g_ui.play(Sfx::Error);
+            // A game that left the Super Game Boy for this cable is offered the way back.
+            bool queued = false;
+            for (uint64 s : r.restart) {
+                const Handheld* h = handheld_by_serial(s);
+                // (one still on its way to Gambatte is asked once it runs there)
+                if (h && (h->from_sgb || h->restart == Handheld::Restart::ToGambatte || h->restarting) &&
+                    std::find(m_sgb_offer.begin(), m_sgb_offer.end(), s) == m_sgb_offer.end()) {
+                    m_sgb_offer.push_back(s);
+                    queued = true;
+                }
+            }
+            if (queued) m_sgb_offer_at = Scene::Time() + 1.0; // after the toast has been read a moment
+            m_relink.reset();
+            m_relink_t = -1;
+        } else if (ready(a) && ready(b)) {
+            PV_LOG("restart: both games run on Gambatte; the cable plugs in");
+            const uint64 from = r.a, to = r.b;
+            m_relink.reset();
+            m_relink_t = -1;
+            plug_cable(from, to);
+        }
+    }
+
+    // The offer back to the Super Game Boy, once the unplug has played and nothing else is open.
+    if (!m_sgb_offer.empty() && Scene::Time() >= m_sgb_offer_at && m_modal == Modal::None && !m_closing) {
+        // A game still restarting is asked once its new window shows.
+        for (uint64 s : m_sgb_offer)
+            if (const Handheld* h = handheld_by_serial(s); h && (h->restart != Handheld::Restart::None || h->restarting))
+                return;
+        std::erase_if(m_sgb_offer, [&](uint64 s) {
+            const Handheld* h = handheld_by_serial(s);
+            return !h || !app::sgb_offer_eligible(h->from_sgb, h->live(), h->session->turn_off_requested(),
+                                                  h->restart != Handheld::Restart::None,
+                                                  app::cable_of(all_cables(), s) != nullptr);
+        });
+        if (m_sgb_offer.empty()) return;
+        std::string who;
+        for (uint64 s : m_sgb_offer) who += (who.empty() ? "" : ", ") + handheld_by_serial(s)->session->instance_id();
+        close_handheld_menu();
+        m_cable_menu = 0;
+        m_cart_menu = -1;
+        m_modal = Modal::SgbOffer;
+        m_modal_t = 0;
+        m_modal_focus = 0; // Keep playing
+        g_ui.play(Sfx::Prompt);
+        PV_LOG("Super Game Boy offer: %s may start again on mGBA (Keep playing focused)", who.c_str());
+    }
+}
+
+// Plugging a cable into a game on mGBA: who starts again, the warning, Cancel focused.
+void HostApp::draw_relink_modal(double scale) {
+    // A game it names has ended meanwhile: the question is gone.
+    for (uint64 s : m_relink_ask.restart)
+        if (const Handheld* h = handheld_by_serial(s); !h || !h->live() || h->session->turn_off_requested()) {
+            PV_LOG("restart dialog closed: a game it names is no longer running");
+            m_modal = Modal::None;
+            return;
+        }
+    const Theme& t = T();
+    const double W = page_w(), H = page_h();
+    const RectF card{W / 2 - px(460), H / 2 - px(200), px(920), px(400)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::RelinkTitle), t.accent);
+    text_box(handheld_names(m_relink_ask.restart, Str::RelinkLeadOne, Str::RelinkLeadTwo), 26,
+             RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(76)}, t.ink);
+    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(112), body.w - px(80), px(64)}, t.ink_muted);
+
+    const String cancel = tr(Str::Cancel), go = tr(Str::RelinkGo);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
+    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
+    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
+    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
+    bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
+    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
+    if (pressed(app::GbButton::B)) cancel_hit = true;
+    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : cancel_hit) = true;
+    if (cancel_hit) {
+        PV_LOG("restart dialog answered: Cancel");
+        m_modal = Modal::None;
+        return;
+    }
+    if (!go_hit) return;
+    m_modal = Modal::None;
+    PV_LOG("restart dialog answered: Restart and connect");
+    Relink q = m_relink_ask;
+    // Checked again now: both games can still take this cable (the partner runs, neither has one).
+    for (uint64 s : {q.a, q.b}) {
+        if (s == 0) continue;
+        const Handheld* h = handheld_by_serial(s);
+        if (!h || !app::can_take_cable(cable_side(*h))) {
+            PV_LOG("restart: nothing restarts, a game can no longer take the cable");
+            show_toast(tr(Str::CableFailed));
+            g_ui.play(Sfx::Error);
+            return;
+        }
+    }
+    if (restart_pending()) {
+        PV_LOG("restart: nothing restarts, another restart is under way");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    if (q.start_game >= 0) { // the cart to start connected boots on Gambatte now
+        if (!start_game(q.start_game, true)) {
+            PV_LOG("restart: %s did not start, so nothing restarts", m_games[q.start_game].game.id.c_str());
+            return;
+        }
+        q.b = m_hh.back()->serial;
+        q.start_game = -1;
+    }
+    std::vector<uint64> restarted;
+    for (uint64 s : q.restart)
+        if (Handheld* h = handheld_by_serial(s); h && restart_handheld(*h, false)) restarted.push_back(s);
+    if (restarted.empty()) {
+        // Nothing could turn off to start again: no cable, and a cart started for it turns off again.
+        PV_LOG("restart: nothing restarted, so the link cable is not connected");
+        show_toast(handheld_names(q.restart, Str::RelinkFailed, Str::RelinkFailedTwo));
+        g_ui.play(Sfx::Error);
+        if (q.b != 0 && std::find(q.restart.begin(), q.restart.end(), q.b) == q.restart.end())
+            if (Handheld* started = handheld_by_serial(q.b); started && m_relink_ask.start_game >= 0) request_turn_off(*started);
+        return;
+    }
+    q.restart = restarted;
+    m_relink = q;
+    m_relink_t = Scene::Time();
+}
+
+void HostApp::draw_sgb_offer_modal(double scale) {
+    std::erase_if(m_sgb_offer, [&](uint64 s) {
+        const Handheld* h = handheld_by_serial(s);
+        return !h || !h->live() || h->session->turn_off_requested();
+    });
+    if (m_sgb_offer.empty()) {
+        PV_LOG("Super Game Boy offer closed: the game is no longer running");
+        m_modal = Modal::None;
+        return;
+    }
+    const Theme& t = T();
+    const double W = page_w(), H = page_h();
+    const RectF card{W / 2 - px(460), H / 2 - px(200), px(920), px(400)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const Handheld* first = handheld_by_serial(m_sgb_offer[0]);
+    const bool known = first && first->game >= 0 && first->game < (int)m_games.size();
+    const RectF body = card_with_header(card, known ? u8(m_games[first->game].game.title) : tr(Str::RelinkKicker),
+                                        tr(Str::SgbOfferTitle), known ? game_color(m_games[first->game].game.id) : t.accent);
+    text_box(handheld_names(m_sgb_offer, Str::SgbOfferLeadOne, Str::SgbOfferLeadTwo), 26,
+             RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(76)}, t.ink);
+    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(112), body.w - px(80), px(64)}, t.ink_muted);
+
+    const String keep = tr(Str::KeepPlaying), go = tr(Str::SgbOfferGo);
+    const double kw = std::max(pill_width(keep, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
+    const RectF kr{gr.x - px(16) - kw, by, kw, px(68)};
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
+    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
+    bool keep_hit = pill_button(kr, keep, ButtonKind::Secondary, m_modal_focus == 0);
+    bool go_hit = pill_button(gr, go, ButtonKind::Primary, m_modal_focus == 1);
+    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? keep_hit : go_hit) = true;
+    if (pressed(app::GbButton::B)) keep_hit = true;
+    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : keep_hit) = true;
+    if (keep_hit) {
+        decline_sgb_offer("");
+        return;
+    }
+    if (!go_hit) return;
+    PV_LOG("Super Game Boy offer answered: Restart");
+    m_modal = Modal::None;
+    for (uint64 s : std::exchange(m_sgb_offer, {}))
+        if (Handheld* h = handheld_by_serial(s); h && !restart_handheld(*h, true)) {
+            h->from_sgb = false; // it could not turn off now: not asked again
+            PV_LOG("restart: %s could not turn off to start again", h->session ? h->session->instance_id().c_str() : "?");
+        }
+}
+
+void HostApp::decline_sgb_offer(const char* how) {
+    PV_LOG("Super Game Boy offer answered: Keep playing%s", how);
+    // Not asked again: the game stays on Gambatte until it is turned off.
+    for (uint64 s : std::exchange(m_sgb_offer, {}))
+        if (Handheld* h = handheld_by_serial(s)) h->from_sgb = false;
+    m_modal = Modal::None;
+}
+
+int HostApp::take_restart_answer() {
+    // The checks' answer, once the dialog has shown a second: 1 for restart, -1 for cancel or keep.
+    // Anything else is logged and skipped; it never counts as an answer.
+    while (!m_opts.answer_restart.empty() && m_modal_t >= 1.0) {
+        const std::string answer = m_opts.answer_restart.front();
+        m_opts.answer_restart.pop_front();
+        if (answer == "restart" || answer == "cancel" || answer == "keep") {
+            PV_LOG("--answer-restart: %s", answer.c_str());
+            return answer == "restart" ? 1 : -1;
+        }
+        PV_LOG("--answer-restart: unknown answer \"%s\" skipped (restart, cancel or keep)", answer.c_str());
+    }
+    return 0;
+}
+
+} // namespace pv::ui

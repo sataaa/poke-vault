@@ -35,12 +35,11 @@ constexpr uint64 kCableKey = 0xCAB1ull << 48; // press keys of the cables (not r
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
 
-// Where a handheld's game picture is, for a shell at `shell` drawn at `hs` of the 3x reference:
-// the Game Boy's 160x144 screen at 3x (480x432); a Game Boy Advance's 240x160 at 2x (480x320),
-// as wide and centred in the same place, so every handheld keeps the same footprint.
-RectF handheld_screen(const RectF& shell, double hs, bool gba) {
-    const double h = gba ? 320 : 432, y = gba ? 50 + (432 - 320) / 2 : 50;
-    return RectF{std::round(shell.x + 50 * hs), std::round(shell.y + y * hs), std::round(480 * hs), std::round(h * hs)};
+// Where a handheld's game picture is (app::handheld_screen_rect).
+RectF handheld_screen(const RectF& shell, double hs, bool gba, bool sgb) {
+    const app::ScreenRect r = app::handheld_screen_rect(
+        shell.x, shell.y, hs, gba ? app::ScreenShape::GameBoyAdvance : sgb ? app::ScreenShape::SuperGameBoy : app::ScreenShape::GameBoy);
+    return RectF{r.x, r.y, r.w, r.h};
 }
 std::string fmt_rect(const RectF& r) {
     char b[80];
@@ -97,7 +96,7 @@ void HostApp::ask_turn_off_for(int index) {
     g_ui.play(Sfx::Prompt);
 }
 
-bool HostApp::start_game(int index) {
+bool HostApp::start_game(int index, bool cable) {
     if (index < 0 || index >= (int)m_games.size()) return false;
     // A cart whose folder is gone, or that this version cannot play yet.
     const app::PlayRoute way = route(index);
@@ -154,10 +153,10 @@ bool HostApp::start_game(int index) {
         open_transfer_pak(index); // it starts the game
         return false;
     }
-    return start_session(index, {});
+    return start_session(index, {}, cable);
 }
 
-bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
+bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cable) {
     const app::InstalledGame& g = m_games[index];
     if (!runtime_ready()) { // before any handheld is made
         show_toast(play_block_reason());
@@ -165,76 +164,23 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
         PV_LOG("Play: %s refused, the game runtime is not ready", g.game.id.c_str());
         return false;
     }
-    const std::string save_id = m_library->cartridge_save(g.game.id);
-    if (m_library->is_locked(save_id)) {
-        show_toast(tr(Str::SvLockedToast));
-        g_ui.play(Sfx::Error);
-        PV_LOG("Play: %s refused, save %s is in use", g.game.id.c_str(), save_id.c_str());
-        return false;
+    double k = 3.0;
+    if (!is_n64(index)) {
+        const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), page_w(), page_h());
+        k = slot.empty() ? 3.0 : slot.back().scale;
     }
-    app::SessionSettings s;
-    s.game = g;
-    s.save_id = save_id;
-    s.paks = std::move(paks);
-    s.volume = 0; // fades in as it takes focus
-    s.muted = true;
-    if (m_runtime) {
-        if (m_fw && m_fw->status().working) {
-            show_toast(tr(Str::FwWaiting));
-            return false;
-        }
-        // The game runtime plays it: RetroArch reads its level from the config, from Settings.
-        app::RuntimeGame rt;
-        const auto& pins = m_runtime->pins();
-        rt.install = m_runtime->paths().install;
-        rt.exe = rt.install / platform::path_from_utf8(pins.executable);
-        for (const auto& [core, rel] : pins.cores)
-            if (core == g.game.core) rt.core = rt.install / platform::path_from_utf8(rel);
-        // A core this version pins that the installed runtime does not have: an install from before
-        // it was pinned waits for the runtime's update; any other is damaged (Check files, Repair).
-        if (std::error_code ec; rt.core.empty() || !std::filesystem::is_regular_file(rt.core, ec)) {
-            show_toast(tr(m_rt.installed_set < pins.set_version ? Str::PlayNeedsRuntimeUpdate : Str::PlayRuntimeDamaged));
-            g_ui.play(Sfx::Error);
-            PV_LOG("Play: %s refused, the game runtime has no %s core (installed set %d)", g.game.id.c_str(),
-                   g.game.core.c_str(), m_rt.installed_set);
-            return false;
-        }
-        rt.owner = s3d::Platform::Windows::Window::GetHWND();
-        if (is_n64(index)) { // the TV's screen; Stadium runs alone
-            const app::TvLayout l = app::tv_layout(page_w(), (int)page_h(), px(124));
-            rt.width = (int)l.screen.w;
-            rt.height = (int)l.screen.h;
-        } else {
-            const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), page_w(), page_h());
-            const double k = slot.empty() ? 3.0 : slot.back().scale;
-            const RectF scr = handheld_screen(RectF{0, 0, 0, 0}, k / 3.0, g.game.gba());
-            rt.width = (int)scr.w;
-            rt.height = (int)scr.h;
-        }
-        for (int b = 0; b < app::kGbButtonCount && b < (int)rt.keys.size(); b++) {
-            const int key = m_cfg.bindings.key[b];
-            rt.keys[b] = key == app::kNoBinding ? 0 : key;
-        }
-        std::vector<int> taken;
-        for (const auto& h : m_hh) taken.push_back(h->controller_index);
-        rt.controller_index = app::free_controller_slot(taken);
-        rt.force_mute = m_opts.mute;
-        rt.test_channel = m_opts.test_pads && m_opts.mute;
-        rt.account = session_account(); // none in muted runs (an inert one for the checks)
-        rt.account_live = m_ra_live;
-        s.runtime = rt;
-        const app::GameGain gain = app::game_gain(1.0, m_cfg.app_volume, m_opts.mute); // a new game takes focus
-        s.volume = m_cfg.app_volume;
-        s.muted = gain.muted;
-    }
+    std::vector<int> taken;
+    for (const auto& h : m_hh) taken.push_back(h->controller_index);
+    const int slot = app::free_controller_slot(taken);
+    app::CoreChoice chosen;
+    auto session = make_session(index, std::move(paks), cable, k, slot, m_next_serial, &chosen);
+    if (!session) return false;
     auto h = std::make_unique<Handheld>();
     h->serial = m_next_serial++;
     h->game = index;
-    if (s.runtime) h->controller_index = s.runtime->controller_index;
-    // Its cable goes through the relay.
-    s.link_id = h->serial;
-    s.relay = &m_relay;
-    h->session = std::make_unique<app::Session>(*m_library, s);
+    h->sgb = h->drawn_sgb = chosen.super_game_boy;
+    if (m_runtime) h->controller_index = slot;
+    h->session = std::move(session);
     h->session->start();
     // The first cart leaves the shelf; later ones leave the top row.
     if (m_hh.empty()) {
@@ -252,17 +198,99 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
-    PV_LOG("Play: %s (save %s), %zu running", g.game.id.c_str(), save_id.c_str(), m_hh.size());
+    PV_LOG("Play: %s (save %s) on %s%s, %zu running", g.game.id.c_str(), m_hh.back()->session->save_id().c_str(),
+           chosen.core.c_str(), chosen.super_game_boy ? " as a Super Game Boy" : "", m_hh.size());
     return true;
+}
+
+std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::PakCart> paks, bool cable, double k,
+                                                    int controller_index, uint64 link_id, app::CoreChoice* chosen) {
+    const app::InstalledGame& g = m_games[index];
+    const std::string save_id = m_library->cartridge_save(g.game.id);
+    if (m_library->is_locked(save_id)) {
+        show_toast(tr(Str::SvLockedToast));
+        g_ui.play(Sfx::Error);
+        PV_LOG("Play: %s refused, save %s is in use", g.game.id.c_str(), save_id.c_str());
+        return nullptr;
+    }
+    // Red and Blue with no cable: mGBA as a Super Game Boy; with one, and every other game: its own core.
+    const app::CoreChoice choice = app::core_for_start(g.game, cable, sgb_allowed());
+    if (chosen) *chosen = choice;
+    app::SessionSettings s;
+    s.game = g;
+    s.game.game.core = choice.core;
+    s.super_game_boy = choice.super_game_boy;
+    s.save_id = save_id;
+    s.paks = std::move(paks);
+    s.volume = 0; // fades in as it takes focus
+    s.muted = true;
+    if (m_runtime) {
+        if (m_fw && m_fw->status().working) {
+            show_toast(tr(Str::FwWaiting));
+            return nullptr;
+        }
+        // The game runtime plays it: RetroArch reads its level from the config, from Settings.
+        app::RuntimeGame rt;
+        const auto& pins = m_runtime->pins();
+        rt.install = m_runtime->paths().install;
+        rt.exe = rt.install / platform::path_from_utf8(pins.executable);
+        for (const auto& [core, rel] : pins.cores)
+            if (core == choice.core) rt.core = rt.install / platform::path_from_utf8(rel);
+        // A core this version pins that the installed runtime does not have: an install from before
+        // it was pinned waits for the runtime's update; any other is damaged (Check files, Repair).
+        if (std::error_code ec; rt.core.empty() || !std::filesystem::is_regular_file(rt.core, ec)) {
+            show_toast(tr(m_rt.installed_set < pins.set_version ? Str::PlayNeedsRuntimeUpdate : Str::PlayRuntimeDamaged));
+            g_ui.play(Sfx::Error);
+            PV_LOG("Play: %s refused, the game runtime has no %s core (installed set %d)", g.game.id.c_str(),
+                   choice.core.c_str(), m_rt.installed_set);
+            return nullptr;
+        }
+        rt.owner = s3d::Platform::Windows::Window::GetHWND();
+        if (is_n64(index)) { // the TV's screen; Stadium runs alone
+            const app::TvLayout l = app::tv_layout(page_w(), (int)page_h(), px(124));
+            rt.width = (int)l.screen.w;
+            rt.height = (int)l.screen.h;
+        } else {
+            const RectF scr = handheld_screen(RectF{0, 0, 0, 0}, k / 3.0, g.game.gba(), choice.super_game_boy);
+            rt.width = (int)scr.w;
+            rt.height = (int)scr.h;
+        }
+        for (int b = 0; b < app::kGbButtonCount && b < (int)rt.keys.size(); b++) {
+            const int key = m_cfg.bindings.key[b];
+            rt.keys[b] = key == app::kNoBinding ? 0 : key;
+        }
+        rt.controller_index = controller_index;
+        rt.force_mute = m_opts.mute;
+        rt.test_channel = m_opts.test_pads && m_opts.mute;
+        rt.account = session_account(); // none in muted runs (an inert one for the checks)
+        rt.account_live = m_ra_live;
+        s.runtime = rt;
+        const app::GameGain gain = app::game_gain(1.0, m_cfg.app_volume, m_opts.mute); // a new game takes focus
+        s.volume = m_cfg.app_volume;
+        s.muted = gain.muted;
+    }
+    // Its cable goes through the relay; the handheld's serial is its number there (the same
+    // serial when it starts again on the other core).
+    s.link_id = link_id;
+    s.relay = &m_relay;
+    return std::make_unique<app::Session>(*m_library, s);
 }
 
 void HostApp::request_turn_off(Handheld& h) {
     if (!h.session || h.off_t >= 0) return;
     close_handheld_menu();
+    if (h.restart != Handheld::Restart::None && !h.off_wanted) {
+        // Turned off while it turns off to start again: it ends instead (its save is stored as for any turn off).
+        h.off_wanted = true;
+        PV_LOG("restart: %s turned off by the player: it does not start again", h.session->instance_id().c_str());
+        g_ui.play(Sfx::Tick);
+        return;
+    }
     if (h.session->turn_off_requested()) {
         // A second Turn off while the game is still saving: warn first.
         m_modal = Modal::MidSave;
         m_midsave_serial = h.serial;
+        m_midsave_instance = h.session->instance_id();
         m_modal_t = 0;
         m_modal_focus = 0;
         g_ui.play(Sfx::Prompt);
@@ -344,12 +372,36 @@ void HostApp::update_handheld(Handheld& h, int index) {
     const bool glow = focused && m_zone == Zone::Content && page_has_keys() && !m_host_has_game_keys;
     h.glow = app::fade_toward(h.glow, glow ? 1.0 : 0.0, dt, g_ui.animations ? kGlowFade : kQuickFade);
 
+    // Turned off to start again on the other core: the new session takes over the same handheld.
+    if (h.session && h.session->finished() && h.off_t < 0 && h.restart != Handheld::Restart::None) {
+        const auto out = h.session->outcome();
+        const app::RelaunchStep step =
+            app::relaunch_step(out ? out->end : app::SessionEnd::None, out ? out->commit_error : std::string(), h.ra_end_seen,
+                               m_closing || m_modal == Modal::ConfirmClose, h.off_wanted);
+        if (step == app::RelaunchStep::Wait) return; // its last unlocks are taken first (poll_progress, next frame)
+        if (step == app::RelaunchStep::Start && relaunch(h)) return;
+        if (step == app::RelaunchStep::End)
+            PV_LOG("restart: %s is not started again (%s)", h.session->instance_id().c_str(),
+                   h.off_wanted ? "turned off by the player" : m_closing || m_modal == Modal::ConfirmClose ? "the app is closing"
+                                                                                                          : "it did not turn off cleanly");
+    }
+    if (h.restarting && h.session && (h.session->window_shown() || h.session->finished())) {
+        h.restarting = false;
+        h.drawn_sgb = h.sgb;
+        PV_LOG("restart: %s shows again %.1f s after the restart was asked", h.session->instance_id().c_str(),
+               Scene::Time() - h.restart_t);
+        // The keyboard stays with the focused game: a game started again in the background never takes it.
+        if (m_focus >= 0 && m_focus < (int)m_hh.size() && m_modal == Modal::None) m_pending_game_focus = m_hh[m_focus]->serial;
+    }
     if (h.session && h.session->finished() && h.off_t < 0) {
+        h.restart = Handheld::Restart::None;
+        h.restarting = false;
+        h.drawn_sgb = h.sgb;
         h.ended = h.session->outcome();
         h.off_t = 0;
         if (m_pending_game_focus == h.serial) m_pending_game_focus = 0;
         if (m_menu_serial == h.serial) close_handheld_menu();
-        if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) m_modal = Modal::None;
+        if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) m_modal = Modal::None, m_midsave_serial = 0;
         g_ui.play(Sfx::PowerOff);
         // Focus moves to the nearest neighbour that still runs.
         if (index == m_focus) {
@@ -471,7 +523,7 @@ void HostApp::draw_stage() {
         const bool audible = app::is_audible(i, m_focus, h.off_t >= 0) && m_cfg.app_volume > 0;
         draw_handheld(h, shells[i], hs, powered, open, audible);
         // Where a game in the game runtime shows its own window this frame (see place_game_windows).
-        h.screen = handheld_screen(shells[i], hs, game_is_gba(h.game));
+        h.screen = handheld_screen(shells[i], hs, game_is_gba(h.game), h.sgb);
         h.screen_open = powered && open >= 1.0;
         h.settled = h.x == slots[i].x && h.k == slots[i].scale && h.play_t >= g_ui.dur(kSeat) && h.off_t < 0;
 
@@ -743,7 +795,7 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
 
     // Lens and screen
     rect(30, 30, 520, 472).rounded(18 * hs, 18 * hs, 44 * hs, 18 * hs).draw(t.lens);
-    const RectF scr = handheld_screen(shell, hs, gba);
+    const RectF scr = handheld_screen(shell, hs, gba, h.drawn_sgb);
     scr.draw(t.screen_off);
     if (powered && open > 0) {
         const double oh = std::max(scr.h * ease_out(open), 2.0 * hs);
@@ -770,6 +822,10 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
             const RectF bar{scr.x, scr.center().y - 36 * hs, scr.w, 72 * hs};
             bar.draw(with_alpha(t.screen_off, 0.92));
             text_center(tr(Str::SavingOneMoment), 24 * hs / g_ui.u, bar.center(), t.ink_muted);
+        } else if (h.restarting && h.off_t < 0) { // started again on the other core: its last still until it shows
+            const RectF bar{scr.x, scr.center().y - 36 * hs, scr.w, 72 * hs};
+            bar.draw(with_alpha(t.screen_off, 0.92));
+            text_center(tr(Str::Restarting), 24 * hs / g_ui.u, bar.center(), t.ink_muted);
         }
     }
 
@@ -1057,8 +1113,11 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
 std::vector<app::LinkGame> HostApp::link_games() const {
     std::vector<app::LinkGame> out;
     for (const auto& h : m_hh) {
-        // A game can take a cable once its link port is open.
-        const bool live = h->live() && !h->session->turn_off_requested() && m_relay.has_port(h->serial);
+        // A game can take a cable once its link port is open. A Super Game Boy game can too (it
+        // starts again on Gambatte, after the player's yes) when a port would be allowed.
+        app::CableSide side = cable_side(*h);
+        side.has_cable = false; // the partner list leaves out games with a cable by itself
+        const bool live = app::can_take_cable(side);
         out.push_back({h->serial, h->game >= 0 ? m_games[h->game].game.id : std::string(), live});
     }
     return out;
@@ -1074,14 +1133,54 @@ String HostApp::handheld_name(uint64 serial) const {
     return String();
 }
 
+// The new cart boots on Gambatte (no dialog of its own). A partner on mGBA has to start again:
+// the player is asked first, and nothing starts on Cancel.
 void HostApp::start_connected(int index) {
     const uint64 partner = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
-    if (!start_game(index) || partner == 0) return;
+    if (const Handheld* p = handheld_by_serial(partner); p && app::start_connected_asks_first(cable_side(*p)))
+        return ask_relink(partner, 0, index);
+    if (!start_game(index, partner != 0) || partner == 0) return;
     connect_cable(partner, m_hh.back()->serial); // plugs in once the new game runs
 }
 
-// `a`: the handheld the cable starts from.
+// `a`: the handheld the cable starts from. A game on mGBA as a Super Game Boy has no cable: the
+// player is asked to let it start again on Gambatte first.
 void HostApp::connect_cable(uint64 a, uint64 b) {
+    for (uint64 s : {a, b})
+        if (const Handheld* h = handheld_by_serial(s); h && h->sgb) return ask_relink(a, b, -1);
+    plug_cable(a, b);
+}
+
+app::CableSide HostApp::cable_side(const Handheld& h) const {
+    app::CableSide s;
+    s.game = h.serial;
+    s.id = h.game >= 0 && h.game < (int)m_games.size() ? m_games[h.game].game.id : std::string();
+    s.live = h.live() && !h.session->turn_off_requested() && h.restart == Handheld::Restart::None;
+    s.super_game_boy = h.sgb;
+    s.has_port = m_relay.has_port(h.serial);
+    s.cable_possible = h.session && h.session->cable_possible();
+    s.has_cable = app::cable_of(all_cables(), h.serial) != nullptr;
+    return s;
+}
+
+bool HostApp::sgb_allowed() const {
+    if (m_opts.no_sgb || !m_runtime) return false;
+    for (const auto& [core, rel] : m_runtime->pins().cores)
+        if (core == "mgba") {
+            std::error_code ec;
+            return std::filesystem::is_regular_file(m_runtime->paths().install / platform::path_from_utf8(rel), ec);
+        }
+    return false;
+}
+
+bool HostApp::restart_pending() const {
+    if (m_relink) return true;
+    for (const auto& h : m_hh)
+        if (h->restart != Handheld::Restart::None || h->restarting) return true;
+    return false;
+}
+
+void HostApp::plug_cable(uint64 a, uint64 b) {
     const uint64 id = m_relay.connect(a, b);
     if (id == 0) { // one of them has just stopped or been joined to another
         PV_LOG("the link cable could not be connected");
@@ -1097,7 +1196,26 @@ void HostApp::connect_cable(uint64 a, uint64 b) {
 }
 
 void HostApp::unplug_cable(uint64 cable) {
+    for (const app::Cable& c : all_cables())
+        if (c.id == cable) queue_sgb_offer({c.a, c.b});
     m_relay.unplug(cable);
+}
+
+// A game that started as a Super Game Boy and is on Gambatte only for a cable now gone is offered
+// the way back once the unplug has played.
+void HostApp::queue_sgb_offer(const std::vector<uint64>& serials) {
+    bool queued = false;
+    for (uint64 s : serials) {
+        const Handheld* h = handheld_by_serial(s);
+        if (h && h->session &&
+            app::sgb_offer_eligible(h->from_sgb, h->live(), h->session->turn_off_requested(),
+                                    h->restart != Handheld::Restart::None, false) &&
+            std::find(m_sgb_offer.begin(), m_sgb_offer.end(), s) == m_sgb_offer.end()) {
+            m_sgb_offer.push_back(s);
+            queued = true;
+        }
+    }
+    if (queued) m_sgb_offer_at = Scene::Time() + g_ui.dur(kPlugOut) + 0.3;
 }
 
 // Follows the relay: a cable is drawn from the moment both games were told, and
@@ -1112,6 +1230,7 @@ void HostApp::update_cables() {
             if (c.out_t < 0) {
                 c.out_t = 0;
                 if (m_cable_menu == c.id) m_cable_menu = 0;
+                queue_sgb_offer({c.a, c.b}); // the partner gone too (queued once: an unplug did it already)
                 if (c.plugged) {
                     g_ui.play(Sfx::Seat);
                     show_link_toast(tr(Str::CableUnplugged), c.names);

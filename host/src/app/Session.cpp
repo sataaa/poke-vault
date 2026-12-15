@@ -432,6 +432,8 @@ void Session::runtime_worker() {
     cfg.runtime = rt.install;
     cfg.dir = session_dir;
     cfg.core = g.game.core;
+    cfg.super_game_boy = m_settings.super_game_boy;
+    PV_LOG("[%s] core %s%s", instance.c_str(), g.game.core.c_str(), cfg.super_game_boy ? " (Super Game Boy)" : "");
     cfg.transfer_pak = n64 && !m_settings.paks.empty();
     cfg.width = rt.width;
     cfg.height = rt.height;
@@ -490,7 +492,8 @@ void Session::runtime_worker() {
     const std::string program = path_utf8(rt.exe.lexically_normal());
     // The link cable needs Winsock in RetroArch, which only its command interface starts: a game
     // without a verified block rule has no link port.
-    if (m_settings.relay && runtime_link_game(g.game.id)) {
+    // A Super Game Boy game has none: mGBA has no cable (it starts again on Gambatte for one).
+    if (wants_link_port(g.game.id, m_settings.super_game_boy, m_settings.relay != nullptr)) {
         if (commands_protected(program)) {
             cfg.link_port = m_settings.relay->open_port(m_settings.link_id);
             PV_LOG("[%s] link port %u", instance.c_str(), (unsigned)cfg.link_port);
@@ -596,6 +599,7 @@ void Session::runtime_worker() {
         m_impl->commands = commands;
     }
     m_has_frame = true;
+    m_cable_possible = m_settings.super_game_boy && commands && runtime_link_game(g.game.id);
     m_phase = SessionPhase::Running;
     PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
     // RetroArch read its config at start and never reads it again: the account leaves it now
@@ -694,6 +698,10 @@ void Session::runtime_worker() {
     }
     PV_LOG("[%s] %s", instance.c_str(),
            exited ? "RetroArch quit with an error" : m_kill ? "ended without waiting" : "RetroArch did not quit in time");
+    // RetroArch is killed now: an unlock it had not sent yet is lost (the player asks for it by hand).
+    if (!exited && account && account->achievements())
+        PV_LOG("[%s] RetroArch killed with achievements on: an unlock not yet sent may need a manual unlock request",
+               instance.c_str());
     if (exited) {
         out.has_exit_code = true;
         out.exit_code = code;

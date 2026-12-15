@@ -181,7 +181,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|stage|cable|sgb|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -224,6 +224,7 @@ public:
             else if (o.what == "gba") gba();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
+            else if (o.what == "sgb") sgb();
             else if (o.what == "menus") menus();
             else if (o.what == "dex") dex();
             else if (o.what == "pad") pad();
@@ -323,6 +324,9 @@ private:
         std::wstring cmd = quoted((app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
         if (options.find(L"--mute") != std::wstring::npos)
             cmd += (m_confirm_close ? L" --confirm-close" : L"") + std::wstring(L" --data-dir ") + quoted(paths.root.wstring());
+        // Every check but sgb keeps Red and Blue on Gambatte, as they were tested before the Super Game
+        // Boy colours (only a muted run with its own data folder takes the option).
+        if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb") cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = L"pokevault-check";
@@ -1374,6 +1378,229 @@ private:
             require(app::gen1::check(read_file(reader.canonical_path(id))) == app::gen1::Check::Ok, "a save is not valid after quit");
         say("PASS window cable: plugged in, the plug ends pulsed while connecting, one 'connected' toast once both games talked, "
             "every link toast clear of the game screens, unplugged with both games running on, both saves valid after quit");
+    }
+
+    // Red and Blue as Super Game Boys on mGBA, the cable that starts them again on Gambatte (after
+    // a Cancel, then a yes), the link, the unplug and the way back. Watched for flashes all along.
+    void sgb() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        {
+            const auto text = read_file(o.app / "games.json");
+            std::string err;
+            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+            app::InstalledGame red, blue;
+            for (const auto& g : catalog) {
+                if (g.id == "pokered") red.game = g;
+                if (g.id == "pokeblue") blue.game = g;
+            }
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed({red, blue});
+            require(library.import_save("pokeblue", o.save_b, &m_blue, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string());
+            if (library.cartridge_save("pokeblue") != m_blue) library.swap("pokeblue", m_blue);
+        }
+        const auto red_before = read_file(o.save_a), blue_before = read_file(o.save_b);
+        const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
+        FlashWatch watch(m_desk ? m_desk : (m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL)));
+        watch.start();
+        const auto t0 = Clock::now();
+        // Plugged at 15 s (answered Cancel), again at 21 s (answered Restart); unplugged at 200 s
+        // (the offer answered Restart: both back on mGBA).
+        const HWND w = start(L" --play pokered,pokeblue --mute --test-pads --unplug-at 200"
+                             L" --then-open wait-15,plug-1-2,wait-3,plug-1-2 --answer-restart cancel,restart,restart");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 2, 40);
+        std::string log = wait_log("[pokeblue-1] core mgba (Super Game Boy)", 5);
+        require(log.find("[pokered-1] core mgba (Super Game Boy)") != std::string::npos, "Red does not run on mGBA as a Super Game Boy");
+        require(log.find("[pokered-1] link port") == std::string::npos && log.find("[pokeblue-1] link port") == std::string::npos,
+                "a game on mGBA has a link port");
+        for (const char* inst : {"pokered-1", "pokeblue-1"}) {
+            const std::string co = text_of(paths.sessions() / inst / "config" / "core-options.cfg");
+            require(co.find("mgba_gb_model = \"Super Game Boy\"") != std::string::npos && co.find("mgba_sgb_borders = \"ON\"") != std::string::npos,
+                    std::string(inst) + " is not set up as a Super Game Boy with its border");
+            require(text_of(paths.sessions() / inst / "retroarch.cfg").find("cheevos_enable = \"false\"") != std::string::npos,
+                    "achievements are not off in a muted run");
+            require(!fs::exists(paths.sessions() / inst / "system" / "sgb_bios.bin"), "a Super Game Boy BIOS is in the session");
+        }
+        Sleep(4000); // the game sends its border and colours
+        auto game_rects = [&](std::vector<RECT>* rects) {
+            rects->clear();
+            for (const WinState& s : live_games(w)) {
+                require(!(s.style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)) && (s.ex & WS_EX_TOOLWINDOW), "a game window is not the app's");
+                rects->push_back(s.r);
+            }
+        };
+        std::vector<RECT> sgb_rects, gb_rects;
+        game_rects(&sgb_rects);
+        require(sgb_rects.size() == 2, "two game windows were expected");
+        POINT origin{0, 0};
+        ClientToScreen(w, &origin);
+        require(capture(w, "sgb-live-host"), "the app's picture is empty");
+        std::vector<uint8_t> comp = m_last;
+        for (const WinState& s : live_games(w)) {
+            const int gw = s.r.right - s.r.left, gh = s.r.bottom - s.r.top;
+            require(std::abs(gw * 7 - gh * 8) <= 8, "a Super Game Boy window is not 8:7 (" + std::to_string(gw) + "x" + std::to_string(gh) + ")");
+            const RECT c{s.r.left - origin.x, s.r.top - origin.y, s.r.right - origin.x, s.r.bottom - origin.y};
+            require(fits_drawn_screen(c), "a Super Game Boy window does not sit exactly on its drawn screen");
+            std::vector<uint8_t> gpx;
+            int pw = 0, ph = 0;
+            require(window_picture(s.w, &gpx, &pw, &ph) && platform::is_first_frame((const uint32_t*)gpx.data(), gpx.size() / 4),
+                    "a Super Game Boy window shows no picture");
+            // The border's colours around the game: more than the four shades of a plain Game Boy.
+            std::set<uint32_t> colours;
+            for (size_t i = 0; i + 3 < gpx.size(); i += 4) colours.insert((uint32_t)gpx[i] | gpx[i + 1] << 8 | gpx[i + 2] << 16);
+            say("  Super Game Boy window %dx%d at %ld,%ld: %zu colours", gw, gh, c.left, c.top, colours.size());
+            require(colours.size() > 4, "the Super Game Boy picture has no colours beyond a Game Boy's four");
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++) {
+                    const int cx = c.left + x, cy = c.top + y;
+                    if (cx < 0 || cy < 0 || cx >= m_last_w || cy >= m_last_h) continue;
+                    memcpy(&comp[((size_t)cy * m_last_w + cx) * 4], &gpx[((size_t)y * pw + x) * 4], 4);
+                }
+        }
+        pictures::write_png_bgra(o.out / "sgb-live.png", comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
+        // The command interface on mGBA: a memory read answers (the live Pokédex reads this way).
+        {
+            platform::RetroArchCommands ch;
+            uint16_t c = 0, d = 0;
+            test_ports("pokered-1", &c, &d);
+            require(ch.attach(c, d, session_cfg_file("pokered-1")), "cannot reach Red's test channel on mGBA");
+            std::vector<uint8_t> a;
+            require(ch.read(0xD2F7, 19, &a) && a.size() == 19, "a memory read on mGBA got no answer");
+            say("  memory read on mGBA answered (19 bytes of the owned flags)");
+        }
+
+        // The first plug: the dialog, Cancel focused; Cancel changes nothing.
+        log = wait_log("restart dialog: ", 30);
+        require(log.find("(Cancel focused)") != std::string::npos, "the restart dialog does not open on Cancel");
+        Sleep(600);
+        require(capture(w, "sgb-dialog"), "cannot capture the restart dialog");
+        log = wait_log("restart dialog answered: Cancel", 10);
+        Sleep(1500);
+        require(log.find("restart: pokered") == std::string::npos && log.find("restart: pokeblue") == std::string::npos &&
+                    log.find("plugged in") == std::string::npos,
+                "Cancel restarted a game or plugged a cable");
+        require(live_games(w).size() == 2, "after Cancel both games are not running on");
+        say("  plug 1: the dialog named both games with Cancel focused; Cancel left both on mGBA, no cable");
+
+        // The second plug, answered Restart: both stored, started again on Gambatte, the cable plugs in.
+        log = wait_log("restart dialog answered: Restart and connect", 30);
+        const auto asked = Clock::now();
+        log = wait_log("restart: both games run on Gambatte; the cable plugs in", 60);
+        say("  restarted and back in %.1f s", seconds_since(asked));
+        for (const char* inst : {"pokered-1", "pokeblue-1"}) {
+            require(log.find(std::string("restart: ") + inst + " turned off in ") != std::string::npos, std::string(inst) + " did not turn off for the restart");
+            require(log.find("[" + std::string(inst) + "] SAVE_FILES before WM_CLOSE: status received") != std::string::npos,
+                    std::string(inst) + ": no save flush on mGBA");
+        }
+        require(count_of(log, "starting again on gambatte") == 2, "not both games started again on Gambatte");
+        require(count_of(log, "session ended (1, problem 0), committed=1") >= 2, "the mGBA sessions did not end clean and stored");
+        // The saves after a title-screen visit on mGBA: the same bytes (the cartridge RAM, raw). Read
+        // as files: loading the library here would take the running games' locks for stale ones.
+        {
+            const auto red_after = read_file(paths.saves() / (m_red + ".sav")), blue_after = read_file(paths.saves() / (m_blue + ".sav"));
+            require(red_after.size() == 32768 && blue_after.size() == 32768, "a save is not 32 KiB after mGBA");
+            require(red_after == red_before && blue_after == blue_before, "mGBA changed a save it only booted");
+            say("  saves after mGBA: 32768 bytes each, identical to the imported ones");
+        }
+        wait_log("plugged in (connecting)", 40);
+        wait_log("connecting, the plug ends pulse", 20);
+        wait_log_count("shows again ", 2, 30);
+        log = text_of(paths.host_log());
+        for (size_t at = log.find("restart: p"); at != std::string::npos; at = log.find("restart: p", at + 9))
+            say("  %s", log.substr(at, log.find('\n', at) - at).c_str());
+        game_rects(&gb_rects);
+        require(gb_rects.size() == 2, "two game windows were expected after the restart");
+        for (const RECT& r : gb_rects) {
+            const int gw = r.right - r.left, gh = r.bottom - r.top;
+            require(std::abs(gw * 9 - gh * 10) <= 10, "a Game Boy window is not 10:9 after the restart");
+        }
+
+        // Linked: both games to the Cable Club over their (new) test channels.
+        platform::RetroArchCommands ch[2];
+        const char* instances[2] = {"pokered-1", "pokeblue-1"};
+        for (int i = 0; i < 2; i++) {
+            uint16_t c = 0, d = 0;
+            test_ports(instances[i], &c, &d);
+            require(ch[i].attach(c, d, session_cfg_file(instances[i])), "cannot reach the test channel of " + std::string(instances[i]));
+        }
+        std::string errors[2];
+        std::atomic<int> at_counter{0};
+        std::thread players[2];
+        for (int i = 0; i < 2; i++)
+            players[i] = std::thread([&, i] {
+                try {
+                    linkplay::RuntimePad pad(ch[i]);
+                    linkplay::Player p(pad, i ? "pokeblue" : "pokered", 11 + i);
+                    p.boot();
+                    p.walk_to_counter();
+                    at_counter++;
+                    while (at_counter < 2) p.wait_frames(2);
+                    if (i == 1) p.wait_frames(60 * 3);
+                    for (int tries = 0; tries < 6 && !p.talk_at_counter(); tries++) p.wait_frames(30);
+                    p.choose_room(false);
+                } catch (const std::exception& e) {
+                    errors[i] = e.what();
+                }
+            });
+        for (auto& t : players) t.join();
+        require(errors[0].empty() && errors[1].empty(), "a game did not reach the Cable Club: " + errors[0] + " " + errors[1]);
+        wait_log("the games talk", 20);
+        Sleep(1500);
+        require(capture(w, "sgb-linked"), "cannot capture the linked games");
+        log = text_of(paths.host_log());
+        require(count_of(log, "link toast 'Link cable connected'") == 1, "not exactly one 'connected' toast");
+        require(log.find("COVERS A SCREEN") == std::string::npos, "a link toast covered a game screen");
+        say("  linked after the restart: the games talk, one 'connected' toast (sgb-linked.png)");
+
+        // The unplug offers the way back; Restart: both on mGBA again, with their border.
+        wait_log("--unplug-at: taking out 1 cable", 200);
+        log = wait_log("Super Game Boy offer: ", 15);
+        require(log.find("(Keep playing focused)") != std::string::npos, "the offer does not open on Keep playing");
+        Sleep(600);
+        require(capture(w, "sgb-offer"), "cannot capture the offer");
+        wait_log("Super Game Boy offer answered: Restart", 10);
+        wait_log_count("starting again on mgba as a Super Game Boy", 2, 60);
+        wait_log_count("shows again ", 4, 40);
+        Sleep(2000);
+        std::vector<RECT> back;
+        game_rects(&back);
+        require(back.size() == 2, "two game windows were expected after the way back");
+        for (const RECT& r : back) {
+            const int gw = r.right - r.left, gh = r.bottom - r.top;
+            require(std::abs(gw * 7 - gh * 8) <= 8, "a game is not back at 8:7 after the way back");
+        }
+        require(capture(w, "sgb-back"), "cannot capture after the way back");
+        say("  unplugged: the offer opened on Keep playing; Restart brought both back on mGBA at 8:7 (sgb-back.png)");
+        close_normally(w, 40);
+        watch.stop();
+
+        // No flash: every RetroArch window seen was the app's, on a drawn screen, at one of its two sizes.
+        std::vector<RECT> allowed = sgb_rects;
+        allowed.insert(allowed.end(), gb_rects.begin(), gb_rects.end());
+        allowed.insert(allowed.end(), back.begin(), back.end());
+        const auto seen = watch.seen();
+        require(!seen.empty(), "the watch never saw a game window");
+        for (const auto& v : seen) {
+            bool ok = false;
+            for (const RECT& r : allowed) ok = ok || EqualRect(&v.s.r, &r);
+            if (!ok || v.s.owner != w || !(v.s.ex & WS_EX_TOOLWINDOW) || (v.s.style & (WS_CAPTION | WS_THICKFRAME)))
+                throw Failure("a RetroArch window could be seen at " + std::to_string(v.t) + " s outside the drawn screens or not as the app's: " +
+                              describe(v.s));
+        }
+        say("  no flash: a RetroArch window could be seen %zu times, always on a drawn screen at its 8:7 or 10:9 size", seen.size());
+        no_locks_left();
+        app::SaveLibrary reader(paths);
+        std::string err;
+        reader.load(&err);
+        for (const std::string& id : {m_red, m_blue})
+            require(app::gen1::check(read_file(reader.canonical_path(id))) == app::gen1::Check::Ok, "a save is not valid after quit");
+        require(!fs::exists(o.data / "appdata" / "RetroArch"), "RetroArch wrote to APPDATA");
+        require(listing(o.runtime) == runtime_before, "something in the game runtime folder changed");
+        require(listing(o.roms) == roms_before, "something in the ROMs folder changed");
+        say("  the whole run took %.0f s", seconds_since(t0));
+        say("PASS window sgb");
     }
 
     // After `opened` is in host.log, waits for `count` new "menu label" lines, takes a picture and
@@ -4850,7 +5077,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -4928,7 +5155,7 @@ int window_main(int argc, char** argv) {
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if (o.what == "gba" && o.runtime.empty()) return usage_window("gba needs --runtime-dir (an installed game runtime with mGBA)");
-    if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
+    if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "sgb" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
     if ((o.what == "pad" || o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("pad and frame need --save-a (Red's save), --runtime-dir (an installed game runtime) and --roms");
@@ -4948,7 +5175,7 @@ int window_main(int argc, char** argv) {
         if (o.silver.empty()) o.silver = saves / "silver_cable.sav";
     }
     // The cable check: Blue's save beside Red's unless given.
-    if ((o.what == "cable" || o.what == "n64-interrupt") && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
+    if ((o.what == "cable" || o.what == "sgb" || o.what == "n64-interrupt") && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
     // Stadium 2's Gold save (with its clock block) beside Red's unless given.
     if (o.what == "n64-2" && o.gold.empty()) o.gold = fs::path(o.save_a).parent_path() / "gen2" / "gold_party_clock.sav";
     o.data = fs::absolute(o.data);

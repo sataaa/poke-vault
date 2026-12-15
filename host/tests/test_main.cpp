@@ -136,6 +136,10 @@ static void test_games_json() {
         CHECK(games[12].transfer_pak_games.size() == 6 && games[12].accepted.size() == 1);
         CHECK(games[12].accepted[0].rom_sha1 == "d8343e69a7dc63b869cf6361d87cde64444281d3");
         for (const auto& g : games) CHECK(!g.accepted.empty() && g.accepted[0].rom_sha1.size() == 40 && g.accepted[0].rom_size > 0);
+        // Super Game Boy colours: Red and Blue only, still Gambatte in the catalogue (the cable's core).
+        for (const auto& g : games)
+            CHECK(g.super_game_boy == (g.id == "pokered" || g.id == "pokeblue"));
+        CHECK(games[1].id == "pokeblue" && games[1].core == "gambatte");
     }
     app::parse_games_json("{ not json", &err);
     CHECK(!err.empty());

@@ -290,6 +290,44 @@ inline void run(const fs::path& golden_dir) {
         all.insert(all.end(), go.begin(), go.end());
         CHECK(app::hardcore_conflicts(all).empty());
     }
+    // Red and Blue on mGBA as a Super Game Boy: the model and its border, no BIOS, no GBA buttons,
+    // no link options; nothing in it breaks hardcore.
+    {
+        app::RetroArchSession sgb = s;
+        sgb.core = "mgba";
+        sgb.super_game_boy = true;
+        CHECK(!app::gba_session(sgb) && app::gba_session(gba) && !app::gba_session(s));
+        const app::Settings so = app::core_option_settings(sgb);
+        CHECK(value_of(so, "mgba_gb_model") == "Super Game Boy");
+        CHECK(value_of(so, "mgba_sgb_borders") == "ON");
+        CHECK(value_of(so, "mgba_use_bios") == "OFF" && value_of(so, "mgba_skip_bios") == "OFF");
+        CHECK(value_of(so, "mgba_force_gbp") == "<missing>");
+        for (const auto& [k, v] : so) CHECK(k.rfind("gambatte_", 0) != 0);
+        sgb.link_port = 56401; // never a link option on mGBA
+        for (const auto& [k, v] : app::core_option_settings(sgb)) CHECK(k.find("link") == std::string::npos);
+        const app::Settings sc = app::retroarch_settings(sgb);
+        CHECK(value_of(sc, "input_player1_l") == "nul" && value_of(sc, "input_player1_r") == "nul");
+        CHECK(value_of(sc, "input_player1_a") == value_of(app::retroarch_settings(s), "input_player1_a"));
+        CHECK(value_of(sc, "video_driver") == "d3d11");
+        std::set<std::string> once;
+        for (const auto& [k, v] : sc) CHECK(once.insert(k).second);
+        app::Settings all = sc;
+        all.insert(all.end(), so.begin(), so.end());
+        CHECK(app::hardcore_conflicts(all).empty());
+        // Each start is from the cartridge's save, never a save state.
+        CHECK(value_of(sc, "savestate_auto_load") == "false" && value_of(sc, "savestate_auto_save") == "false");
+        // The flag on a Gambatte session changes nothing (the golden configs hold).
+        {
+            app::RetroArchSession flagged = s;
+            flagged.super_game_boy = true;
+            CHECK(app::retroarch_settings(flagged) == app::retroarch_settings(s));
+            CHECK(app::core_option_settings(flagged) == app::core_option_settings(s));
+        }
+        // A Game Boy Advance game never gets the Super Game Boy model.
+        CHECK(value_of(go, "mgba_gb_model") == "<missing>" && value_of(go, "mgba_sgb_borders") == "<missing>");
+        // Gambatte keeps the Game Boy Color colours.
+        CHECK(value_of(app::core_option_settings(s), "gambatte_gb_colorization") == "auto");
+    }
     app::RetroArchSession other = s;
     other.core = "sameboy";
     CHECK(app::core_option_settings(other).empty());
@@ -332,6 +370,143 @@ inline void run(const fs::path& golden_dir) {
         CHECK(app::play_route("gba", "mgba", app::has_session_layout(game), true) == PlayRoute::Runtime);
         CHECK(app::play_route("gba", "mgba", app::has_session_layout(game), false) == PlayRoute::None);
         CHECK(app::play_route("gba", "gambatte", true, true) == PlayRoute::None);
+    }
+
+    g_test = "super game boy core choice";
+    {
+        app::CatalogGame red;
+        red.id = "pokered";
+        red.platform = "gb";
+        red.core = "gambatte";
+        red.super_game_boy = true;
+        app::CatalogGame blue = red;
+        blue.id = "pokeblue";
+        for (const app::CatalogGame& g : {red, blue}) {
+            const app::CoreChoice alone = app::core_for_start(g, false, true);
+            CHECK(alone.core == "mgba" && alone.super_game_boy);
+            const app::CoreChoice linked = app::core_for_start(g, true, true);
+            CHECK(linked.core == "gambatte" && !linked.super_game_boy);
+        }
+        // Never Yellow or Gen 2, even if a catalogue said so.
+        for (const char* id : {"pokeyellow", "pokegold", "pokesilver", "pokecrystal"}) {
+            app::CatalogGame g = red;
+            g.id = id;
+            CHECK(!app::super_game_boy_game(id));
+            CHECK(app::core_for_start(g, false, true).core == "gambatte" && !app::core_for_start(g, false, true).super_game_boy);
+        }
+        CHECK(app::super_game_boy_game("pokered") && app::super_game_boy_game("pokeblue"));
+        app::CatalogGame plain = red; // the catalogue entry without the flag
+        plain.super_game_boy = false;
+        CHECK(app::core_for_start(plain, false, true).core == "gambatte");
+        app::CatalogGame ruby;
+        ruby.id = "pokeruby";
+        ruby.platform = "gba";
+        ruby.core = "mgba";
+        CHECK(app::core_for_start(ruby, false, true).core == "mgba" && !app::core_for_start(ruby, false, true).super_game_boy);
+        app::CatalogGame stadium;
+        stadium.id = "pokestadium";
+        stadium.platform = "n64";
+        stadium.core = "mupen64plus_next";
+        CHECK(app::core_for_start(stadium, true, true).core == "mupen64plus_next");
+        // Started again on the other core only after a clean turn off.
+        using app::SessionEnd;
+        CHECK(app::restart_allowed(SessionEnd::TurnedOff, ""));
+        CHECK(!app::restart_allowed(SessionEnd::TurnedOff, "disk full"));
+        CHECK(!app::restart_allowed(SessionEnd::ForcedOff, ""));
+        CHECK(!app::restart_allowed(SessionEnd::Crashed, ""));
+        CHECK(!app::restart_allowed(SessionEnd::BootFailed, ""));
+        CHECK(app::turn_off_end(true, true) == SessionEnd::ForcedOff); // a failed store: no restart
+        CHECK(!app::restart_allowed(app::turn_off_end(true, true), ""));
+        // A runtime without mGBA (or a check that asks for Gambatte): Red and Blue alone on Gambatte.
+        CHECK(app::core_for_start(red, false, false).core == "gambatte" && !app::core_for_start(red, false, false).super_game_boy);
+        CHECK(app::core_for_start(ruby, false, false).core == "mgba");
+        // The catalogue's flag is off unless the entry sets it.
+        CHECK(!app::CatalogGame{}.super_game_boy);
+
+        // Whether the ended session starts again: only a clean turn off, its unlocks taken first,
+        // and never while the app closes or after the player turned it off.
+        using app::RelaunchStep;
+        CHECK(app::relaunch_step(SessionEnd::TurnedOff, "", true, false, false) == RelaunchStep::Start);
+        CHECK(app::relaunch_step(SessionEnd::TurnedOff, "", false, false, false) == RelaunchStep::Wait);
+        CHECK(app::relaunch_step(SessionEnd::TurnedOff, "disk full", true, false, false) == RelaunchStep::End);
+        CHECK(app::relaunch_step(SessionEnd::ForcedOff, "", true, false, false) == RelaunchStep::End);
+        CHECK(app::relaunch_step(SessionEnd::Crashed, "", false, false, false) == RelaunchStep::End);
+        CHECK(app::relaunch_step(SessionEnd::TurnedOff, "", true, true, false) == RelaunchStep::End);
+        CHECK(app::relaunch_step(SessionEnd::TurnedOff, "", true, false, true) == RelaunchStep::End);
+
+        // A link port only for a linkable game on Gambatte, with a relay.
+        CHECK(app::wants_link_port("pokered", false, true));
+        CHECK(!app::wants_link_port("pokered", true, true));
+        CHECK(!app::wants_link_port("pokered", false, false));
+        CHECK(!app::wants_link_port("pokeruby", false, true));
+        CHECK(app::wants_link_port("pokegold", false, true));
+    }
+
+    g_test = "super game boy and the cable";
+    {
+        auto side = [](uint64_t game, const char* id, bool sgb) {
+            app::CableSide c;
+            c.game = game;
+            c.id = id;
+            c.live = true;
+            c.super_game_boy = sgb;
+            c.has_port = !sgb;
+            c.cable_possible = sgb;
+            return c;
+        };
+        const app::CableSide red = side(1, "pokered", true), blue = side(2, "pokeblue", true);
+        const app::CableSide yellow = side(3, "pokeyellow", false), blue_gb = side(4, "pokeblue", false);
+        // Who may take a cable.
+        CHECK(app::can_take_cable(red) && app::can_take_cable(yellow));
+        app::CableSide c = red;
+        c.cable_possible = false; // no verified block rule: no port possible
+        CHECK(!app::can_take_cable(c));
+        c = yellow;
+        c.has_port = false; // still booting
+        CHECK(!app::can_take_cable(c));
+        c = yellow;
+        c.has_cable = true;
+        CHECK(!app::can_take_cable(c));
+        c = yellow;
+        c.live = false; // turning off or restarting
+        CHECK(!app::can_take_cable(c));
+        CHECK(!app::can_take_cable(side(5, "pokeruby", false)));
+        // Only the games on mGBA restart; Yellow never; two on Gambatte plug at once.
+        app::RelinkPlan p = app::plan_relink(red, blue);
+        CHECK(!p.refused && !p.plug_now && p.restart == std::vector<uint64_t>({1, 2}));
+        p = app::plan_relink(red, yellow);
+        CHECK(!p.refused && p.restart == std::vector<uint64_t>({1}));
+        p = app::plan_relink(yellow, blue_gb);
+        CHECK(!p.refused && p.plug_now && p.restart.empty());
+        p = app::plan_relink(red, red);
+        CHECK(p.refused && p.restart.empty());
+        p = app::plan_relink(red, c); // Yellow not live: nothing restarts
+        CHECK(p.refused && p.restart.empty());
+        app::CableSide odd = yellow;
+        odd.super_game_boy = true; // a Yellow on mGBA cannot happen; it would never be restarted
+        odd.cable_possible = true;
+        CHECK(app::plan_relink(blue_gb, odd).restart.empty());
+        // A cart started connected: the dialog first when the partner is on mGBA, else at once.
+        CHECK(app::start_connected_asks_first(red) && !app::start_connected_asks_first(yellow));
+        // The offer back after an unplug.
+        CHECK(app::sgb_offer_eligible(true, true, false, false, false));
+        CHECK(!app::sgb_offer_eligible(false, true, false, false, false));
+        CHECK(!app::sgb_offer_eligible(true, false, false, false, false));
+        CHECK(!app::sgb_offer_eligible(true, true, true, false, false));
+        CHECK(!app::sgb_offer_eligible(true, true, false, true, false));
+        CHECK(!app::sgb_offer_eligible(true, true, false, false, true));
+
+        // The drawn screens: the same width and footprint, centred on the Game Boy's.
+        using app::ScreenShape;
+        auto eq = [](app::ScreenRect r, double x, double y, double w, double h) {
+            return r.x == x && r.y == y && r.w == w && r.h == h;
+        };
+        CHECK(eq(app::handheld_screen_rect(0, 0, 1.0, ScreenShape::GameBoy), 50, 50, 480, 432));
+        CHECK(eq(app::handheld_screen_rect(0, 0, 1.0, ScreenShape::GameBoyAdvance), 50, 106, 480, 320));
+        CHECK(eq(app::handheld_screen_rect(0, 0, 1.0, ScreenShape::SuperGameBoy), 50, 56, 480, 420));
+        CHECK(eq(app::handheld_screen_rect(10, 20, 2.0 / 3.0, ScreenShape::SuperGameBoy), 43, 57, 320, 280));
+        CHECK(eq(app::handheld_screen_rect(10, 20, 2.0 / 3.0, ScreenShape::GameBoy), 43, 53, 320, 288));
+        CHECK(!app::restart_allowed(app::turn_off_end(false, false), ""));
     }
 
     g_test = "command ports";

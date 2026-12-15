@@ -15,6 +15,16 @@ namespace pv::app {
 constexpr int kMaxHandhelds = 4;
 constexpr int kShortWindowHeight = 960; // below this every handheld is drawn at 2x
 
+// Where a handheld's game picture is, for a shell whose top left is (sx, sy) drawn at `hs` of the 3x
+// reference: the Game Boy's 160x144 at 3x (480x432); a Game Boy Advance's 240x160 at 2x (480x320);
+// a Super Game Boy's 256x224 with its border (8:7, 480x420); as wide and centred in the same place,
+// so every handheld keeps the same footprint. Rounded to whole pixels.
+enum class ScreenShape { GameBoy, GameBoyAdvance, SuperGameBoy };
+struct ScreenRect {
+    double x = 0, y = 0, w = 0, h = 0;
+};
+ScreenRect handheld_screen_rect(double sx, double sy, double hs, ScreenShape shape);
+
 // Whether another game may start while `running` handhelds are on the stage.
 bool can_start_another(int running);
 

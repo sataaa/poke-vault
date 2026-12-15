@@ -526,6 +526,21 @@ enum class Str : int {
     GbaNoCable,
     GbaNoCableFor,
     PlayNeedsRuntimeUpdate,
+    RelinkKicker,
+    RelinkTitle,
+    RelinkLeadOne,
+    RelinkLeadTwo,
+    RestartLose,
+    RelinkGo,
+    SgbOfferTitle,
+    SgbOfferLeadOne,
+    SgbOfferLeadTwo,
+    SgbOfferGo,
+    Restarting,
+    RelinkFailed,
+    RelinkFailedTwo,
+    RelinkBusy,
+    RestartSetAside,
     Count
 };
 
