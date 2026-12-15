@@ -23,7 +23,7 @@
 // the first. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,Achievements}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,Dpapi}.cpp -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -2025,6 +2025,7 @@ static void test_json() {
 #include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
+#include "achievements_tests.hpp"
 
 static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
@@ -5127,6 +5128,14 @@ int main(int argc, char** argv) {
         {"rom_transfer_pak_needs_a_build", rom_tests::test_transfer_pak_needs_a_build},
         {"rom_real_folder", rom_tests::test_real_roms_folder},
         {"retroarch_session", test_retroarch_session},
+        {"achievements_request_and_replies", achievements_tests::test_request_and_replies},
+        {"achievements_session_config", achievements_tests::test_session_config},
+        {"achievements_scrub_and_tools", achievements_tests::test_scrub_and_tools},
+        {"achievements_account_file", achievements_tests::test_account_file},
+        {"achievements_hardcore_setting", achievements_tests::test_hardcore_setting},
+#ifdef _WIN32
+        {"achievements_sign_in_loopback", achievements_tests::test_sign_in_loopback},
+#endif
         {"firewall_evaluate", firewall_tests::test_firewall_evaluate},
         {"firewall_helper_args", firewall_tests::test_firewall_helper_args},
         {"firewall_setup_flow", firewall_tests::test_firewall_setup_flow},

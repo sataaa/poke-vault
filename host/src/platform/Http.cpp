@@ -16,6 +16,30 @@
 
 namespace pv::platform {
 
+void HttpAbort::abort() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_aborted = true;
+#ifdef _WIN32
+    // Closing the request ends a call that waits on it (WinHTTP's own way to cancel).
+    if (m_request) WinHttpCloseHandle((HINTERNET)m_request);
+#endif
+    m_request = nullptr;
+}
+
+bool HttpAbort::adopt(void* request) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_aborted) return false;
+    m_request = request;
+    return true;
+}
+
+bool HttpAbort::release() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const bool mine = m_request != nullptr;
+    m_request = nullptr;
+    return mine;
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -143,7 +167,113 @@ HttpOutcome http_get(const std::string& url, uint64_t offset, const std::functio
     return out;
 }
 
+HttpReply http_post_form(const std::string& url, const std::string& form, const std::string& user_agent, HttpAbort& abort,
+                         int timeout_ms) {
+    HttpReply out;
+    auto failed = [&](DWORD e, const char* what) {
+        const HttpOutcome f = fail(e, what);
+        out.result = abort.aborted() ? HttpResult::Cancelled : f.result;
+        out.detail = abort.aborted() ? "cancelled" : f.detail;
+        return out;
+    };
+    auto refused = [&](const char* why) {
+        out.result = HttpResult::HttpError;
+        out.detail = why;
+        return out;
+    };
+    const std::wstring wurl = widen(url);
+    URL_COMPONENTS uc = {sizeof uc};
+    wchar_t host[256] = {}, path[2048] = {};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) return failed(GetLastError(), "bad address");
+    const bool https = uc.nScheme == INTERNET_SCHEME_HTTPS;
+    const bool loopback = wcscmp(host, L"127.0.0.1") == 0;
+    // A password goes only over TLS, or to this PC.
+    if (!https && !(loopback && uc.nScheme == INTERNET_SCHEME_HTTP)) return refused("refused: not https");
+    const std::wstring ua = widen(user_agent);
+    Handle session{WinHttpOpen(ua.c_str(), loopback ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
+    if (!session.h && !loopback)
+        session.h = WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session.h) return failed(GetLastError(), "WinHttpOpen");
+    if (https) {
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
+#endif
+        // TLS 1.2 at least (1.3 where Windows has it).
+        DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        if (!WinHttpSetOption(session.h, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof tls)) {
+            tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+            if (!WinHttpSetOption(session.h, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof tls))
+                return failed(GetLastError(), "TLS 1.2");
+        }
+    }
+    WinHttpSetTimeouts(session.h, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+    Handle connect{WinHttpConnect(session.h, host, uc.nPort, 0)};
+    if (!connect.h) return failed(GetLastError(), "WinHttpConnect");
+    const HINTERNET req = WinHttpOpenRequest(connect.h, L"POST", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                             https ? WINHTTP_FLAG_SECURE : 0);
+    if (!req) return failed(GetLastError(), "WinHttpOpenRequest");
+    // From here abort() may close the request from another thread; whoever closes it owns it.
+    if (!abort.adopt(req)) {
+        WinHttpCloseHandle(req);
+        out.result = HttpResult::Cancelled;
+        out.detail = "cancelled";
+        return out;
+    }
+    struct Release {
+        HttpAbort& a;
+        HINTERNET h;
+        ~Release() {
+            if (a.release()) WinHttpCloseHandle(h);
+        }
+    } release{abort, req};
+    // No cookies, no stored credentials, no redirect to another place.
+    DWORD off = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
+    WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off);
+    const wchar_t* headers = L"Content-Type: application/x-www-form-urlencoded\r\n";
+    if (!WinHttpSendRequest(req, headers, (DWORD)-1L, (LPVOID)form.data(), (DWORD)form.size(), (DWORD)form.size(), 0))
+        return failed(GetLastError(), "sending the request");
+    if (!WinHttpReceiveResponse(req, NULL)) return failed(GetLastError(), "waiting for the answer");
+    {
+        DWORD code = 0, len = sizeof code;
+        if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &len,
+                                 WINHTTP_NO_HEADER_INDEX)) {
+            failed(GetLastError(), "reading the status");
+            if (out.result == HttpResult::Offline) out.result = HttpResult::HttpError; // an answer came: not "offline"
+            return out;
+        }
+        out.status = (int)code;
+    }
+    char buf[8192];
+    for (;;) {
+        DWORD got = 0;
+        if (!WinHttpReadData(req, buf, sizeof buf, &got)) {
+            const int status = out.status;
+            failed(GetLastError(), "reading");
+            out.status = status;
+            return out;
+        }
+        if (got == 0) break;
+        if (out.body.size() + got > 64 * 1024) return refused("the answer is too long");
+        out.body.append(buf, got);
+    }
+    out.result = out.status == 200 ? HttpResult::Ok : out.status == 404 || out.status == 410 ? HttpResult::NotFound : HttpResult::HttpError;
+    if (out.result != HttpResult::Ok) out.detail = "HTTP " + std::to_string(out.status);
+    return out;
+}
+
 #else
+
+HttpReply http_post_form(const std::string&, const std::string&, const std::string&, HttpAbort&, int) {
+    HttpReply r;
+    r.result = HttpResult::Unsupported;
+    r.detail = "no HTTP client on this platform";
+    return r;
+}
 
 HttpOutcome http_get(const std::string&, uint64_t, const std::function<bool(const HttpHead&)>&,
                      const std::function<bool(const void*, size_t)>&, const std::atomic<bool>&) {

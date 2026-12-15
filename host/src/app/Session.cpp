@@ -1,5 +1,7 @@
 #include "Session.hpp"
 
+#include "Achievements.hpp"
+
 #include "CableRelay.hpp"
 #include "../platform/LinkRelay.hpp"
 
@@ -548,6 +550,13 @@ namespace pv::app {
 void Session::runtime_worker() {
     const InstalledGame& g = m_settings.game;
     const RuntimeGame& rt = *m_settings.runtime;
+    // The account only for a game with sound: an unattended (muted) run never has achievements
+    // (it may have an inert account, which keeps them off).
+    std::optional<SessionAccount> account = rt.account;
+    if (account && rt.force_mute && !account->inert) account.reset();
+    // What may have been written into this session's files: scrubbed and replaced at the end.
+    const std::string token = account ? account->token : std::string();
+    auto still_signed_in = [&] { return !rt.account_live || rt.account_live->load(); };
     const std::string& save_id = m_settings.save_id;
     SessionOutcome out;
     fs::path session_dir;
@@ -592,8 +601,19 @@ void Session::runtime_worker() {
             if (fs::exists(log, ec)) {
                 out.game_log = m_library.paths().logs() / platform::path_from_utf8(instance + "-retroarch.log");
                 fs::create_directories(out.game_log.parent_path(), ec);
-                fs::copy_file(log, out.game_log, fs::copy_options::overwrite_existing, ec);
+                if (!token.empty()) {
+                    std::string copy_err;
+                    if (!cheevos::keep_session_log(log, out.game_log, token, &copy_err))
+                        PV_LOG("[%s] RetroArch's log not kept: %s", instance.c_str(), copy_err.c_str());
+                } else {
+                    fs::copy_file(log, out.game_log, fs::copy_options::overwrite_existing, ec);
+                }
             }
+            // The account leaves every config and log before the folder goes or is kept (RetroArch
+            // has ended: a file that cannot be rewritten is removed).
+            std::string scrub_err;
+            if (!cheevos::scrub_session_dir(session_dir, token, true, &scrub_err))
+                PV_LOG("[%s] session folder not scrubbed: %s", instance.c_str(), scrub_err.c_str());
             if (out.quarantine_error.empty()) {
                 fs::remove_all(session_dir, ec);
             } else {
@@ -718,7 +738,49 @@ void Session::runtime_worker() {
     cfg.controller_index = rt.controller_index;
     PV_LOG("[%s] audio: volume %d%%, muted %s", instance.c_str(), m_settings.volume, cfg.muted ? "yes" : "no");
     for (size_t i = 0; i < cfg.keys.size(); i++) cfg.keys[i] = rt.keys[i];
+    if (account) {
+        cfg.account = account;
+        PV_LOG("[%s] %s", instance.c_str(),
+               account->inert ? "inert test account (achievements off)" : account->hardcore ? "achievements on (hardcore)" : "achievements on (casual)");
+    }
     const fs::path config = session_config_file(session_dir);
+    auto drop_account = [&](const char* why, AchievementsNote note) {
+        PV_LOG("[%s] achievements off for this game: %s", instance.c_str(), why);
+        account.reset();
+        cfg.account.reset();
+        if (note != AchievementsNote::None) m_ra_note = note;
+    };
+    // The config as it goes to RetroArch, checked: a muted run never has achievements on, and an
+    // account is either all there (the four settings) or not at all.
+    auto write_config = [&]() -> bool {
+        if (account && !still_signed_in()) drop_account("signed out while it started", AchievementsNote::SignedOut);
+        if (account && account->achievements()) {
+            Settings all = retroarch_settings(cfg);
+            const Settings core = core_option_settings(cfg);
+            all.insert(all.end(), core.begin(), core.end());
+            const std::vector<std::string> bad = hardcore_conflicts(all);
+            if (!bad.empty()) {
+                std::string keys;
+                for (const std::string& k : bad) keys += (keys.empty() ? "" : ", ") + k;
+                PV_LOG("[%s] settings that would break hardcore: %s", instance.c_str(), keys.c_str());
+                drop_account("a setting would break hardcore", AchievementsNote::OffForSetting);
+            }
+        }
+        const std::string text = retroarch_cfg(cfg);
+        if (rt.force_mute && cheevos::config_achievements_on(text)) {
+            err = "a muted run with achievements on";
+            return false;
+        }
+        if (account && account->achievements() && !cheevos::config_carries_account(text, account->user, account->token)) {
+            err = "the achievements settings are not all in the config";
+            return false;
+        }
+        if (account && account->inert && !cheevos::config_holds_account(text)) {
+            err = "the inert account is not in the config";
+            return false;
+        }
+        return write_text(config, text, &err);
+    };
     const std::string program = path_utf8(rt.exe.lexically_normal());
     // The link cable needs Winsock in RetroArch, which only its command interface starts: a game
     // without a verified block rule has no link port.
@@ -749,8 +811,9 @@ void Session::runtime_worker() {
         if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
         if (commands_protected(program)) {
             auto next = std::make_shared<platform::RetroArchCommands>();
-            const bool test = rt.test_channel && rt.force_mute; // never with sound, never with achievements
-            if (!next->open(test, false))
+            const bool achievements = account && account->achievements();
+            const bool test = rt.test_channel && rt.force_mute && !achievements; // never with sound, never with achievements
+            if (!next->open(test, achievements))
                 return finish(SessionEnd::BootFailed, SessionProblem::NoConnectionObjects, "cannot reserve a command port");
             commands = std::move(next);
             cfg.command_port = commands->port();
@@ -773,7 +836,9 @@ void Session::runtime_worker() {
             }
         }
         if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
-        if (!write_text(config, retroarch_cfg(cfg), &err))
+        if (!write_config()) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+        // Signed out while the config was written: written again without the account.
+        if (account && !still_signed_in() && !write_config())
             return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
         auto proc = std::make_unique<platform::RetroArchProcess>(launch);
         ra = proc.get();
@@ -827,6 +892,28 @@ void Session::runtime_worker() {
     m_has_frame = true;
     m_phase = SessionPhase::Running;
     PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
+    // RetroArch read its config at start and never reads it again: the account leaves it now
+    // (configs only; its log is still open). A config that cannot be scrubbed is never removed
+    // under a running game: tried again, then the game is turned off (its save is kept).
+    if (!token.empty()) {
+        std::string scrub_err;
+        bool scrubbed = false;
+        for (int i = 0; i < 5 && !scrubbed; i++) {
+            scrubbed = cheevos::scrub_session_dir(session_dir, "", false, &scrub_err);
+            if (!scrubbed) WaitForSingleObject(m_impl->turn_off_event, 100);
+        }
+        if (scrubbed) {
+            PV_LOG("[%s] session config scrubbed", instance.c_str());
+        } else {
+            PV_LOG("[%s] session config not scrubbed (%s): turning the game off", instance.c_str(), scrub_err.c_str());
+            m_ra_note = AchievementsNote::Ended;
+            m_turn_off = true;
+        }
+    }
+    // RetroArch signs in on its own a moment after the start; a refused token shows in its log.
+    const bool watch_sign_in = account && account->achievements();
+    const int64_t watch_until = steady_ms() + 90000;
+    int64_t next_look = steady_ms() + 1000;
 
     // 5. Running: an unexpected exit or a game that stops answering is a crash.
     platform::retroarch::Heartbeat heartbeat{steady_ms()};
@@ -837,6 +924,13 @@ void Session::runtime_worker() {
         if (r == WAIT_OBJECT_0 + 1 || ra->process_exited()) {
             PV_LOG("[%s] RetroArch ended by itself (exit code %lu)", instance.c_str(), ra->exit_code());
             return finish(SessionEnd::Crashed, SessionProblem::Exited, "");
+        }
+        if (watch_sign_in && m_ra_note.load() == AchievementsNote::None && steady_ms() >= next_look && steady_ms() < watch_until) {
+            next_look = steady_ms() + 1000;
+            if (cheevos::login_refused_in_log(platform::read_text(session_log_file(session_dir)))) {
+                PV_LOG("[%s] RetroAchievements refused the saved sign-in", instance.c_str());
+                m_ra_note = AchievementsNote::Refused;
+            }
         }
         if (commands && heartbeat.due(steady_ms())) {
             const bool answered = commands->status();

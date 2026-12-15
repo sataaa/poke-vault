@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,6 +18,19 @@ namespace pv::app {
 namespace fs = std::filesystem;
 
 using Settings = std::vector<std::pair<std::string, std::string>>;
+
+// The RetroAchievements account a session plays with (the player signed in). An inert one (the
+// checks' pretend account, muted runs only) is written like a real one but with achievements
+// off, so the clean-up of the config can be checked without RetroArch ever signing in.
+struct SessionAccount {
+    std::string user, token;
+    bool hardcore = true;
+    bool inert = false;
+    bool achievements() const { return !inert; }
+};
+
+// A value a config line can hold between its quotes: no quote, backslash or control character.
+bool config_value_ok(const std::string& v);
 
 struct RetroArchSession {
     fs::path runtime;                 // the installed game runtime (read only)
@@ -34,6 +48,8 @@ struct RetroArchSession {
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
     bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak
+    // Achievements on: exactly the four cheevos_ settings change, and no test pad is ever written.
+    std::optional<SessionAccount> account;
 };
 
 // Whether a core is a Nintendo 64 one (its controller, its renderer, its Transfer Pak).
@@ -62,9 +78,15 @@ std::string audio_volume_db(int percent);
 // RetroArch's name of a Windows key, "nul" when it has none.
 std::string retroarch_key_name(int vk_code);
 
-// Keys that must stay off in a player config: everything that reaches the network or
-// opens another port, and what would keep state outside the save (config written back, history,
-// save states, rewind, run-ahead). The tests check them.
+// What in a config would break hardcore or send input from outside: the keys that hold a
+// forbidden value (a network pad, frame delay, swap interval above 1, black frame insertion,
+// fast-forward above 1x, rewind, run-ahead, a state loaded at start). Empty: none.
+std::vector<std::string> hardcore_conflicts(const Settings& settings);
+
+// Keys that stay off in a player config: everything that reaches the network or opens another
+// port, and what would keep state outside the save (config written back, history, save states,
+// rewind, run-ahead). Only a signed-in player's session turns achievements on (cheevos_enable,
+// cheevos_hardcore_mode_enable); the tests check the rest.
 const std::vector<std::string>& online_keys();
 
 } // namespace pv::app

@@ -17,6 +17,7 @@
 #include "Catalogue.hpp"
 #include "../platform/PadBits.hpp"
 #include "LinkBroker.hpp"
+#include "RetroArchConfig.hpp"
 #include "SaveLibrary.hpp"
 #include "SessionPolicy.hpp"
 #include "SessionSaves.hpp"
@@ -84,6 +85,21 @@ struct RuntimeGame {
     void* owner = nullptr; // the host window (HWND)
     int width = 480, height = 432; // the drawn screen's size when it starts (physical pixels)
     std::array<int, 8> keys{};     // the player's keys for A, B, Select, Start, Right, Left, Up, Down
+    // The RetroAchievements account: achievements on. Never together with force_mute or the test
+    // channel (an inert account aside, which keeps achievements off); with it the game gets no
+    // input, memory write or state from the app.
+    std::optional<SessionAccount> account;
+    // Still signed in? Looked at again just before the config is written and before the start.
+    std::shared_ptr<const std::atomic<bool>> account_live;
+};
+
+// What a session with the account has to tell the player.
+enum class AchievementsNote {
+    None,
+    OffForSetting, // a setting would break hardcore: this game started without achievements
+    SignedOut,     // signed out while it started: it started without achievements
+    Refused,       // RetroArch's log says the service refused the token: sign in again
+    Ended,         // the account could not be taken out of its config: the game was turned off
 };
 
 // A Game Boy cartridge in the Transfer Pak of one controller.
@@ -139,6 +155,7 @@ public:
     void* game_window() const;
 
     SessionPhase phase() const { return m_phase.load(); }
+    AchievementsNote achievements_note() const { return m_ra_note.load(); }
     bool turn_off_requested() const { return m_turn_off.load(); }
     bool finished() const { return m_phase.load() == SessionPhase::Ended; }
     double seconds_since_start() const;
@@ -185,6 +202,7 @@ private:
     std::atomic<bool> m_turn_off{false}, m_closing{false}, m_kill{false}, m_has_frame{false};
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
+    std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};
     std::atomic<int64_t> m_start_ms{0};
     mutable std::mutex m_read_mutex; // guards m_read_wanted, m_last_read
     std::optional<std::pair<uint32_t, uint32_t>> m_read_wanted;

@@ -193,6 +193,7 @@ void HostApp::init() {
     if (have_profile) m_name_input = u8(m_cfg.profile_name);
     init_runtime();
     init_firewall();
+    init_achievements();
     if (!m_cfg.saves_dir.empty()) m_paths.saves_dir = path_from_utf8(m_cfg.saves_dir);
     m_library = std::make_unique<app::SaveLibrary>(m_paths);
     err.clear();
@@ -209,6 +210,11 @@ void HostApp::init() {
         g_ui.play(Sfx::Chime);
     } else {
         if (m_opts.open == "game-runtime") open_runtime_page();
+        else if (m_opts.open == "achievements" || m_opts.open == "sign-in") {
+            m_rt_at_ra = true;
+            open_runtime_page();
+            if (m_opts.open == "sign-in") open_sign_in();
+        }
         else if (m_opts.open == "settings") switch_tab(Tab::Settings);
         else if (m_opts.open == "saves") switch_tab(Tab::Saves);
         autostart();
@@ -342,6 +348,7 @@ void HostApp::switch_tab(Tab t) {
     m_edit = Edit::None;
     m_capture_row = -1;
     m_rt_page = false;
+    m_rt_return_row = kSettingsRuntimeRow;
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
@@ -422,6 +429,7 @@ void HostApp::run_frame() {
     if (m_rt_copied_t >= 0) m_rt_copied_t += dt;
     poll_runtime();
     poll_firewall();
+    poll_achievements();
     if (m_set_message_t >= 0) m_set_message_t += dt;
     m_cart_menu_t += dt;
     m_cable_menu_t += dt;
@@ -705,6 +713,7 @@ void HostApp::request_close() {
 
 void HostApp::shutdown() {
     stop_key_hook();
+    clear_sign_in_card(); // a sign-in on its way is closed at once
     close_volume();
     if (m_drag_app_volume) save_config();
     m_closing = true;
@@ -870,7 +879,7 @@ void HostApp::handle_global_keys() {
         else if (answer == "close") m_modal_focus = 1, m_close_enter = true;    // Right, then Enter
     }
     const unsigned game_keys = host_key_presses.exchange(0u);
-    const bool editing = m_edit != Edit::None || m_capture_row >= 0;
+    const bool editing = m_edit != Edit::None || m_capture_row >= 0 || m_modal == Modal::SignIn; // typing: no shortcuts
     // While a Settings capture or text edit is active, F1-F4 belong to it (the capture
     // answers with the reserved-key message).
     const Input fkeys[app::kMaxHandhelds] = {KeyF1, KeyF2, KeyF3, KeyF4};
@@ -1682,6 +1691,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::ConfirmStadium) return draw_stadium_modal(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
+    if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);
 
     if (m_modal == Modal::MidSave) {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};

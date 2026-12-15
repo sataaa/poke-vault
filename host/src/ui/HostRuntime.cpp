@@ -109,7 +109,8 @@ void HostApp::close_runtime_page() {
     begin_page_change(-1);
     m_rt_page = false;
     m_tab_t = 0;
-    m_set_focus = kSettingsRuntimeRow;
+    m_set_focus = m_rt_return_row;
+    m_rt_return_row = kSettingsRuntimeRow;
     g_ui.play(Sfx::Tick);
 }
 
@@ -177,8 +178,14 @@ int HostApp::run_buttons(const std::vector<UiButton>& buttons, int& focus, bool 
         focus = buttons[usable[pos]].id;
         if (nav_enter() || key_space()) pressed = focus;
     }
-    for (const UiButton& b : buttons)
-        if (pill_button(b.r, b.label, b.kind, keys && b.id == focus, b.enabled, b.font)) pressed = b.id;
+    for (const UiButton& b : buttons) {
+        if (b.toggle) {
+            const ScopedColorMul2D dim{ColorF{1, b.enabled ? 1.0 : 0.45}};
+            if (toggle_switch(b.r, b.on, keys && b.id == focus) && b.enabled) pressed = b.id;
+        } else if (pill_button(b.r, b.label, b.kind, keys && b.id == focus, b.enabled, b.font)) {
+            pressed = b.id;
+        }
+    }
     return pressed;
 }
 
@@ -348,6 +355,7 @@ void HostApp::draw_runtime_page() {
         y += row_h + px(12);
     }
     y = draw_firewall_row(x0, y, cw, buttons) + px(4);
+    y = draw_achievements_row(x0, y, cw, buttons) + px(4);
 
     // What is going on, and what can be done about it.
     const double x = x0 + px(8), w = cw - px(16);
@@ -421,6 +429,16 @@ void HostApp::draw_runtime_page() {
         }
     }
 
+    // For the window check: where the page's content ends, against the bottom of its area.
+    {
+        const double end = y + (m_runtime ? px(40) : 0);
+        const int end_px = (int)std::ceil(end), bottom = (int)std::floor(area.y + area.h);
+        if (end_px != m_rt_logged_end) {
+            m_rt_logged_end = end_px;
+            PV_LOG("game runtime page: content ends at %d of %d (%s)", end_px, bottom, end_px <= bottom ? "all shown" : "cut off");
+        }
+    }
+
     // Up from the first button goes to the tabs, as on the Settings page.
     if (keys && m_rt_focus == kBack && nav_up()) {
         m_zone = Zone::Tabs;
@@ -428,6 +446,7 @@ void HostApp::draw_runtime_page() {
         m_keys_used_frame = Scene::FrameCount();
         return;
     }
+    if (std::exchange(m_rt_at_ra, false)) m_rt_focus = m_ra ? kRaSignOut : kRaSignIn;
     if (m_rt_focus == 0) m_rt_focus = kBack;
     const int pressed = run_buttons(buttons, m_rt_focus, keys);
     switch (pressed) {
@@ -452,6 +471,10 @@ void HostApp::draw_runtime_page() {
     default:
         if (pressed >= 900) {
             firewall_page_press(pressed);
+            break;
+        }
+        if (pressed >= kRaSignIn && pressed < 900) {
+            achievements_page_press(pressed);
             break;
         }
         if (m_runtime && pressed >= kSource0 && pressed - kSource0 < (int)m_runtime->pins().credits.size())

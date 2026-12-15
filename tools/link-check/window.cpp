@@ -75,6 +75,18 @@
 //                of RAM alone and no clock file; a look stores nothing; a change put into the staged copy comes
 //                back with a good checksum and Gold's block byte for byte; a Gold save without a block comes
 //                back without one. Every run is muted, achievements off
+//   achievements a profile with Red's save and a pretend sign-in service on 127.0.0.1 (never the real one): the
+//                sign-in card at 1280x720, a wrong password typed in (refused, the card and the name kept, nothing
+//                stored), the right one (signed in, only an encrypted token kept); a muted game then starts with
+//                achievements off and no account in its config, and asks the service nothing; with --inert-account
+//                the stored account goes into the game's config (achievements off) and is gone from it once the
+//                game runs; the token written into RetroArch's log, a failed set-aside and a crash then leave a kept
+//                session folder whose config and log, the copied log and the data folder are without it; no password or token
+//                in plain text in the data folder (its own APPDATA included) or the check's text output (UTF-8,
+//                UTF-16 and form-encoded; pictures are not searched); session configs left by a crash (one kept
+//                with a time stamp) scrubbed at the next start and still refused by the test tools, and one left
+//                after the start scrubbed by Sign out; Sign out removes the token; the Game runtime page shows
+//                everything at 1280x720 signed in and out
 //   link         a copy of a data folder, --play pokered,pokeblue --link pokered,pokeblue
 //                (link, stadium and motion --games read the games from --roms)
 //   stadium      a copy of a data folder, --play pokestadium --pak <the save in Red's cartridge>: Red's save is
@@ -82,6 +94,8 @@
 //
 // Each case refuses a data folder that is not empty, and stops when PokeVault.exe or a game is
 // running already; it never closes a program it did not start.
+// Winsock 2 before windows.h (Common.hpp), for the pretend sign-in service.
+#include "fake_account_server.hpp"
 #include "Common.hpp"
 #include "app/FirewallSetup.hpp"
 #include "platform/Fs.hpp"
@@ -107,6 +121,9 @@
 #include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "platform/RetroArchCommands.hpp"
+#include "app/Achievements.hpp"
+
+#include <random>
 
 namespace {
 
@@ -124,7 +141,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|link|stadium --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|link|stadium --app DIR --data-dir DIR --out DIR\n"
             "                  [--from DATA_DIR] [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n",
             why);
@@ -170,6 +187,7 @@ public:
             else if (o.what == "n64") n64();
             else if (o.what == "n64-interrupt") n64_interrupt();
             else if (o.what == "n64-2") n64_2();
+            else if (o.what == "achievements") achievements();
             else plain();
         } catch (const std::exception& e) {
             say("FAIL window %s: %s", o.what.c_str(), e.what());
@@ -219,7 +237,7 @@ private:
             "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0}";
         if (o.what == "runtime" || o.what == "firewall" || o.what == "motion" || o.what == "settings" || o.what == "roms" ||
             o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus" || o.what == "dex" || o.what == "pad" ||
-            o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2") {
+            o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2" || o.what == "achievements") {
             config = profile;
         } else if (o.what != "onboarding") {
             require(fs::exists(o.from / "PokeVault" / "library.json"), "--from needs the data folder of a journey");
@@ -532,8 +550,9 @@ private:
             }
             if (rounds >= 2) break;
         }
-        require(rows.size() >= 18, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 18");
-        require(rows.count(6) && rows.count(7), size + ": the ROMs folder row (6) or the Game runtime row (7) was not reached");
+        require(rows.size() >= 19, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 19");
+        require(rows.count(6) && rows.count(7) && rows.count(8),
+                size + ": the ROMs folder row (6), the Game runtime row (7) or the RetroAchievements row (8) was not reached");
         for (const auto& [row, line] : rows) {
             say("  %s", line.c_str());
             require(line.find("fully visible") != std::string::npos, size + ": a focused row was cut off: " + line);
@@ -548,9 +567,10 @@ private:
         settings_walk(w, 1920, 720); // wide and low
         close_normally(w, 30);
         const std::string log = text_of(paths.host_log());
-        require(log.find("settings row 6: ROMs folder") != std::string::npos && log.find("settings row 7: Game runtime") != std::string::npos,
-                "host.log does not name the ROMs folder and Game runtime rows");
-        say("PASS window settings: every Settings row (ROMs folder and Game runtime among them) reached by the keys and fully "
+        require(log.find("settings row 6: ROMs folder") != std::string::npos && log.find("settings row 7: Game runtime") != std::string::npos &&
+                    log.find("settings row 8: RetroAchievements") != std::string::npos,
+                "host.log does not name the ROMs folder, Game runtime and RetroAchievements rows");
+        say("PASS window settings: every Settings row (ROMs folder, Game runtime and RetroAchievements among them) reached by the keys and fully "
             "visible at 1280x720 and 1920x720");
     }
 
@@ -1231,7 +1251,7 @@ private:
         for (int i = 0; i < 2; i++) {
             uint16_t c = 0, d = 0;
             test_ports(instances[i], &c, &d);
-            require(ch[i].attach(c, d), "cannot reach the test channel of " + std::string(instances[i]));
+            require(ch[i].attach(c, d, session_cfg_file(instances[i])), "cannot reach the test channel of " + std::string(instances[i]));
         }
         std::string errors[2];
         std::atomic<int> at_counter{0}, in_room{0};
@@ -1342,6 +1362,9 @@ private:
     }
 
     // The command and pad ports host.log gives a game with --test-pads (its latest start).
+    // The config a game of the app runs with: the test channel is only for one without achievements.
+    fs::path session_cfg_file(const std::string& instance) const { return paths.sessions() / instance / "retroarch.cfg"; }
+
     void test_ports(const std::string& instance, uint16_t* cmd, uint16_t* pad) {
         const std::string t = text_of(paths.host_log());
         const size_t p = t.rfind("[" + instance + "] test channel: command port "); // the latest start's
@@ -1436,7 +1459,7 @@ private:
             uint16_t c = 0, d = 0;
             test_ports(game + "-1", &c, &d);
             ch[game] = std::make_unique<platform::RetroArchCommands>();
-            require(ch[game]->attach(c, d), "cannot reach the test channel of " + game);
+            require(ch[game]->attach(c, d, session_cfg_file(game + "-1")), "cannot reach the test channel of " + game);
         }
         std::map<std::string, std::string> errors;
         std::vector<std::thread> players;
@@ -2690,9 +2713,10 @@ private:
         require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the held start did not end clean");
         say("  slow start: a start held for 3.5 s showed Booting… on the drawn screen (embed-booting.png), then the game");
 
-        // Turn off while it starts: ends at once, nothing stored, nothing set aside.
+        // Turn off while it starts: ends at once, nothing stored, nothing set aside. The ROMs folder
+        // is read first (about 3 s on a fresh profile), so the turn-off comes well after the start.
         profile_with_save_a();
-        w = start(play + L" --turn-off-at 3");
+        w = start(play + L" --turn-off-at 6");
         held = retroarch_pid(15);
         require(held != 0, "RetroArch did not start");
         suspend_process(held, true);
@@ -2832,7 +2856,7 @@ private:
             uint16_t cmd = 0, padp = 0;
             test_ports("pokestadium-1", &cmd, &padp);
             platform::RetroArchCommands ch;
-            require(ch.attach(cmd, padp), "cannot reach the test channel");
+            require(ch.attach(cmd, padp, session_cfg_file("pokestadium-1")), "cannot reach the test channel");
             const HWND game = only_game_window(w, retroarch_pid(1));
             require(game != NULL, "no game window");
             auto press = [&](int id) {
@@ -3020,7 +3044,7 @@ private:
             uint16_t cmd = 0, padp = 0;
             test_ports("pokestadium2-1", &cmd, &padp);
             platform::RetroArchCommands ch;
-            require(ch.attach(cmd, padp), "cannot reach the test channel");
+            require(ch.attach(cmd, padp, session_cfg_file("pokestadium2-1")), "cannot reach the test channel");
             auto press = [&](int id) {
                 for (int f = 0; f < 10; f++, Sleep(16)) ch.button(id, true);
                 for (int f = 0; f < 3; f++, Sleep(5)) ch.button(id, false);
@@ -3263,7 +3287,7 @@ private:
         if (pads) {
             test_ports("pokestadium-1", &cmd, &padp);
             platform::RetroArchCommands ch;
-            require(ch.attach(cmd, padp), "cannot reach the test channel");
+            require(ch.attach(cmd, padp, session_cfg_file("pokestadium-1")), "cannot reach the test channel");
             std::vector<uint8_t> ram;
             const bool reads = ch.read(0x80000000, 16, &ram, 500) || ch.read(0, 16, &ram, 500);
             say("  memory reads on this core: %s", reads ? "answered" : "not answered");
@@ -3523,6 +3547,259 @@ private:
             pads ? "pad" : "no test pad");
     }
 
+    // --- RetroAchievements: sign-in against a pretend service on 127.0.0.1, never the real one.
+    static std::string random_word(const char* prefix) {
+        std::random_device rd;
+        char b[40];
+        snprintf(b, sizeof b, "%s%08x%08x", prefix, rd(), rd());
+        return b;
+    }
+
+    // Types `s` into the window as the keyboard's characters do.
+    static void type_chars(HWND w, const std::string& s) {
+        for (char c : s) {
+            PostMessageW(w, WM_CHAR, (WPARAM)(unsigned char)c, 1);
+            Sleep(20);
+        }
+    }
+
+    // Files under `dir` holding `needle` as UTF-8, UTF-16LE or form-encoded text. Pictures are
+    // left out: their compressed bytes prove nothing either way.
+    static std::vector<std::string> files_holding(const fs::path& dir, const std::string& needle) {
+        std::vector<std::string> forms{needle, app::cheevos::url_encode(needle)};
+        std::string wide16;
+        for (char c : needle) wide16 += c, wide16 += '\0';
+        forms.push_back(wide16);
+        std::vector<std::string> hits;
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code e2;
+            if (!it->is_regular_file(e2)) continue;
+            std::wstring ext = it->path().extension().wstring();
+            for (auto& c : ext) c = towlower(c);
+            if (ext == L".png") continue;
+            const std::string t = text_of(it->path());
+            for (const std::string& f : forms)
+                if (!f.empty() && t.find(f) != std::string::npos) {
+                    hits.push_back(it->path().string());
+                    break;
+                }
+        }
+        return hits;
+    }
+
+    // The last "content ends" line of the Game runtime page since the app started: all shown?
+    void runtime_page_fits(const std::string& what) {
+        const auto at = Clock::now();
+        for (;;) {
+            const std::string t = log_since_start();
+            const size_t p = t.rfind("game runtime page: content ends at ");
+            if (p != std::string::npos) {
+                const std::string line = t.substr(p, t.find('\n', p) - p);
+                say("  %s: %s", what.c_str(), line.c_str());
+                require(line.find("(all shown)") != std::string::npos, what + ": the Game runtime page is cut off at 1280x720");
+                return;
+            }
+            require(seconds_since(at) < 15, what + ": host.log does not say where the Game runtime page ends");
+            Sleep(200);
+        }
+    }
+
+    // Waits until host.log says `what` since the app last started.
+    void wait_since_start(const std::string& what, int seconds) {
+        const auto at = Clock::now();
+        while (log_since_start().find(what) == std::string::npos) {
+            require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
+            Sleep(200);
+        }
+    }
+
+    void achievements() {
+        m_own_appdata = true;
+        // A profile that knows the ROMs, with Red's cartridge holding --save-a.
+        fresh_profile(true);
+        const HWND scan = start(L" --mute");
+        wait_log("cartridge(s) from ", 30);
+        close_normally(scan, 40);
+        m_seed_library = read_file(paths.library());
+        profile_with_save_a();
+        const std::string user = "TesterRA", password = random_word("Pw"), wrong = random_word("Wr"), token = random_word("Tk");
+        std::atomic<int> answered{0};
+        fake_account::Server server([&](const fake_account::Request& r) -> fake_account::Answer {
+            answered++;
+            if (r.method == "POST" && r.body == app::cheevos::login_form(user, password))
+                return {200, "{\"Success\":true,\"User\":\"" + user + "\",\"Token\":\"" + token + "\",\"Score\":0,\"SoftcoreScore\":0}"};
+            return {401, R"({"Success":false,"Error":"Invalid User/Password combination. Please try again","Code":"invalid_credentials"})"};
+        });
+        const uint16_t port = server.start();
+        require(port != 0, "the pretend sign-in service could not listen on 127.0.0.1");
+        say("pretend sign-in service on 127.0.0.1:%u (nothing goes to the real service)", (unsigned)port);
+        const std::wstring url = wide(server.url());
+        const fs::path account = app::cheevos::account_file(paths.root);
+
+        // 1. The card: a wrong password, then the right one, typed as keys type them.
+        HWND w = start(L" --open sign-in --mute --achievements-server " + url + L" --sign-in-user " + wide(user));
+        wait_since_start("RetroAchievements: sign-in card opened", 20);
+        resize_client(w, 1280, 720);
+        Sleep(800);
+        require(capture(w, "ra-card-720"), "the sign-in card picture is empty");
+        type_chars(w, wrong + "\r");
+        wait_since_start("RetroAchievements: sign-in failed (1)", 20); // WrongPassword
+        Sleep(500);
+        require(capture(w, "ra-card-wrong-720"), "the wrong-password picture is empty");
+        require(log_since_start().find("sign-in card closed") == std::string::npos, "the card closed after a wrong password");
+        require(!fs::exists(account), "a wrong password left an account file");
+        type_chars(w, password + "\r");
+        wait_since_start("RetroAchievements: signed in", 20);
+        Sleep(800);
+        require(capture(w, "ra-signed-in-720"), "the signed-in picture is empty");
+        runtime_page_fits("signed in");
+        const auto reqs = server.requests();
+        require(reqs.size() == 2, std::to_string(reqs.size()) + " sign-in requests, not 2");
+        for (const auto& r : reqs)
+            require(r.method == "POST" && r.path == "/dorequest.php" && r.user_agent == app::cheevos::kUserAgent &&
+                        r.body.find("r=login2&u=" + user + "&p=") == 0,
+                    "a sign-in request is not the expected POST");
+        require(reqs[0].body == app::cheevos::login_form(user, wrong) && reqs[1].body == app::cheevos::login_form(user, password),
+                "the typed passwords did not arrive as typed");
+        require(fs::exists(account), "no account file after signing in");
+        say("  wrong password refused, card kept; the right one signed in; the account file is there");
+        close_normally(w, 30);
+
+        // 2. A muted game with the account stored: achievements off, no account in its config, no request.
+        const fs::path red_cfg = paths.sessions() / "pokered-1" / "retroarch.cfg";
+        w = start(L" --play pokered --mute --achievements-server " + url);
+        wait_since_start("] running after", 60);
+        {
+            const std::string t = text_of(red_cfg);
+            require(!t.empty(), "no session config while the game runs");
+            require(!app::cheevos::config_achievements_on(t) && t.find("cheevos_enable = \"false\"") != std::string::npos,
+                    "a muted game has achievements on");
+            require(!app::cheevos::config_holds_account(t) && t.find(token) == std::string::npos, "a muted game's config holds the account");
+        }
+        close_normally(w, 40);
+        require(server.requests().size() == 2, "a muted game asked the sign-in service");
+        say("  a muted game with the account stored: achievements off, no account in its config, nothing asked of the service");
+
+        // 3. The inert account: written into the config, gone once the game runs, in no copied log after a crash.
+        w = start(L" --play pokered --mute --inert-account");
+        wait_since_start("inert test account (achievements off)", 60);
+        wait_since_start("] session config scrubbed", 60);
+        {
+            const std::string t = text_of(red_cfg);
+            require(!t.empty(), "no session config while the game runs");
+            require(t.find(token) == std::string::npos && !app::cheevos::config_holds_account(t), "the token is in the config of a running game");
+            require(!app::cheevos::config_achievements_on(t), "the inert account turned achievements on");
+        }
+        // RetroArch never writes the token to its log; the check does, to see the log cleaned. The
+        // set-aside is made to fail (a file where the quarantine folder goes), so the session folder
+        // is kept with a time stamp, as after a failed set-aside.
+        const DWORD victim = retroarch_pid(5);
+        require(victim != 0, "no RetroArch is running");
+        suspend_process(victim, true);
+        std::ofstream(paths.sessions() / "pokered-1" / "logs" / "retroarch.log", std::ios::binary | std::ios::app)
+            << "[check] token " << token << "\n";
+        require(!fs::exists(paths.quarantine()), "the quarantine folder is there already");
+        std::ofstream(paths.quarantine(), std::ios::binary) << "not a folder";
+        const HANDLE vh = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, victim);
+        require(vh != NULL, "cannot end RetroArch");
+        TerminateProcess(vh, 3);
+        WaitForSingleObject(vh, 5000);
+        CloseHandle(vh);
+        wait_since_start("session ended (4", 20);
+        close_normally(w, 30);
+        fs::remove(paths.quarantine());
+        {
+            const std::string copy = text_of(paths.logs() / "pokered-1-retroarch.log");
+            require(copy.find("[check] token [hidden]") != std::string::npos && copy.find(token) == std::string::npos,
+                    "the copied RetroArch log does not have the token replaced");
+            fs::path kept;
+            for (const auto& e : fs::directory_iterator(paths.sessions()))
+                if (e.path().filename().string().rfind("pokered-1-", 0) == 0) kept = e.path();
+            require(!kept.empty(), "the crashed session's folder was not kept (the set-aside did not fail)");
+            const std::string kcfg = text_of(kept / "retroarch.cfg"), klog = text_of(kept / "logs" / "retroarch.log");
+            require(!kcfg.empty() && kcfg.find(token) == std::string::npos && !app::cheevos::config_holds_account(kcfg),
+                    "the kept session folder's config holds the account");
+            require(klog.find("[check] token [hidden]") != std::string::npos && klog.find(token) == std::string::npos,
+                    "the kept session folder's log holds the token");
+            say("  kept folder %s: config without the account, its log with the token replaced; the copied log too",
+                kept.filename().string().c_str());
+        }
+        {
+            const auto in_logs = files_holding(paths.logs(), token);
+            require(in_logs.empty(), "the token is in a log: " + (in_logs.empty() ? std::string() : in_logs[0]));
+            const auto in_sessions = files_holding(paths.sessions(), token);
+            require(in_sessions.empty(), "the token is in a session folder: " + (in_sessions.empty() ? std::string() : in_sessions[0]));
+            const auto anywhere = files_holding(paths.root, token);
+            require(anywhere.empty(), "the token is in " + (anywhere.empty() ? std::string() : anywhere[0]));
+        }
+        say("  inert account: in the config at the start, gone once the game ran; after a crash (set-aside failed, folder kept) "
+            "in no log, session folder or other file of the data folder");
+
+        // 4. Nothing of the password or the token in plain text: the data folder (its APPDATA too)
+        // and the check's output (pictures left out).
+        for (const fs::path& dir : {o.data, o.out})
+            for (const std::string* secret : {&password, &wrong, &token}) {
+                const auto hits = files_holding(dir, *secret);
+                require(hits.empty(), "a " + std::string(secret == &token ? "token" : "password") + " is in " + (hits.empty() ? "" : hits[0]));
+            }
+        require(files_holding(paths.logs(), user).empty(), "the account name is in a log");
+        say("  no password or token in the data folder (APPDATA and logs included) or the text output (UTF-8, UTF-16 and form-encoded)");
+
+        // 5. Leftovers of a session that ended without clean-up (one kept with a time stamp).
+        const std::string leftover = "cheevos_enable = \"true\"\r\ncheevos_hardcore_mode_enable = \"true\"\r\ncheevos_username = \"" +
+                                     user + "\"\r\ncheevos_token = \"" + token + "\"\r\nvideo_driver = \"d3d11\"\r\n";
+        for (const char* d : {"pokered-1", "pokeblue-1-20261214-010203"}) {
+            fs::create_directories(paths.sessions() / d);
+            std::ofstream(paths.sessions() / d / "retroarch.cfg", std::ios::binary) << leftover;
+        }
+        w = start(L" --open achievements --mute --sign-out-at 15");
+        wait_since_start("RetroAchievements: the account was taken out of 2 leftover session config(s)", 20);
+        resize_client(w, 1280, 720);
+        Sleep(800);
+        require(capture(w, "ra-page-signed-in-720"), "the page picture is empty");
+        runtime_page_fits("signed in, after a restart");
+        for (const char* d : {"pokered-1", "pokeblue-1-20261214-010203"}) {
+            const std::string t = text_of(paths.sessions() / d / "retroarch.cfg");
+            require(t.find(token) == std::string::npos && !app::cheevos::config_holds_account(t), std::string(d) + ": the leftover config still holds the account");
+            require(!pv::platform::retroarch::tools_may_attach(t + "network_cmd_port = \"55355\"\r\n", 55355),
+                    std::string(d) + ": the tools could drive a session with achievements");
+        }
+        say("  both leftover session configs scrubbed at the start; the tools still refuse them");
+        // One left after the start: Sign out takes the account out of it.
+        require(log_since_start().find("RetroAchievements: signed out") == std::string::npos, "Sign out came too early for the check");
+        fs::create_directories(paths.sessions() / "pokegold-1");
+        std::ofstream(paths.sessions() / "pokegold-1" / "retroarch.cfg", std::ios::binary) << leftover;
+        wait_since_start("RetroAchievements: signed out", 20);
+        {
+            const std::string t = text_of(paths.sessions() / "pokegold-1" / "retroarch.cfg");
+            require(!t.empty() && t.find(token) == std::string::npos && !app::cheevos::config_holds_account(t),
+                    "a session config left after the start still holds the account after Sign out");
+        }
+        say("  a session config left after the start was scrubbed by Sign out");
+        Sleep(800);
+        require(capture(w, "ra-page-signed-out-720"), "the signed-out picture is empty");
+        runtime_page_fits("signed out");
+        require(!fs::exists(account) && !fs::exists(fs::path(account).concat(".tmp")), "the account file is still there after Sign out");
+        close_normally(w, 30);
+        w = start(L" --open settings --mute");
+        wait_since_start("RetroAchievements: not signed in", 20);
+        resize_client(w, 1280, 720);
+        Sleep(800);
+        require(capture(w, "ra-settings-720"), "the Settings picture is empty");
+        close_normally(w, 30);
+        for (const fs::path& dir : {o.data, o.out}) {
+            const auto hits = files_holding(dir, token);
+            require(hits.empty(), "the token is still in " + (hits.empty() ? std::string() : hits[0]));
+        }
+        server.stop();
+        require(answered.load() == 2, "the pretend service was asked " + std::to_string(answered.load()) + " times, not 2");
+        say("PASS window achievements: wrong password kept the name and stored nothing; sign-in stored only an encrypted token; "
+            "a muted game had achievements off and no account; the inert account left its config once the game ran and no log "
+            "kept it after a crash; no password or token in plain text anywhere; leftover session configs scrubbed at the "
+            "start and by Sign out; Sign out removed the token; the Game runtime page fits 1280x720 signed in and out");
+    }
+
     void plain() {
         std::wstring options;
         int sessions = 0;
@@ -3581,7 +3858,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" && o.what != "link" &&
-        o.what != "stadium" && o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2")
+        o.what != "stadium" && o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

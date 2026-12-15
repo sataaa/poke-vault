@@ -1,11 +1,13 @@
-// One HTTP(S) GET at a time, with resume from a byte offset. Windows: WinHTTP, which ships
-// with Windows. The only caller is the game runtime setup, after the player agreed to it.
+// One HTTP(S) GET at a time, with resume from a byte offset, and one small form POST. Windows:
+// WinHTTP, which ships with Windows. The callers are the game runtime setup, after the player
+// agreed to it, and the RetroAchievements sign-in the player starts.
 #pragma once
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 
 namespace pv::platform {
@@ -37,5 +39,35 @@ struct HttpOutcome {
 // answer before any body byte; `on_data` gets the body in pieces. Either may return false to stop.
 HttpOutcome http_get(const std::string& url, uint64_t offset, const std::function<bool(const HttpHead&)>& on_head,
                      const std::function<bool(const void*, size_t)>& on_data, const std::atomic<bool>& cancel);
+
+struct HttpReply {
+    HttpResult result = HttpResult::HttpError;
+    int status = 0;
+    std::string body;   // the answer's body, whatever the status (at most 64 KiB)
+    std::string detail; // technical text: never the request's body
+};
+
+// Stops a POST from another thread: abort() closes the request at once, so a call waiting on
+// the network returns within moments, whatever its timeout.
+class HttpAbort {
+public:
+    void abort();
+    bool aborted() const { return m_aborted.load(); }
+    // For http_post_form: the request it waits on (false when already aborted), and the request
+    // back when it is done (true when it is still its to close).
+    bool adopt(void* request);
+    bool release();
+
+private:
+    std::mutex m_mutex;
+    void* m_request = nullptr;
+    std::atomic<bool> m_aborted{false};
+};
+
+// POSTs `form` (application/x-www-form-urlencoded) to `url` with this User-Agent. Only https
+// (TLS 1.2 or newer), or plain http to 127.0.0.1; never a redirect. What is sent stays out of
+// every error text. A 127.0.0.1 address goes straight there, never through a proxy.
+HttpReply http_post_form(const std::string& url, const std::string& form, const std::string& user_agent, HttpAbort& abort,
+                         int timeout_ms = 15000);
 
 } // namespace pv::platform

@@ -19,9 +19,10 @@ String fill_first(const String& pattern, const String& arg) {
 }
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowAppVolume = 4,
-              kRowSaves = 5, kRowRoms = 6, kRowRuntime = 7, kRowController = 8, kRowMapFirst = 9,
+              kRowSaves = 5, kRowRoms = 6, kRowRuntime = 7, kRowAchievements = 8, kRowController = 9, kRowMapFirst = 10,
               kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
 static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
+static_assert(kRowAchievements == HostApp::kSettingsAchievementsRow);
 
 const String& button_name(int i) {
     static constexpr Str names[app::kGbButtonCount] = {Str::BtnA,     Str::BtnB,    Str::BtnSelect, Str::BtnStart,
@@ -464,6 +465,25 @@ void HostApp::draw_settings() {
         text_center(state, 18, sp.center(), ok ? t.success_text : t.warning_text);
         if (pill_button(ob, open, ButtonKind::Secondary, focus(kRowRuntime), true, 20) || activate == kRowRuntime) {
             g_ui.play(Sfx::Tick);
+            open_runtime_page();
+        }
+        y += row_h + gap;
+    }
+    // RetroAchievements: signed in or not; Open goes to its block on the Game runtime page
+    {
+        const RectF r = row(y, tr(Str::RaRow), kRowAchievements);
+        const String open = tr(Str::SetOpen);
+        const RectF ob{r.x + r.w - px(24) - pill_width(open, 20, 26), r.center().y - px(26), pill_width(open, 20, 26), px(52)};
+        const bool on = m_ra.has_value();
+        const String state = on ? U"✓ " + u8(m_ra->user) : tr(Str::RaPillOff);
+        const double sw = pill_width(state, 18, 18);
+        const RectF sp{ob.x - px(16) - sw, r.center().y - px(20), sw, px(40)};
+        sp.rounded(sp.h / 2).draw(on ? with_alpha(t.success, 0.14) : with_alpha(t.ink_muted, 0.12));
+        text_center(state, 18, sp.center(), on ? t.success_text : t.ink_muted);
+        if (pill_button(ob, open, ButtonKind::Secondary, focus(kRowAchievements), true, 20) || activate == kRowAchievements) {
+            g_ui.play(Sfx::Tick);
+            m_rt_at_ra = true;
+            m_rt_return_row = kRowAchievements;
             open_runtime_page();
         }
         y += row_h + gap;
