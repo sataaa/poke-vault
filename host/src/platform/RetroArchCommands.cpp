@@ -157,6 +157,26 @@ std::string query(uint16_t port, std::string_view request, int timeout_ms) {
 
 } // namespace
 
+uint16_t free_tcp_port() {
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data)) return 0;
+    uint16_t port = 0;
+    // Asked of loopback only (this program never binds another address). The port is given back
+    // before RetroArch binds it, so another program may take it in between: RetroArch then logs
+    // that it cannot listen, and the app ends the link with a message (it never retries in secret).
+    const SOCKET fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd != INVALID_SOCKET) {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int size = sizeof addr;
+        if (!bind(fd, (const sockaddr*)&addr, size) && !getsockname(fd, (sockaddr*)&addr, &size)) port = ntohs(addr.sin_port);
+        closesocket(fd);
+    }
+    WSACleanup();
+    return port;
+}
+
 struct RetroArchCommands::Impl {
     app::LoopbackPort command, pad;
     std::unique_ptr<UdpSocket> sender;

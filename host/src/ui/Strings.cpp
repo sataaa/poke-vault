@@ -542,8 +542,8 @@ constexpr const char32_t* kEnglish[] = {
     U"Scroll",
     // Game Boy Advance
     U"Link cable",
-    U"Game Boy Advance games have no link cable yet. They play on their own.",
-    U"{} has no link cable yet: Game Boy Advance games play on their own.",
+    U"A Game Boy Advance game starts on its own, then links from its handheld's menu.",
+    U"{} starts on its own first: a Game Boy Advance game links from its handheld's menu.",
     U"This game needs the newer game runtime. Update it in Settings → Game runtime.",
     // Super Game Boy colours and the link cable
     U"Link cable",
@@ -561,6 +561,30 @@ constexpr const char32_t* kEnglish[] = {
     U"{0} and {1} couldn't restart, so the link cable isn't connected.",
     U"A game is restarting. Try the link cable again once it's back.",
     U"{0}: a save from this session was set aside. You can keep it from the Saves tab.",
+    // The Game Boy Advance link (gpSP)
+    U"Restart both to link?",
+    U"{0} and {1} restart to connect: the link cable needs another core. Achievements are off while they are linked.",
+    U"Nothing earned while linked counts toward achievements, and afterwards these saves earn them in casual mode only.",
+    U"Nothing earned while linked counts toward achievements.",
+    U"Restart and link",
+    U"Unplug and restart both?",
+    U"{0} and {1} restart on mGBA, unlinked.",
+    U"Their saves were linked, so they earn achievements in casual mode only.",
+    U"Keep linked",
+    U"Unplug and restart",
+    U"{0} turned off, so {1} restarts without the link.",
+    U"The link couldn't be made, so the games restart without it.",
+    U"The link was lost, so the games restart without it.",
+    U"A Game Boy Advance game links only with another Game Boy Advance game.",
+    U"Linking Game Boy Advance games needs the newer game runtime. Update it in Settings → Game runtime.",
+    U"The link needs the firewall rule from setup. Set it up in Settings → Game runtime.",
+    U"Achievements off",
+    U"{}'s save was linked, so it earns achievements in casual mode only.",
+    U"{0}: trading Pokémon in can stop this save's catch-'em-all achievement from ever unlocking.",
+    U"{0}: Pokémon received while linked do not count toward the catch-'em-all achievement, and can stop it from unlocking.",
+    U"Link anyway?",
+    U"Link anyway",
+    U"{0}'s save could not be stored, so the link was not made. Both games stay on their own.",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
@@ -581,6 +605,8 @@ static_assert(names_one(Str::RelinkLeadOne) && names_two(Str::RelinkLeadTwo), "r
 static_assert(names_one(Str::SgbOfferLeadOne) && names_two(Str::SgbOfferLeadTwo), "Super Game Boy offer names");
 static_assert(names_one(Str::RelinkFailed) && names_two(Str::RelinkFailedTwo), "restart failure names");
 static_assert(names_one(Str::RestartSetAside), "set-aside name");
+static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
+static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");
 
 const std::array<String, (size_t)Str::Count>& english() {
     static const std::array<String, (size_t)Str::Count> s = [] {

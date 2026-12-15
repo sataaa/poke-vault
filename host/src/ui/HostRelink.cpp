@@ -6,6 +6,7 @@
 // the way back (Keep playing focused; kept, it is not asked again).
 #include <algorithm>
 #include <utility>
+#include <optional>
 
 #include "../app/Catalogue.hpp"
 #include "../platform/Log.hpp"
@@ -85,18 +86,21 @@ void HostApp::ask_relink(uint64 a, uint64 b, int start_game) {
            start_game >= 0 ? (", with " + m_games[start_game].game.id + " started connected").c_str() : "");
 }
 
-bool HostApp::restart_handheld(Handheld& h, bool to_sgb) {
-    if (!h.session || h.off_t >= 0 || h.restart != Handheld::Restart::None || h.session->turn_off_requested() ||
-        h.session->finished())
+bool HostApp::restart_handheld(Handheld& h, Handheld::Restart to) {
+    if (to == Handheld::Restart::None || !h.session || h.off_t >= 0 || h.restart != Handheld::Restart::None ||
+        h.session->turn_off_requested() || h.session->finished())
         return false;
     // Not while the mid-save warning about it is open: that warning would then be about another session.
     if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) return false;
-    h.restart = to_sgb ? Handheld::Restart::ToSgb : Handheld::Restart::ToGambatte;
+    h.restart = to;
     h.restart_t = Scene::Time();
     if (m_menu_serial == h.serial) close_handheld_menu();
     if (m_volume_serial == h.serial) close_volume();
     PV_LOG("restart: %s turns off to start again on %s", h.session->instance_id().c_str(),
-           to_sgb ? "mGBA as a Super Game Boy" : "Gambatte for the cable");
+           to == Handheld::Restart::ToSgb       ? "mGBA as a Super Game Boy"
+           : to == Handheld::Restart::ToGambatte ? "Gambatte for the cable"
+           : to == Handheld::Restart::ToLink     ? "gpSP for the link"
+                                                 : "mGBA without the link");
     h.session->request_turn_off(); // saved and stored, as Turn off does
     return true;
 }
@@ -106,6 +110,14 @@ bool HostApp::relaunch(Handheld& h) {
     const std::string old = h.session->instance_id();
     if (!out || !app::restart_allowed(out->end, out->commit_error)) {
         PV_LOG("restart: %s is not started again: it did not turn off cleanly", old.c_str());
+        // On its way to the link: no link (nothing starts on gpSP after a failed store); the other
+        // game comes back on mGBA, and the player is told which save was not stored.
+        if (h.restart == Handheld::Restart::ToLink)
+            for (const Gen3Link& l : m_links)
+                if (l.host == h.serial || l.client == h.serial) {
+                    end_gen3_link(l.id, "a save could not be stored", format_str(tr(Str::Gen3SaveNotStored), {handheld_name(h.serial)}));
+                    break;
+                }
         return false;
     }
     // What the turn off left to say is said before it starts again (one toast: a copy set aside first).
@@ -116,7 +128,7 @@ bool HostApp::relaunch(Handheld& h) {
     } else if (!out->backup_error.empty()) {
         show_toast(tr(Str::BackupFailedToast));
     }
-    const bool to_sgb = h.restart == Handheld::Restart::ToSgb;
+    const Handheld::Restart to = h.restart;
     // Its window is sized for where it stands once the stage settles, not for the slide under way.
     double k = h.k > 0 ? h.k : 3.0;
     {
@@ -124,8 +136,28 @@ bool HostApp::relaunch(Handheld& h) {
         for (size_t i = 0; i < m_hh.size() && i < slots.size(); i++)
             if (m_hh[i].get() == &h) k = slots[i].scale;
     }
+    // To the link core: its part in the link (a client gets the host's port, gen3_link_waits held it
+    // back until there is one).
+    std::optional<LinkStart> link;
+    if (to == Handheld::Restart::ToLink) {
+        for (const Gen3Link& l : m_links) {
+            if (l.host != h.serial && l.client != h.serial) continue;
+            LinkStart ls;
+            ls.role = l.host == h.serial ? app::NetplayRole::Host : app::NetplayRole::Client;
+            if (ls.role == app::NetplayRole::Client)
+                if (const Handheld* host = handheld_by_serial(l.host); host && host->session && host->link_core)
+                    ls.port = host->session->netplay_port();
+            link = ls;
+        }
+        // The save's linked mark goes on once it runs on gpSP (update_gen3_links).
+        if (!link || (link->role == app::NetplayRole::Client && link->port == 0)) {
+            PV_LOG("restart: %s starts again on mGBA: its link is gone", old.c_str());
+            link.reset();
+        }
+    }
     app::CoreChoice chosen;
-    auto next = make_session(h.game, {}, !to_sgb, k, h.controller_index, h.serial, &chosen);
+    auto next = make_session(h.game, {}, to == Handheld::Restart::ToGambatte, k, h.controller_index, h.serial, &chosen,
+                             link ? &*link : nullptr);
     if (!next) {
         PV_LOG("restart: %s could not start again", old.c_str());
         return false;
@@ -137,8 +169,10 @@ bool HostApp::relaunch(Handheld& h) {
     h.session = std::move(next); // the old one's worker has ended
     h.session->start();
     if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) m_modal = Modal::None, m_midsave_serial = 0;
-    h.from_sgb = !to_sgb;
+    h.from_sgb = to == Handheld::Restart::ToGambatte;
     h.sgb = chosen.super_game_boy;
+    h.link_core = link.has_value();
+    h.badge_logged = false;
     h.restart = Handheld::Restart::None;
     h.restarting = true; // its last still, in its old shape, with Restarting…, until the new window shows
     h.frame_seq = 0;
@@ -305,7 +339,7 @@ void HostApp::draw_relink_modal(double scale) {
     }
     std::vector<uint64> restarted;
     for (uint64 s : q.restart)
-        if (Handheld* h = handheld_by_serial(s); h && restart_handheld(*h, false)) restarted.push_back(s);
+        if (Handheld* h = handheld_by_serial(s); h && restart_handheld(*h, Handheld::Restart::ToGambatte)) restarted.push_back(s);
     if (restarted.empty()) {
         // Nothing could turn off to start again: no cable, and a cart started for it turns off again.
         PV_LOG("restart: nothing restarted, so the link cable is not connected");
@@ -365,7 +399,7 @@ void HostApp::draw_sgb_offer_modal(double scale) {
     PV_LOG("Super Game Boy offer answered: Restart");
     m_modal = Modal::None;
     for (uint64 s : std::exchange(m_sgb_offer, {}))
-        if (Handheld* h = handheld_by_serial(s); h && !restart_handheld(*h, true)) {
+        if (Handheld* h = handheld_by_serial(s); h && !restart_handheld(*h, Handheld::Restart::ToSgb)) {
             h->from_sgb = false; // it could not turn off now: not asked again
             PV_LOG("restart: %s could not turn off to start again", h->session ? h->session->instance_id().c_str() : "?");
         }

@@ -1,12 +1,13 @@
 {
-  "setVersion": 2,
+  "setVersion": 3,
   "name": "RetroArch 1.22.2",
   "version": "1.22.2",
   "executable": "retroarch.exe",
   "cores": {
     "gambatte": "cores/gambatte_libretro.dll",
     "mupen64plus_next": "cores/mupen64plus_next_libretro.dll",
-    "mgba": "cores/mgba_libretro.dll"
+    "mgba": "cores/mgba_libretro.dll",
+    "gpsp": "cores/gpsp_libretro.dll"
   },
   "archives": [
     {
@@ -133,12 +134,13 @@
       "sha256": "86b871e11b9b4772ac644b40a38f2c8e9449da1f355eae7da08aa061148547b0",
       "root": "RetroArch-Win64",
       "unpack": "listed",
-      "unpackedSize": 14791331,
-      "unpackedFiles": 3,
+      "unpackedSize": 15604387,
+      "unpackedFiles": 4,
       "files": {
         "cores/gambatte_libretro.dll": "c5ff161df48f2905140d06d3e70bd22a9dbc3b01c6cafa9df2364a7a1bd41abd",
         "cores/mupen64plus_next_libretro.dll": "bd9146900abe380878e7c054a60eaf426779438c230bf5856f99b88847d7dd30",
-        "cores/mgba_libretro.dll": "0209adf404a8e0525f66a5dbc9cbc62be2733ce48d0a113a25b94df91118e8eb"
+        "cores/mgba_libretro.dll": "0209adf404a8e0525f66a5dbc9cbc62be2733ce48d0a113a25b94df91118e8eb",
+        "cores/gpsp_libretro.dll": "c84f619c1077a7fbae84c385df752fbeb867d301880400add7cce6a380dbd516"
       }
     }
   ],
@@ -162,6 +164,11 @@
       "name": "mGBA",
       "licence": "MPL-2.0",
       "source": "https://github.com/libretro/mgba/tree/c758314"
+    },
+    {
+      "name": "gpSP",
+      "licence": "GPL-2.0",
+      "source": "https://github.com/libretro/gpsp/tree/74db5e5"
     }
   ]
 }

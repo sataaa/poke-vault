@@ -36,6 +36,10 @@ struct Heartbeat {
 
 } // namespace retroarch
 
+// A TCP port of this PC that is free now (0 if none): the port a linked game's netplay host
+// listens on. Windows only.
+uint16_t free_tcp_port();
+
 class RetroArchCommands {
 public:
     RetroArchCommands();

@@ -44,6 +44,7 @@ struct RetroArchLaunch {
     std::string instance_id;
     std::filesystem::path exe, config, core, session_dir;
     std::wstring content; // a ROM file, or "<zip>#<file inside>"
+    std::vector<std::string> arguments; // more of RetroArch's options (ASCII), before the content
     GameVariables environment;
     HWND owner = NULL; // the host window
 };

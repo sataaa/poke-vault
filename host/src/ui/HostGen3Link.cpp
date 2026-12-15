@@ -1,0 +1,560 @@
+// The link cable between two Game Boy Advance games. mGBA has no cable, so a cable plugged between
+// two of them asks first (Cancel focused): both games turn off as from their menu (saved and
+// stored) and start again in their handhelds on gpSP, one as the link's host and the other as its
+// client on 127.0.0.1; the cable is drawn once both run there. Achievements are off on gpSP, and
+// the saves are marked as played linked. Unplugging asks too (Keep linked focused) and starts both
+// again on mGBA. When one linked game turns off or ends, the other starts again on mGBA by itself:
+// a game alone on the link cannot go on.
+#include <algorithm>
+#include <utility>
+
+#include "../app/Catalogue.hpp"
+#include "../app/Gen3Save.hpp"
+#include "../platform/Fs.hpp"
+#include "../platform/Log.hpp"
+#include "HostApp.hpp"
+#include "Strings.hpp"
+
+namespace pv::ui {
+
+// Looked up when the runtime object changes (install, update, another folder) and at most every
+// 10 s otherwise, never every frame.
+bool HostApp::have_link_core() const {
+    const void* key = m_runtime ? (const void*)m_runtime.get() : nullptr;
+    const double now = Scene::Time();
+    if (key == m_link_core_key && m_link_core_at >= 0 && now - m_link_core_at < 10.0) return m_link_core;
+    m_link_core_key = key;
+    m_link_core_at = now;
+    m_link_core = false;
+    if (!m_runtime) return false;
+    for (const auto& [core, rel] : m_runtime->pins().cores)
+        if (core == app::kLinkCore) {
+            std::error_code ec;
+            m_link_core = std::filesystem::is_regular_file(m_runtime->paths().install / platform::path_from_utf8(rel), ec);
+        }
+    return m_link_core;
+}
+
+bool HostApp::gen3_link_waits(const Handheld& h) const {
+    if (h.restart != Handheld::Restart::ToLink) return false;
+    for (const Gen3Link& l : m_links) {
+        if (l.client != h.serial) continue;
+        // The client starts once its host runs on gpSP and listens.
+        for (const auto& o : m_hh)
+            if (o->serial == l.host)
+                return !(o->link_core && o->restart == Handheld::Restart::None && o->session &&
+                         o->session->phase() == app::SessionPhase::Running && o->session->netplay_port() != 0 &&
+                         app::host_listening(o->session->netplay_state()));
+        return false; // the host is gone: it starts again on mGBA
+    }
+    return false;
+}
+
+void HostApp::ask_gen3_link(uint64 a, uint64 b) {
+    if (restart_pending() || m_modal != Modal::None) {
+        PV_LOG("link dialog not opened: %s", m_modal != Modal::None ? "another dialog is open" : "a restart is under way");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    auto side = [&](uint64 s) {
+        app::Gen3Side g;
+        g.game = s;
+        if (const Handheld* h = handheld_by_serial(s)) {
+            const app::CableSide c = cable_side(*h);
+            g.id = c.id;
+            g.live = c.live;
+            g.has_cable = c.has_cable || h->link_core;
+            g.commands = c.cable_possible;
+        }
+        return g;
+    };
+    const app::Gen3Refusal why = app::gen3_link_refusal(side(a), side(b), have_link_core());
+    if (why != app::Gen3Refusal::None) {
+        PV_LOG("link dialog not opened: refused (%d)", (int)why);
+        show_toast(tr(why == app::Gen3Refusal::NotGen3       ? Str::Gen3OnlyGen3
+                      : why == app::Gen3Refusal::NoCore      ? Str::Gen3NeedsRuntime
+                      : why == app::Gen3Refusal::NoBlockRule ? Str::Gen3NoBlockRule
+                                                             : Str::CableFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    m_link_ask = Gen3Link{};
+    m_link_ask.host = a; // the game the cable starts from leads the link
+    m_link_ask.client = b;
+    m_link_warn = catch_warnings({running_save(a), running_save(b)});
+    for (const String& w : m_link_warn) PV_LOG("link dialog warns: %s", w.toUTF8().c_str());
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    m_modal = Modal::Gen3Link;
+    m_modal_t = 0;
+    m_modal_focus = 0; // Cancel
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("link dialog: %s and %s would start again on gpsp for the link (Cancel focused)",
+           handheld_by_serial(a)->session->instance_id().c_str(), handheld_by_serial(b)->session->instance_id().c_str());
+}
+
+void HostApp::ask_gen3_unplug(uint64 link) {
+    if (m_modal != Modal::None) {
+        PV_LOG("unplug dialog not opened: another dialog is open");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    const auto it = std::find_if(m_links.begin(), m_links.end(), [&](const Gen3Link& l) { return l.id == link; });
+    if (it == m_links.end() || !it->joined) return;
+    m_unplug_ask = link;
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    m_modal = Modal::Gen3Unplug;
+    m_modal_t = 0;
+    m_modal_focus = 0; // Keep linked
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("unplug dialog: link %llu, both games would start again on mgba (Keep linked focused)", (unsigned long long)link);
+}
+
+// The link is over: every game of it still on gpSP starts again on mGBA (none while the app
+// closes), a game still on its way to gpSP comes back on mGBA instead, and the cable springs back.
+void HostApp::end_gen3_link(uint64 link, const char* why, const String& toast) {
+    const auto it = std::find_if(m_links.begin(), m_links.end(), [&](const Gen3Link& l) { return l.id == link; });
+    if (it == m_links.end()) return;
+    const Gen3Link l = *it;
+    m_links.erase(it);
+    PV_LOG("link %llu ends: %s", (unsigned long long)l.id, why);
+    const bool closing = m_closing || m_modal == Modal::ConfirmClose;
+    for (uint64 s : {l.host, l.client}) {
+        Handheld* h = handheld_by_serial(s);
+        if (!h) continue;
+        if (h->restart == Handheld::Restart::ToLink) {
+            h->restart = Handheld::Restart::FromLink; // turning off already: it comes back on mGBA
+            PV_LOG("restart: %s starts again on mGBA instead", h->session ? h->session->instance_id().c_str() : "?");
+            continue;
+        }
+        const bool turning_off = h->session && h->session->turn_off_requested();
+        if (app::partner_returns(h->live(), h->link_core, turning_off, closing) && !restart_handheld(*h, Handheld::Restart::FromLink)) {
+            // Not now (it is still starting, say): tried again every frame until it goes or returns.
+            PV_LOG("restart: %s cannot start again on mGBA yet; tried again", h->session->instance_id().c_str());
+            m_link_returns.push_back(h->serial);
+        }
+    }
+    if (m_modal == Modal::Gen3Unplug && m_unplug_ask == l.id) m_modal = Modal::None;
+    String names;
+    for (DrawnCable& c : m_cables)
+        if (c.id == l.id) {
+            names = c.names;
+            if (c.out_t < 0) {
+                c.out_t = 0; // the cable springs back now, with this toast and not the usual one
+                if (m_cable_menu == c.id) m_cable_menu = 0;
+                g_ui.play(Sfx::Seat);
+            }
+        }
+    if (!toast.isEmpty()) {
+        if (names.isEmpty()) show_toast(toast);
+        else show_link_toast(toast, names);
+    }
+}
+
+void HostApp::update_gen3_links() {
+    if (m_autolink_gen3.first) {
+        const Handheld* a = handheld_by_serial(m_autolink_gen3.first);
+        const Handheld* b = handheld_by_serial(m_autolink_gen3.second);
+        auto running = [](const Handheld* h) { return h && h->session && h->session->phase() == app::SessionPhase::Running; };
+        if (!a || !b || !a->live() || !b->live()) {
+            m_autolink_gen3 = {0, 0};
+            PV_LOG("--link: a game is no longer running");
+        } else if (running(a) && running(b) && m_modal == Modal::None) {
+            const auto pair = std::exchange(m_autolink_gen3, {0, 0});
+            connect_cable(pair.first, pair.second);
+        }
+    }
+    // Partners that could not start again on mGBA when their link ended: again, until they do.
+    const bool closing = m_closing || m_modal == Modal::ConfirmClose;
+    for (size_t i = 0; i < m_link_returns.size();) {
+        Handheld* h = handheld_by_serial(m_link_returns[i]);
+        const bool turning_off = h && h->session && h->session->turn_off_requested();
+        if (!h || h->restart != Handheld::Restart::None || !app::partner_returns(h->live(), h->link_core, turning_off, closing) ||
+            restart_handheld(*h, Handheld::Restart::FromLink)) {
+            m_link_returns.erase(m_link_returns.begin() + (std::ptrdiff_t)i);
+            continue;
+        }
+        i++;
+    }
+    for (size_t i = 0; i < m_links.size();) {
+        Gen3Link& l = m_links[i];
+        const uint64 id = l.id;
+        Handheld* host = handheld_by_serial(l.host);
+        Handheld* client = handheld_by_serial(l.client);
+        // Gone: turned off by the player, ended, or failed to start again.
+        auto gone = [](const Handheld* h) {
+            if (!h || h->off_t >= 0 || !h->session) return true;
+            if (h->restart != Handheld::Restart::None) return h->off_wanted;
+            return h->session->finished() || h->session->turn_off_requested();
+        };
+        auto view = [&](const Handheld* h) {
+            app::LinkSideView v;
+            v.gone = gone(h);
+            if (v.gone) return v;
+            v.on_link = h->restart == Handheld::Restart::None && h->link_core && h->session->phase() == app::SessionPhase::Running;
+            // Started again, but not on gpSP after all (the host was gone when it started).
+            v.missed = h->restart == Handheld::Restart::None && !h->restarting && !h->link_core;
+            v.state = h->link_core ? h->session->netplay_state() : app::NetplayState::Waiting;
+            return v;
+        };
+        const app::LinkSideView hv = view(host), cv = view(client);
+        // The mark goes on once a game runs on gpSP: it booted there, nothing of it is stored yet.
+        for (int side = 0; side < 2; side++) {
+            const app::LinkSideView& v = side ? cv : hv;
+            Handheld* h = side ? client : host;
+            bool& marked = side ? l.client_marked : l.host_marked;
+            if (!v.on_link || marked) continue;
+            std::string err;
+            if (!m_library->mark_linked(h->session->save_id(), &err)) {
+                PV_LOG("link %llu: %s's save could not be marked as linked (%s)", (unsigned long long)id,
+                       h->session->instance_id().c_str(), err.c_str());
+                end_gen3_link(id, "a save could not be marked as linked", tr(Str::Gen3LinkFailed));
+                goto next_link;
+            }
+            marked = true;
+        }
+        if (hv.on_link && l.host_run_t < 0) l.host_run_t = Scene::Time();
+        {
+            app::LinkView lv;
+            lv.joined = l.joined;
+            lv.talking = l.talking;
+            lv.since_yes = l.t >= 0 ? Scene::Time() - l.t : 0;
+            lv.since_host_run = l.host_run_t >= 0 ? Scene::Time() - l.host_run_t : -1;
+            switch (app::gen3_link_step(lv, hv, cv)) {
+            case app::LinkStep::Keep: break;
+            case app::LinkStep::Join: {
+                l.joined = true;
+                PV_LOG("link %llu: both games run on gpsp; the cable plugs in (%.1f s after the yes)", (unsigned long long)id,
+                       Scene::Time() - l.t);
+                DrawnCable c;
+                c.id = id;
+                c.a = l.host;
+                c.b = l.client;
+                c.names = tr(Str::CablePair).replaced(U"{0}", handheld_name(l.host)).replaced(U"{1}", handheld_name(l.client));
+                m_cables.push_back(std::move(c));
+                PV_LOG("link cable %llu plugged in (connecting)", (unsigned long long)id);
+                break;
+            }
+            case app::LinkStep::Talk: l.talking = true; break;
+            case app::LinkStep::PartnerLeft: {
+                const Handheld* left = hv.gone ? host : client;
+                const Handheld* other = left == host ? client : host;
+                const bool other_on = other && !(left == host ? cv.gone : hv.gone);
+                const String toast = other_on && left
+                                         ? format_str(tr(Str::Gen3PartnerLeft), {handheld_name(left->serial), handheld_name(other->serial)})
+                                         : String();
+                end_gen3_link(id, "a linked game turned off or ended", toast);
+                continue;
+            }
+            case app::LinkStep::Failed:
+                end_gen3_link(id, hv.missed || cv.missed ? "a game started again without the link"
+                                  : hv.gone || cv.gone   ? "a game did not start again for the link"
+                                                         : "the games did not link",
+                              tr(Str::Gen3LinkFailed));
+                continue;
+            case app::LinkStep::Lost: end_gen3_link(id, "RetroArch says the other game left", tr(Str::Gen3LinkLost)); continue;
+            }
+        }
+        i++;
+        continue;
+    next_link:;
+    }
+}
+
+// Plugging a cable between two Game Boy Advance games: both restart, achievements off, save first.
+void HostApp::draw_gen3_link_modal(double scale) {
+    for (uint64 s : {m_link_ask.host, m_link_ask.client})
+        if (const Handheld* h = handheld_by_serial(s); !h || !h->live() || h->session->turn_off_requested()) {
+            PV_LOG("link dialog closed: a game it names is no longer running");
+            m_modal = Modal::None;
+            return;
+        }
+    const Theme& t = T();
+    const double W = page_w(), H = page_h();
+    const double warn_h = px(62) * (double)m_link_warn.size();
+    const RectF card{W / 2 - px(480), H / 2 - px(240) - warn_h / 2, px(960), px(480) + warn_h};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::Gen3LinkTitle), t.accent);
+    for (size_t i = 0; i < m_link_warn.size(); i++)
+        text_box(m_link_warn[i], 21, RectF{body.x + px(40), body.y + px(224) + px(62) * (double)i, body.w - px(80), px(58)}, t.danger);
+    text_box(format_str(tr(Str::Gen3LinkLead), {handheld_name(m_link_ask.host), handheld_name(m_link_ask.client)}), 26,
+             RectF{body.x + px(40), body.y + px(26), body.w - px(80), px(76)}, t.ink);
+    text_box(tr(app::kLinkedSaveCasualOnly ? Str::Gen3LinkCasual : Str::Gen3LinkNoCount), 22,
+             RectF{body.x + px(40), body.y + px(108), body.w - px(80), px(64)}, t.ink);
+    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(178), body.w - px(80), px(40)}, t.ink_muted);
+
+    const String cancel = tr(Str::Cancel), go = tr(Str::Gen3LinkGo);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
+    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
+    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
+    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
+    bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
+    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
+    if (pressed(app::GbButton::B)) cancel_hit = true;
+    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : cancel_hit) = true;
+    if (cancel_hit) {
+        PV_LOG("link dialog answered: Cancel");
+        m_modal = Modal::None;
+        return;
+    }
+    if (!go_hit) return;
+    m_modal = Modal::None;
+    PV_LOG("link dialog answered: Restart and link");
+    Gen3Link l = m_link_ask;
+    // Checked again now: both can still link (nothing restarts otherwise).
+    for (uint64 s : {l.host, l.client}) {
+        const Handheld* h = handheld_by_serial(s);
+        const app::CableSide c = h ? cable_side(*h) : app::CableSide{};
+        if (!h || !app::can_take_cable(c)) {
+            PV_LOG("link: nothing restarts, a game can no longer link");
+            show_toast(tr(Str::CableFailed));
+            g_ui.play(Sfx::Error);
+            return;
+        }
+    }
+    if (restart_pending()) {
+        PV_LOG("link: nothing restarts, another restart is under way");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    l.id = m_next_link_id++;
+    l.t = Scene::Time();
+    m_links.push_back(l);
+    int restarted = 0;
+    for (uint64 s : {l.host, l.client})
+        if (Handheld* h = handheld_by_serial(s); h && restart_handheld(*h, Handheld::Restart::ToLink)) restarted++;
+    if (restarted < 2) { // one could not turn off now: no link, the other comes back on mGBA at once
+        PV_LOG("link: only %d of the two games could turn off to start again", restarted);
+        end_gen3_link(l.id, "a game could not turn off to start again", tr(Str::Gen3LinkFailed));
+    }
+}
+
+// Unplugging a link: both games restart on mGBA without it (Keep linked focused).
+void HostApp::draw_gen3_unplug_modal(double scale) {
+    const auto it = std::find_if(m_links.begin(), m_links.end(), [&](const Gen3Link& l) { return l.id == m_unplug_ask; });
+    if (it == m_links.end() || !it->joined) {
+        PV_LOG("unplug dialog closed: the link is gone");
+        m_modal = Modal::None;
+        return;
+    }
+    const uint64 host = it->host, client = it->client;
+    const Theme& t = T();
+    const double W = page_w(), H = page_h();
+    const RectF card{W / 2 - px(460), H / 2 - px(220), px(920), px(440)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::Gen3UnplugTitle), t.accent);
+    text_box(format_str(tr(Str::Gen3UnplugLead), {handheld_name(host), handheld_name(client)}), 26,
+             RectF{body.x + px(40), body.y + px(26), body.w - px(80), px(76)}, t.ink);
+    if (app::kLinkedSaveCasualOnly)
+        text_box(tr(Str::Gen3UnplugCasual), 22, RectF{body.x + px(40), body.y + px(108), body.w - px(80), px(40)}, t.ink);
+    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(152), body.w - px(80), px(40)}, t.ink_muted);
+
+    const String keep = tr(Str::Gen3KeepLinked), go = tr(Str::Gen3UnplugGo);
+    const double kw = std::max(pill_width(keep, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
+    const RectF kr{gr.x - px(16) - kw, by, kw, px(68)};
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
+    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
+    bool keep_hit = pill_button(kr, keep, ButtonKind::Secondary, m_modal_focus == 0);
+    bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
+    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? keep_hit : go_hit) = true;
+    if (pressed(app::GbButton::B)) keep_hit = true;
+    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : keep_hit) = true;
+    if (keep_hit) {
+        PV_LOG("unplug dialog answered: Keep linked");
+        m_modal = Modal::None;
+        return;
+    }
+    if (!go_hit) return;
+    m_modal = Modal::None;
+    PV_LOG("unplug dialog answered: Unplug and restart");
+    end_gen3_link(m_unplug_ask, "unplugged", tr(Str::CableUnplugged));
+}
+
+// On a linked game's shell, beside the power LED's row: achievements are off while it is linked.
+void HostApp::draw_gen3_badge(const Handheld& h, const RectF& shell, double hs) {
+    const Theme& t = T();
+    const String label = tr(Str::Gen3AchievementsOff);
+    const double fs = 17 * hs / g_ui.u;
+    const double bw = (12 + 26 + 8 + 14) * hs + text_width(label, fs);
+    const RectF badge{shell.x + (552 - 8) * hs - bw, shell.y + 515 * hs, bw, 36 * hs};
+    badge.rounded(badge.h / 2).draw(t.surface_alt);
+    badge.rounded(badge.h / 2).drawFrame(1.5 * hs, 0, with_alpha(t.ink_muted, 0.35));
+    // A star with a line through it.
+    const Vec2 c{badge.x + 25 * hs, badge.center().y};
+    Shape2D::Star(10 * hs, c).draw(t.ink_muted);
+    Line{c + Vec2{-11, 11} * hs, c + Vec2{11, -11} * hs}.draw(LineStyle::RoundCap, 3.5 * hs, t.surface_alt);
+    Line{c + Vec2{-11, 11} * hs, c + Vec2{11, -11} * hs}.draw(LineStyle::RoundCap, 1.8 * hs, t.ink_muted);
+    text_left_center(label, fs, Vec2{badge.x + (12 + 26 + 8) * hs, badge.center().y}, t.ink);
+    if (!h.badge_logged && h.session && h.settled) {
+        h.badge_logged = true;
+        PV_LOG("%s: achievements-off badge at %.0f,%.0f,%.0fx%.0f", h.session->instance_id().c_str(), badge.x, badge.y, badge.w, badge.h);
+    }
+}
+
+} // namespace pv::ui
+
+namespace pv::ui {
+
+// The game and save running in a handheld (empty when none).
+std::pair<std::string, std::string> HostApp::running_save(uint64 serial) const {
+    const Handheld* h = nullptr;
+    for (const auto& o : m_hh)
+        if (o->serial == serial) h = o.get();
+    if (!h || !h->session || h->game < 0 || h->game >= (int)m_games.size()) return {};
+    return {m_games[h->game].game.id, h->session->save_id()};
+}
+
+// The owned count of a Gen 3 save: the running game's working copy first (it holds what the game
+// saved since it started), else the library's copy; -1 when neither reads.
+int HostApp::gen3_owned(const std::string& save) const {
+    if (save.empty() || !m_library) return -1;
+    std::vector<std::filesystem::path> files;
+    for (const auto& h : m_hh)
+        if (h->session && h->session->save_id() == save)
+            if (std::filesystem::path w = h->session->working_copy(); !w.empty()) files.push_back(w);
+    files.push_back(m_library->canonical_path(save));
+    for (const std::filesystem::path& f : files) {
+        bool ok = false;
+        std::vector<uint8_t> bytes = platform::read_bytes(f, &ok), flash, footer;
+        if (!ok || !app::gen3::split(bytes, &flash, &footer)) continue;
+        if (const int n = app::gen3::owned_count(flash); n >= 0) return n;
+    }
+    return -1;
+}
+
+bool HostApp::catch_signed_in() const {
+    const auto a = session_account();
+    return a && a->achievements(); // the checks' inert account is not a player
+}
+
+std::vector<String> HostApp::catch_warnings(const std::vector<std::pair<std::string, std::string>>& games) const {
+    std::vector<String> lines;
+    const bool signed_in = catch_signed_in();
+    if (!signed_in) return lines;
+    for (const auto& [game, save] : games) {
+        if (game.empty() || save.empty()) continue;
+        const int owned = app::catch_em_all_target(game) > 0 ? gen3_owned(save) : -1;
+        const app::CatchWarning w = app::catch_em_all_warning(game, owned, signed_in);
+        if (w == app::CatchWarning::None) continue;
+        String name = Unicode::FromUTF8(game);
+        for (const auto& g : m_games)
+            if (g.game.id == game) name = Unicode::FromUTF8(app::cart_label(g.game.title).name);
+        lines.push_back(format_str(tr(w == app::CatchWarning::TradeBlocks ? Str::CatchTradeBlocks : Str::CatchNotCounted), {name}));
+    }
+    return lines;
+}
+
+bool HostApp::ask_catch_warning(uint64 a, uint64 b, int start_index) {
+    if (std::exchange(m_catch_pass, false)) return false;
+    if (!catch_signed_in()) return false;
+    std::vector<app::CatchGame> games;
+    for (uint64 s : {a, b})
+        if (s) {
+            const auto [game, save] = running_save(s);
+            games.push_back({game, save});
+        }
+    if (start_index >= 0 && start_index < (int)m_games.size() && m_library) {
+        const std::string id = m_games[start_index].game.id;
+        games.push_back({id, m_library->cartridge_save(id)});
+    }
+    const std::vector<std::string> told(m_catch_told.begin(), m_catch_told.end());
+    std::vector<std::pair<std::string, std::string>> ask;
+    for (const app::CatchGame& g : app::catch_questions(games, told)) ask.push_back({g.game, g.save});
+    CatchAsk q;
+    q.a = a;
+    q.b = b;
+    q.start_index = start_index;
+    q.partner = start_index >= 0 ? a : 0;
+    q.lines = catch_warnings(ask);
+    if (q.lines.empty()) return false;
+    if (m_modal != Modal::None) { // never over another dialog: the link waits for the player to ask again
+        PV_LOG("catch warning not opened: another dialog is open");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return true;
+    }
+    for (const auto& g : ask) q.saves.push_back(g.second);
+    m_catch_ask = std::move(q);
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    m_modal = Modal::CatchWarn;
+    m_modal_t = 0;
+    m_modal_focus = 0; // Cancel
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("catch warning: %zu line(s) before the cable (Cancel focused)", m_catch_ask.lines.size());
+    return true;
+}
+
+void HostApp::draw_catch_warn_modal(double scale) {
+    const Theme& t = T();
+    const double W = page_w(), H = page_h();
+    const double lines_h = px(62) * (double)m_catch_ask.lines.size();
+    const RectF card{W / 2 - px(460), H / 2 - px(160) - lines_h / 2, px(920), px(320) + lines_h};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::CatchWarnTitle), t.accent);
+    for (size_t i = 0; i < m_catch_ask.lines.size(); i++)
+        text_box(m_catch_ask.lines[i], 24, RectF{body.x + px(40), body.y + px(26) + px(62) * (double)i, body.w - px(80), px(58)}, t.ink);
+
+    const String cancel = tr(Str::Cancel), go = tr(Str::CatchWarnGo);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
+    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
+    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
+    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
+    bool go_hit = pill_button(gr, go, ButtonKind::Primary, m_modal_focus == 1);
+    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
+    if (pressed(app::GbButton::B)) cancel_hit = true;
+    if (cancel_hit) {
+        PV_LOG("catch warning answered: Cancel");
+        m_modal = Modal::None;
+        return;
+    }
+    if (!go_hit) return;
+    m_modal = Modal::None;
+    PV_LOG("catch warning answered: Link anyway");
+    for (const std::string& s : m_catch_ask.saves) m_catch_told.insert(s);
+    const CatchAsk q = m_catch_ask;
+    // Checked again: the games it named still run, and the cart starts beside the same partner.
+    auto running = [&](uint64 serial) {
+        const Handheld* h = handheld_by_serial(serial);
+        return h && h->live() && !h->session->turn_off_requested();
+    };
+    const uint64 focused = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
+    const bool still = q.start_index >= 0 ? (q.partner == focused && (!q.partner || running(q.partner)))
+                                          : (running(q.a) && running(q.b));
+    if (!still) {
+        PV_LOG("catch warning: the games changed meanwhile, nothing is linked");
+        show_toast(tr(Str::CableFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    m_catch_pass = true;
+    if (q.start_index >= 0) start_connected(q.start_index);
+    else connect_cable(q.a, q.b);
+    m_catch_pass = false;
+}
+
+} // namespace pv::ui

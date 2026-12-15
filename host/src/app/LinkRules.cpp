@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "CableRelay.hpp"
+#include "Gen3Link.hpp"
 
 namespace pv::app {
 
@@ -12,12 +13,17 @@ const Cable* cable_of(const std::vector<Cable>& cables, uint64_t game) {
     return nullptr;
 }
 
-bool linkable(const LinkGame& g) { return runtime_link_game(g.id); }
+bool linkable(const LinkGame& g) { return runtime_link_game(g.id) || gen3_link_game(g.id); }
+
+bool same_link_family(const std::string& a, const std::string& b) {
+    return (runtime_link_game(a) && runtime_link_game(b)) || (gen3_link_game(a) && gen3_link_game(b));
+}
 
 LinkRefusal start_connected_refusal(const std::string& new_id, const LinkGame* focused,
                                     const std::vector<Cable>& cables, bool at_cap) {
     if (!runtime_link_game(new_id)) return LinkRefusal::NotLinkable;
     if (at_cap) return LinkRefusal::Cap;
+    if (focused && gen3_link_game(focused->id)) return LinkRefusal::OtherFamily;
     if (!focused || !focused->live || !linkable(*focused)) return LinkRefusal::FocusNotLinkable;
     if (cable_of(cables, focused->game)) return LinkRefusal::FocusHasCable;
     return LinkRefusal::None;
@@ -29,18 +35,22 @@ std::vector<uint64_t> link_partners(const std::vector<LinkGame>& games, const st
     std::vector<uint64_t> out;
     if (self == games.end() || !self->live || !linkable(*self) || cable_of(cables, game)) return out;
     for (const LinkGame& g : games)
-        if (g.game != game && g.live && linkable(g) && !cable_of(cables, g.game)) out.push_back(g.game);
+        if (g.game != game && g.live && linkable(g) && same_link_family(self->id, g.id) && !cable_of(cables, g.game))
+            out.push_back(g.game);
     return out;
 }
 
 bool can_take_cable(const CableSide& g) {
-    if (!g.live || g.has_cable || !runtime_link_game(g.id)) return false;
+    if (!g.live || g.has_cable) return false;
+    if (gen3_link_game(g.id)) return g.link_possible;
+    if (!runtime_link_game(g.id)) return false;
     return g.super_game_boy ? g.cable_possible : g.has_port;
 }
 
 RelinkPlan plan_relink(const CableSide& a, const CableSide& b) {
     RelinkPlan p;
-    if (a.game == b.game || !can_take_cable(a) || !can_take_cable(b)) {
+    if (a.game == b.game || !can_take_cable(a) || !can_take_cable(b) || !same_link_family(a.id, b.id) ||
+        gen3_link_game(a.id)) {
         p.refused = true;
         return p;
     }

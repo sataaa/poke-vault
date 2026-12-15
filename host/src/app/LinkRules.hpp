@@ -26,10 +26,15 @@ struct LinkGame {
     bool live = false; // booting or running, and its link port is open
 };
 
-// Whether this game can take a cable: Red, Blue, Yellow, Gold, Silver and Crystal.
+// Whether this game can take a cable: Red, Blue, Yellow, Gold, Silver and Crystal, and the Game Boy
+// Advance games (Ruby, Sapphire, Emerald, FireRed, LeafGreen; see Gen3Link).
 bool linkable(const LinkGame& g);
+// Whether two games may be joined: both Game Boy games, or both Game Boy Advance games.
+bool same_link_family(const std::string& a, const std::string& b);
 
-enum class LinkRefusal { None, Cap, NotLinkable, FocusNotLinkable, FocusHasCable };
+// OtherFamily: a Game Boy game and a Game Boy Advance game. A Game Boy Advance cart never starts
+// connected (it links from its handheld's menu once it runs).
+enum class LinkRefusal { None, Cap, NotLinkable, FocusNotLinkable, FocusHasCable, OtherFamily };
 // Whether cart `new_id` may be started connected to the focused game
 // (nullptr: no game has focus).
 LinkRefusal start_connected_refusal(const std::string& new_id, const LinkGame* focused,
@@ -52,11 +57,16 @@ struct CableSide {
     bool has_port = false;        // its link port is open (Gambatte)
     bool cable_possible = false;  // on mGBA, a port would be allowed (a verified block rule)
     bool has_cable = false;
+    // A Game Boy Advance game: it links on the link core (both games restart for it), when the
+    // runtime has that core and the game runs with a verified block rule.
+    bool link_possible = false;
 };
 // Whether it may take a cable now (Connect in its menu, a partner in the list).
 bool can_take_cable(const CableSide& g);
-// A cable between a and b: refused (either cannot take one), plugged now (both on Gambatte), or
-// asked first: the games in `restart` (those on mGBA, Red and Blue only) start again on Gambatte.
+// A cable between a and b: refused (either cannot take one, or a Game Boy game with a Game Boy
+// Advance one), plugged now (both on Gambatte), or asked first: the games in `restart` (those on
+// mGBA, Red and Blue only) start again on Gambatte. Two Game Boy Advance games are planned by
+// gen3_link_refusal instead (both always restart).
 struct RelinkPlan {
     bool refused = false;
     bool plug_now = false;

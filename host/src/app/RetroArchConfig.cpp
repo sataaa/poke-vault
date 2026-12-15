@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../platform/Fs.hpp"
+#include "Gen3Link.hpp"
 #include "../platform/Log.hpp"
 
 namespace pv::app {
@@ -42,7 +43,7 @@ const char* const kN64PadButtons[] = {"b", "y", "l2", "start", "right", "left", 
 } // namespace
 
 bool is_n64_core(const std::string& core) { return core == "mupen64plus_next"; }
-bool is_gba_core(const std::string& core) { return core == "mgba"; }
+bool is_gba_core(const std::string& core) { return core == "mgba" || is_link_core(core); }
 bool gba_session(const RetroArchSession& s) { return is_gba_core(s.core) && !s.super_game_boy; }
 
 std::vector<std::string> session_subfolders() {
@@ -157,8 +158,10 @@ std::vector<std::string> hardcore_conflicts(const Settings& settings) {
 Settings retroarch_settings(const RetroArchSession& s) {
     const fs::path& rt = s.runtime;
     const fs::path& d = s.dir;
-    // The test pad: muted checks only, never with achievements.
-    const bool achievements = s.account && s.account->achievements();
+    // The test pad: muted checks only, never with achievements. The link core (gpSP) never has
+    // achievements, nor the account in its config: RetroAchievements does not accept it.
+    const bool account = s.account && !is_link_core(s.core);
+    const bool achievements = account && s.account->achievements();
     const bool test_pad = s.muted && !achievements && s.command_port && s.test_pad_port && s.test_pad_port != s.command_port;
     Settings o = {
         // Read only from the install; written only into the session folder.
@@ -320,7 +323,7 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"wifi_enabled", "false"},
         {"core_info_cache_enable", "false"},
     };
-    if (s.account && config_value_ok(s.account->user) && config_value_ok(s.account->token)) {
+    if (account && config_value_ok(s.account->user) && config_value_ok(s.account->token)) {
         // The player's account, in this session's config only (it is scrubbed when the game runs).
         // An inert account keeps achievements off.
         for (auto it = o.begin(); it != o.end(); ++it) {
@@ -406,7 +409,7 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"gambatte_gb_bootloader", "disabled"},
         };
     }
-    if (gba_session(s)) {
+    if (gba_session(s) && s.core == "mgba") {
         o = {
             // No BIOS is shipped or looked for: mGBA starts the game with its own.
             {"mgba_use_bios", "OFF"},
@@ -414,7 +417,18 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"mgba_force_gbp", "OFF"}, // no Game Boy Player rumble pad
         };
     }
-    if (is_gba_core(s.core) && s.super_game_boy) {
+    if (is_link_core(s.core)) {
+        o = {
+            // The link cable: the Pokémon games' own cable mode, through RetroArch's netplay (the
+            // host and the address come from the command line). No BIOS is shipped or looked for:
+            // gpSP starts the game with its own.
+            {"gpsp_serial", "mul_poke"},
+            {"gpsp_bios", "builtin"},
+            {"gpsp_boot_mode", "game"},
+            {"gpsp_rtc", "auto"},
+        };
+    }
+    if (s.core == "mgba" && s.super_game_boy) {
         o = {
             // Red and Blue as on a Super Game Boy: the colours the game sets for each scene, and
             // its border (both sent by the game itself; no Super Game Boy BIOS is shipped or

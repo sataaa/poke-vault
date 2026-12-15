@@ -204,7 +204,8 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
 }
 
 std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::PakCart> paks, bool cable, double k,
-                                                    int controller_index, uint64 link_id, app::CoreChoice* chosen) {
+                                                    int controller_index, uint64 link_id, app::CoreChoice* chosen,
+                                                    const LinkStart* link) {
     const app::InstalledGame& g = m_games[index];
     const std::string save_id = m_library->cartridge_save(g.game.id);
     if (m_library->is_locked(save_id)) {
@@ -214,12 +215,18 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
         return nullptr;
     }
     // Red and Blue with no cable: mGBA as a Super Game Boy; with one, and every other game: its own core.
-    const app::CoreChoice choice = app::core_for_start(g.game, cable, sgb_allowed());
+    // A linked Game Boy Advance game: the link core, as host or client.
+    const bool linked = link && link->role != app::NetplayRole::None && app::gen3_link_game(g.game.id);
+    const app::CoreChoice choice = linked ? app::CoreChoice{app::kLinkCore, false} : app::core_for_start(g.game, cable, sgb_allowed());
     if (chosen) *chosen = choice;
     app::SessionSettings s;
     s.game = g;
     s.game.game.core = choice.core;
     s.super_game_boy = choice.super_game_boy;
+    if (linked) {
+        s.netplay = link->role;
+        s.netplay_port = link->port;
+    }
     s.save_id = save_id;
     s.paks = std::move(paks);
     s.volume = 0; // fades in as it takes focus
@@ -264,6 +271,19 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
         rt.test_channel = m_opts.test_pads && m_opts.mute;
         rt.account = session_account(); // none in muted runs (an inert one for the checks)
         rt.account_live = m_ra_live;
+        // A save that was played linked earns achievements in casual only (the safe reading until
+        // RetroAchievements answers; see hardcore_allowed). The player is told once a run.
+        if (rt.account && rt.account->achievements()) {
+            const auto rec = m_library->record(save_id);
+            const bool save_linked = rec && rec->linked;
+            const bool wanted = rt.account->hardcore;
+            rt.account->hardcore = app::session_hardcore(wanted, save_linked, linked);
+            if (wanted && !rt.account->hardcore && !linked) {
+                PV_LOG("Play: %s: save %s was played linked, so achievements are in casual", g.game.id.c_str(), save_id.c_str());
+                if (m_casual_told.insert(save_id).second)
+                    show_toast(fill(tr(Str::Gen3CasualOnly), u8(app::cart_label(g.game.title).name)));
+            }
+        }
         s.runtime = rt;
         const app::GameGain gain = app::game_gain(1.0, m_cfg.app_volume, m_opts.mute); // a new game takes focus
         s.volume = m_cfg.app_volume;
@@ -379,6 +399,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
             app::relaunch_step(out ? out->end : app::SessionEnd::None, out ? out->commit_error : std::string(), h.ra_end_seen,
                                m_closing || m_modal == Modal::ConfirmClose, h.off_wanted);
         if (step == app::RelaunchStep::Wait) return; // its last unlocks are taken first (poll_progress, next frame)
+        if (step == app::RelaunchStep::Start && gen3_link_waits(h)) return; // a link client waits for its host's port
         if (step == app::RelaunchStep::Start && relaunch(h)) return;
         if (step == app::RelaunchStep::End)
             PV_LOG("restart: %s is not started again (%s)", h.session->instance_id().c_str(),
@@ -829,11 +850,10 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
         }
     }
 
-    // Ports, LED, controls. A Game Boy Advance game has no cable here: no ports on its sides.
-    if (!gba) {
-        rect(-4, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
-        rect(574, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
-    }
+    // Ports, LED, controls. The cable plugs into the sides, as on the Game Boy (a Game Boy Advance
+    // game too, on gpSP).
+    rect(-4, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
+    rect(574, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
     const Circle led{at(53, 533), 7 * hs};
     if (powered) {
         led.drawShadow(Vec2{0, 0}, 8 * hs, 0, t.power_led);
@@ -868,6 +888,9 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
         Circle{icon.x + 21 * hs, icon.center().y, 2.6 * hs}.draw(t.surface);
         text_left_center(label, fs, Vec2{icon.x + icon.w + 8 * hs, badge.center().y}, t.ink);
     }
+
+    // A linked Game Boy Advance game: achievements are off while it runs on gpSP.
+    if (h.link_core) draw_gen3_badge(h, shell, hs);
 
     // Speaker badge: on while this game is audible (it follows focus).
     const Circle spk{at(562, -4), 32 * hs};
@@ -923,8 +946,9 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
             out.push_back({MenuItem::ControllerChoice, (int)i, 0, m_controllers[i].name});
     }
     // Below the controller item, where a repeated press does not pull the cable by accident.
-    // A Game Boy Advance game shows the cable item turned off, and says why.
-    if (game_is_gba(h.game)) {
+    // A Game Boy Advance game links on gpSP: without it in the runtime the cable item is shown
+    // turned off, and says why.
+    if (game_is_gba(h.game) && !have_link_core()) {
         out.push_back({MenuItem::CableUnavailable, -1, 0, tr(Str::CableUnavailable)});
         return out;
     }
@@ -1008,7 +1032,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const bool off = e.kind == MenuItem::CableUnavailable; // shown, but it does nothing: hover says why
         const ScopedColorMul2D dim{ColorF{1, off ? kDisabledAlpha : 1.0}};
         if (off && (f.over || m_menu_item == i))
-            tooltip_offer(tipkey::kNoCable | h.serial, ir, tr(Str::GbaNoCable), m_menu_item == i && !f.over, 0.4);
+            tooltip_offer(tipkey::kNoCable | h.serial, ir, tr(Str::Gen3NeedsRuntime), m_menu_item == i && !f.over, 0.4);
         if (m_menu_item == i) {
             rr.draw(t.surface_alt);
             focus_ring(rr);
@@ -1088,9 +1112,9 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             break;
         }
         case MenuItem::CableUnavailable: // it says why, and stays open
-            show_toast(tr(Str::GbaNoCable));
+            show_toast(tr(Str::Gen3NeedsRuntime));
             g_ui.play(Sfx::Error);
-            PV_LOG("cable item of %s: unavailable, a Game Boy Advance game", h.session ? h.session->instance_id().c_str() : "?");
+            PV_LOG("cable item of %s: unavailable, the game runtime has no gpSP", h.session ? h.session->instance_id().c_str() : "?");
             break;
         case MenuItem::CablePartner:
             connect_cable(h.serial, e.target);
@@ -1124,7 +1148,19 @@ std::vector<app::LinkGame> HostApp::link_games() const {
 }
 
 std::vector<app::Cable> HostApp::all_cables() const {
-    return m_relay.cables();
+    std::vector<app::Cable> out = m_relay.cables();
+    // A Game Boy Advance link is a cable too, once both games run on the link core.
+    for (const Gen3Link& l : m_links)
+        if (l.joined) {
+            app::Cable c;
+            c.id = l.id;
+            c.a = l.host;
+            c.b = l.client;
+            c.plugged = true;
+            c.talking = l.talking;
+            out.push_back(c);
+        }
+    return out;
 }
 
 String HostApp::handheld_name(uint64 serial) const {
@@ -1137,6 +1173,7 @@ String HostApp::handheld_name(uint64 serial) const {
 // the player is asked first, and nothing starts on Cancel.
 void HostApp::start_connected(int index) {
     const uint64 partner = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
+    if (partner && ask_catch_warning(partner, 0, index)) return; // Blue or Silver, signed in: told first
     if (const Handheld* p = handheld_by_serial(partner); p && app::start_connected_asks_first(cable_side(*p)))
         return ask_relink(partner, 0, index);
     if (!start_game(index, partner != 0) || partner == 0) return;
@@ -1146,6 +1183,11 @@ void HostApp::start_connected(int index) {
 // `a`: the handheld the cable starts from. A game on mGBA as a Super Game Boy has no cable: the
 // player is asked to let it start again on Gambatte first.
 void HostApp::connect_cable(uint64 a, uint64 b) {
+    // A Game Boy Advance game links only with another, on the link core (both restart, after a yes).
+    for (uint64 s : {a, b})
+        if (const Handheld* h = handheld_by_serial(s); h && h->game >= 0 && app::gen3_link_game(m_games[h->game].game.id))
+            return ask_gen3_link(a, b);
+    if (ask_catch_warning(a, b, -1)) return; // Blue or Silver, signed in: told first
     for (uint64 s : {a, b})
         if (const Handheld* h = handheld_by_serial(s); h && h->sgb) return ask_relink(a, b, -1);
     plug_cable(a, b);
@@ -1160,6 +1202,11 @@ app::CableSide HostApp::cable_side(const Handheld& h) const {
     s.has_port = m_relay.has_port(h.serial);
     s.cable_possible = h.session && h.session->cable_possible();
     s.has_cable = app::cable_of(all_cables(), h.serial) != nullptr;
+    // A Game Boy Advance game links when the runtime has gpSP and it runs under a verified block rule
+    // (not while it is part of a link that is still being made).
+    bool in_link = false;
+    for (const Gen3Link& l : m_links) in_link = in_link || l.host == h.serial || l.client == h.serial;
+    s.link_possible = !in_link && !h.link_core && s.cable_possible && have_link_core();
     return s;
 }
 
@@ -1175,6 +1222,8 @@ bool HostApp::sgb_allowed() const {
 
 bool HostApp::restart_pending() const {
     if (m_relink) return true;
+    for (const Gen3Link& l : m_links)
+        if (!l.joined) return true;
     for (const auto& h : m_hh)
         if (h->restart != Handheld::Restart::None || h->restarting) return true;
     return false;
@@ -1196,6 +1245,9 @@ void HostApp::plug_cable(uint64 a, uint64 b) {
 }
 
 void HostApp::unplug_cable(uint64 cable) {
+    // A Game Boy Advance link asks first: both games restart without it.
+    for (const Gen3Link& l : m_links)
+        if (l.id == cable) return ask_gen3_unplug(cable);
     for (const app::Cable& c : all_cables())
         if (c.id == cable) queue_sgb_offer({c.a, c.b});
     m_relay.unplug(cable);
@@ -1540,6 +1592,7 @@ String HostApp::link_refusal_note(int game, const Handheld* target) const {
     const app::LinkRefusal refusal = app::start_connected_refusal(g.game.id, target ? &lg : nullptr, all_cables(), at_cap());
     const String name = target ? handheld_name(target->serial) : String();
     if (refusal == app::LinkRefusal::FocusHasCable) return fill(tr(Str::FocusHasCable), name);
+    if (refusal == app::LinkRefusal::OtherFamily) return tr(Str::Gen3OnlyGen3);
     // Turning off only when it is (a game that is still booting, or has no block rule, has no link
     // port yet and is not turning off).
     if (refusal == app::LinkRefusal::FocusNotLinkable && app::linkable(lg) && target &&

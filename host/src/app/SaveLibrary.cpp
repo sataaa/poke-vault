@@ -227,6 +227,7 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         r.imported_from = s["importedFrom"].as_string("");
         r.deleted = s["deleted"].as_bool(false);
         r.deleted_at = s["deletedAt"].as_string("");
+        r.linked = s["linked"].as_bool(false);
         if (r.id.empty() || r.game_id.empty() || r.file.empty()) continue;
         m_saves[r.id] = r;
     }
@@ -869,6 +870,8 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
     // Record the game before moving the only copy. Runtime filenames need not be game ids.
     std::string note = "save=" + save_id + "\ninstance=" + instance_id + "\nquarantined=" +
                        platform::timestamp_human() + "\n";
+    // A save played linked stays marked, even if its record is gone by the time the copy comes back.
+    if (auto it = m_saves.find(save_id); it != m_saves.end() && it->second.linked) note += "linked=1\n";
     if (!platform::write_text_atomic(dir / "INFO.txt", note, err)) return {};
     fs::path dst = dir / working.filename();
     // A Nintendo 64 game's .srm is set aside in the library's form, so it can be kept as a save.
@@ -1137,7 +1140,7 @@ bool SaveLibrary::in_cartridge_locked(const std::string& save_id) const {
 
 SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                                       const std::string& imported_from, bool into_cartridge, std::string* new_id,
-                                      std::string* err) {
+                                      std::string* err, bool linked) {
     if (has_own_save(game_id)) {
         if (err) *err = game_id + " has one save of its own";
         return SaveEdit::WrongGame;
@@ -1152,6 +1155,7 @@ SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vec
     r.file = r.id + ".sav";
     r.created = platform::timestamp_human();
     r.imported_from = imported_from;
+    r.linked = linked;
     if (data && !platform::write_file_atomic(canonical_locked(r), data->data(), data->size(), err))
         return SaveEdit::WriteFailed;
     const auto prev_cart = m_cartridges.find(game_id);
@@ -1499,7 +1503,25 @@ SaveEdit SaveLibrary::restore_deleted(const std::string& save_id, const fs::path
         if (err) *err = "cannot read " + path_utf8(backup);
         return SaveEdit::Unreadable;
     }
-    return add_save_locked(it->second.game_id, &data, "", false, new_id, err);
+    return add_save_locked(it->second.game_id, &data, "", false, new_id, err, it->second.linked);
+}
+
+bool SaveLibrary::mark_linked(const std::string& save_id, std::string* err) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_saves.find(save_id);
+    if (it == m_saves.end()) {
+        if (err) *err = "no save '" + save_id + "'";
+        return false;
+    }
+    if (it->second.linked) return true;
+    it->second.linked = true;
+    if (!persist_locked(err)) {
+        it->second.linked = false;
+        return false;
+    }
+    touch();
+    PV_LOG("save '%s' marked as played linked", save_id.c_str());
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1546,7 +1568,9 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
         if (err) *err = "cannot read the set-aside copy in " + path_utf8(dir);
         return SaveEdit::Unreadable;
     }
-    const std::string save_id = info_value(platform::read_text(dir / "INFO.txt"), "save");
+    const std::string info = platform::read_text(dir / "INFO.txt");
+    const std::string save_id = info_value(info, "save");
+    const bool info_linked = info_value(info, "linked") == "1";
     SaveEdit r;
     std::string id;
     {
@@ -1560,7 +1584,7 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
         } else if (std::string clock_err; !append_clock(game_id, q.file, unix_now(), &data, &clock_err)) {
             PV_LOG("set-aside copy %s recovered without its clock: %s", path_utf8(dir).c_str(), clock_err.c_str());
         }
-        r = add_save_locked(game_id, &data, "", false, &id, err);
+        r = add_save_locked(game_id, &data, "", false, &id, err, info_linked || (rec != m_saves.end() && rec->second.linked));
     }
     if (r != SaveEdit::Ok) return r;
     if (new_id) *new_id = id;
@@ -1613,6 +1637,7 @@ bool SaveLibrary::persist_locked(std::string* err) {
             s.set("deleted", true);
             s.set("deletedAt", kv.second.deleted_at);
         }
+        if (kv.second.linked) s.set("linked", true);
         saves.push_back(s);
     }
     j.set("saves", saves);

@@ -35,6 +35,10 @@ Layout detect(const std::vector<uint8_t>& flash);
 // the save is valid (detect() != None).
 bool parse(const std::vector<uint8_t>& flash, gen1::Info* out);
 
+// How many species the save's Pokédex marks as owned (the owned flags in the trainer section,
+// 386 species, the same place in every Gen 3 game), or -1 when the save is not valid.
+int owned_count(const std::vector<uint8_t>& flash);
+
 // True when the flash was never written: every byte the same (an erased chip is all 0xFF).
 bool never_saved(const std::vector<uint8_t>& flash);
 
