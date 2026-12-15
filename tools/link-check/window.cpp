@@ -87,7 +87,10 @@
 //                UTF-16 and form-encoded; pictures are not searched); session configs left by a crash (one kept
 //                with a time stamp) scrubbed at the next start and still refused by the test tools, and one left
 //                after the start scrubbed by Sign out; Sign out removes the token; the Game runtime page shows
-//                everything at 1280x720 signed in and out
+//                everything at 1280x720 signed in and out. The achievements view asks the pretend service (the
+//                token only in the request bodies) and shows Red's list at 1280x720; an unlock line written into
+//                the running game's log comes up as a toast clear of every screen and marks the list; Sign out
+//                removes the view's file
 //   (motion --games reads the games from --roms)
 //
 // link-check journey (the same program, below): one library from a fresh install through every leg,
@@ -147,6 +150,7 @@
 #include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "platform/RetroArchCommands.hpp"
+#include "app/AchievementProgress.hpp"
 #include "app/Achievements.hpp"
 #include "app/RuntimeInstall.hpp"
 #include "LinkLegs.hpp"
@@ -3684,8 +3688,29 @@ private:
         m_seed_library = read_file(paths.library());
         profile_with_save_a();
         const std::string user = "TesterRA", password = random_word("Pw"), wrong = random_word("Wr"), token = random_word("Tk");
-        std::atomic<int> answered{0};
+        std::atomic<int> answered{0}, progress_asked{0};
+        // The view's answers: a made-up list of three for Red's ROM (its hash from the catalogue);
+        // every other ROM is unknown to this service.
+        const std::string red_md5 = "3d45c1ee9abd5738df46d2bdda8b57dc";
+        const std::string red_sets =
+            R"({"Success":true,"GameId":515,"Title":"Check Red","ConsoleId":4,"ImageIconUrl":"","Sets":[{"AchievementSetId":1,"GameId":515,)"
+            R"("Title":"","Type":"core","ImageIconUrl":"","Achievements":[)"
+            R"({"ID":7001,"Title":"First Check","Description":"Seen by the check","Flags":3,"Points":5,"MemAddr":"0=1","BadgeName":"0","Author":"","Created":1,"Modified":1},)"
+            R"({"ID":7002,"Title":"Second Check","Description":"Seen in casual","Flags":3,"Points":10,"MemAddr":"0=1","BadgeName":"0","Author":"","Created":1,"Modified":1},)"
+            R"({"ID":7003,"Title":"Third Check","Description":"Unlocked while the game runs","Flags":3,"Points":25,"MemAddr":"0=1","BadgeName":"0","Author":"","Created":1,"Modified":1}],)"
+            R"("Leaderboards":[]}]})";
         fake_account::Server server([&](const fake_account::Request& r) -> fake_account::Answer {
+            const std::string with = "&u=" + user + "&t=" + token + "&";
+            if (r.body.rfind("r=achievementsets&", 0) == 0 || r.body.rfind("r=unlocks&", 0) == 0) {
+                progress_asked++;
+                if (r.body.find(with) == std::string::npos)
+                    return {401, R"({"Success":false,"Code":"invalid_credentials","Error":"Invalid user/token combination."})"};
+                if (r.body.rfind("r=unlocks&", 0) == 0)
+                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"UserUnlocks":[7001]})"
+                                                                         : R"({"Success":true,"GameID":515,"UserUnlocks":[7001,7002]})"};
+                if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, red_sets};
+                return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
+            }
             answered++;
             if (r.method == "POST" && r.body == app::cheevos::login_form(user, password))
                 return {200, "{\"Success\":true,\"User\":\"" + user + "\",\"Token\":\"" + token + "\",\"Score\":0,\"SoftcoreScore\":0}"};
@@ -3726,7 +3751,37 @@ private:
         say("  wrong password refused, card kept; the right one signed in; the account file is there");
         close_normally(w, 30);
 
+        // 1b. The achievements view: asked of the pretend service with the saved sign-in.
+        const fs::path progress = app::cheevos::progress_file(paths.root);
+        w = start(L" --open achievement-list --mute --achievements-server " + url);
+        wait_since_start("achievements view shows: From RetroAchievements", 30);
+        resize_client(w, 1280, 720);
+        Sleep(800);
+        require(capture(w, "ra-list-720"), "the achievements view picture is empty");
+        {
+            const std::string shown = log_since_start();
+            require(shown.find("; pokered 2 of 3 (1 hardcore)") != std::string::npos, "the view does not show Red's 2 of 3 (1 hardcore)");
+            require(shown.find("; pokeblue no set") != std::string::npos, "the view does not say the service has no set for Blue's ROM");
+            const auto all = server.requests();
+            int asks = 0;
+            for (size_t i = 2; i < all.size(); i++) {
+                const auto& q = all[i];
+                asks++;
+                require(q.method == "POST" && q.path == "/dorequest.php" && q.user_agent == app::cheevos::kUserAgent, "a view request is not the expected POST");
+                require(q.body.find("&t=" + token) != std::string::npos && q.path.find(token) == std::string::npos,
+                        "a view request does not carry the token in its body only");
+                require(q.body.find("&p=") == std::string::npos, "a view request carries a password");
+            }
+            require(asks >= 3 && asks == progress_asked.load(), "the view asked " + std::to_string(asks) + " times");
+            const std::string kept = text_of(progress);
+            require(kept.find("Second Check") != std::string::npos, "the view's file does not hold Red's list");
+            require(kept.find(token) == std::string::npos && kept.find(user) == std::string::npos, "the view's file holds the account");
+            say("  the view asked the pretend service %d times (token in the bodies only) and shows Red 2 of 3, 1 in hardcore", asks);
+        }
+        close_normally(w, 30);
+
         // 2. A muted game with the account stored: achievements off, no account in its config, no request.
+        const size_t asked_before = server.requests().size();
         const fs::path red_cfg = paths.sessions() / "pokered-1" / "retroarch.cfg";
         w = start(L" --play pokered --mute --achievements-server " + url);
         wait_since_start("] running after", 60);
@@ -3738,7 +3793,7 @@ private:
             require(!app::cheevos::config_holds_account(t) && t.find(token) == std::string::npos, "a muted game's config holds the account");
         }
         close_normally(w, 40);
-        require(server.requests().size() == 2, "a muted game asked the sign-in service");
+        require(server.requests().size() == asked_before, "a muted game asked the sign-in service");
         say("  a muted game with the account stored: achievements off, no account in its config, nothing asked of the service");
 
         // 3. The inert account: written into the config, gone once the game runs, in no copied log after a crash.
@@ -3754,11 +3809,31 @@ private:
         // RetroArch never writes the token to its log; the check does, to see the log cleaned. The
         // set-aside is made to fail (a file where the quarantine folder goes), so the session folder
         // is kept with a time stamp, as after a failed set-aside.
+        // RetroArch flushes its log as it goes: lines are there while it runs.
+        require(!text_of(paths.sessions() / "pokered-1" / "logs" / "retroarch.log").empty(), "RetroArch's log is empty while the game runs");
         const DWORD victim = retroarch_pid(5);
         require(victim != 0, "no RetroArch is running");
         suspend_process(victim, true);
+        // An unlock as RetroArch writes it (the inert account never signs in, so the check writes it).
         std::ofstream(paths.sessions() / "pokered-1" / "logs" / "retroarch.log", std::ios::binary | std::ios::app)
-            << "[check] token " << token << "\n";
+            << "[check] token " << token << "\n[INFO] [RCHEEVOS] Awarding achievement 7003: Third Check\n";
+        wait_since_start("] achievement unlocked: 7003", 6);
+        wait_since_start("achievement toast 'Achievement unlocked: Third Check'", 6);
+        {
+            const std::string l = log_since_start();
+            const size_t at = l.find("achievement toast 'Achievement unlocked: Third Check'");
+            const std::string toast_line = l.substr(at, l.find('\n', at) - at);
+            require(toast_line.find("clear of every screen") != std::string::npos, "the achievement toast covers a game screen: " + toast_line);
+        }
+        require(capture(w, "ra-unlock-toast"), "the toast picture is empty");
+        {
+            std::string updated;
+            bool marked = false;
+            for (const auto& g : app::cheevos::load_progress(progress, user, &updated))
+                for (const auto& a : g.achievements) marked = marked || (g.game == "pokered" && a.id == 7003 && a.unlocked && a.pending);
+            require(marked, "the unlock is not marked (as not checked yet) in the view's file");
+        }
+        say("  an unlock line in the running game's log: a toast clear of every screen, and marked in the view's list until the service is asked");
         require(!fs::exists(paths.quarantine()), "the quarantine folder is there already");
         std::ofstream(paths.quarantine(), std::ios::binary) << "not a folder";
         const HANDLE vh = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, victim);
@@ -3841,6 +3916,7 @@ private:
         require(capture(w, "ra-page-signed-out-720"), "the signed-out picture is empty");
         runtime_page_fits("signed out");
         require(!fs::exists(account) && !fs::exists(fs::path(account).concat(".tmp")), "the account file is still there after Sign out");
+        require(!fs::exists(progress), "the achievements view's file is still there after Sign out");
         close_normally(w, 30);
         w = start(L" --open settings --mute");
         wait_since_start("RetroAchievements: not signed in", 20);
@@ -3857,7 +3933,9 @@ private:
         say("PASS window achievements: wrong password kept the name and stored nothing; sign-in stored only an encrypted token; "
             "a muted game had achievements off and no account; the inert account left its config once the game ran and no log "
             "kept it after a crash; no password or token in plain text anywhere; leftover session configs scrubbed at the "
-            "start and by Sign out; Sign out removed the token; the Game runtime page fits 1280x720 signed in and out");
+            "start and by Sign out; Sign out removed the token and the view's file; the Game runtime page fits 1280x720 signed in "
+            "and out; the achievements view showed the pretend service's list; an unlock in the log came up as a toast clear of "
+            "every screen");
     }
 
     // --- the journey: one library from a fresh install through every leg -------------------

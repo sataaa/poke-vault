@@ -123,6 +123,7 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     std::vector<HintItem> h;
     if (p.modal) {
         h = {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}};
+        if (p.scroll) h.push_back({Button::Down, HintLabel::Scroll});
         return h; // nothing of the page under a dialog, Undo neither
     }
     if (p.frame) { // the title strip's buttons (they leave as a dialog or the Pokédex opens)

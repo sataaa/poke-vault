@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "../app/AchievementProgress.hpp"
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
 #include "../app/DexPictures.hpp"
@@ -93,7 +94,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -112,6 +113,7 @@ private:
         RectF fly_from;     // where the cart left the shelf or the top row
         bool seat_played = false, power_played = false;
         app::AchievementsNote ra_note = app::AchievementsNote::None; // the last one told to the player
+        bool ra_end_seen = false; // its end made the achievements view ask again
         std::optional<app::SessionOutcome> ended;
         std::optional<app::ControllerChoice> pad; // its own controller ("Use another controller")
         double x = 0, k = 0; // animated shell left edge and Game Boy scale
@@ -282,7 +284,7 @@ private:
     // The Firewall rule row of the Game runtime page and the lines under it; returns the next y.
     double draw_firewall_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
     // RetroAchievements (HostAchievements.cpp)
-    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802;
+    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803;
     void init_achievements();
     void poll_achievements();
     double draw_achievements_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
@@ -292,6 +294,17 @@ private:
     void sign_out();
     void clear_sign_in_card(); // the job dropped and the password cleared: the card is gone
     std::optional<app::SessionAccount> session_account() const; // what a game started now plays with
+    // The achievements view (a card over the Game runtime page) and the unlocks of running games.
+    void open_achievement_list();
+    // Asks the service about the shelf's games that may have changed (`all`: every game), at most
+    // once a minute each (10 s with `all`). Signed in only; a muted run asks only its pretend service.
+    void refresh_progress(bool all);
+    void poll_progress();                 // the look at the service, the unlocks the games report, their toasts
+    void forget_progress();               // signed out: the view's file and the waiting toasts go
+    const std::vector<app::cheevos::GameAsk>& progress_asks(); // the shelf's games and their ROMs' hashes (kept until the shelf changes)
+    void draw_achievement_list_modal(double scale);
+    void queue_unlock_toast(const String& message, const String& detail);
+    void show_unlock_toast(const String& message, const String& detail);
     void firewall_page_press(int id);
     void finish_onboarding();
     void draw_dock();
@@ -550,6 +563,7 @@ private:
     String m_toast;
     String m_toast_games; // not empty: a link cable toast
     bool m_toast_logged = false;
+    bool m_toast_star = false; // an achievement toast
     bool m_menu_logged = false;       // checks: the open menu's label boxes are in host.log
     bool m_cable_menu_logged = false;
     double m_toast_t = -1;
@@ -574,6 +588,25 @@ private:
     bool m_ra_show = false;
     String m_ra_line;                                     // the card's gentle line
     bool m_rt_at_ra = false;                              // the page opens with the RetroAchievements block focused
+    std::vector<app::cheevos::GameProgress> m_rp;         // what the achievements view shows (achievements.json)
+    std::string m_rp_updated;                             // when the service was last asked ("" never)
+    std::unique_ptr<app::cheevos::ProgressJob> m_rp_job;  // a look at the service on its way
+    bool m_rp_auto = false;                               // the view opened: ask once the shelf's games are known
+    String m_rp_line;                                     // the view's line after a failed look
+    int m_rp_sel = 0;                                     // the game picked in the view
+    int m_rp_focus = 0;                                   // 0 the games, 1 the list, 2 Refresh (or Sign in again), 3 Close
+    std::vector<app::cheevos::GameAsk> m_rp_asks;         // progress_asks(), kept
+    bool m_rp_asks_dirty = true;                          // the shelf changed: computed again
+    std::map<std::string, double> m_rp_asked_at;          // per game: when it was last asked (UI clock)
+    std::map<std::string, uint64> m_rp_ran;               // games that ran or unlocked since last asked (the event's number)
+    bool m_rp_line_warn = true;                           // the view's line is a warning (else plain)
+    std::vector<std::pair<uint64, app::cheevos::SeenUnlock>> m_rp_seen; // unlocks seen, numbered
+    uint64 m_rp_seq = 0, m_rp_job_seq = 0;                // the last unlock's number; the last one before the look began
+    std::vector<std::string> m_rp_job_games;              // what the look on its way asks about
+    int m_unlock_merged = 0;                              // how many unlocks the last waiting toast stands for (0: one, its own)
+    ScrollArea m_rp_games_sc, m_rp_list_sc;
+    std::string m_rp_logged;                              // what host.log last said the view shows
+    std::deque<std::pair<String, String>> m_unlock_toasts; // achievement toasts waiting for their turn
     int m_rt_return_row = kSettingsRuntimeRow;            // the Settings row Back returns to
     int m_rt_logged_end = -1;                             // where host.log last said the page's content ends
     bool m_autostart_waiting = false; // --play waits for the ROMs folder scan

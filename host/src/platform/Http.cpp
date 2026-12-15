@@ -65,6 +65,24 @@ bool offline_error(DWORD e) {
     }
 }
 
+// The TLS connection or the server's certificate failed (not a lost connection).
+bool secure_error(DWORD e) {
+    switch (e) {
+    case ERROR_WINHTTP_SECURE_FAILURE:
+    case ERROR_WINHTTP_SECURE_CHANNEL_ERROR:
+    case ERROR_WINHTTP_SECURE_INVALID_CERT:
+    case ERROR_WINHTTP_SECURE_CERT_DATE_INVALID:
+    case ERROR_WINHTTP_SECURE_CERT_CN_INVALID:
+    case ERROR_WINHTTP_SECURE_INVALID_CA:
+    case ERROR_WINHTTP_SECURE_CERT_REV_FAILED:
+    case ERROR_WINHTTP_SECURE_CERT_REVOKED:
+    case ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 HttpOutcome fail(DWORD e, const char* what) {
     HttpOutcome o;
     o.result = offline_error(e) ? HttpResult::Offline : HttpResult::HttpError;
@@ -168,10 +186,11 @@ HttpOutcome http_get(const std::string& url, uint64_t offset, const std::functio
 }
 
 HttpReply http_post_form(const std::string& url, const std::string& form, const std::string& user_agent, HttpAbort& abort,
-                         int timeout_ms) {
+                         int timeout_ms, size_t max_body) {
     HttpReply out;
     auto failed = [&](DWORD e, const char* what) {
         const HttpOutcome f = fail(e, what);
+        out.secure_failure = !abort.aborted() && secure_error(e);
         out.result = abort.aborted() ? HttpResult::Cancelled : f.result;
         out.detail = abort.aborted() ? "cancelled" : f.detail;
         return out;
@@ -258,7 +277,11 @@ HttpReply http_post_form(const std::string& url, const std::string& form, const 
             return out;
         }
         if (got == 0) break;
-        if (out.body.size() + got > 64 * 1024) return refused("the answer is too long");
+        if (out.body.size() + got > max_body) {
+            out.too_long = true;
+            out.body.clear();
+            return refused("the answer is too long");
+        }
         out.body.append(buf, got);
     }
     out.result = out.status == 200 ? HttpResult::Ok : out.status == 404 || out.status == 410 ? HttpResult::NotFound : HttpResult::HttpError;
@@ -268,7 +291,7 @@ HttpReply http_post_form(const std::string& url, const std::string& form, const 
 
 #else
 
-HttpReply http_post_form(const std::string&, const std::string&, const std::string&, HttpAbort&, int) {
+HttpReply http_post_form(const std::string&, const std::string&, const std::string&, HttpAbort&, int, size_t) {
     HttpReply r;
     r.result = HttpResult::Unsupported;
     r.detail = "no HTTP client on this platform";

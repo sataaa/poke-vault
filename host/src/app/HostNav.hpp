@@ -73,7 +73,7 @@ void keep_connected(std::map<int, PadState>& pads, const std::vector<int>& keys)
 uint32_t dialog_gb_buttons(uint32_t nav);
 
 // --- the hint bar
-enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo };
+enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll };
 struct HintItem {
     Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, others none) or printed button
     HintLabel label;
@@ -81,6 +81,7 @@ struct HintItem {
 struct HintPage {
     bool onboarding = false, transfer_pak = false; // no bar (the picker has its own guide)
     bool modal = false;  // a dialog is open
+    bool scroll = false; // ... and its keys are on a list that Up/Down scroll
     bool dex = false;    // the Pokédex is open
     bool stage = false;  // games run and the stage is shown: no bar
     bool shelf = false;  // the shelf: Enter plays

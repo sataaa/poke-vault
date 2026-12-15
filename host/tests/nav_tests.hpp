@@ -150,6 +150,10 @@ inline void test_nav_hints() {
     HintPage dlg = shelf;
     dlg.modal = true; // nothing of the page, and no Undo, under a dialog
     CHECK((labels(dlg) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back}));
+    HintPage list = dlg; // a dialog whose keys are on a scrolling list: Down scrolls
+    list.scroll = true;
+    CHECK((labels(list) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back, HintLabel::Scroll}));
+    CHECK(app::nav::hint_items(list)[2].button == app::nav::Button::Down);
     HintPage stage;
     stage.stage = true;
     CHECK(labels(stage).empty());

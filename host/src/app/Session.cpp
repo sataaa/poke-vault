@@ -177,6 +177,11 @@ void Session::request_read(uint32_t address, uint32_t length) {
     m_read_wanted = std::make_pair(address, length);
 }
 
+std::vector<cheevos::Unlock> Session::take_unlocks() {
+    std::lock_guard<std::mutex> lock(m_unlock_mutex);
+    return std::exchange(m_unlocks, {});
+}
+
 Session::MemoryRead Session::last_read() const {
     std::lock_guard<std::mutex> lock(m_read_mutex);
     return m_last_read;
@@ -238,6 +243,33 @@ void Session::runtime_worker() {
         m_instance_id = instance;
     }
 
+    // RetroArch's log, read as it grows (RetroArch flushes it after every line): a refused
+    // sign-in in the first 90 s, and every unlock, for the whole session. A game with an inert
+    // account (the checks) reads it too, though RetroArch never signs in there.
+    // (A game that starts without the account after all does not read it.)
+    auto watch_log = [&] { return account.has_value(); };
+    cheevos::LogTail tail;
+    std::set<uint32_t> told; // each unlock once
+    bool log_hardcore = false; // what the log said last about hardcore (RetroArch may pause it)
+    int64_t watch_until = 0;
+    auto look_at_log = [&](bool last) {
+        const std::string lines = tail.read_new(session_log_file(session_dir), last);
+        if (lines.empty()) return false;
+        const bool watch_sign_in = account && account->achievements();
+        if (watch_sign_in && m_ra_note.load() == AchievementsNote::None && steady_ms() < watch_until &&
+            cheevos::login_refused_in_log(lines)) {
+            PV_LOG("[%s] RetroAchievements refused the saved sign-in", instance.c_str());
+            m_ra_note = AchievementsNote::Refused;
+        }
+        for (cheevos::Unlock u : cheevos::unlocks_in_log(lines, &log_hardcore)) {
+            if (!told.insert(u.id).second) continue;
+            PV_LOG("[%s] achievement unlocked: %u (%s)", instance.c_str(), (unsigned)u.id, u.hardcore ? "hardcore" : "casual");
+            std::lock_guard<std::mutex> lock(m_unlock_mutex);
+            m_unlocks.push_back(std::move(u));
+        }
+        return true;
+    };
+
     auto finish = [&](SessionEnd end, SessionProblem problem, const std::string& technical) {
         out.end = end;
         out.problem = problem;
@@ -266,6 +298,10 @@ void Session::runtime_worker() {
         if (saves) saves->close();
         std::error_code ec;
         if (!session_dir.empty()) {
+            // An unlock just before the end is told too (RetroArch has ended: its log is complete).
+            if (watch_log())
+                for (int i = 0; i < 64 && look_at_log(true); i++) {
+                }
             // RetroArch's own log outlives the session folder, for Details.
             const fs::path log = session_log_file(session_dir);
             if (fs::exists(log, ec)) {
@@ -581,8 +617,7 @@ void Session::runtime_worker() {
         }
     }
     // RetroArch signs in on its own a moment after the start; a refused token shows in its log.
-    const bool watch_sign_in = account && account->achievements();
-    const int64_t watch_until = steady_ms() + 90000;
+    watch_until = steady_ms() + 90000;
     int64_t next_look = steady_ms() + 1000;
 
     // 5. Running: an unexpected exit or a game that stops answering is a crash.
@@ -595,12 +630,9 @@ void Session::runtime_worker() {
             PV_LOG("[%s] RetroArch ended by itself (exit code %lu)", instance.c_str(), ra->exit_code());
             return finish(SessionEnd::Crashed, SessionProblem::Exited, "");
         }
-        if (watch_sign_in && m_ra_note.load() == AchievementsNote::None && steady_ms() >= next_look && steady_ms() < watch_until) {
+        if (watch_log() && steady_ms() >= next_look) {
             next_look = steady_ms() + 1000;
-            if (cheevos::login_refused_in_log(platform::read_text(session_log_file(session_dir)))) {
-                PV_LOG("[%s] RetroAchievements refused the saved sign-in", instance.c_str());
-                m_ra_note = AchievementsNote::Refused;
-            }
+            look_at_log(false);
         }
         if (commands && heartbeat.due(steady_ms())) {
             const bool answered = commands->status();

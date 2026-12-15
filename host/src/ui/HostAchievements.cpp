@@ -29,6 +29,9 @@ void HostApp::init_achievements() {
     m_ra = app::cheevos::load_account(app::cheevos::account_file(m_paths.root), &err);
     if (!err.empty()) PV_LOG("RetroAchievements: %s (signed out)", err.c_str());
     m_ra_live = std::make_shared<std::atomic<bool>>(m_ra.has_value());
+    // The view's file belongs to the signed-in account; without one it goes.
+    if (m_ra) m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated);
+    else forget_progress();
     // A session that ended without its clean-up (the app or the PC stopped) may have left the
     // account in its folder: it goes before anything else starts (with the token known, from
     // its log too).
@@ -87,6 +90,8 @@ void HostApp::sign_out() {
     std::string token = m_ra ? m_ra->token : std::string();
     if (m_ra) app::cheevos::wipe(m_ra->token);
     m_ra.reset();
+    forget_progress();
+    if (m_modal == Modal::Achievements) m_modal = Modal::None;
     m_ra_signing_out = false;
     m_ra_refused = false;
     m_ra_retry_t = -1;
@@ -106,6 +111,7 @@ void HostApp::sign_out() {
 }
 
 void HostApp::poll_achievements() {
+    poll_progress();
     // The card is gone, by whatever way (closed, another card, a tab): nothing of it stays.
     if (m_ra_card_was_open && m_modal != Modal::SignIn) clear_sign_in_card();
     m_ra_card_was_open = m_modal == Modal::SignIn;
@@ -153,6 +159,10 @@ void HostApp::poll_achievements() {
         } else {
             if (m_ra) app::cheevos::wipe(m_ra->token);
             m_ra = r.account;
+            // The same account keeps what the view held; another account's goes.
+            m_rp.clear();
+            m_rp_updated.clear();
+            m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated);
             app::cheevos::wipe(r.account.token);
             m_ra_refused = false;
             m_ra_live = std::make_shared<std::atomic<bool>>(true);
@@ -203,8 +213,10 @@ double HostApp::draw_achievements_row(double x0, double y, double cw, std::vecto
         right = ib.x - px(16);
         pill = u8(m_ra->user);
     } else if (m_ra) {
-        const String out = tr(Str::RaSignOut);
-        const RectF ob{right - pill_width(out, 20, 26), r.center().y - px(26), pill_width(out, 20, 26), px(52)};
+        const String list = tr(Str::RaList), out = tr(Str::RaSignOut);
+        const RectF lb{right - pill_width(list, 20, 26), r.center().y - px(26), pill_width(list, 20, 26), px(52)};
+        buttons.push_back({lb, list, ButtonKind::Secondary, true, kRaList, 20});
+        const RectF ob{lb.x - px(12) - pill_width(out, 20, 26), r.center().y - px(26), pill_width(out, 20, 26), px(52)};
         buttons.push_back({ob, out, ButtonKind::Secondary, true, kRaSignOut, 20});
         const RectF sw{ob.x - px(24) - px(64), r.center().y - px(18), px(64), px(36)};
         buttons.push_back({sw, U"", ButtonKind::Secondary, !games_on, kRaHardcore, 20, true, m_cfg.achievements_hardcore});
@@ -237,6 +249,7 @@ void HostApp::achievements_page_press(int id) {
     switch (id) {
     case kRaSignIn: open_sign_in(); break;
     case kRaSignOut: sign_out(); break;
+    case kRaList: open_achievement_list(); break;
     case kRaHardcore:
         if (running() || !m_ra) break;
         m_cfg.achievements_hardcore = !m_cfg.achievements_hardcore;
@@ -244,6 +257,450 @@ void HostApp::achievements_page_press(int id) {
         PV_LOG("RetroAchievements: %s from the next start", m_cfg.achievements_hardcore ? "hardcore" : "casual");
         break;
     default: break;
+    }
+}
+
+// --- the achievements view and the unlocks of running games ---------------------------------
+
+namespace {
+
+// A check mark, drawn (no font glyph needed).
+void check_mark(const Vec2& c, double r, const ColorF& color) {
+    const Vec2 a = c + Vec2{-r * 0.45, 0.0}, b = c + Vec2{-r * 0.1, r * 0.36}, d = c + Vec2{r * 0.5, -r * 0.36};
+    Line{a, b}.draw(LineStyle::RoundCap, r * 0.24, color);
+    Line{b, d}.draw(LineStyle::RoundCap, r * 0.24, color);
+}
+
+} // namespace
+
+const std::vector<app::cheevos::GameAsk>& HostApp::progress_asks() {
+    if (m_rp_asks_dirty) {
+        m_rp_asks_dirty = false;
+        std::vector<std::string> skipped;
+        m_rp_asks = app::cheevos::progress_asks(m_games, &skipped);
+        for (const std::string& id : skipped) PV_LOG("achievements view: %s left out (its ROM's hash is not known)", id.c_str());
+    }
+    return m_rp_asks;
+}
+
+void HostApp::forget_progress() {
+    m_rp_job.reset();
+    m_rp.clear();
+    m_rp_updated.clear();
+    m_rp_line.clear();
+    m_rp_logged.clear();
+    m_rp_asked_at.clear();
+    m_rp_ran.clear();
+    m_rp_seen.clear();
+    m_rp_job_games.clear();
+    m_unlock_toasts.clear();
+    m_unlock_merged = 0;
+    if (!app::cheevos::forget_progress(app::cheevos::progress_file(m_paths.root)))
+        PV_LOG("achievements view: its file could not be removed");
+}
+
+void HostApp::open_achievement_list() {
+    if (!m_ra || m_ra_refused) return;
+    m_modal = Modal::Achievements;
+    m_modal_t = 0;
+    m_rp_focus = 0;
+    m_rp_sel = std::clamp(m_rp_sel, 0, std::max(0, (int)progress_asks().size() - 1));
+    m_rp_list_sc.s.jump(0);
+    m_rp_logged.clear();
+    PV_LOG("achievements view opened");
+    m_rp_auto = true; // poll_progress asks once the shelf's games are known
+}
+
+void HostApp::refresh_progress(bool all) {
+    if (!m_ra || m_rp_job) return;
+    m_rp_line_warn = true;
+    if (m_ra_refused) {
+        m_rp_line = tr(Str::RaRefusedLine);
+        return;
+    }
+    const std::vector<app::cheevos::GameAsk>& asks = progress_asks();
+    if (asks.empty()) { // the view says to put games on the shelf
+        m_rp_line.clear();
+        return;
+    }
+    // An unattended run never asks the real service: only the checks' pretend one, on this PC.
+    std::string url = app::cheevos::kLoginUrl;
+    if (m_opts.mute) {
+        if (m_opts.achievements_server.empty()) {
+            PV_LOG("achievements view: not asked (a muted run asks only a pretend service)");
+            m_rp_line = tr(Str::RaListNotAskedRun);
+            m_rp_line_warn = false;
+            return;
+        }
+        url = m_opts.achievements_server;
+    }
+    // Every game on Refresh; otherwise those that may have changed: never read, another ROM, not
+    // read last time, or played since. None asked again within a minute (10 s on Refresh).
+    const double now = Scene::Time(), gap = all ? 10.0 : 60.0;
+    std::vector<app::cheevos::GameAsk> want;
+    for (const auto& a : asks) {
+        const auto held = std::find_if(m_rp.begin(), m_rp.end(), [&](const auto& g) { return g.game == a.game; });
+        const bool changed = all || m_rp_updated.empty() || held == m_rp.end() || held->md5 != a.md5 || held->failed || m_rp_ran.count(a.game);
+        const auto at = m_rp_asked_at.find(a.game);
+        if (changed && (at == m_rp_asked_at.end() || now - at->second >= gap)) want.push_back(a);
+    }
+    if (want.empty()) {
+        if (all) {
+            m_rp_line = tr(Str::RaListJustAsked);
+            m_rp_line_warn = false;
+        }
+        PV_LOG("achievements view: nothing to ask (%s)", all ? "asked a moment ago" : "nothing changed");
+        return;
+    }
+    std::string names;
+    m_rp_job_games.clear();
+    for (const auto& a : want) {
+        names += (names.empty() ? "" : ",") + a.game;
+        m_rp_asked_at[a.game] = now;
+        m_rp_job_games.push_back(a.game);
+    }
+    PV_LOG("achievements view: asking%s about %zu game(s): %s", m_opts.mute ? " the checks' pretend service" : " RetroAchievements",
+           want.size(), names.c_str());
+    m_rp_line.clear();
+    m_rp_job_seq = m_rp_seq;
+    m_rp_job = std::make_unique<app::cheevos::ProgressJob>(url, *m_ra, std::move(want));
+}
+
+void HostApp::queue_unlock_toast(const String& message, const String& detail) {
+    if (m_unlock_toasts.size() < 3) {
+        m_unlock_toasts.emplace_back(message, detail);
+        m_unlock_merged = 0;
+        return;
+    }
+    // More waiting than can be read: the last toast stands for all the rest.
+    const int n = (m_unlock_merged > 0 ? m_unlock_merged : 1) + 1;
+    m_unlock_toasts.back() = {format_str(tr(Str::RaUnlockMany), {Format(n)}), detail};
+    m_unlock_merged = n;
+}
+
+void HostApp::show_unlock_toast(const String& message, const String& detail) {
+    show_link_toast(message, detail);
+    m_toast_star = true;
+    m_toast_len = 4.0; // longer than other toasts: a name to read
+}
+
+void HostApp::poll_progress() {
+    using app::cheevos::FetchResult;
+    // What the games with the account report: a toast each, and the view's list follows.
+    bool changed = false;
+    for (auto& h : m_hh) {
+        if (!h->session) continue;
+        const std::string& game = h->session->game_id();
+        for (const app::cheevos::Unlock& u : h->session->take_unlocks()) {
+            if (!m_ra) continue; // signed out since: nothing of it is shown or kept
+            const uint64 seq = ++m_rp_seq;
+            m_rp_seen.push_back({seq, {game, u}});
+            m_rp_ran[game] = seq;
+            changed = app::cheevos::apply_unlock(m_rp, game, u) || changed;
+            String detail = h->game >= 0 && h->game < (int)m_games.size() ? u8(m_games[h->game].game.title) : String();
+            for (const auto& g : m_rp)
+                if (g.game == game)
+                    for (const auto& a : g.achievements)
+                        if (a.id == u.id)
+                            detail = a.points == 1 ? format_str(tr(Str::RaUnlockPoint), {detail})
+                                                   : format_str(tr(Str::RaUnlockPoints), {detail, Format(a.points)});
+            queue_unlock_toast(format_str(tr(Str::RaUnlockToast), {u8(u.title)}), detail);
+            PV_LOG("achievement toast queued: %u (%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "casual");
+        }
+        if (h->session->finished() && !h->ra_end_seen) {
+            h->ra_end_seen = true;
+            if (m_ra) m_rp_ran[game] = ++m_rp_seq;
+        }
+    }
+    if (changed && m_ra) {
+        std::string err;
+        if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err))
+            PV_LOG("achievements view: its file not written: %s", err.c_str());
+    }
+    // One toast at a time: an unlock waits for the toast before it.
+    if (!m_unlock_toasts.empty() && m_toast_t < 0) {
+        auto [message, detail] = std::move(m_unlock_toasts.front());
+        m_unlock_toasts.pop_front();
+        if (m_unlock_toasts.empty()) m_unlock_merged = 0;
+        show_unlock_toast(message, detail);
+        g_ui.play(Sfx::Chime);
+    }
+
+    // The view just opened: it asks about what may have changed, once the shelf's games are known.
+    if (m_rp_auto && m_modal == Modal::Achievements && !m_rp_job && !progress_asks().empty()) {
+        m_rp_auto = false;
+        refresh_progress(false);
+    }
+    if (m_modal != Modal::Achievements) m_rp_auto = false;
+
+    if (!m_rp_job || !m_rp_job->done()) return;
+    app::cheevos::ProgressReply r = m_rp_job->reply();
+    m_rp_job.reset();
+    PV_LOG("achievements view: answer %d (%s)", (int)r.result, r.detail.c_str());
+    if (r.result == FetchResult::Cancelled || !m_ra) return;
+    if (r.result == FetchResult::Refused) {
+        // The same as a refused sign-in in a game's log: Sign in again (the view says so too).
+        if (!m_ra_refused) {
+            m_ra_refused = true;
+            PV_LOG("RetroAchievements: the saved sign-in was refused; Sign in again shown");
+            if (m_modal != Modal::Achievements) show_toast(tr(Str::RaRefusedLine));
+        }
+        m_rp_line = tr(Str::RaRefusedLine);
+        m_rp_line_warn = true;
+        return;
+    }
+    // What was read goes in, also when the look ended early; unlocks seen since it began go on top.
+    std::vector<app::cheevos::SeenUnlock> since;
+    for (const auto& [seq, seen] : m_rp_seen)
+        if (seq > m_rp_job_seq) since.push_back(seen);
+    int read_ok = 0, failed = 0;
+    for (const auto& g : r.games) (g.failed ? failed : read_ok)++;
+    for (const auto& g : r.games)
+        if (!g.failed)
+            if (const auto it = m_rp_ran.find(g.game); it != m_rp_ran.end() && it->second <= m_rp_job_seq) m_rp_ran.erase(it);
+    app::cheevos::merge_progress(m_rp, std::move(r.games), since);
+    m_rp_seen.erase(std::remove_if(m_rp_seen.begin(), m_rp_seen.end(), [&](const auto& e) { return e.first <= m_rp_job_seq; }), m_rp_seen.end());
+    if (read_ok > 0) m_rp_updated = platform::timestamp_human();
+    m_rp_line.clear();
+    m_rp_line_warn = true;
+    switch (r.result) {
+    case FetchResult::Ok:
+        if (failed > 0) m_rp_line = tr(r.game_failure == FetchResult::TooLong ? Str::RaListTooLong : Str::RaListSomeFailed);
+        break;
+    case FetchResult::Offline: m_rp_line = tr(Str::RaListOffline); break;
+    case FetchResult::Secure: m_rp_line = tr(Str::RaListSecure); break;
+    case FetchResult::TimedOut: m_rp_line = tr(Str::RaListTimedOut); break;
+    case FetchResult::TooLong: m_rp_line = tr(Str::RaListTooLong); break;
+    default: m_rp_line = tr(Str::RaListServer); break;
+    }
+    std::string err;
+    if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err))
+        PV_LOG("achievements view: its file not written: %s", err.c_str());
+}
+
+void HostApp::draw_achievement_list_modal(double scale) {
+    using app::cheevos::GameProgress;
+    const Theme& t = T();
+    const double W = page_w(), H = page_h();
+    const RectF card{W / 2 - px(560), H / 2 - px(330), px(1120), px(660)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::RaRow), tr(Str::RaListTitle), t.accent);
+    const double x = body.x + px(40), w = body.w - px(80);
+
+    // The shelf's games, each with what the service said of it (none: not asked yet).
+    struct Row {
+        String name;
+        std::string game;
+        const GameProgress* p = nullptr;
+    };
+    std::vector<Row> rows;
+    for (const auto& a : progress_asks()) {
+        Row row;
+        row.game = a.game;
+        const int gi = game_index(a.game);
+        row.name = gi >= 0 ? u8(m_games[gi].game.title) : u8(a.game);
+        for (const auto& g : m_rp)
+            if (g.game == a.game && g.md5 == a.md5) row.p = &g;
+        rows.push_back(row);
+    }
+    m_rp_sel = std::clamp(m_rp_sel, 0, std::max(0, (int)rows.size() - 1));
+
+    String line;
+    bool warn = false;
+    if (m_ra_refused) line = tr(Str::RaRefusedLine), warn = true;
+    else if (m_rp_job) line = tr(Str::RaListUpdating);
+    else if (!m_rp_line.isEmpty()) line = m_rp_line, warn = m_rp_line_warn;
+    else if (!m_rp_updated.empty()) line = format_str(tr(Str::RaListUpdated), {u8(m_rp_updated)});
+    else line = tr(Str::RaListNever);
+    text_fit(line, 20, 14, Vec2{x, body.y + px(28)}, w, warn ? t.warning_text : t.ink_muted);
+
+    // Keys: Left/Right/Tab move between the games, the list and the buttons; Up/Down pick a game
+    // or scroll the list; Page Up/Down scroll the list; Enter presses; Esc closes.
+    const String action = m_ra_refused ? tr(Str::RaSignInAgain) : tr(Str::RaListRefresh), close = tr(Str::Close);
+    bool do_action = false, do_close = false;
+    const double list_row = 76;
+    const double top = body.y + px(58), bottom = card.y + card.h - px(32 + 68 + 18);
+    const RectF lv{x, top, px(390), bottom - top};
+    const RectF rv{lv.x + lv.w + px(24), top, w - lv.w - px(24), bottom - top};
+    if (m_modal_t > 0) {
+        const int before = m_rp_sel;
+        if (nav_right() || (KeyTab.down() && !KeyShift.pressed())) m_rp_focus = std::min(3, m_rp_focus + 1);
+        if (nav_left() || (KeyTab.down() && KeyShift.pressed())) m_rp_focus = std::max(0, m_rp_focus - 1);
+        const bool down = nav_down(), up = nav_up();
+        if (m_rp_focus == 0) {
+            if (down) m_rp_sel = std::max(0, std::min((int)rows.size() - 1, m_rp_sel + 1));
+            if (up) m_rp_sel = std::max(0, m_rp_sel - 1);
+        } else if (m_rp_focus == 1) {
+            if (down) m_rp_list_sc.s.scroll_to(m_rp_list_sc.s.settled() + list_row, g_ui.animations);
+            if (up) m_rp_list_sc.s.scroll_to(std::max(0.0, m_rp_list_sc.s.settled() - list_row), g_ui.animations);
+        } else if (up || down) {
+            m_rp_focus = 0;
+        }
+        if (m_rp_sel != before) {
+            m_rp_list_sc.s.jump(0);
+            g_ui.play(Sfx::Tick);
+        }
+        if (KeyPageDown.down()) m_rp_list_sc.s.scroll_to(m_rp_list_sc.s.settled() + rv.h / px(1) * 0.8, g_ui.animations);
+        if (KeyPageUp.down()) m_rp_list_sc.s.scroll_to(std::max(0.0, m_rp_list_sc.s.settled() - rv.h / px(1) * 0.8), g_ui.animations);
+        if (nav_enter() && m_rp_focus == 2) do_action = true;
+        if (nav_enter() && m_rp_focus == 3) do_close = true;
+        if (nav_back()) do_close = true;
+    }
+
+    if (rows.empty()) {
+        text_box(tr(Str::RaListNoGames), 22, RectF{x, top + px(20), w, px(80)}, t.ink);
+    } else {
+        // The games, on the left.
+        const double game_row = 92;
+        const double lv_h = lv.h / px(1);
+        const double lmax = std::max(0.0, rows.size() * game_row - lv_h);
+        if (m_rp_sel * game_row < m_rp_games_sc.s.settled()) m_rp_games_sc.s.scroll_to(m_rp_sel * game_row, g_ui.animations);
+        else if ((m_rp_sel + 1) * game_row > m_rp_games_sc.s.settled() + lv_h)
+            m_rp_games_sc.s.scroll_to((m_rp_sel + 1) * game_row - lv_h, g_ui.animations);
+        m_rp_games_sc.update(lv, lmax, Axis::Y, game_row, true);
+        {
+            const Rect old_clip = Graphics2D::GetScissorRect();
+            const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+            Graphics2D::SetScissorRect(lv.asRect());
+            for (size_t i = 0; i < rows.size(); i++) {
+                const double y = lv.y + px(i * game_row) - px(m_rp_games_sc.offset());
+                if (y > lv.y + lv.h || y + px(game_row) < lv.y) continue;
+                const RectF r{lv.x + px(4), y + px(5), lv.w - px(20), px(game_row - 10)};
+                const RoundRect rr = r.rounded(px(16));
+                const bool sel = (int)i == m_rp_sel;
+                rr.draw(sel ? t.surface : t.surface_alt);
+                if (sel) selection_ring(rr);
+                if (sel && m_rp_focus == 0) focus_ring(rr);
+                text_fit(rows[i].name, 20, 14, Vec2{r.x + px(18), r.y + px(22)}, r.w - px(36), t.ink);
+                const GameProgress* p = rows[i].p;
+                String sub = tr(Str::RaListNotAsked);
+                double k = 0, kh = 0;
+                if (p && p->failed && !p->unlocks_known) sub = tr(Str::RaListGameFailed);
+                else if (p && (p->ra_id == 0 || p->achievements.empty())) sub = tr(Str::RaListNoSet);
+                else if (p) {
+                    const double n = (double)p->achievements.size();
+                    k = p->unlocked() / n;
+                    kh = p->unlocked_hardcore() / n;
+                    sub = format_str(tr(Str::RaListCount), {Format(p->unlocked()), Format(p->achievements.size())});
+                }
+                const RectF bar{r.x + px(18), r.y + px(44), r.w - px(36), px(8)};
+                bar.rounded(bar.h / 2).draw(with_alpha(t.ink_muted, 0.18));
+                if (k > 0) RectF{bar.x, bar.y, bar.w * k, bar.h}.rounded(bar.h / 2).draw(t.success);
+                if (kh > 0) RectF{bar.x, bar.y, bar.w * kh, bar.h}.rounded(bar.h / 2).draw(t.focus);
+                text_fit(sub, 16, 12, Vec2{r.x + px(18), r.y + px(66)}, r.w - px(36), t.ink_muted);
+                if (clicked(r) && !m_rp_games_sc.s.held()) {
+                    if (m_rp_sel != (int)i) m_rp_list_sc.s.jump(0);
+                    m_rp_sel = (int)i;
+                    m_rp_focus = 0;
+                }
+            }
+            Graphics2D::SetScissorRect(old_clip);
+        }
+        edge_fades(lv, Axis::Y, m_rp_games_sc.offset(), lmax, t.surface);
+
+        // The picked game's achievements, on the right.
+        const GameProgress* p = rows[m_rp_sel].p;
+        if (!p || p->ra_id == 0 || p->achievements.empty()) {
+            String why = tr(Str::RaListNoSet);
+            if (!p) why = m_rp_job ? tr(Str::RaListUpdating) : tr(Str::RaListNever);
+            else if (p->failed && !p->unlocks_known) why = tr(Str::RaListGameFailed);
+            text_box(why, 20, RectF{rv.x + px(12), rv.y + px(12), rv.w - px(24), px(80)}, t.ink_muted);
+        } else {
+            // The game's totals above its list.
+            const String totals = format_str(tr(Str::RaListTotals), {Format(p->points_unlocked()), Format(p->points()), Format(p->unlocked_hardcore())});
+            text_fit(totals, 18, 13, Vec2{rv.x + px(8), rv.y + px(14)}, rv.w - px(16), t.ink);
+            const RectF lst{rv.x, rv.y + px(34), rv.w, rv.h - px(34)};
+            const double lst_h = lst.h / px(1);
+            const double max = std::max(0.0, p->achievements.size() * list_row - lst_h);
+            m_rp_list_sc.update(lst, max, Axis::Y, list_row, true);
+            if (m_rp_focus == 1) focus_ring(lst.rounded(px(14)));
+            const Rect old_clip = Graphics2D::GetScissorRect();
+            const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+            Graphics2D::SetScissorRect(lst.asRect());
+            for (size_t i = 0; i < p->achievements.size(); i++) {
+                const double y = lst.y + px(i * list_row) - px(m_rp_list_sc.offset());
+                if (y > lst.y + lst.h || y + px(list_row) < lst.y) continue;
+                const app::cheevos::Achievement& a = p->achievements[i];
+                const RectF r{lst.x, y + px(4), lst.w - px(20), px(list_row - 8)};
+                r.rounded(px(14)).draw(a.unlocked ? t.surface : t.surface_alt);
+                const Vec2 c{r.x + px(30), r.center().y};
+                const ColorF mark = a.hardcore ? t.focus : t.success;
+                if (a.unlocked) {
+                    Circle{c, px(15)}.draw(with_alpha(mark, a.pending ? 0.55 : 1.0));
+                    check_mark(c, px(15), t.surface);
+                } else {
+                    Circle{c, px(14)}.drawFrame(px(2.5), with_alpha(t.ink_muted, 0.6));
+                }
+                const double tx = c.x + px(30), tw = r.w - (tx - r.x) - px(90);
+                text_fit(u8(a.title), 20, 14, Vec2{tx, r.y + px(22)}, tw, a.unlocked ? t.ink : t.ink_muted);
+                const String desc = a.pending ? format_str(tr(Str::RaListPendingLine), {u8(a.description)}) : u8(a.description);
+                text_fit(desc, 16, 12, Vec2{tx, r.y + px(48)}, tw, t.ink_muted);
+                const String pts = Format(a.points);
+                const double pw = pill_width(pts, 17, 14);
+                const RectF pr{r.x + r.w - px(16) - pw, r.center().y - px(16), pw, px(32)};
+                pr.rounded(pr.h / 2).draw(with_alpha(a.unlocked ? mark : t.ink_muted, 0.16));
+                text_center(pts, 17, pr.center(), a.unlocked ? t.ink : t.ink_muted);
+            }
+            Graphics2D::SetScissorRect(old_clip);
+            edge_fades(lst, Axis::Y, m_rp_list_sc.offset(), max, t.surface);
+            if (max > 0) scrollbar(RectF{lst.x + lst.w - px(12), lst.y, px(10), lst.h}, m_rp_list_sc, lst_h, true);
+        }
+    }
+
+    // The legend and the buttons.
+    const double by = card.y + card.h - px(32 + 68);
+    {
+        double lx = x;
+        for (int hc = 1; hc >= 0; hc--) {
+            const Vec2 c{lx + px(10), by + px(34)};
+            Circle{c, px(9)}.draw(hc ? t.focus : t.success);
+            const String label = tr(hc ? Str::RaListLegendHardcore : Str::RaListLegendCasual);
+            text_left_center(label, 16, Vec2{c.x + px(16), c.y}, t.ink_muted);
+            lx = c.x + px(16) + text_width(label, 16) + px(24);
+        }
+    }
+    const double ow = std::max(pill_width(close, 24, 40), px(160)), aw = pill_width(action, 24, 40);
+    const RectF cr{card.x + card.w - px(40) - ow, by, ow, px(68)};
+    const RectF ar{cr.x - px(16) - aw, by, aw, px(68)};
+    const bool action_on = m_ra_refused || (m_rp_job == nullptr && !rows.empty());
+    if (pill_button(ar, action, m_ra_refused ? ButtonKind::Primary : ButtonKind::Secondary, m_rp_focus == 2, action_on)) do_action = true;
+    if (pill_button(cr, close, m_ra_refused ? ButtonKind::Secondary : ButtonKind::Primary, m_rp_focus == 3)) do_close = true;
+
+    // For the checks: what the view shows, once each time it changes.
+    {
+        std::string said = line.toUTF8();
+        for (const Row& row : rows) {
+            said += "; " + row.game;
+            if (!row.p) said += " not asked";
+            else if (row.p->failed && !row.p->unlocks_known) said += " not read";
+            else if (row.p->ra_id == 0 || row.p->achievements.empty()) said += " no set";
+            else {
+                int pending = 0;
+                for (const auto& a : row.p->achievements) pending += a.pending ? 1 : 0;
+                said += " " + std::to_string(row.p->unlocked()) + " of " + std::to_string(row.p->achievements.size()) + " (" +
+                        std::to_string(row.p->unlocked_hardcore()) + " hardcore" + (pending ? ", " + std::to_string(pending) + " pending" : "") + ")";
+            }
+        }
+        if (said != m_rp_logged) {
+            m_rp_logged = said;
+            PV_LOG("achievements view shows: %s", said.c_str());
+        }
+    }
+
+    if (do_action && action_on) {
+        g_ui.play(Sfx::Tick);
+        if (m_ra_refused) {
+            PV_LOG("achievements view: Sign in again");
+            open_sign_in();
+            return;
+        }
+        refresh_progress(true);
+    }
+    if (do_close) {
+        m_modal = Modal::None;
+        g_ui.play(Sfx::Tick);
+        PV_LOG("achievements view closed");
     }
 }
 

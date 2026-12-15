@@ -18,6 +18,7 @@ struct AcceptedRom {
     std::string zip_sha256; // of the dump set's .zip, empty if unknown
     uint64_t rom_size = 0;
     std::string rom_sha1;   // lower case
+    std::string rom_md5;    // lower case, empty if unknown: the ROM's hash at RetroAchievements
 };
 
 struct CatalogGame {

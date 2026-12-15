@@ -2,6 +2,7 @@
 
 #include <array>
 #include <iterator>
+#include <vector>
 
 namespace pv::ui {
 
@@ -508,6 +509,36 @@ constexpr const char32_t* kEnglish[] = {
     U"Achievements are off for this game: a setting would break hardcore.",
     U"You signed out while the game started, so it plays without achievements.",
     U"The game was turned off: its achievements sign-in could not be cleared from its settings.",
+    U"Achievements",
+    U"Your achievements",
+    U"Asking RetroAchievements…",
+    U"From RetroAchievements · updated {}",
+    U"Not asked yet. Press Refresh to see your progress.",
+    U"Refresh",
+    U"Put games on the shelf to see their achievements here.",
+    U"RetroAchievements has no achievements for this ROM.",
+    U"Not asked yet",
+    U"{0} of {1} unlocked",
+    U"{0} of {1} points",
+    U"{} in hardcore",
+    U"Could not reach RetroAchievements. This is what was seen last.",
+    U"RetroAchievements could not answer just now. This is what was seen last.",
+    U"Unlocked in hardcore",
+    U"Unlocked in casual",
+    U"Achievement unlocked: {}",
+    U"{0} · {1} points",
+    U"{0} · 1 point",
+    U"{} achievements unlocked",
+    U"{0} of {1} points · {2} in hardcore",
+    U"Could not be read just now",
+    U"The secure connection to RetroAchievements failed. Check the PC's date and time.",
+    U"RetroAchievements' answer was too large to read.",
+    U"RetroAchievements took too long. This is what was seen last.",
+    U"Nothing is asked in this run.",
+    U"Asked a moment ago. This is the newest.",
+    U"{} (seen while playing, not checked yet)",
+    U"Some games could not be read just now. They show what was seen last.",
+    U"Scroll",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
@@ -523,5 +554,24 @@ const std::array<String, (size_t)Str::Count>& english() {
 } // namespace
 
 const String& tr(Str id) { return english()[(size_t)id]; }
+
+String format_str(const String& pattern, std::initializer_list<String> args) {
+    const std::vector<String> a(args);
+    String out;
+    for (size_t i = 0; i < pattern.size(); i++) {
+        if (pattern[i] == U'{') {
+            size_t j = i + 1, n = 0;
+            bool digits = false;
+            while (j < pattern.size() && pattern[j] >= U'0' && pattern[j] <= U'9') n = n * 10 + (pattern[j++] - U'0'), digits = true;
+            if (j < pattern.size() && pattern[j] == U'}' && n < a.size()) {
+                out += a[digits ? n : 0];
+                i = j;
+                continue;
+            }
+        }
+        out.push_back(pattern[i]);
+    }
+    return out;
+}
 
 } // namespace pv::ui

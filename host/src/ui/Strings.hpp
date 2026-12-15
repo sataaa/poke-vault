@@ -492,9 +492,42 @@ enum class Str : int {
     RaOffForSetting,
     RaOffSignedOut,
     RaEndedNoScrub,
+    RaList,
+    RaListTitle,
+    RaListUpdating,
+    RaListUpdated,
+    RaListNever,
+    RaListRefresh,
+    RaListNoGames,
+    RaListNoSet,
+    RaListNotAsked,
+    RaListCount,
+    RaListPoints,
+    RaListHardcore,
+    RaListOffline,
+    RaListServer,
+    RaListLegendHardcore,
+    RaListLegendCasual,
+    RaUnlockToast,
+    RaUnlockPoints,
+    RaUnlockPoint,
+    RaUnlockMany,
+    RaListTotals,
+    RaListGameFailed,
+    RaListSecure,
+    RaListTooLong,
+    RaListTimedOut,
+    RaListNotAskedRun,
+    RaListJustAsked,
+    RaListPendingLine,
+    RaListSomeFailed,
+    HintScroll,
     Count
 };
 
 const String& tr(Str id);
+// `pattern` with {0}, {1}... (or {} for the first) replaced in one pass: text put in is never read
+// again for placeholders.
+String format_str(const String& pattern, std::initializer_list<String> args);
 
 } // namespace pv::ui

@@ -43,8 +43,10 @@ HttpOutcome http_get(const std::string& url, uint64_t offset, const std::functio
 struct HttpReply {
     HttpResult result = HttpResult::HttpError;
     int status = 0;
-    std::string body;   // the answer's body, whatever the status (at most 64 KiB)
+    std::string body;   // the answer's body, whatever the status (at most the caller's limit)
     std::string detail; // technical text: never the request's body
+    bool secure_failure = false; // the TLS connection or the server's certificate failed
+    bool too_long = false;       // the answer was longer than the caller's limit
 };
 
 // Stops a POST from another thread: abort() closes the request at once, so a call waiting on
@@ -66,8 +68,9 @@ private:
 
 // POSTs `form` (application/x-www-form-urlencoded) to `url` with this User-Agent. Only https
 // (TLS 1.2 or newer), or plain http to 127.0.0.1; never a redirect. What is sent stays out of
-// every error text. A 127.0.0.1 address goes straight there, never through a proxy.
+// every error text. A 127.0.0.1 address goes straight there, never through a proxy. A longer
+// answer than `max_body` bytes is refused.
 HttpReply http_post_form(const std::string& url, const std::string& form, const std::string& user_agent, HttpAbort& abort,
-                         int timeout_ms = 15000);
+                         int timeout_ms = 15000, size_t max_body = 64 * 1024);
 
 } // namespace pv::platform
