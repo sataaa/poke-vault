@@ -522,6 +522,10 @@ enum class Str : int {
     RaListPendingLine,
     RaListSomeFailed,
     HintScroll,
+    CableUnavailable,
+    GbaNoCable,
+    GbaNoCableFor,
+    PlayNeedsRuntimeUpdate,
     Count
 };
 

@@ -181,7 +181,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|stage|cable|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -221,6 +221,7 @@ public:
             else if (o.what == "settings") settings();
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
+            else if (o.what == "gba") gba();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "menus") menus();
@@ -2585,6 +2586,139 @@ private:
             "first, the buttons by controller with tooltips and hints, and fullscreen without the strip (maximised again after it)");
     }
 
+    // A Game Boy Advance game: the five carts on the shelf, FireRed started on mGBA, its window on
+    // the drawn 3:2 screen with no RetroArch pixel elsewhere at any time, only the app's windows
+    // and one taskbar button, its cable item turned off with why, and a clean end that stores no
+    // save from a look at the title screen.
+    void gba() {
+        m_own_appdata = true;
+        static const char* kGames[] = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
+        // The shelf: the ROMs folder's gba subfolder gives the five carts.
+        fresh_profile(true);
+        HWND w = start(L" --mute --then-open select-pokeemerald");
+        wait_log("cartridge(s) from ", 30);
+        std::string log = wait_log("--then-open select-pokeemerald: selected", 40);
+        Sleep(1500); // the shelf glides to the cart
+        require(capture(w, "gba-shelf"), "the shelf picture is empty");
+        {
+            std::string err;
+            const app::Json j = app::Json::parse(text_of(paths.library()), &err);
+            const std::string installed = j["installed"].dump();
+            for (const char* g : kGames)
+                require(installed.find(std::string("\"") + g + "\"") != std::string::npos, std::string(g) + " is not on the shelf");
+        }
+        require(text_of(paths.host_log()).find("shelf: 13 cart(s)") != std::string::npos, "the shelf does not hold the 13 games");
+        close_normally(w, 40);
+        say("  shelf: the five Game Boy Advance carts are installed from the gba folder (gba-shelf.png, Emerald selected)");
+
+        // FireRed on mGBA, watched from the first moment.
+        fresh_profile(true);
+        const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
+        FlashWatch watch(m_desk ? m_desk : (m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL)));
+        watch.start();
+        w = start(L" --play pokefirered --mute --then-open wait-6,menu-1");
+        log = wait_log("game window shown", 40);
+        const DWORD ra = retroarch_pid(1);
+        require(ra != 0, "no RetroArch is running");
+        const auto config = text_of(paths.sessions() / "pokefirered-1" / "retroarch.cfg");
+        require(config.find("cheevos_enable = \"false\"") != std::string::npos, "achievements are not off in a muted run");
+        require(text_of(paths.sessions() / "pokefirered-1" / "config" / "core-options.cfg").find("mgba_use_bios = \"OFF\"") != std::string::npos,
+                "mGBA may look for a BIOS");
+        Sleep(1500);
+        struct All {
+            std::vector<WinState> v;
+        } all;
+        EnumDesktopWindows(
+            m_desk,
+            [](HWND h, LPARAM p) -> BOOL {
+                const WinState s = state_of(h);
+                if (s.visible) ((All*)p)->v.push_back(s);
+                return TRUE;
+            },
+            (LPARAM)&all);
+        HWND game = NULL;
+        int taskbar = 0;
+        for (const WinState& s : all.v) {
+            say("  visible window: pid %lu %s", s.pid, describe(s).c_str());
+            require(s.pid == m_pid || s.pid == ra, "a window of another program is visible");
+            const bool button = (s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)));
+            if (button) {
+                taskbar++;
+                require(s.w == w, "a window other than Poke Vault's could have a taskbar button");
+            }
+            if (s.pid == ra) {
+                require(!game, "RetroArch shows more than one window");
+                game = s.w;
+                require(s.owner == w && (s.ex & WS_EX_TOOLWINDOW) && !(s.ex & WS_EX_APPWINDOW), "the game window is not owned by the app");
+                require(!(s.style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)), "the game window has a border");
+            }
+        }
+        require(game != NULL, "no game window is visible");
+        require(taskbar == 1, std::to_string(taskbar) + " windows could have a taskbar button");
+        const WinState gs = state_of(game);
+        const int gw = gs.r.right - gs.r.left, gh = gs.r.bottom - gs.r.top;
+        require(gw * 2 == gh * 3, "the game window is not 3:2 (" + std::to_string(gw) + "x" + std::to_string(gh) + ")");
+        POINT origin{0, 0};
+        ClientToScreen(w, &origin);
+        const RECT in_client{gs.r.left - origin.x, gs.r.top - origin.y, gs.r.right - origin.x, gs.r.bottom - origin.y};
+        require(capture(w, "gba-live-host"), "the app's picture is empty");
+        require(fits_drawn_screen(in_client), "the game window does not sit exactly on the drawn screen");
+        std::vector<uint8_t> gpx;
+        int pw = 0, ph = 0;
+        require(window_picture(game, &gpx, &pw, &ph) && platform::is_first_frame((const uint32_t*)gpx.data(), gpx.size() / 4),
+                "the game window shows no picture of the game");
+        std::vector<uint8_t> comp = m_last;
+        for (int y = 0; y < ph; y++)
+            for (int x = 0; x < pw; x++) {
+                const int cx = in_client.left + x, cy = in_client.top + y;
+                if (cx < 0 || cy < 0 || cx >= m_last_w || cy >= m_last_h) continue;
+                memcpy(&comp[((size_t)cy * m_last_w + cx) * 4], &gpx[((size_t)y * pw + x) * 4], 4);
+            }
+        pictures::write_png_bgra(o.out / "gba-live.png", comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
+        say("  the game window: %dx%d at %ld,%ld in the app's window, on the drawn 3:2 screen; picture gba-live.png", gw, gh,
+            in_client.left, in_client.top);
+        // Its menu: the cable item is there, turned off.
+        log = wait_log("menu label 'Link cable'", 20);
+        Sleep(400);
+        require(capture(w, "gba-menu"), "the menu picture is empty");
+        require(log.find("menu label 'Connect link cable'") == std::string::npos, "the menu offers a cable");
+        say("  the handheld menu shows the cable item turned off (gba-menu.png)");
+        close_normally(w, 40);
+        watch.stop();
+
+        // No flash: a RetroArch window was only ever seen on the drawn screen, owned, borderless, showing the game.
+        const auto seen = watch.seen();
+        require(!seen.empty(), "the watch never saw the game window visible");
+        for (const auto& v : seen) {
+            const bool same = EqualRect(&v.s.r, &gs.r) != FALSE;
+            if (!same || v.s.owner != w || !(v.s.ex & WS_EX_TOOLWINDOW) || (v.s.style & (WS_CAPTION | WS_THICKFRAME)))
+                throw Failure("a RetroArch window could be seen at " + std::to_string(v.t) + " s outside the drawn screen or not as the app's: " +
+                              describe(v.s));
+        }
+        std::vector<uint8_t> fp;
+        int fw = 0, fh = 0;
+        require(watch.first_picture(&fp, &fw, &fh), "no picture of the first visible moment");
+        pictures::write_png_bgra(o.out / "gba-first-visible.png", fp.data(), (uint32_t)fw, (uint32_t)fh, (uint32_t)fw * 4);
+        require(fw == gw && fh == gh && platform::is_first_frame((const uint32_t*)fp.data(), fp.size() / 4),
+                "the first time a RetroArch window could be seen it did not show the game at its size");
+        say("  no flash: a RetroArch window could be seen %zu times, always exactly on the drawn screen; the first picture is the game's",
+            seen.size());
+
+        // The end: clean, and a look at the title screen stores no save (the erased flash is no save).
+        log = text_of(paths.host_log());
+        require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the session did not end clean (see host.log)");
+        require(log.find("still empty after the session: not stored") != std::string::npos, "the erased flash was not left out");
+        app::SaveLibrary after(paths);
+        std::string err;
+        after.load(&err);
+        require(!after.has_save_data(after.cartridge_save("pokefirered")), "a save was stored from the title screen");
+        no_locks_left();
+        require(!fs::exists(o.data / "appdata" / "RetroArch"), "RetroArch wrote to APPDATA");
+        require(listing(o.runtime) == runtime_before, "something in the game runtime folder changed");
+        require(listing(o.roms) == roms_before, "something in the ROMs folder changed");
+        say("PASS window gba");
+    }
+
     void embed() {
         m_own_appdata = true;
         const std::wstring play = L" --play pokered --mute";
@@ -4716,7 +4850,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -4789,10 +4923,11 @@ int window_main(int argc, char** argv) {
     }
     if (o.app.empty() || o.data.empty() || o.out.empty()) return usage_window("--app, --data-dir and --out are needed");
     if (o.seconds < 5 || o.seconds > 600) return usage_window("--seconds must be 5 to 600");
-    if ((o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" ||
+    if ((o.what == "roms" || o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "gba" ||
          o.what == "dex" || (o.what == "motion" && o.games)) &&
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
+    if (o.what == "gba" && o.runtime.empty()) return usage_window("gba needs --runtime-dir (an installed game runtime with mGBA)");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
     if ((o.what == "pad" || o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))

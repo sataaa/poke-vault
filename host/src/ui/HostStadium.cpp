@@ -32,6 +32,8 @@ bool HostApp::is_n64(int game) const {
     return game >= 0 && game < (int)m_games.size() && m_games[game].game.platform == "n64";
 }
 
+bool HostApp::game_is_gba(int game) const { return game >= 0 && game < (int)m_games.size() && m_games[game].game.gba(); }
+
 HostApp::Handheld* HostApp::stadium() const {
     for (const auto& h : m_hh)
         if (is_n64(h->game)) return h.get();

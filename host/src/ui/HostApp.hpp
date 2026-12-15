@@ -151,7 +151,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, KeepPlaying, Controller, ControllerChoice, Unplug, Connect, CablePartner };
+    enum class MenuItem { TurnOff, KeepPlaying, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -213,6 +213,7 @@ private:
     void click_running_game(int index, double boot_animation);
     // Pokémon Stadium (HostStadium.cpp)
     bool is_n64(int game) const;
+    bool game_is_gba(int game) const; // a Game Boy Advance cartridge on the shelf (false out of range)
     Handheld* stadium() const; // its session and screen while it is on the stage
     void turn_off_and_start(int game);
     void draw_stadium_stage(Handheld& h);
@@ -382,6 +383,7 @@ private:
     const app::SaveSummary& summary(const std::string& save_id) const;
     const app::SaveSummary& file_summary(const std::filesystem::path& file);
     String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
+    String save_meta(const app::SaveSummary& s, bool badges) const;
     String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"
     void open_saves_on(int game_index);
     void saves_edit_failed(app::SaveEdit r, const std::string& err);
@@ -468,6 +470,8 @@ private:
     int m_tab_focus = 0; // 0..2 the tabs, 3 the Pokédex dock
     int32 m_keys_used_frame = -1; // frame whose key press the tabs already handled
     int m_selected = 0;
+    int m_select_tries = 0; // --then-open select-<id> while the shelf is still being read
+    std::string m_select_token; // the select-<id> those tries are for
     int m_detail_focus = -1; // -1 shelf, 0 Manage save, 1 Play
     Array<motion::Spring> m_lift;     // each shelf cart's lift (selected, hovered, pressed)
     Array<motion::Spring> m_row_lift; // each top-row cart's rise

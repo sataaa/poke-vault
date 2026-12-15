@@ -22,7 +22,7 @@
 // leave out any folder. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -104,8 +104,8 @@ static void test_games_json() {
     std::string err;
     auto games = app::parse_games_json(platform::read_text(games_json_path), &err);
     CHECK(err.empty());
-    CHECK(games.size() == 8);
-    if (games.size() == 8) {
+    CHECK(games.size() == 13);
+    if (games.size() == 13) {
         CHECK(games[0].id == "pokered");
         CHECK(games[0].title == "Pok\xC3\xA9mon Red Version");
         CHECK(games[0].platform == "gb");
@@ -114,13 +114,27 @@ static void test_games_json() {
         CHECK(games[4].id == "pokesilver");
         CHECK(games[5].id == "pokecrystal");
         CHECK(games[5].platform == "gb");
-        CHECK(games[6].id == "pokestadium");
-        CHECK(games[6].platform == "n64");
-        CHECK(games[6].core == "mupen64plus_next" && games[0].core == "gambatte");
-        CHECK(games[6].transfer_pak_games.size() == 3 && games[6].own_save_size == 0x20000);
-        CHECK(games[7].id == "pokestadium2" && games[7].platform == "n64");
-        CHECK(games[7].transfer_pak_games.size() == 6 && games[7].accepted.size() == 1);
-        CHECK(games[7].accepted[0].rom_sha1 == "d8343e69a7dc63b869cf6361d87cde64444281d3");
+        // The Game Boy Advance games: mGBA, one accepted US dump each (16 MiB), between the Game
+        // Boy and the Nintendo 64 games.
+        const char* gba[] = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
+        for (int i = 0; i < 5; i++) {
+            CHECK(games[6 + i].id == gba[i]);
+            CHECK(games[6 + i].platform == "gba" && games[6 + i].core == "mgba");
+            CHECK(games[6 + i].gba() && games[6 + i].handheld() && !games[6 + i].n64());
+            CHECK(games[6 + i].accepted.size() == 1 && games[6 + i].accepted[0].rom_size == 16u << 20);
+            CHECK(games[6 + i].accepted[0].rom_md5.size() == 32 && games[6 + i].transfer_pak_games.empty());
+        }
+        CHECK(games[6].accepted[0].label.find("(Rev 2)") != std::string::npos);  // Ruby
+        CHECK(games[9].accepted[0].label.find("(Rev 1)") != std::string::npos);  // FireRed
+        CHECK(games[8].accepted[0].rom_sha1 == "f3ae088181bf583e55daf962a92bb46f4f1d07b7"); // Emerald
+        CHECK(games[0].handheld() && !games[0].gba() && !games[0].n64());
+        CHECK(games[11].id == "pokestadium");
+        CHECK(games[11].platform == "n64" && games[11].n64() && !games[11].handheld());
+        CHECK(games[11].core == "mupen64plus_next" && games[0].core == "gambatte");
+        CHECK(games[11].transfer_pak_games.size() == 3 && games[11].own_save_size == 0x20000);
+        CHECK(games[12].id == "pokestadium2" && games[12].platform == "n64");
+        CHECK(games[12].transfer_pak_games.size() == 6 && games[12].accepted.size() == 1);
+        CHECK(games[12].accepted[0].rom_sha1 == "d8343e69a7dc63b869cf6361d87cde64444281d3");
         for (const auto& g : games) CHECK(!g.accepted.empty() && g.accepted[0].rom_sha1.size() == 40 && g.accepted[0].rom_size > 0);
     }
     app::parse_games_json("{ not json", &err);
@@ -4405,6 +4419,7 @@ static void test_n64_interrupted_store() {
 }
 
 #include "rom_tests.hpp"
+#include "gen3_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -4575,6 +4590,10 @@ int main(int argc, char** argv) {
         {"sha1_crc_inflate", rom_tests::test_sha1_crc_inflate},
         {"zip_reading", rom_tests::test_zip_reading},
         {"rom_identify_and_resemble", rom_tests::test_identify_and_resemble},
+        {"gen3_saves", gen3_tests::test_gen3_saves},
+        {"gen3_library", gen3_tests::test_gen3_library},
+        {"gen3_roms", gen3_tests::test_gen3_roms},
+        {"gen3_interrupted_store", gen3_tests::test_gen3_interrupted_store},
         {"rom_carts_and_read", rom_tests::test_carts_and_read_rom},
         {"rom_scanner", rom_tests::test_rom_scanner},
         {"rom_scan_kept", rom_tests::test_rom_scan_kept},

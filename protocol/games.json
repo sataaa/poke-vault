@@ -122,6 +122,106 @@
       ]
     },
     {
+      "id": "pokeruby",
+      "title": "Pokémon Ruby Version",
+      "system": "gba",
+      "core": "mgba",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gba",
+      "accepted": [
+        {
+          "label": "Pokemon - Ruby Version (USA, Europe) (Rev 2)",
+          "zipName": "Pokemon - Ruby Version (USA, Europe) (Rev 2).zip",
+          "zipSha256": "2ead8e69b4c2079d14e7342636884b0376a4114155d842c3c30805e8b476f0c1",
+          "romSize": 16777216,
+          "romSha1": "5b64eacf892920518db4ec664e62a086dd5f5bc8",
+          "romSha256": "0fdd36e92b75bed65d09df4635ab0b707b288c2bf1dc4c6e7a4a4f0eebe9d64c",
+          "romMd5": "3e1b2065b3837c14ffbd03fe205fdfd7"
+        }
+      ]
+    },
+    {
+      "id": "pokesapphire",
+      "title": "Pokémon Sapphire Version",
+      "system": "gba",
+      "core": "mgba",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gba",
+      "accepted": [
+        {
+          "label": "Pokemon - Sapphire Version (USA, Europe) (Rev 2)",
+          "zipName": "Pokemon - Sapphire Version (USA, Europe) (Rev 2).zip",
+          "zipSha256": "11554f041aa00ab331020201736aacc9ff707f83fcaff68d736a1bc054c4feae",
+          "romSize": 16777216,
+          "romSha1": "89b45fb172e6b55d51fc0e61989775187f6fe63c",
+          "romSha256": "02ca41513580a8b780989dee428df747b52a0b1a55bec617886b4059eb1152fb",
+          "romMd5": "9bc2b765ca6997175fac51e6cdc29089"
+        }
+      ]
+    },
+    {
+      "id": "pokeemerald",
+      "title": "Pokémon Emerald Version",
+      "system": "gba",
+      "core": "mgba",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gba",
+      "accepted": [
+        {
+          "label": "Pokemon - Emerald Version (USA, Europe)",
+          "zipName": "Pokemon - Emerald Version (USA, Europe).zip",
+          "zipSha256": "2b8ce09063c1bc45f91bbb001459f4eaa637d8f928efa42c82d1a97695f6ecee",
+          "romSize": 16777216,
+          "romSha1": "f3ae088181bf583e55daf962a92bb46f4f1d07b7",
+          "romSha256": "a9dec84dfe7f62ab2220bafaef7479da0929d066ece16a6885f6226db19085af",
+          "romMd5": "605b89b67018abcea91e693a4dd25be3"
+        }
+      ]
+    },
+    {
+      "id": "pokefirered",
+      "title": "Pokémon FireRed Version",
+      "system": "gba",
+      "core": "mgba",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gba",
+      "accepted": [
+        {
+          "label": "Pokemon - FireRed Version (USA, Europe) (Rev 1)",
+          "zipName": "Pokemon - FireRed Version (USA, Europe) (Rev 1).zip",
+          "zipSha256": "482f55741e7e2c98fe23c4b6446414e53c703d2504b78f580572ca6fd8ded24a",
+          "romSize": 16777216,
+          "romSha1": "dd5945db9b930750cb39d00c84da8571feebf417",
+          "romSha256": "729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059",
+          "romMd5": "51901a6e40661b3914aa333c802e24e8"
+        }
+      ]
+    },
+    {
+      "id": "pokeleafgreen",
+      "title": "Pokémon LeafGreen Version",
+      "system": "gba",
+      "core": "mgba",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gba",
+      "accepted": [
+        {
+          "label": "Pokemon - LeafGreen Version (USA, Europe) (Rev 1)",
+          "zipName": "Pokemon - LeafGreen Version (USA, Europe) (Rev 1).zip",
+          "zipSha256": "16287f33bc7f01f68faa817f5eca5565568b0ba419b52546f0243a969564cef4",
+          "romSize": 16777216,
+          "romSha1": "7862c67bdecbe21d1d69ce082ce34327e1c6ed5e",
+          "romSha256": "2f978f635b9593f6ca26ec42481c53a6b39f6cddd894ad5c062c1419fac58825",
+          "romMd5": "9d33a02159e018d09073e700e1fd10fd"
+        }
+      ]
+    },
+    {
       "id": "pokestadium",
       "title": "Pokémon Stadium",
       "system": "n64",

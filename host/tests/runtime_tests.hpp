@@ -179,10 +179,12 @@ static void test_runtime_pins() {
     CHECK(p.archive_of("retroarch.exe") != nullptr);
     CHECK(p.archive_of("cores/gambatte_libretro.dll") != nullptr);
     CHECK(p.archive_of("cores/mupen64plus_next_libretro.dll") != nullptr);
-    CHECK(p.cores.size() == 2);
+    CHECK(p.archive_of("cores/mgba_libretro.dll") != nullptr);
+    CHECK(p.cores.size() == 3);
+    CHECK(p.set_version >= 2); // the Game Boy Advance core came with set 2
     for (const auto& a : p.archives) CHECK(a.url.rfind("https://buildbot.libretro.com/stable/", 0) == 0);
     CHECK(p.download_size() > 400ull << 20 && p.download_size() < 500ull << 20);
-    CHECK(p.credits.size() == 3);
+    CHECK(p.credits.size() == 4);
     // Odd files are refused.
     rt::Fixture fx("pins");
     auto refused = [&](const std::string& from, const std::string& to) {
@@ -197,7 +199,7 @@ static void test_runtime_pins() {
     CHECK(refused("https://buildbot.libretro.com/stable/1.22.2/windows/x86_64/RetroArch.7z", "http://buildbot.libretro.com/RetroArch.7z"));
     CHECK(refused("\"retroarch.exe\": \"81c11b6f", "\"../retroarch.exe\": \"81c11b6f"));
     CHECK(refused("81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a", "81C11B6F"));
-    CHECK(refused("\"setVersion\": 1", "\"setVersion\": 0"));
+    CHECK(refused("\"setVersion\": 2", "\"setVersion\": 0"));
     CHECK(refused("\"size\": 202509078", "\"size\": -5"));
     CHECK(app::is_safe_relative_path("cores/a.dll"));
     CHECK(!app::is_safe_relative_path("cores/../../a.dll"));

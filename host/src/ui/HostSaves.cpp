@@ -76,18 +76,22 @@ String HostApp::save_name(const app::SaveSummary& s) const {
     return s.info.name.empty() ? tr(Str::SvEmptySave) : u8(s.info.name);
 }
 
+// A valid save's play time and, when asked and read, its badges (a Game Boy Advance save's are not).
+String HostApp::save_meta(const app::SaveSummary& s, bool badges) const {
+    String meta = fill_first(fill_first(tr(Str::SvPlayTime), Format(s.info.hours)), U"{:02d}"_fmt(s.info.minutes));
+    if (badges && !s.gen3)
+        meta += U" · " + (s.info.badges == 1 ? tr(Str::SvBadgesOne) : fill_first(tr(Str::SvBadgesMany), Format(s.info.badges)));
+    return meta;
+}
+
 String HostApp::save_line(const app::SaveSummary& s, bool badges) const {
     if (!s.valid) return save_name(s);
-    const String time = fill_first(fill_first(tr(Str::SvPlayTime), Format(s.info.hours)), U"{:02d}"_fmt(s.info.minutes));
-    String line = save_name(s) + U" · " + time;
-    if (badges)
-        line += U" · " + (s.info.badges == 1 ? tr(Str::SvBadgesOne) : fill_first(tr(Str::SvBadgesMany), Format(s.info.badges)));
-    return line;
+    return save_name(s) + U" · " + save_meta(s, badges);
 }
 
 void HostApp::open_saves_on(int game_index) {
-    // Only Game Boy cartridges have saves here.
-    if (game_index >= 0 && game_index < (int)m_games.size() && m_games[game_index].game.platform == "gb") {
+    // Only handheld cartridges have saves here.
+    if (game_index >= 0 && game_index < (int)m_games.size() && m_games[game_index].game.handheld()) {
         if (m_sv_cart != game_index) m_sv_open_t = 0;
         m_sv_cart = game_index;
         m_sv_focus_save = m_library->cartridge_save(m_games[game_index].game.id);
@@ -119,10 +123,10 @@ void HostApp::draw_saves() {
     m_sv_open_t += g_ui.dt;
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
 
-    // The cartridges that hold Gen 1 saves (Game Boy only; Stadium has none).
+    // The cartridges that hold saves (Game Boy and Game Boy Advance; Stadium has none here).
     std::vector<int> carts;
     for (int i = 0; i < (int)m_games.size(); i++)
-        if (m_games[i].game.platform == "gb") carts.push_back(i);
+        if (m_games[i].game.handheld()) carts.push_back(i);
     if (carts.empty()) {
         const RectF card{std::round(area.center().x - px(480)), area.y + px(116), px(960), px(300)};
         const RectF body = card_with_header(card, tr(Str::TabSaves), tr(Str::EmptyTitle), t.accent);
@@ -282,9 +286,12 @@ void HostApp::draw_saves() {
             if (f.hover > 0) row.rounded(px(18)).draw(with_alpha(t.surface, 0.6 * f.hover));
             draw_pressed(row.rounded(px(18)), f);
         }
-        const RectF cr{row.x + px(24), row.center().y - px(53), px(92), px(106)};
         const auto label = app::cart_label(g.game.title);
-        draw_cartridge(cr, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false}, true);
+        const CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false, g.game.gba()};
+        // Centred in the 92 px the Game Boy cart takes, so the names line up.
+        const double cw = px(cart_ref_w(art, true)), ch = px(cart_ref_h(art, true));
+        const RectF cr{row.x + px(24) + (px(92) - cw) / 2, row.center().y - ch / 2, cw, ch};
+        draw_cartridge(cr, art, true);
         const double tx = row.x + px(148);
         text_fit(u8(label.name), 26, 18, Vec2{tx, row.y + px(44)}, row.x + row.w - px(16) - tx, t.ink);
         const std::string sid = m_library->cartridge_save(g.game.id);
@@ -413,9 +420,7 @@ void HostApp::draw_saves() {
             }
             String meta;
             if (s.valid)
-                meta = fill_first(fill_first(tr(Str::SvPlayTime), Format(s.info.hours)), U"{:02d}"_fmt(s.info.minutes)) +
-                       U" · " +
-                       (s.info.badges == 1 ? tr(Str::SvBadgesOne) : fill_first(tr(Str::SvBadgesMany), Format(s.info.badges)));
+                meta = save_meta(s, true);
             else
                 meta = s.has_data ? tr(Str::SvUnreadable) : tr(Str::SvStartsNew);
             meta += U" · " + (rec.last_played.empty() ? tr(Str::DetailNeverPlayed)

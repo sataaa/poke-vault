@@ -477,7 +477,7 @@ inline void test_real_roms_folder() {
     const auto set = app::dex::load_pictures(carts);
     CHECK(set.game_id == "pokecrystal" && set.pictures.size() == 251);
     // Each Game Boy cartridge alone gives all its pictures, as many as the Pokedex it makes; a
-    // Nintendo 64 one gives none.
+    // Nintendo 64 or Game Boy Advance one gives none.
     int decoded = 0;
     for (const auto& c : carts) {
         const auto one = app::dex::load_pictures({c});

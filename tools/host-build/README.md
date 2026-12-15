@@ -52,7 +52,7 @@ The build log is `build.log` in the build folder. A successful build has `HOST_B
 
 ## The game runtime pins
 
-`protocol/runtime.json` lists what the app's setup downloads: `RetroArch.7z` and `RetroArch_cores.7z` of RetroArch 1.22.2 (stable), each with its size and SHA-256, and the SHA-256 of every program inside that the app installs (every `.exe` and `.dll` of RetroArch, and the Gambatte and Mupen64Plus-Next cores). To pin another set, download both archives, unpack each with `tar.exe -xf` on Windows, and run
+`protocol/runtime.json` lists what the app's setup downloads: `RetroArch.7z` and `RetroArch_cores.7z` of RetroArch 1.22.2 (stable), each with its size and SHA-256, and the SHA-256 of every program inside that the app installs (every `.exe` and `.dll` of RetroArch, and the Gambatte, mGBA and Mupen64Plus-Next cores). To pin another set, download both archives, unpack each with `tar.exe -xf` on Windows, and run
 
 ```sh
 tools/runtime-pins.py --set-version N --retroarch RetroArch.7z RETROARCH_TREE --cores RetroArch_cores.7z CORES_TREE > protocol/runtime.json

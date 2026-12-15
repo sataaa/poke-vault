@@ -12,12 +12,14 @@ namespace pv::app {
 // How a cartridge plays: in the game runtime (an official RetroArch and its core), or not yet.
 // The runtime takes a game when this version has a session layout for its system, core and
 // save, and the ROM is in the ROMs folder: a Game Boy game on Gambatte whose save is the
-// cartridge RAM (Red, Blue, Yellow) or the RAM and its clock (Gold, Silver, Crystal), and
+// cartridge RAM (Red, Blue, Yellow) or the RAM and its clock (Gold, Silver, Crystal), a Game
+// Boy Advance game on mGBA (Ruby, Sapphire, Emerald, FireRed, LeafGreen: the 128 KiB flash), and
 // Stadium and Stadium 2 on Mupen64Plus-Next with one Transfer Pak cartridge.
 enum class PlayRoute { Runtime, None };
 PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom);
 // Whether this version has a session layout for the game's save: Red, Blue and Yellow (the
-// cartridge RAM), Gold, Silver and Crystal (the RAM and its clock), Stadium (its .srm).
+// cartridge RAM), Gold, Silver and Crystal (the RAM and its clock), the Gen 3 games (the flash),
+// Stadium (its .srm).
 bool has_session_layout(const std::string& game_id);
 
 enum class SessionEnd {

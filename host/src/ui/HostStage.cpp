@@ -34,6 +34,14 @@ constexpr uint64 kCableKey = 0xCAB1ull << 48; // press keys of the cables (not r
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
+
+// Where a handheld's game picture is, for a shell at `shell` drawn at `hs` of the 3x reference:
+// the Game Boy's 160x144 screen at 3x (480x432); a Game Boy Advance's 240x160 at 2x (480x320),
+// as wide and centred in the same place, so every handheld keeps the same footprint.
+RectF handheld_screen(const RectF& shell, double hs, bool gba) {
+    const double h = gba ? 320 : 432, y = gba ? 50 + (432 - 320) / 2 : 50;
+    return RectF{std::round(shell.x + 50 * hs), std::round(shell.y + y * hs), std::round(480 * hs), std::round(h * hs)};
+}
 std::string fmt_rect(const RectF& r) {
     char b[80];
     snprintf(b, sizeof b, "%.0f,%.0f,%.0fx%.0f", r.x, r.y, r.w, r.h);
@@ -182,6 +190,15 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
         rt.exe = rt.install / platform::path_from_utf8(pins.executable);
         for (const auto& [core, rel] : pins.cores)
             if (core == g.game.core) rt.core = rt.install / platform::path_from_utf8(rel);
+        // A core this version pins that the installed runtime does not have: an install from before
+        // it was pinned waits for the runtime's update; any other is damaged (Check files, Repair).
+        if (std::error_code ec; rt.core.empty() || !std::filesystem::is_regular_file(rt.core, ec)) {
+            show_toast(tr(m_rt.installed_set < pins.set_version ? Str::PlayNeedsRuntimeUpdate : Str::PlayRuntimeDamaged));
+            g_ui.play(Sfx::Error);
+            PV_LOG("Play: %s refused, the game runtime has no %s core (installed set %d)", g.game.id.c_str(),
+                   g.game.core.c_str(), m_rt.installed_set);
+            return false;
+        }
         rt.owner = s3d::Platform::Windows::Window::GetHWND();
         if (is_n64(index)) { // the TV's screen; Stadium runs alone
             const app::TvLayout l = app::tv_layout(page_w(), (int)page_h(), px(124));
@@ -190,8 +207,9 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks) {
         } else {
             const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), page_w(), page_h());
             const double k = slot.empty() ? 3.0 : slot.back().scale;
-            rt.width = (int)std::round(480 * k / 3.0);
-            rt.height = (int)std::round(432 * k / 3.0);
+            const RectF scr = handheld_screen(RectF{0, 0, 0, 0}, k / 3.0, g.game.gba());
+            rt.width = (int)scr.w;
+            rt.height = (int)scr.h;
         }
         for (int b = 0; b < app::kGbButtonCount && b < (int)rt.keys.size(); b++) {
             const int key = m_cfg.bindings.key[b];
@@ -453,8 +471,7 @@ void HostApp::draw_stage() {
         const bool audible = app::is_audible(i, m_focus, h.off_t >= 0) && m_cfg.app_volume > 0;
         draw_handheld(h, shells[i], hs, powered, open, audible);
         // Where a game in the game runtime shows its own window this frame (see place_game_windows).
-        h.screen = RectF{std::round(shells[i].x + 50 * hs), std::round(shells[i].y + 50 * hs), std::round(480 * hs),
-                         std::round(432 * hs)};
+        h.screen = handheld_screen(shells[i], hs, game_is_gba(h.game));
         h.screen_open = powered && open >= 1.0;
         h.settled = h.x == slots[i].x && h.k == slots[i].scale && h.play_t >= g_ui.dur(kSeat) && h.off_t < 0;
 
@@ -464,10 +481,12 @@ void HostApp::draw_stage() {
             const auto& g = m_games[h.game];
             const auto label = app::cart_label(g.game.title);
             const RectF& sh = shells[i];
-            const RectF to{sh.x + 140 * hs, sh.y - 52 * hs, 300 * hs, 345 * hs};
+            const bool gba = game_is_gba(h.game);
+            const RectF to = gba ? RectF{sh.x + 160 * hs, sh.y - 40 * hs, 260 * hs, 191 * hs}
+                                 : RectF{sh.x + 140 * hs, sh.y - 52 * hs, 300 * hs, 345 * hs};
             const RectF r{Math::Lerp(h.fly_from.x, to.x, fly), Math::Lerp(h.fly_from.y, to.y, fly),
                           Math::Lerp(h.fly_from.w, to.w, fly), Math::Lerp(h.fly_from.h, to.h, fly)};
-            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false}, false);
+            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false, gba}, false);
         }
     }
 
@@ -690,14 +709,20 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
     auto at = [&](double x, double y) { return Vec2{shell.x + x * hs, shell.y + y * hs}; };
     auto rect = [&](double x, double y, double w, double hh) { return RectF{shell.x + x * hs, shell.y + y * hs, w * hs, hh * hs}; };
 
+    const bool gba = game_is_gba(h.game);
+    // A Game Boy Advance: its shoulder buttons over the top corners (behind the shell).
+    if (gba) {
+        rect(26, -16, 150, 48).rounded(18 * hs, 18 * hs, 0, 0).draw(t.dpad);
+        rect(404, -16, 150, 48).rounded(18 * hs, 18 * hs, 0, 0).draw(t.dpad);
+    }
     // Cart peeking out of the slot (behind the shell).
     if (h.game >= 0 && h.play_t >= g_ui.dur(kSeat)) {
         const auto& g = m_games[h.game];
-        const RectF peek = rect(140, -52, 300, 90);
+        const RectF peek = gba ? rect(160, -40, 260, 70) : rect(140, -52, 300, 90);
         const Polygon pp = peek.rounded(14 * hs, 14 * hs, 0, 0);
-        pp.draw(t.cart_gb);
+        pp.draw(gba ? t.cart_gba : t.cart_gb);
         pp.drawFrame(2 * hs, hex(0x3A2A3124));
-        const RectF lab = rect(166, -40, 248, 36);
+        const RectF lab = gba ? rect(180, -30, 220, 30) : rect(166, -40, 248, 36);
         lab.rounded(8 * hs).draw(game_color(g.game.id));
         text_center(u8(app::cart_label(g.game.title).name).uppercased(), 20 * hs / g_ui.u, lab.center(),
                     game_label_ink(g.game.id));
@@ -707,7 +732,7 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
     const double gl = h.glow;
     if (gl > 0) RoundRect{shell, 32 * hs}.drawShadow(Vec2{0, 0}, px(18), px(8), times_alpha(t.glow, gl));
     RoundRect{shell, 40 * hs}.drawShadow(Vec2{0, 18 * hs}, 40 * hs, 0, t.shadow);
-    body.draw(t.shell);
+    body.draw(gba ? t.gba_shell : t.shell);
     body.drawFrame(2 * hs, t.shell_edge);
     if (gl > 0) {
         shell.stretched(px(1.5)).rounded(32 * hs + px(1.5), 32 * hs + px(1.5), 96 * hs + px(1.5), 32 * hs + px(1.5))
@@ -718,8 +743,7 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
 
     // Lens and screen
     rect(30, 30, 520, 472).rounded(18 * hs, 18 * hs, 44 * hs, 18 * hs).draw(t.lens);
-    const RectF scr{std::round(shell.x + 50 * hs), std::round(shell.y + 50 * hs), std::round(480 * hs),
-                    std::round(432 * hs)};
+    const RectF scr = handheld_screen(shell, hs, gba);
     scr.draw(t.screen_off);
     if (powered && open > 0) {
         const double oh = std::max(scr.h * ease_out(open), 2.0 * hs);
@@ -749,9 +773,11 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bo
         }
     }
 
-    // Ports, LED, controls
-    rect(-4, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
-    rect(574, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
+    // Ports, LED, controls. A Game Boy Advance game has no cable here: no ports on its sides.
+    if (!gba) {
+        rect(-4, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
+        rect(574, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
+    }
     const Circle led{at(53, 533), 7 * hs};
     if (powered) {
         led.drawShadow(Vec2{0, 0}, 8 * hs, 0, t.power_led);
@@ -841,6 +867,11 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
             out.push_back({MenuItem::ControllerChoice, (int)i, 0, m_controllers[i].name});
     }
     // Below the controller item, where a repeated press does not pull the cable by accident.
+    // A Game Boy Advance game shows the cable item turned off, and says why.
+    if (game_is_gba(h.game)) {
+        out.push_back({MenuItem::CableUnavailable, -1, 0, tr(Str::CableUnavailable)});
+        return out;
+    }
     const std::vector<app::Cable> cables = all_cables();
     if (const app::Cable* c = app::cable_of(cables, h.serial)) {
         out.push_back({MenuItem::Unplug, -1, c->id, tr(Str::UnplugCable)});
@@ -918,6 +949,10 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const RectF ir{menu.x + pad, y, menu.w - pad * 2, item_h};
         RoundRect rr = ir.rounded(item_h / 2);
         const Feel f = feel(ir);
+        const bool off = e.kind == MenuItem::CableUnavailable; // shown, but it does nothing: hover says why
+        const ScopedColorMul2D dim{ColorF{1, off ? kDisabledAlpha : 1.0}};
+        if (off && (f.over || m_menu_item == i))
+            tooltip_offer(tipkey::kNoCable | h.serial, ir, tr(Str::GbaNoCable), m_menu_item == i && !f.over, 0.4);
         if (m_menu_item == i) {
             rr.draw(t.surface_alt);
             focus_ring(rr);
@@ -934,7 +969,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             padicon.rounded(px(11)).draw(t.ink_muted);
             Circle{padicon.x + px(10), padicon.center().y, px(3)}.draw(t.surface);
             Circle{padicon.x + px(24), padicon.center().y, px(3)}.draw(t.surface);
-        } else if (e.kind == MenuItem::Unplug || e.kind == MenuItem::Connect) {
+        } else if (e.kind == MenuItem::Unplug || e.kind == MenuItem::Connect || off) {
             cable_icon(Vec2{tx + px(17), ir.center().y}, px(1), t.link_cable);
         } else if (e.kind == MenuItem::CablePartner) {
             if (Handheld* o = handheld_by_serial(e.target); o && o->game >= 0)
@@ -944,7 +979,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         }
         tx += px(46);
         log_label(e.label, text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink), open);
-        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.over && !off) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired) activate = i;
         y += item_h + gap;
     }
@@ -996,6 +1031,11 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             }
             break;
         }
+        case MenuItem::CableUnavailable: // it says why, and stays open
+            show_toast(tr(Str::GbaNoCable));
+            g_ui.play(Sfx::Error);
+            PV_LOG("cable item of %s: unavailable, a Game Boy Advance game", h.session ? h.session->instance_id().c_str() : "?");
+            break;
         case MenuItem::CablePartner:
             connect_cable(h.serial, e.target);
             close_handheld_menu();
@@ -1284,25 +1324,28 @@ void HostApp::draw_cart_menu() {
     }
     const Theme& t = T();
     const auto& g = m_games[m_cart_menu];
-    const bool gb = g.game.platform == "gb";
+    const bool gb = g.game.handheld();
     // Stadium runs alone, and one start waits at a time.
     const bool replace = gb && stadium() != nullptr;
     const bool can_start = !m_pending.waiting() && (!gb || replace || !at_cap());
     // The Game Boy games can also start joined to the focused game.
-    const bool link = app::runtime_link_game(g.game.id) && !replace;
+    // A Game Boy Advance game shows the cable start turned off, with why below it.
+    const bool no_cable = g.game.gba();
+    const bool link = (app::runtime_link_game(g.game.id) || no_cable) && !replace;
     const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
     app::LinkGame focused;
     for (const app::LinkGame& lg : link_games())
         if (fh && lg.game == fh->serial) focused = lg;
     const app::LinkRefusal refusal =
         app::start_connected_refusal(g.game.id, fh ? &focused : nullptr, all_cables(), at_cap());
-    const bool can_connect = link && refusal == app::LinkRefusal::None;
+    const bool can_connect = link && !no_cable && refusal == app::LinkRefusal::None;
     const String focus_name = fh ? handheld_name(fh->serial) : String();
     String note;
     if (m_pending.waiting()) note = tr(Str::StartWaiting);
     else if (!gb) note = tr(Str::StadiumRunsAlone);
     else if (replace) note.clear();
     else if (at_cap()) note = tr(Str::CapReached);
+    else if (no_cable) note = tr(Str::GbaNoCable);
     else note = link_refusal_note(m_cart_menu, fh);
     const RectF from = m_row_carts[m_cart_menu];
     const double open = g_ui.animations ? ease_out(m_cart_menu_t / 0.12) : 1.0;
@@ -1429,7 +1472,7 @@ void HostApp::update_cart_drag() {
             const RectF r{Math::Lerp(m_drag_back_from.x, to.x, k), Math::Lerp(m_drag_back_from.y, to.y, k), to.w, to.h};
             const auto& g = m_games[m_drag_back];
             const auto label = app::cart_label(g.game.title);
-            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.platform != "gb"}, true);
+            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.n64(), g.game.gba()}, true);
         }
     }
     if (m_drag_cart < 0) return;
@@ -1439,7 +1482,7 @@ void HostApp::update_cart_drag() {
         return;
     }
     const auto& g = m_games[game];
-    const bool gb = g.game.platform == "gb";
+    const bool gb = g.game.handheld();
     const Vec2 p = Cursor::PosF();
     const RectF r{p - m_drag_grab, m_drag_home.size};
     // What a drop here would do.
@@ -1454,6 +1497,7 @@ void HostApp::update_cart_drag() {
     if (over >= 0 && can_start) {
         const bool cable = app::runtime_link_game(g.game.id) && !replace;
         if (!gb) refused = tr(Str::StadiumRunsAlone);
+        else if (g.game.gba()) refused = fill(tr(Str::GbaNoCableFor), u8(app::cart_label(g.game.title).name));
         else if (cable) refused = link_refusal_note(game, m_hh[over].get());
         else refused = fill(tr(Str::FocusNoCable), u8(app::cart_label(g.game.title).name));
         can_connect = cable && refused.isEmpty();
@@ -1474,7 +1518,7 @@ void HostApp::update_cart_drag() {
         const Transformer2D lift{Mat3x2::Scale(1.08, r.center())};
         s3d::RoundRect{r, px(6)}.drawShadow(Vec2{0, px(12)}, px(24), 0, t.shadow);
         const auto label = app::cart_label(g.game.title);
-        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", !gb}, true);
+        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.n64(), g.game.gba()}, true);
     }
     if (!can_start || !refused.isEmpty()) { // the cap, or why it cannot join that handheld, said on the cart
         const String note = !can_start ? (m_pending.waiting() ? tr(Str::StartWaiting) : tr(Str::CapReached)) : refused;

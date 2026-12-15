@@ -40,10 +40,10 @@ struct RomEntry {
     bool recognised() const { return !game_id.empty(); }
 };
 
-// Files worth looking into: .gb .gbc .z64 .n64 .v64 .zip (any case).
+// Files worth looking into: .gb .gbc .gba .z64 .n64 .v64 .zip (any case).
 bool rom_candidate(const fs::path& file);
 
-// The game a ROM's header names (Game Boy title, Nintendo 64 image name), with its region and
+// The game a ROM's header names (Game Boy title, Game Boy Advance game code, Nintendo 64 image name), with its region and
 // revision; empty game when it names none of the catalogue's.
 struct Resemblance {
     std::string game_id, detail;

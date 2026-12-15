@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 #include "../platform/Fs.hpp"
+#include "../platform/Log.hpp"
 
 namespace pv::app {
 
@@ -40,6 +42,7 @@ const char* const kN64PadButtons[] = {"b", "y", "l2", "start", "right", "left", 
 } // namespace
 
 bool is_n64_core(const std::string& core) { return core == "mupen64plus_next"; }
+bool is_gba_core(const std::string& core) { return core == "mgba"; }
 
 std::vector<std::string> session_subfolders() {
     return {"saves", "states", "system", "screenshots", "logs", "cache", "config", "remaps", "playlists",
@@ -338,8 +341,27 @@ Settings retroarch_settings(const RetroArchSession& s) {
     if (!is_n64_core(s.core)) {
         for (size_t i = 0; i < s.keys.size(); i++)
             o.push_back({std::string("input_player1_") + kPadButtons[i], s.keys[i] ? retroarch_key_name(s.keys[i]) : "nul"});
+        // The Game Boy Advance's shoulder buttons: A and S, as mGBA has them. A key the player gave
+        // to another button keeps that meaning, and the shoulder takes the next free key of its
+        // list. (On a controller they are its shoulder buttons, through RetroArch's profile for it.)
+        if (is_gba_core(s.core)) {
+            std::vector<int> used(s.keys.begin(), s.keys.end());
+            for (const auto& [name, keys] : {std::pair<const char*, const char*>{"l", "AQWZ1"}, {"r", "SEDC2"}}) {
+                int vk = 0;
+                for (const char* k = keys; *k && !vk; k++)
+                    if (std::find(used.begin(), used.end(), (int)*k) == used.end()) vk = *k;
+                if (vk) used.push_back(vk);
+                if (vk != keys[0])
+                    PV_LOG("game runtime: %s is another button's, so the %s button is on %s", std::string(1, keys[0]).c_str(),
+                           name[0] == 'l' ? "L" : "R", vk ? std::string(1, (char)vk).c_str() : "no key");
+                o.push_back({std::string("input_player1_") + name, vk ? retroarch_key_name(vk) : "nul"});
+            }
+        }
         // The buttons a Game Boy does not have.
-        for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) o.push_back({std::string("input_player1_") + b, "nul"});
+        for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) {
+            if (is_gba_core(s.core) && (std::string(b) == "l" || std::string(b) == "r")) continue;
+            o.push_back({std::string("input_player1_") + b, "nul"});
+        }
         return o;
     }
     // A Nintendo 64 controller: A, B, Start and the D-pad are the player's Game Boy keys, Select is
@@ -381,6 +403,14 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"gambatte_gb_hwmode", "Auto"},
             {"gambatte_gb_link_mode", "Not Connected"}, // never its link server: it would listen on every address
             {"gambatte_gb_bootloader", "disabled"},
+        };
+    }
+    if (is_gba_core(s.core)) {
+        o = {
+            // No BIOS is shipped or looked for: mGBA starts the game with its own.
+            {"mgba_use_bios", "OFF"},
+            {"mgba_skip_bios", "OFF"},
+            {"mgba_force_gbp", "OFF"}, // no Game Boy Player rumble pad
         };
     }
     if (is_n64_core(s.core)) {

@@ -18,11 +18,12 @@ import sys
 VERSION = "1.22.2"
 BASE = f"https://buildbot.libretro.com/stable/{VERSION}/windows/x86_64/"
 ROOT = "RetroArch-Win64"
-CORES = ["cores/gambatte_libretro.dll", "cores/mupen64plus_next_libretro.dll"]
+CORES = ["cores/gambatte_libretro.dll", "cores/mupen64plus_next_libretro.dll", "cores/mgba_libretro.dll"]
 CREDITS = [
     {"name": f"RetroArch {VERSION}", "licence": "GPL-3.0", "source": f"https://github.com/libretro/RetroArch/tree/v{VERSION}"},
     {"name": "Gambatte", "licence": "GPL-2.0", "source": "https://github.com/libretro/gambatte-libretro/tree/6924c76"},
     {"name": "Mupen64Plus-Next", "licence": "GPL-2.0", "source": "https://github.com/libretro/mupen64plus-libretro-nx/tree/680e033"},
+    {"name": "mGBA", "licence": "MPL-2.0", "source": "https://github.com/libretro/mgba/tree/c758314"},
 ]
 
 
@@ -87,7 +88,7 @@ def main():
         "name": f"RetroArch {VERSION}",
         "version": VERSION,
         "executable": "retroarch.exe",
-        "cores": {"gambatte": CORES[0], "mupen64plus_next": CORES[1]},
+        "cores": {"gambatte": CORES[0], "mupen64plus_next": CORES[1], "mgba": CORES[2]},
         "archives": [
             archive("RetroArch.7z", a.retroarch[0], a.retroarch[1], "all", programs),
             archive("RetroArch_cores.7z", a.cores[0], a.cores[1], "listed", CORES),

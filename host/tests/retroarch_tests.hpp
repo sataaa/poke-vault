@@ -262,8 +262,36 @@ inline void run(const fs::path& golden_dir) {
     CHECK(value_of(co2, "gambatte_gb_colorization") == "internal");
     CHECK(value_of(co2, "gambatte_mix_frames") == "disabled");
     CHECK(app::core_options_cfg(s).find("gambatte_gb_colorization = \"auto\"\r\n") != std::string::npos);
+    // mGBA: no BIOS looked for (none is shipped), no Game Boy Player; L and R on A and S unless taken.
+    app::RetroArchSession gba = s;
+    gba.core = "mgba";
+    const app::Settings go = app::core_option_settings(gba);
+    CHECK(value_of(go, "mgba_use_bios") == "OFF" && value_of(go, "mgba_skip_bios") == "OFF");
+    CHECK(value_of(go, "mgba_force_gbp") == "OFF");
+    CHECK(app::is_gba_core("mgba") && !app::is_gba_core("gambatte") && !app::is_n64_core("mgba"));
+    {
+        const app::Settings gc = app::retroarch_settings(gba);
+        CHECK(value_of(gc, "input_player1_l") == "a" && value_of(gc, "input_player1_r") == "s");
+        CHECK(value_of(gc, "input_player1_x") == "nul" && value_of(gc, "input_player1_l2") == "nul");
+        CHECK(value_of(gc, "video_driver") == "d3d11");
+        std::set<std::string> once;
+        for (const auto& [k, v] : gc) CHECK(once.insert(k).second);
+        app::RetroArchSession taken = gba;
+        taken.keys[0] = 'S'; // the player's A on S: R moves to the next free key, E
+        CHECK(value_of(app::retroarch_settings(taken), "input_player1_r") == "e");
+        CHECK(value_of(app::retroarch_settings(taken), "input_player1_l") == "a");
+        taken.keys[1] = 'A';
+        taken.keys[2] = 'Q'; // A and Q taken too: L on W
+        CHECK(value_of(app::retroarch_settings(taken), "input_player1_l") == "w");
+        // The Game Boy keeps L and R unbound.
+        CHECK(value_of(app::retroarch_settings(s), "input_player1_l") == "nul");
+        // Hardcore: nothing in mGBA's session breaks it.
+        app::Settings all = gc;
+        all.insert(all.end(), go.begin(), go.end());
+        CHECK(app::hardcore_conflicts(all).empty());
+    }
     app::RetroArchSession other = s;
-    other.core = "mgba";
+    other.core = "sameboy";
     CHECK(app::core_option_settings(other).empty());
     CHECK(value_of(app::retroarch_settings(s), "video_driver") == "d3d11");
 
@@ -298,6 +326,13 @@ inline void run(const fs::path& golden_dir) {
     CHECK(app::play_route("n64", "mupen64plus_next", true, true) == PlayRoute::Runtime);
     CHECK(app::play_route("n64", "mupen64plus_next", true, false) == PlayRoute::None);
     CHECK(!app::has_session_layout("other"));
+    // The Game Boy Advance games play on mGBA, and only there.
+    for (const char* game : {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"}) {
+        CHECK(app::has_session_layout(game));
+        CHECK(app::play_route("gba", "mgba", app::has_session_layout(game), true) == PlayRoute::Runtime);
+        CHECK(app::play_route("gba", "mgba", app::has_session_layout(game), false) == PlayRoute::None);
+        CHECK(app::play_route("gba", "gambatte", true, true) == PlayRoute::None);
+    }
 
     g_test = "command ports";
     app::LoopbackPort first, second;

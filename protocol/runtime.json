@@ -1,11 +1,12 @@
 {
-  "setVersion": 1,
+  "setVersion": 2,
   "name": "RetroArch 1.22.2",
   "version": "1.22.2",
   "executable": "retroarch.exe",
   "cores": {
     "gambatte": "cores/gambatte_libretro.dll",
-    "mupen64plus_next": "cores/mupen64plus_next_libretro.dll"
+    "mupen64plus_next": "cores/mupen64plus_next_libretro.dll",
+    "mgba": "cores/mgba_libretro.dll"
   },
   "archives": [
     {
@@ -132,11 +133,12 @@
       "sha256": "86b871e11b9b4772ac644b40a38f2c8e9449da1f355eae7da08aa061148547b0",
       "root": "RetroArch-Win64",
       "unpack": "listed",
-      "unpackedSize": 11976898,
-      "unpackedFiles": 2,
+      "unpackedSize": 14791331,
+      "unpackedFiles": 3,
       "files": {
         "cores/gambatte_libretro.dll": "c5ff161df48f2905140d06d3e70bd22a9dbc3b01c6cafa9df2364a7a1bd41abd",
-        "cores/mupen64plus_next_libretro.dll": "bd9146900abe380878e7c054a60eaf426779438c230bf5856f99b88847d7dd30"
+        "cores/mupen64plus_next_libretro.dll": "bd9146900abe380878e7c054a60eaf426779438c230bf5856f99b88847d7dd30",
+        "cores/mgba_libretro.dll": "0209adf404a8e0525f66a5dbc9cbc62be2733ce48d0a113a25b94df91118e8eb"
       }
     }
   ],
@@ -155,6 +157,11 @@
       "name": "Mupen64Plus-Next",
       "licence": "GPL-2.0",
       "source": "https://github.com/libretro/mupen64plus-libretro-nx/tree/680e033"
+    },
+    {
+      "name": "mGBA",
+      "licence": "MPL-2.0",
+      "source": "https://github.com/libretro/mgba/tree/c758314"
     }
   ]
 }

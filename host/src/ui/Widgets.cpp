@@ -416,7 +416,67 @@ RectF card_with_header(const RectF& card, const String& kicker, const String& ti
     return RectF{card.x, card.y + band.h, card.w, card.h - band.h};
 }
 
+double cart_ref_w(const CartArt& art, bool small) {
+    return small ? (art.gba ? 112 : art.n64 ? 119 : 92) : (art.gba ? 340 : art.n64 ? 360 : 280);
+}
+double cart_ref_h(const CartArt& art, bool small) {
+    return small ? (art.gba ? 82 : art.n64 ? 99 : 106) : (art.gba ? 250 : art.n64 ? 300 : 320);
+}
+
+namespace {
+// A Game Boy Advance cartridge: wider than tall, grey plastic, a shallow notch in the middle of
+// the top edge and a grip of short ridges beside it; the label fills most of the front.
+void draw_gba_cartridge(const RectF& r, const CartArt& art, bool small) {
+    const Theme& t = T();
+    const double s = r.w / cart_ref_w(art, small);
+    const double rt = (small ? 7 : 20) * s, rb = (small ? 4 : 12) * s;
+    RoundRect{r, rt}.drawShadow(Vec2{0, (small ? 4 : 10) * s}, (small ? 10 : 22) * s, 0, t.shadow);
+    const Polygon shell = r.rounded(rt, rt, rb, rb);
+    shell.draw(t.cart_gba);
+    // The notch along the top, and ridges on both sides of it.
+    const double nw = (small ? 30 : 92) * s, nh = (small ? 4 : 12) * s;
+    RectF{r.center().x - nw / 2, r.y, nw, nh}.rounded(0, 0, nh * 0.8, nh * 0.8).draw(hex(0x0000002A));
+    const ColorF ridge = hex(0xFFFFFF1F);
+    for (int side = 0; side < 2; side++)
+        for (int i = 0; i < 4; i++) {
+            const double gx = side == 0 ? r.center().x - nw / 2 - (10 + i * 9) * s * (small ? 0.4 : 1)
+                                        : r.center().x + nw / 2 + (6 + i * 9) * s * (small ? 0.4 : 1);
+            RectF{gx, r.y + (small ? 3 : 8) * s, (small ? 1.5 : 3) * s, (small ? 4 : 12) * s}.draw(ridge);
+        }
+    RectF{r.x + rb, r.y + r.h - 5 * s, r.w - 2 * rb, 5 * s}.draw(hex(0x3A2A3114));
+    shell.drawFrame(2 * s, hex(0x3A2A3130));
+
+    const RectF label = small ? RectF{r.x + 7 * s, r.y + 12 * s, r.w - 14 * s, 62 * s}
+                              : RectF{r.x + 20 * s, r.y + 36 * s, r.w - 40 * s, 192 * s};
+    const double lr = (small ? 5 : 12) * s;
+    const double head_h = (small ? 34 : 70) * s;
+    const RoundRect lab{label, lr};
+    lab.draw(ball::white);
+    RectF{label.x, label.y, label.w, head_h}.rounded(lr, lr, 0, 0).draw(game_color(art.game_id));
+    lab.drawFrame(1 * s, 0, hex(0x3A2A311F));
+    const ColorF hink = game_label_ink(art.game_id);
+    if (small) {
+        // At the Game Boy cart's small size, or the band alone when the name does not fit.
+        const String name = art.name.uppercased();
+        if (text_width(name, 13 * s / g_ui.u) <= label.w - 12 * s)
+            text_center(name, 13 * s / g_ui.u, Vec2{label.center().x, label.y + head_h / 2}, hink);
+        return;
+    }
+    const String head = art.kicker.isEmpty() ? art.name : art.kicker + U" " + art.name;
+    const double fs = 28 * s / g_ui.u;
+    text_fit(head, fs, fs * 0.7, Vec2{label.x + 14 * s, label.y + head_h / 2}, label.w - 28 * s, hink);
+    const double by = label.y + head_h + 10 * s;
+    if (!art.line1.isEmpty())
+        text_fit(art.line1, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 14 * s}, label.w - 28 * s,
+                 label_body_ink);
+    if (!art.line2.isEmpty())
+        text_fit(art.line2, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 42 * s}, label.w - 28 * s,
+                 label_body_muted);
+}
+} // namespace
+
 void draw_cartridge(const RectF& r, const CartArt& art, bool small) {
+    if (art.gba) return draw_gba_cartridge(r, art, small);
     const Theme& t = T();
     // Reference geometry (shelf: 280x320 GB, 360x300 N64; top row: 92x106 GB, 119x99 N64).
     const double ref_w = small ? (art.n64 ? 119 : 92) : (art.n64 ? 360 : 280);

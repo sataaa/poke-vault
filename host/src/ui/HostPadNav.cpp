@@ -122,7 +122,7 @@ void HostApp::log_pad_state() {
     static const char* zones[] = {"content", "tabs", "row", "frame"};
     std::string carts;
     for (const auto& g : m_games)
-        if (g.game.platform == "gb") carts += " " + g.game.id + "=" + m_library->cartridge_save(g.game.id);
+        if (g.game.handheld()) carts += " " + g.game.id + "=" + m_library->cartridge_save(g.game.id);
     PV_LOG("host UI: tab %s, zone %s, tab focus %d, Pokedex %s, dialog %d, theme %s, settings row %d, saves row %d col %d, "
            "selected %s, games %zu, saves of the selected cart %zu;%s; frame focus %d",
            tabs[(int)m_tab], zones[(int)m_zone], m_tab_focus, m_dex_open ? "open" : "closed", (int)m_modal, m_cfg.theme.c_str(),
@@ -281,7 +281,7 @@ void HostApp::draw_hint_bar() {
     page.dex = m_dex_open;
     page.stage = running() && m_tab == Tab::Library;
     page.shelf = m_tab == Tab::Library && !running() && !m_games.empty();
-    page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.platform == "gb";
+    page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.handheld();
     page.undo = undo_acts();
     page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
     const std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
