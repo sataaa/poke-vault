@@ -208,7 +208,11 @@ struct CartArt {
     String kicker, name; // label header lines
     String line1, line2; // label body lines (shelf size only)
     bool n64 = false;
+    bool gba = false;    // a Game Boy Advance cartridge: wide and low, grey, a notch along the top
 };
+// Reference sizes of a cartridge (shelf, and the small one in the top row).
+double cart_ref_w(const CartArt& art, bool small);
+double cart_ref_h(const CartArt& art, bool small);
 // Draws a cartridge into `r` (its outer box). `scale` is r.w / shelf width.
 void draw_cartridge(const RectF& r, const CartArt& art, bool small);
 

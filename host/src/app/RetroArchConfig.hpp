@@ -54,6 +54,8 @@ struct RetroArchSession {
 
 // Whether a core is a Nintendo 64 one (its controller, its renderer, its Transfer Pak).
 bool is_n64_core(const std::string& core);
+// Whether a core is the Game Boy Advance one (mGBA: its L and R buttons, its options).
+bool is_gba_core(const std::string& core);
 
 // The session folder's parts, created before the start.
 std::vector<std::string> session_subfolders();

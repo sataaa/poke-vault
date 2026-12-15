@@ -36,7 +36,9 @@ struct SaveRecord {
 
 // The save formats the library reads. Told from the bytes of a save, not its name.
 // Stadium: the 1 Mbit FlashRAM of the Nintendo 64 cartridge. It is only known by its game.
-enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium };
+// Gen 3: the 128 KiB flash of a Game Boy Advance cartridge, with mGBA's 16-byte clock footer
+// after it for Ruby, Sapphire and Emerald once their clock was stored.
+enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium, RubySapphire, Emerald, FireRedLeafGreen };
 constexpr size_t kStadiumSaveSize = 0x20000;
 // The format of a whole Game Boy save file, with or without a clock block.
 SaveFormat detect_format(const std::vector<uint8_t>& file);
@@ -45,12 +47,17 @@ SaveFormat format_for_game(const std::string& game_id);
 // A Nintendo 64 game has exactly one save, in its own folder. It is no part of the
 // saves folder and never listed, imported, exported, swapped or deleted.
 bool has_own_save(const std::string& game_id);
+// Ruby, Sapphire, Emerald, FireRed and LeafGreen: a Game Boy Advance save.
+bool is_gen3_format(SaveFormat f);
+// Ruby, Sapphire and Emerald: their cartridge has a clock, kept after the flash.
+bool gen3_has_clock(const std::string& game_id);
 
 // What a save says about itself.
 struct SaveSummary {
     bool has_data = false; // the file holds a save (not empty, blank or never saved)
     bool valid = false;    // it is a Gen 1 or Gen 2 save with a good checksum
     bool gen1 = false;     // valid, and of Red, Blue or Yellow
+    bool gen3 = false;     // valid, and of a Game Boy Advance game: no badges or species are read
     gen1::Info info;
 };
 
@@ -162,10 +169,13 @@ public:
     SaveEdit create_save(const std::string& game_id, std::string* new_id, std::string* err);
     // A copy of `file` as a new save in the game's cartridge. It must be a save
     // in the game's format with a good checksum: 32 KiB, and for Gen 2 also with
-    // the clock block emulators append (44 or 48 bytes, stored as 48). Nothing
-    // is created when it is refused.
+    // the clock block emulators append (44 or 48 bytes, stored as 48); for Gen 3
+    // 128 KiB, or 128 KiB and mGBA's 16-byte clock footer (kept for Ruby,
+    // Sapphire and Emerald, dropped for FireRed and LeafGreen). Nothing is
+    // created when it is refused.
     SaveEdit import_save(const std::string& game_id, const fs::path& file, std::string* new_id, std::string* err);
-    // Writes the canonical bytes to `dest`. Allowed while the save is in use.
+    // Writes the canonical bytes to `dest`. Allowed while the save is in use. A Gen 3 save is
+    // written as the plain 128 KiB flash, without its clock.
     SaveEdit export_save(const std::string& save_id, const fs::path& dest, std::string* err);
     // Puts `save_id` in the game's cartridge. Moves no files.
     SaveEdit swap(const std::string& game_id, const std::string& save_id);
@@ -213,12 +223,15 @@ public:
     // Puts a copy of the canonical save at `working`. With no canonical save,
     // makes sure no file is there, so the game starts fresh. A Gen 2 save is
     // split into what the game reads: the 32 KiB save RAM and, when the save has
-    // a clock, Gambatte's .rtc beside it.
+    // a clock, Gambatte's .rtc beside it. A Gen 3 save becomes the 128 KiB flash
+    // mGBA reads (its clock is the computer's); a clock footer that cannot be read
+    // refuses the copy.
     bool prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err);
     // True if `working` exists and its bytes differ from the canonical save (clock aside).
     bool differs_from_canonical(const std::string& save_id, const fs::path& working) const;
     // Atomically replaces the canonical save with the working copy, with the
-    // clock from its .rtc (either form) appended for a Gen 2 save.
+    // clock from its .rtc (either form) appended for a Gen 2 save, and the clock
+    // footer of now for Ruby, Sapphire and Emerald.
     bool commit(const std::string& save_id, const fs::path& working, std::string* err);
     // The same for every save of a session, all or none: a trade changes two of them. Nothing is
     // written before every copy was read and checked, and no save keeps new bytes when one fails.

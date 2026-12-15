@@ -23,11 +23,15 @@ struct AcceptedRom {
 
 struct CatalogGame {
     std::string id, title;
-    std::string platform;   // the system: "gb" or "n64"
-    std::string core;       // "gambatte", "mupen64plus_next"
+    std::string platform;   // the system: "gb", "gba" or "n64"
+    std::string core;       // "gambatte", "mgba", "mupen64plus_next"
     std::vector<AcceptedRom> accepted;
     std::vector<std::string> transfer_pak_games; // games whose cartridge its Transfer Pak takes
     uint64_t own_save_size = 0;                  // its own save (Nintendo 64), 0: none
+    // A handheld's game (Game Boy or Game Boy Advance): a cartridge with saves, drawn on the stage.
+    bool handheld() const { return platform == "gb" || platform == "gba"; }
+    bool gba() const { return platform == "gba"; }
+    bool n64() const { return platform == "n64"; }
 };
 
 // Parses protocol/games.json. Entries without an id or an accepted dump are dropped; keys it

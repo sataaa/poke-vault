@@ -11,6 +11,7 @@ constexpr uint64_t kShell = 0xAB20ull << 48;     // | the handheld's serial
 constexpr uint64_t kQuickMute = 0xAB21ull << 48; // the top bar's sound button; also its press key
 constexpr uint64_t kDock = 0xAB22ull << 48;      // the Pokédex in its dock
 constexpr uint64_t kFrame = 0xAB23ull << 48;     // | the title strip's button (0 minimise, 1 maximise, 2 close)
+constexpr uint64_t kNoCable = 0xAB24ull << 48;   // | the handheld's serial: its cable item, turned off
 
 constexpr bool same_kind(uint64_t a, uint64_t b) { return (a >> 48) == (b >> 48); }
 

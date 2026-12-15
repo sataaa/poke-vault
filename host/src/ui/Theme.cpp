@@ -48,6 +48,8 @@ Theme make_pokeball() {
     t.scrim = hex(0x2B1F2673);
     t.modal_shadow = hex(0x2B1F2659);
     t.cart_gb = hex6(0xE4DDE1);
+    t.cart_gba = hex6(0x8C8794);
+    t.gba_shell = hex6(0x5A4FA8);
     t.cart_n64 = hex6(0x5B5360);
     t.console = hex6(0x4A4450);
     t.controller = hex6(0x5B5360);
@@ -108,6 +110,8 @@ Theme make_ultraball() {
     t.scrim = hex(0x00000099);
     t.modal_shadow = hex(0x00000073);
     t.cart_gb = hex6(0x74717C);
+    t.cart_gba = hex6(0x5E5B66);
+    t.gba_shell = hex6(0x3F3A6E);
     t.cart_n64 = hex6(0x6B6873);
     t.console = hex6(0x6B6873);
     t.controller = hex6(0x6B6873);
@@ -145,12 +149,17 @@ ColorF game_color(const std::string& id) {
     if (id == "pokegold") return ball::gold;
     if (id == "pokesilver") return ball::silver;
     if (id == "pokecrystal") return ball::crystal;
+    if (id == "pokeruby") return ball::ruby;
+    if (id == "pokesapphire") return ball::sapphire;
+    if (id == "pokeemerald") return ball::emerald;
+    if (id == "pokefirered") return ball::firered;
+    if (id == "pokeleafgreen") return ball::leafgreen;
     return label_stadium;
 }
 
-// Dark ink on the light labels (yellow, gold, silver), white on the others.
+// Dark ink on the light labels (yellow, gold, silver, leaf green), white on the others.
 ColorF game_label_ink(const std::string& id) {
-    return id == "pokeyellow" || id == "pokegold" || id == "pokesilver" ? label_ink_dark : label_ink;
+    return id == "pokeyellow" || id == "pokegold" || id == "pokesilver" || id == "pokeleafgreen" ? label_ink_dark : label_ink;
 }
 
 } // namespace pv::ui

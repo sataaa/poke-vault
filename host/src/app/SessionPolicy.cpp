@@ -3,7 +3,8 @@
 namespace pv::app {
 
 PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom) {
-    if (has_session_layout && has_rom && ((system == "gb" && core == "gambatte") || (system == "n64" && core == "mupen64plus_next")))
+    if (has_session_layout && has_rom && ((system == "gb" && core == "gambatte") || (system == "gba" && core == "mgba") ||
+                                       (system == "n64" && core == "mupen64plus_next")))
         return PlayRoute::Runtime;
     return PlayRoute::None;
 }
@@ -12,7 +13,9 @@ bool has_session_layout(const std::string& game_id) {
     const SaveFormat f = format_for_game(game_id);
     // Stadium and Stadium 2: their own save as the core's .srm, one cartridge beside the ROM (a Gen 2
     // cartridge without its clock block, which stays in the library).
-    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || f == SaveFormat::Stadium;
+    // Gen 3: the 128 KiB flash as mGBA's .srm (its clock is the computer's).
+    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || f == SaveFormat::Stadium ||
+           is_gen3_format(f);
 }
 
 OffTimes off_times(bool has_own_save, bool closing) {

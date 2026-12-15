@@ -195,7 +195,7 @@ int HostApp::run_buttons(const std::vector<UiButton>& buttons, int& focus, bool 
     }
     for (const UiButton& b : buttons) {
         if (b.toggle) {
-            const ScopedColorMul2D dim{ColorF{1, b.enabled ? 1.0 : 0.45}};
+            const ScopedColorMul2D dim{ColorF{1, b.enabled ? 1.0 : kDisabledAlpha}};
             if (toggle_switch(b.r, b.on, keys && b.id == focus) && b.enabled) pressed = b.id;
         } else if (pill_button(b.r, b.label, b.kind, keys && b.id == focus, b.enabled, b.font)) {
             pressed = b.id;

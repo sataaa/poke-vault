@@ -258,7 +258,8 @@ constexpr const char32_t* kEnglish[] = {
     U"That save is in a running game. Turn it off first.",
     U"That save couldn't be imported",
     U"This file is {} bytes. A Game Boy save is 32,768 bytes (32 KiB). Gold, Silver and Crystal saves can also carry "
-    U"their clock, which makes them 32,812 or 32,816 bytes. Nothing was imported.",
+    U"their clock, which makes them 32,812 or 32,816 bytes. A Game Boy Advance save is 131,072 bytes (128 KiB), "
+    U"or 131,088 with mGBA's clock. Nothing was imported.",
     U"This file is the right size, but its save data doesn't add up, so it may be damaged or not a Pokémon save. "
     U"Nothing was imported.",
     U"This is not a {} save. Import it into the cartridge of the game it came from. Nothing was imported.",
@@ -378,7 +379,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Needs a repair",
     U"Update available",
     U"Getting ready…",
-    U"Gambatte · Mupen64Plus-Next",
+    U"Gambatte · mGBA · Mupen64Plus-Next",
     U"Check files",
     U"Repair",
     U"Update",
@@ -539,6 +540,11 @@ constexpr const char32_t* kEnglish[] = {
     U"{} (seen while playing, not checked yet)",
     U"Some games could not be read just now. They show what was seen last.",
     U"Scroll",
+    // Game Boy Advance
+    U"Link cable",
+    U"Game Boy Advance games have no link cable yet. They play on their own.",
+    U"{} has no link cable yet: Game Boy Advance games play on their own.",
+    U"This game needs the newer game runtime. Update it in Settings → Game runtime.",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

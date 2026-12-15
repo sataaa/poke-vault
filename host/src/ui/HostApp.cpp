@@ -667,6 +667,23 @@ void HostApp::run_then_open(bool setup) {
         }
     }
     else if (tab == "volume" && m_opts.mute && m_opts.data_dir && !m_hh.empty()) m_volume_serial = m_hh.back()->serial;
+    else if (tab.rfind("select-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
+        // A cart picked on the shelf, as a click on it does: the shelf glides to it.
+        // Until the ROMs folder was read the cart is not there yet: asked again every half second, for 30 s.
+        if (tab != m_select_token) m_select_token = tab, m_select_tries = 0; // a new select counts its own tries
+        if (const int gi = game_index(tab.substr(7)); gi >= 0) {
+            m_selected = gi;
+            m_detail_focus = -1;
+            m_select_tries = 0;
+            PV_LOG("--then-open %s: selected", tab.c_str());
+        } else if (++m_select_tries < 60) {
+            m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+            m_opts.then_open_at = g_ui.clock + 0.5;
+        } else {
+            m_select_tries = 0;
+            PV_LOG("--then-open %s: no such cartridge on the shelf after 30 s; gave up", tab.c_str());
+        }
+    }
     else if (tab.rfind("play-", 0) == 0 && m_opts.mute && m_opts.data_dir) {
         if (const int gi = game_index(tab.substr(5)); gi >= 0) start_game(gi);
         else PV_LOG("--then-open %s: no such cartridge on the shelf", tab.c_str());
@@ -1431,7 +1448,7 @@ void HostApp::draw_top_row(double reveal) {
     // The carts between the label and the pill: the shared scroller when they do not fit.
     const int n = (int)m_games.size();
     constexpr double kLead = 14, kGap = 22;
-    auto cart_w = [&](int i) { return m_games[i].game.platform != "gb" ? 119.0 : 92.0; };
+    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.n64(), .gba = m_games[i].game.gba()}, true); };
     const RectF view{px(210 - kLead), y0, std::max(0.0, pill.x - px(16) - px(210 - kLead)), h};
     double row_w = -kGap;
     for (int i = 0; i < n; i++) row_w += kGap + cart_w(i);
@@ -1451,8 +1468,10 @@ void HostApp::draw_top_row(double reveal) {
         m_row_carts.assign(m_games.size(), RectF{0, 0, 0, 0});
         for (size_t i = 0; i < m_games.size(); i++) {
             const auto& g = m_games[i];
-            const bool n64 = g.game.platform != "gb";
-            const RectF base = n64 ? RectF{x, y0 + px(9), px(119), px(99)} : RectF{x, y0 + px(2), px(92), px(106)};
+            const bool n64 = g.game.n64();
+            // Every cart stands on the same line: 108 px below the row's top.
+            const CartArt kind{.n64 = n64, .gba = g.game.gba()};
+            const RectF base{x, y0 + px(108 - cart_ref_h(kind, true)), px(cart_ref_w(kind, true)), px(cart_ref_h(kind, true))};
             if (const double l = Max(base.x, view.x), r = Min(base.x + base.w, view.x + view.w); r > l)
                 note_clickable(RectF{l, base.y, r - l, base.h}); // the part of it that the row shows
             const Feel f = feel(kRowCartKey + (uint64)i, base.mouseOver() && view.mouseOver());
@@ -1462,7 +1481,7 @@ void HostApp::draw_top_row(double reveal) {
             const RectF cr = base.movedBy(0, -px(m_row_lift[i].x));
             m_row_carts[i] = cr;
             const auto label = app::cart_label(g.game.title);
-            CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", n64};
+            CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", n64, g.game.gba()};
             const bool playing = handheld_of_game((int)i) >= 0;
             const int port = pak_port((int)i); // in Stadium's Transfer Pak
             {
@@ -1536,7 +1555,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             }
             if (nav_enter()) start_game(m_selected);
         } else {
-            const bool sel_gb = m_games[m_selected].game.platform == "gb";
+            const bool sel_gb = m_games[m_selected].game.handheld();
             if (nav_left() && sel_gb) m_detail_focus = 0; // no Manage save on Stadium
             if (!sel_gb && m_detail_focus == 0) m_detail_focus = 1;
             if (nav_right()) m_detail_focus = 1;
@@ -1547,7 +1566,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             }
         }
         // X: Manage save, from the carts and from their buttons alike.
-        if (m_tab == Tab::Library && pad_pressed(app::nav::Button::Extra) && m_games[m_selected].game.platform == "gb")
+        if (m_tab == Tab::Library && pad_pressed(app::nav::Button::Extra) && m_games[m_selected].game.handheld())
             open_saves_on(m_selected);
     }
 
@@ -1569,7 +1588,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // Carts on the ledge. The row is the shared scroller: dragged, flicked and wheeled, never
     // snapped; a new selection (keys, a click) brings the selected cart and its neighbours into view.
     const double cy = top + px(188);
-    auto cart_w = [&](int i) { return m_games[i].game.platform != "gb" ? 360.0 : 280.0; };
+    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.n64(), .gba = m_games[i].game.gba()}, false); };
     constexpr double kGap = 48, kEdge = 96;
     const double view_w = W / px(1), row_x = x0 / px(1);
     std::vector<double> widths((size_t)n);
@@ -1605,8 +1624,8 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     if (!m_drop_at.empty() && live && mouse_down()) m_drop_at.clear();
     for (int i = 0; i < n; i++) {
         const auto& g = m_games[i];
-        const bool n64 = g.game.platform != "gb";
-        const double w = px(cart_w(i)), h = px(n64 ? 300 : 320);
+        const bool n64 = g.game.n64();
+        const double w = px(cart_w(i)), h = px(cart_ref_h(CartArt{.n64 = n64, .gba = g.game.gba()}, false));
         bool landed = false;
         const double drop = cart_drop(i, &landed);
         if (landed) g_ui.play(Sfx::Seat, 0.5);
@@ -1629,7 +1648,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                 last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
             // A Game Boy label shows the save in the cartridge: "RED · 0:17", or "New save".
             CartArt art{g.game.id, u8(label.kicker), u8(label.name), n64 ? String() : save_line(summary(sid), false),
-                        n64 ? String() : last, n64};
+                        n64 ? String() : last, n64, g.game.gba()};
             if (g.folder_missing) art.line1 = tr(Str::RomsFolderNotFound), art.line2 = tr(Str::RomsReconnect);
             const Transformer2D lean{Mat3x2::Rotate(Math::ToRadians(m_shelf_lean.x), Vec2{cr.center().x, base.y + base.h})};
             if (i == m_selected) {
@@ -1674,7 +1693,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     if (m_selected < 0 || m_selected >= n) return;
     const auto& g = m_games[m_selected];
     const std::string sid = m_library->cartridge_save(g.game.id);
-    const bool gb = g.game.platform == "gb";
+    const bool gb = g.game.handheld();
     const app::SaveSummary& sum = summary(sid);
     const RectF card{x0, top + px(586), px(1344), px(236)};
     s3d::RoundRect cr = card.rounded(px(24));

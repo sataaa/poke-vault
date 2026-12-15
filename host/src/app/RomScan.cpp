@@ -27,7 +27,8 @@ bool candidate_name(const std::string& name) {
     const size_t dot = name.find_last_of('.');
     if (dot == std::string::npos) return false;
     const std::string ext = lower(name.substr(dot));
-    return ext == ".gb" || ext == ".gbc" || ext == ".z64" || ext == ".n64" || ext == ".v64" || ext == ".zip";
+    return ext == ".gb" || ext == ".gbc" || ext == ".gba" || ext == ".z64" || ext == ".n64" || ext == ".v64" ||
+           ext == ".zip";
 }
 
 std::string revision(int v) {
@@ -67,6 +68,31 @@ Resemblance resemble(const uint8_t* rom, size_t size) {
         for (const auto& [prefix, id] : names)
             if (title.rfind(prefix, 0) == 0) r.game_id = id;
         if (!r.game_id.empty()) r.detail = join({rom[0x14A] == 0 ? "Japan" : "", revision(rom[0x14C])});
+        return r;
+    }
+    // Game Boy Advance: a branch at the start (an ARM instruction ending in 0xEA), the fixed byte
+    // 0x96 at 0xB2, the game code at 0xAC (three letters for the
+    // game, one for the language) and the version at 0xBC.
+    if (size >= 0xC0 && rom[3] == 0xEA && rom[0xB2] == 0x96) {
+        std::string code;
+        for (size_t i = 0xAC; i < 0xB0; i++) code += (char)std::toupper(rom[i]);
+        static const std::pair<const char*, const char*> codes[] = {
+            {"AXV", "pokeruby"}, {"AXP", "pokesapphire"}, {"BPE", "pokeemerald"}, {"BPR", "pokefirered"}, {"BPG", "pokeleafgreen"}};
+        for (const auto& [prefix, id] : codes)
+            if (code.compare(0, 3, prefix) == 0) r.game_id = id;
+        if (r.game_id.empty()) return r;
+        std::string language;
+        switch (code[3]) {
+        case 'E': language = "USA"; break;
+        case 'J': language = "Japan"; break;
+        case 'P': language = "Europe"; break;
+        case 'D': language = "Germany"; break;
+        case 'F': language = "France"; break;
+        case 'I': language = "Italy"; break;
+        case 'S': language = "Spain"; break;
+        default: language = std::isalnum((unsigned char)code[3]) ? std::string(1, code[3]) : ""; break; // shown as it is
+        }
+        r.detail = join({language, rom[0xBC] > 0 ? "Rev " + std::to_string(rom[0xBC]) : std::string()});
         return r;
     }
     // Nintendo 64: the image name at 0x20, the region at 0x3E and the revision at 0x3F, in

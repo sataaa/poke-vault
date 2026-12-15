@@ -26,8 +26,11 @@ struct Theme {
     ColorF tab_on_bg, tab_on_ink, tab_underline;
     ColorF toast_bg, toast_ink, toast_muted, toast_link;
     ColorF shell, shell_edge, screen_off, shadow, scrim, modal_shadow;
-    ColorF cart_gb, cart_n64, console, controller, tv_body, tv_screen, lens, power_led, dex_body, dex_lens, dpad, start_select, link_port, link_cable;
+    ColorF cart_gb, cart_gba, gba_shell, cart_n64, console, controller, tv_body, tv_screen, lens, power_led, dex_body, dex_lens, dpad, start_select, link_port, link_cable;
 };
+
+// How far a control that is shown but turned off fades (its colours times this alpha).
+constexpr double kDisabledAlpha = 0.45;
 
 const Theme& theme_pokeball();
 const Theme& theme_ultraball();
@@ -41,6 +44,11 @@ constexpr ColorF yellow = hex6(0xFFD43B);
 constexpr ColorF gold = hex6(0xE8B23A);
 constexpr ColorF silver = hex6(0xC2C7D0);
 constexpr ColorF crystal = hex6(0x9A5BE8);
+constexpr ColorF ruby = hex6(0xD7263D);
+constexpr ColorF sapphire = hex6(0x2952CC);
+constexpr ColorF emerald = hex6(0x1FA36B);
+constexpr ColorF firered = hex6(0xF2652C);
+constexpr ColorF leafgreen = hex6(0x6CC04A);
 constexpr ColorF outline = hex6(0x1A1A1A);
 constexpr ColorF white = hex6(0xFFFFFF);
 } // namespace ball
