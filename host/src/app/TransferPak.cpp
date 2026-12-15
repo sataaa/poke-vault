@@ -41,20 +41,20 @@ bool takes_game(const std::vector<std::string>& takes, const std::string& game) 
     return std::find(takes.begin(), takes.end(), game) != takes.end();
 }
 
-PickerShape picker_shape(bool runtime, const std::vector<std::string>& takes) {
-    return PickerShape{runtime ? kRuntimePorts : kPorts, takes_gen2(takes) ? NothingText::AnyGameBoy : NothingText::Gen1};
+PickerShape picker_shape(const std::vector<std::string>& takes) {
+    return PickerShape{kPorts, takes_gen2(takes) ? NothingText::AnyGameBoy : NothingText::Gen1};
 }
 
-std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games, bool runtime,
+std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games,
                           const std::vector<std::string>& takes) {
     std::vector<Cart> carts, others;
     std::map<std::string, std::string> created;
     for (int i = 0; i < (int)games.size(); i++) {
         const std::string& game = games[(size_t)i].game.id;
         // Only cartridges the Transfer Pak takes whose ROM Stadium can be given: a known dump in the
-        // ROMs folder for the game runtime, a build's own copy for a build of Stadium.
+        // ROMs folder.
         const InstalledGame& g = games[(size_t)i];
-        const bool rom = runtime ? !g.source.file.empty() && g.source.sha1.size() == 40 : !g.rom.empty();
+        const bool rom = !g.source.file.empty() && g.source.sha1.size() == 40;
         const SaveFormat format = format_for_game(game);
         if (!game_boy_save(format) || !takes_game(takes, game) || !rom) continue;
         const std::string here = library.cartridge_save(game);
@@ -174,26 +174,23 @@ std::vector<PakCart> Picker::session_carts(const std::vector<InstalledGame>& gam
     std::vector<PakCart> out;
     for (int port = 0; port < kPorts; port++)
         if (const Cart* c = cart(m_ports[(size_t)port]))
-            out.push_back(PakCart{port + 1, c->save_id, c->game_id, games[(size_t)c->game].rom, games[(size_t)c->game].source});
+            out.push_back(PakCart{port + 1, c->save_id, c->game_id, games[(size_t)c->game].source});
     return out;
 }
 
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,
-               std::vector<PakCart>* out, std::string* why, bool runtime, const std::vector<std::string>& takes) {
+               std::vector<PakCart>* out, std::string* why, const std::vector<std::string>& takes) {
     out->clear();
-    if (ports.size() > (size_t)kPorts) {
-        *why = "there are only four ports";
-        return false;
-    }
-    const int usable = picker_shape(runtime, takes).ports;
-    for (size_t i = (size_t)usable; i < ports.size(); i++)
+    for (size_t i = (size_t)kPorts; i < ports.size(); i++)
         if (!ports[i].empty() && ports[i] != "-") {
-            *why = usable == 1 ? "the game runtime has a Transfer Pak in port 1 only, and '" + ports[i] + "' is for port " +
-                                     std::to_string(i + 1)
-                               : "there are only " + std::to_string(usable) + " ports";
+            *why = "the game runtime has one Transfer Pak, in port 1; '" + ports[i] + "' is for port " + std::to_string(i + 1);
             return false;
         }
-    const std::vector<Cart> carts = offered(library, games, runtime, takes);
+    if (ports.size() > 4) { // empty ones beyond the console's four ports
+        *why = "a Nintendo 64 has four ports, and the game runtime one Transfer Pak, in port 1: give one save";
+        return false;
+    }
+    const std::vector<Cart> carts = offered(library, games, takes);
     const bool gen2 = takes_gen2(takes);
     for (size_t i = 0; i < ports.size(); i++) {
         const std::string& id = ports[i];
@@ -205,22 +202,9 @@ bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library
             *why = "save '" + id + "' " + (twice ? "is given twice" : it == carts.end() ? none : "cannot be used now");
             return false;
         }
-        out->push_back(PakCart{(int)i + 1, id, it->game_id, games[(size_t)it->game].rom, games[(size_t)it->game].source});
+        out->push_back(PakCart{(int)i + 1, id, it->game_id, games[(size_t)it->game].source});
     }
     return true;
-}
-
-platform::GameVariables load(const std::vector<PakCart>& carts, const fs::path& session_dir, std::vector<SaveUse>* uses) {
-    platform::GameVariables out;
-    for (const PakCart& c : carts) {
-        // Named after its game: that is how a copy that was set aside finds it again.
-        const fs::path copy = session_dir / ("port" + std::to_string(c.port)) / platform::path_from_utf8(c.game_id + ".sav");
-        uses->push_back(SaveUse{c.save_id, copy, c.port});
-        const std::wstring name = L"PSR_TRANSFER_PAK_P" + std::to_wstring(c.port);
-        out.push_back({name + L"_ROM", fs::absolute(c.rom).wstring()});
-        out.push_back({name + L"_SAVE", fs::absolute(copy).wstring()});
-    }
-    return out;
 }
 
 } // namespace pv::app::pak

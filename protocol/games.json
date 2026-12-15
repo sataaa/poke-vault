@@ -1,6 +1,5 @@
 {
   "catalogVersion": 1,
-  "protocolVersion": 2,
   "games": [
     {
       "id": "pokered",
@@ -10,8 +9,6 @@
       "coreOptions": {},
       "transferPakGames": [],
       "platform": "gb",
-      "exe": "pokered.exe",
-      "romFile": "pokered.gb",
       "accepted": [
         {
           "label": "Pokemon - Red Version (USA, Europe) (SGB Enhanced)",
@@ -32,8 +29,6 @@
       "coreOptions": {},
       "transferPakGames": [],
       "platform": "gb",
-      "exe": "pokeblue.exe",
-      "romFile": "pokeblue.gb",
       "accepted": [
         {
           "label": "Pokemon - Blue Version (USA, Europe) (SGB Enhanced)",
@@ -54,8 +49,6 @@
       "coreOptions": {},
       "transferPakGames": [],
       "platform": "gb",
-      "exe": "pokeyellow.exe",
-      "romFile": "pokeyellow.gbc",
       "accepted": [
         {
           "label": "Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (GBC,SGB Enhanced)",
@@ -76,8 +69,6 @@
       "coreOptions": {},
       "transferPakGames": [],
       "platform": "gb",
-      "exe": "pokegold.exe",
-      "romFile": "pokegold.gbc",
       "accepted": [
         {
           "label": "Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible)",
@@ -98,8 +89,6 @@
       "coreOptions": {},
       "transferPakGames": [],
       "platform": "gb",
-      "exe": "pokesilver.exe",
-      "romFile": "pokesilver.gbc",
       "accepted": [
         {
           "label": "Pokemon - Silver Version (USA, Europe) (SGB Enhanced) (GB Compatible)",
@@ -120,8 +109,6 @@
       "coreOptions": {},
       "transferPakGames": [],
       "platform": "gb",
-      "exe": "pokecrystal.exe",
-      "romFile": "pokecrystal.gbc",
       "accepted": [
         {
           "label": "Pokemon - Crystal Version (USA, Europe) (Rev A)",
@@ -147,8 +134,6 @@
       ],
       "ownSaveSize": 131072,
       "platform": "n64",
-      "exe": "PokemonStadiumRecomp.exe",
-      "romFile": "pokestadium.us.1.0.z64",
       "accepted": [
         {
           "label": "Pokemon Stadium (USA)",

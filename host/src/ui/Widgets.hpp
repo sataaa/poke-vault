@@ -158,6 +158,13 @@ uint64 key_of(const RectF& r);
 Feel feel(const RectF& r, bool enabled = true);
 Feel feel(uint64 key, bool over, bool enabled = true);
 bool clicked(const RectF& r); // feel(r).fired
+// For the window checks, off unless a check option turns it on: the enabled clickables of the last
+// whole frame, in page coordinates, each once. feel(RectF) records its rectangle; a control that
+// asks feel(key, over) records its own with note_clickable (the shelf, the top row, the quick mute
+// and the speakers do; the Transfer Pak picker and the cable ends, never on the library page, do not).
+void record_clickables(bool on);
+void note_clickable(const RectF& r);
+const Array<RectF>& clickables_last_frame();
 bool held_now(const RectF& r); // this rectangle's press is held now (for a look drawn elsewhere)
 // The hover overlay (white on filled shapes and dark themes, ink on light outlined ones) and the
 // pressed overlay; the scale that squeezes a pressed pill about `center`.

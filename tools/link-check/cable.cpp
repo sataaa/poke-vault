@@ -1,7 +1,7 @@
 // link-check cable: two games in the game runtime joined by the host's link cable relay.
 //
-//   link-check cable trade|battle|soak <gameA>,<gameB> --mute --runtime-dir DIR --roms DIR --saves DIR
-//                    --work DIR [--runs N] [--seed N]
+//   link-check cable trade|battle|soak|stagger|unplug|off <gameA>,<gameB> --mute --runtime-dir DIR --roms DIR
+//                    --saves DIR --work DIR [--at menu|block|animation|battle] [--runs N] [--seed N] [--speed N]
 //
 // Every game runs muted, without achievements, in RetroArch from the installed game runtime with the
 // test command channel (memory reads and a network pad), as Gambatte's "Network Client" of the
@@ -22,6 +22,25 @@
 //            trades played through from the start saves). The second visit must connect at the first
 //            talk to the receptionist, as on a cable.
 //
+//   unplug   with --at: the cable comes out in that phase (menu: both at the receptionist's menu;
+//            block: both exchanging their parties; animation: both in the trade animation; battle:
+//            after the first or second turn of a battle), at a random moment up to 1.5, 6, 20 or 9 s
+//            into it. Both games must then run on for 5 s: RetroArch answers memory reads between
+//            frames, at least 20 a second and never none for over 2 s (the games' own frame counter
+//            is not used here, as the party block masks VBlank). In the first generation the game
+//            that drove the clock is also asked whether it saw the cable go. Then each game is reset
+//            as the cartridge asks (A+B+SELECT+START, until its memory shows it, at most 20 s), or,
+//            when it does not take the reset, turned off as the app turns it off and started again
+//            from its save; a new cable goes in, and they trade (or battle) again.
+//   off      one game, chosen at random, is turned off as the app turns it off while both exchange
+//            their parties (its cable out, SAVE_FILES and WM_CLOSE, its port closed): its save must
+//            be valid and the other must run on for 5 s as above; then it starts again from that
+//            save on a new port, the other is reset (or restarted) as above, and a new cable and one
+//            trade follow.
+//            unplug and off run at --speed 1 only. Because a pull may come before or after a game
+//            stored the first trade (on a real cable, too), the parties must match one of: neither,
+//            either one or both stored it, then the trade after the pull (in the menu: neither).
+//
 //   --speed N  both games fast-forward at N times real speed (RetroArch's fastforward_ratio and its
 //            FAST_FORWARD command) and the relay's waits are divided by N. For quick rounds only: the
 //            2 s connect pause and the stall sampler are wall-clock, so acceptance runs use speed 1.
@@ -34,7 +53,9 @@
 // did not move is the connect pause, which must stay at most 2 s. The relay's own counters (stand-ins,
 // late answers, longest wait) are printed per run. After the run both games are closed as the app does
 // (SAVE_FILES, then WM_CLOSE) and both saves must be valid; after a trade each must hold the other's
-// Pokémon. One line per run, then a summary. Exit code 0 only when every run passed.
+// Pokémon with everything a trade carries unchanged (species, moves, OT ID and name, experience, stat
+// experience, DVs, level and nickname; HP, status and PP may change), and a battle must leave those
+// as they were. One line per run, then a summary. Exit code 0 only when every run passed.
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
@@ -66,7 +87,7 @@ double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::
 bool gen2(const std::string& id) { return id == "pokegold" || id == "pokesilver" || id == "pokecrystal"; }
 
 struct Options {
-    std::string mode, game[2];
+    std::string mode, game[2], at; // at: unplug's phase
     bool no_withhold = false; // --no-withhold: the earlier relay's rule, for comparison
     fs::path runtime, roms, saves, work;
     int runs = 1;
@@ -86,6 +107,7 @@ struct Game {
     fs::path dir, working;
     std::vector<uint8_t> start_save;
     platform::RetroArchCommands channel;
+    bool channel_open = false;
     std::unique_ptr<platform::RetroArchProcess> process;
     std::unique_ptr<linkplay::RuntimePad> pad;
     // the frame sampler
@@ -94,16 +116,28 @@ struct Game {
     std::mutex m;
     double longest_still = 0, still_from = -1;
     uint64_t moves = 0; // counter changes while sampling
+    // RetroArch answers memory reads between frames, so answers that keep coming show that the
+    // emulator runs even where the game leaves the counter alone (the party block masks VBlank).
+    uint64_t answers = 0;
+    double longest_quiet = 0;
     uint32_t counter_address = 0;
     std::string error;
 
     void start_sampler(Clock::time_point t0) {
+        end_sampler();
+        stop_sampler = false;
         sampler = std::thread([this, t0] {
             std::vector<uint8_t> last, now;
-            double changed = since(t0);
+            double changed = since(t0), answered = since(t0);
             while (!stop_sampler) {
                 if (channel.read(counter_address, 2, &now)) {
                     const double t = since(t0);
+                    if (sampling) {
+                        std::lock_guard<std::mutex> lock(m);
+                        answers++;
+                        longest_quiet = std::max(longest_quiet, t - answered);
+                    }
+                    answered = t;
                     if (now != last) {
                         if (sampling) {
                             std::lock_guard<std::mutex> lock(m);
@@ -155,19 +189,24 @@ fs::path start_save_of(const Options& o, const std::string& id) {
 bool valid_save(const std::string& id, const std::vector<uint8_t>& sav);
 void mark_second_copy(const std::string& id, std::vector<uint8_t>& sav);
 
-void launch(Game& g, const Options& o, const Rom& rom, uint16_t link_port, int slot) {
+// `save`: start from this save instead of the start save (a game turned off and started again).
+void launch(Game& g, const Options& o, const Rom& rom, uint16_t link_port, int slot, const std::vector<uint8_t>* save = nullptr) {
     std::string error;
     for (const auto& sub : app::session_subfolders()) fs::create_directories(g.dir / sub);
     g.working = app::session_save_file(g.dir, app::save_content_name(rom.file, rom.inner));
-    g.start_save = platform::read_bytes(start_save_of(o, g.id));
-    check(g.start_save.size() == 0x8000, "no 32 KiB start save for " + g.id + ": " +
-                                              platform::path_utf8(start_save_of(o, g.id)));
-    if (slot == 1) {
-        mark_second_copy(g.id, g.start_save);
-        check(valid_save(g.id, g.start_save), g.id + ": the marked copy of the start save is not valid");
+    if (!save) {
+        g.start_save = platform::read_bytes(start_save_of(o, g.id));
+        check(g.start_save.size() == 0x8000, "no 32 KiB start save for " + g.id + ": " +
+                                                  platform::path_utf8(start_save_of(o, g.id)));
+        if (slot == 1) {
+            mark_second_copy(g.id, g.start_save);
+            check(valid_save(g.id, g.start_save), g.id + ": the marked copy of the start save is not valid");
+        }
     }
-    check(platform::write_file_atomic(g.working, g.start_save.data(), g.start_save.size(), &error), error);
-    check(g.channel.open(true, false), "cannot open the test command channel");
+    const std::vector<uint8_t>& first = save ? *save : g.start_save;
+    check(platform::write_file_atomic(g.working, first.data(), first.size(), &error), error);
+    if (!g.channel_open) check(g.channel.open(true, false), "cannot open the test command channel");
+    g.channel_open = true;
     app::RetroArchSession cfg;
     cfg.dir = g.dir;
     cfg.runtime = o.runtime;
@@ -233,7 +272,7 @@ struct Mon {
 struct Party {
     uint8_t count = 0;
     std::vector<uint8_t> species;
-    std::vector<std::vector<uint8_t>> ots; // OT name and OT ID of each
+    std::vector<std::vector<uint8_t>> mons; // what a trade never changes, of each (mon_record)
 };
 
 // Where the party is in a save: the count, the first Pokémon's data, its size, and the OT names.
@@ -264,19 +303,75 @@ void mark_second_copy(const std::string& id, std::vector<uint8_t>& sav) {
     sav[at + 1] = (uint8_t)(sum >> 8);
 }
 
+// What a trade carries unchanged: species, moves, OT ID, experience, stat experience, DVs, level,
+// OT name and nickname. HP, status and PP may change (and in the second generation the held item,
+// happiness and the caught data are not compared). Offsets in the party Pokemon's data.
+struct Field {
+    const char* name;
+    size_t from, length;
+};
+const std::vector<Field>& fields_of(const std::string& id) {
+    static const std::vector<Field> first = {{"species", 0, 1},     {"moves", 8, 4}, {"OT ID", 12, 2}, {"experience", 14, 3},
+                                            {"stat exp", 17, 10}, {"DVs", 27, 2},  {"level", 33, 1}};
+    static const std::vector<Field> second = {{"species", 0, 1},     {"moves", 2, 4}, {"OT ID", 6, 2}, {"experience", 8, 3},
+                                            {"stat exp", 11, 10}, {"DVs", 21, 2},  {"level", 31, 1}};
+    return gen2(id) ? second : first;
+}
+// One Pokemon's record: those fields, then its OT name and nickname (11 bytes each).
+std::vector<uint8_t> mon_record(const std::string& id, const std::vector<uint8_t>& sav, int slot) {
+    const PartyAt a = party_at(id);
+    std::vector<uint8_t> r;
+    const size_t mon = a.mons + (size_t)slot * a.size;
+    for (const Field& f : fields_of(id)) r.insert(r.end(), sav.begin() + mon + f.from, sav.begin() + mon + f.from + f.length);
+    const size_t ot = a.ots + (size_t)slot * 11, nick = a.ots + 6 * 11 + (size_t)slot * 11;
+    r.insert(r.end(), sav.begin() + ot, sav.begin() + ot + 11);
+    r.insert(r.end(), sav.begin() + nick, sav.begin() + nick + 11);
+    return r;
+}
+// The names of the fields in which two records differ.
+std::string record_differences(const std::string& id, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    std::string out;
+    size_t at = 0;
+    auto part = [&](const char* name, size_t n) {
+        if (a.size() >= at + n && b.size() >= at + n && !std::equal(a.begin() + at, a.begin() + at + n, b.begin() + at))
+            out += std::string(out.empty() ? "" : ", ") + name;
+        at += n;
+    };
+    for (const Field& f : fields_of(id)) part(f.name, f.length);
+    part("OT name", 11);
+    part("nickname", 11);
+    return out.empty() ? "none" : out;
+}
+
 Party party_in_save(const std::string& id, const std::vector<uint8_t>& sav) {
     Party p;
     const PartyAt a = party_at(id);
     p.count = sav[a.at];
     for (int i = 0; i < p.count && i < 6; i++) {
         p.species.push_back(sav[a.at + 1 + i]);
-        std::vector<uint8_t> ot(sav.begin() + a.ots + i * 11, sav.begin() + a.ots + i * 11 + 11);
-        const size_t idat = a.mons + i * a.size + ot_id_offset(id);
-        ot.push_back(sav[idat]);
-        ot.push_back(sav[idat + 1]);
-        p.ots.push_back(ot);
+        p.mons.push_back(mon_record(id, sav, i));
     }
     return p;
+}
+
+// One trade of the first Pokemon of each: the one received goes to the end.
+void trade_first(Party& a, Party& b) {
+    const uint8_t sa = a.species[0], sb = b.species[0];
+    const auto ma = a.mons[0], mb = b.mons[0];
+    a.species.erase(a.species.begin()), a.mons.erase(a.mons.begin());
+    b.species.erase(b.species.begin()), b.mons.erase(b.mons.begin());
+    a.species.push_back(sb), a.mons.push_back(mb);
+    b.species.push_back(sa), b.mons.push_back(ma);
+}
+// Where a party differs from the one expected: the first slot that does, and its fields.
+std::string party_differences(const std::string& id, const Party& want, const Party& now) {
+    if (want.species.size() != now.species.size())
+        return std::to_string(now.species.size()) + " Pokemon instead of " + std::to_string(want.species.size());
+    for (size_t i = 0; i < want.mons.size(); i++)
+        if (want.species[i] != now.species[i] || want.mons[i] != now.mons[i])
+            return "slot " + std::to_string(i + 1) + ": " + record_differences(id, want.mons[i], now.mons[i]) +
+                   (want.species[i] != now.species[i] ? " (species list)" : "");
+    return "";
 }
 
 bool valid_save(const std::string& id, const std::vector<uint8_t>& sav) {
@@ -326,9 +421,10 @@ void play_side(P& p, int i, const Options& o, linkplay::Meeting& meeting, std::a
     };
     p.boot();
     at_center++;
-    const auto limit = Clock::now() + std::chrono::seconds(60);
-    while (!plugged) { // the cable goes in once both stand in the Pokémon Center
-        check(Clock::now() < limit, "the cable was never plugged in");
+    // The cable goes in once both stand in the Pokémon Center; the other may still be booting.
+    const auto limit = Clock::now() + std::chrono::seconds(180);
+    while (!plugged) {
+        check(Clock::now() < limit, "the other game did not reach the Pokemon Center within 180 s of this one");
         p.wait_frames(2);
     }
     connect(false);
@@ -367,7 +463,28 @@ void play_side(P& p, int i, const Options& o, linkplay::Meeting& meeting, std::a
     meeting.meet(i, {}, 60, "the end of the last trade");
 }
 
+// A+B+SELECT+START held until the game's memory shows the reset (its map cleared), at most
+// `seconds`. False when it did not reset.
+bool reset_by_buttons(Game& g, int seconds) {
+    const uint32_t map = gen2(g.id) ? linkplay::Gen2Ram::of(g.id).map_group : linkplay::Ram::of(g.id).map;
+    g.pad->hold(linkplay::kA | linkplay::kB | linkplay::kSelect | linkplay::kStart);
+    const auto end = Clock::now() + std::chrono::seconds(seconds);
+    bool done = false;
+    while (!done && Clock::now() < end) {
+        std::vector<uint8_t> v;
+        done = g.channel.read(map, 1, &v) && v.size() == 1 && v[0] == 0;
+        Sleep(50);
+    }
+    g.pad->hold(0);
+    if (done) Sleep(1000); // into its start, the buttons released
+    return done;
+}
+
 constexpr double kStaggerFloor = 20.0;
+// unplug and off: the phases, and how long after a phase began the cable may come out (a random
+// moment up to this, as the earlier checks did).
+const char* const kPhases[] = {"menu", "block", "animation", "battle"};
+const int kPhaseWindowMs[] = {1500, 6000, 20000, 9000};
 
 Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms) {
     Result r;
@@ -392,16 +509,23 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
         std::lock_guard<std::mutex> lock(log_m);
         if (relay_log) fprintf(relay_log, "%8.3f %s\n", since(t0), line.c_str()), fflush(relay_log);
     });
+    const bool unplug = o.mode == "unplug", off = o.mode == "off", pulls = unplug || off;
+    const int phase = off ? 1 : (int)(std::find(std::begin(kPhases), std::end(kPhases), o.at) - std::begin(kPhases));
+    const bool battle = o.mode == "battle" || (unplug && o.at == "battle");
+    std::mt19937 rng(o.seed * 31 + (uint32_t)run);
     Game g[2];
-    linkplay::Meeting meeting;
+    std::unique_ptr<linkplay::Meeting> meeting;
     std::atomic<int> in_room{0}, at_center{0};
-    std::atomic<bool> plugged{false};
+    std::atomic<bool> plugged{false}, pulled{false};
     std::thread players[2];
     std::string errors, extra;
     double pause = 0, pause_at = 0;
     int pause_side = -1;
     app::CableCounters counters;
     uint64_t cable = 0;
+    int results[2] = {2, 2};
+    std::mutex active_m;
+    linkplay::Player* active[2] = {nullptr, nullptr};
     try {
         for (int i = 0; i < 2; i++) {
             g[i].id = o.game[i];
@@ -413,135 +537,310 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
             launch(g[i], o, rom->second, port, i);
             g[i].start_sampler(t0);
         }
-        int results[2] = {2, 2};
-        const bool battle = o.mode == "battle";
-        std::atomic<int> done{0};
-        // A side that fails stops the other at once, wherever it waits, instead of letting it run
-        // into its own limit on a game that will not go on.
-        std::mutex active_m;
-        linkplay::Player* active[2] = {nullptr, nullptr};
-        auto side = [&](int i, auto& p) {
-            {
-                std::lock_guard<std::mutex> lock(active_m);
-                active[i] = &p;
+        // The pull: the cable comes out (unplug), or one game is turned off as the app turns it off
+        // (its cable out, then SAVE_FILES and WM_CLOSE once its player stopped, then its port closed).
+        int victim = -1;
+        uint8_t drove[2] = {0, 0}; // the first generation's link state before the pull: 2 drives the clock
+        auto pull = [&] {
+            relay.counters(cable, &counters); // the cable's own, before it goes
+            for (int i = 0; i < 2; i++)
+                if (!gen2(g[i].id)) {
+                    std::vector<uint8_t> v;
+                    if (g[i].channel.read(linkplay::kSerialStatus, 1, &v) && v.size() == 1) drove[i] = v[0];
+                }
+            if (unplug) {
+                relay.unplug(cable);
+            } else {
+                victim = (int)(rng() & 1);
+                relay.unplug_game((uint64_t)victim + 1);
             }
-            try {
-                play_side(p, i, o, meeting, in_room, at_center, plugged, battle, &results[i]);
-            } catch (const linkplay::Interrupted&) {
-                g[i].error = "stopped: the other game failed";
-            } catch (const std::exception& e) {
-                g[i].error = std::string(e.what()) + "\n" + p.last_screen();
-            }
-            std::lock_guard<std::mutex> lock(active_m);
-            active[i] = nullptr;
-            if (!g[i].error.empty() && active[1 - i]) active[1 - i]->stop();
         };
-        for (int i = 0; i < 2; i++)
-            players[i] = std::thread([&, i] {
+        // One round: both players from where their games stand to the end of the trade or battle.
+        // In the first round of unplug and off the cable comes out in the chosen phase, and the round
+        // ends there.
+        auto play_round = [&](int round) {
+            meeting = std::make_unique<linkplay::Meeting>();
+            in_room = 0, at_center = 0, plugged = false;
+            results[0] = results[1] = 2;
+            std::atomic<int> done{0};
+            // A side that fails stops the other at once, wherever it waits, instead of letting it run
+            // into its own limit on a game that will not go on.
+            auto side = [&](int i, auto& p) {
+                {
+                    std::lock_guard<std::mutex> lock(active_m);
+                    active[i] = &p;
+                }
                 try {
-                    if (gen2(g[i].id)) {
-                        linkplay::Gen2Player p(*g[i].pad, g[i].id, o.seed * 7 + run * 2 + i);
-                        side(i, p);
-                    } else {
-                        linkplay::Player p(*g[i].pad, g[i].id, o.seed * 7 + run * 2 + i);
-                        side(i, p);
-                    }
+                    play_side(p, i, o, *meeting, in_room, at_center, plugged, battle, &results[i]);
+                } catch (const linkplay::Interrupted&) {
+                    if (!pulled) g[i].error = "stopped: the other game failed";
                 } catch (const std::exception& e) {
-                    g[i].error = e.what();
+                    if (!pulled) g[i].error = std::string(e.what()) + "\n" + p.last_screen();
                 }
-                if (!g[i].error.empty()) {
-                    g[i].channel.screenshot(); // into the session's screenshots folder, for the person reading the failure
-                    meeting.cancel();
+                std::lock_guard<std::mutex> lock(active_m);
+                active[i] = nullptr;
+                if (!g[i].error.empty() && active[1 - i]) active[1 - i]->stop();
+            };
+            for (int i = 0; i < 2; i++)
+                players[i] = std::thread([&, i] {
+                    try {
+                        const uint32_t seed = o.seed * 7 + run * 2 + i + round * 1000;
+                        if (gen2(g[i].id)) {
+                            linkplay::Gen2Player p(*g[i].pad, g[i].id, seed);
+                            side(i, p);
+                        } else {
+                            linkplay::Player p(*g[i].pad, g[i].id, seed);
+                            side(i, p);
+                        }
+                    } catch (const std::exception& e) {
+                        if (!pulled) g[i].error = e.what();
+                    }
+                    if (!g[i].error.empty()) {
+                        g[i].channel.screenshot(); // into the session's screenshots folder, for the person reading the failure
+                        meeting->cancel();
+                    }
+                    done++;
+                });
+            auto stage_of = [&](int i) {
+                std::lock_guard<std::mutex> lock(active_m);
+                return active[i] ? active[i]->stage() : linkplay::Stage::Done;
+            };
+            auto turns_of = [&](int i) {
+                std::lock_guard<std::mutex> lock(active_m);
+                return active[i] ? active[i]->turns() : 0;
+            };
+            auto phase_now = [&] {
+                using linkplay::Stage;
+                switch (phase) {
+                case 0: return stage_of(0) == Stage::Menu && stage_of(1) == Stage::Menu;
+                case 1: return stage_of(0) == Stage::Block && stage_of(1) == Stage::Block;
+                case 2: return stage_of(0) == Stage::Animation && stage_of(1) == Stage::Animation;
+                default: // after turn 1 or 2: a battle can be over after two
+                    return turns_of(0) > (int)(o.seed % 2) && turns_of(1) > (int)(o.seed % 2);
                 }
-                done++;
-            });
-        // The cable goes in once both stand in the Pokémon Center ("the cable" meeting waits for it).
-        double plugged_at = -1;
-        bool measured = false;
-        bool named = false; // the cable named the late game while the other waited
-        double fps[2] = {0, 0};
-        while (done < 2) {
-            Sleep(5);
-            check(since(t0) < 1500, "the run took too long");
-            if (!cable && at_center >= 2) {
-                cable = relay.connect(1, 2);
-                check(cable != 0, "no cable");
-                plugged_at = since(t0);
-                for (Game& x : g) {
-                    std::lock_guard<std::mutex> lock(x.m);
-                    x.longest_still = 0;
-                    x.moves = 0;
-                    x.sampling = true;
+            };
+            // The cable goes in once both stand in the Pokémon Center ("the cable" meeting waits for it).
+            double plugged_at = -1, pull_at = -1;
+            bool measured = false;
+            bool named = false; // the cable named the late game while the other waited
+            double fps[2] = {0, 0};
+            while (done < 2) {
+                Sleep(5);
+                check(since(t0) < 1500, "the run took too long");
+                if (!cable && at_center >= 2) {
+                    cable = relay.connect(1, 2);
+                    check(cable != 0, "no cable");
+                    plugged_at = since(t0);
+                    for (Game& x : g) {
+                        std::lock_guard<std::mutex> lock(x.m);
+                        x.longest_still = 0;
+                        x.moves = 0;
+                        x.sampling = true;
+                    }
+                    plugged = true;
                 }
-                plugged = true;
+                if (cable && !named)
+                    for (const app::Cable& c : relay.cables()) named = named || c.waiting_for == 2;
+                if (cable && !measured && in_room >= 2) {
+                    measured = true;
+                    for (int i = 0; i < 2; i++) fps[i] = g[i].moves / std::max(0.1, since(t0) - plugged_at);
+                    for (int i = 0; i < 2; i++) {
+                        g[i].sampling = false;
+                        std::lock_guard<std::mutex> lock(g[i].m);
+                        if (round == 0 && g[i].longest_still > pause) {
+                            pause = g[i].longest_still;
+                            pause_at = g[i].still_from - plugged_at;
+                            pause_side = i;
+                        }
+                    }
+                }
+                if (pulls && round == 0 && cable) {
+                    if (pull_at < 0 && phase_now()) pull_at = since(t0) + (rng() % (uint32_t)kPhaseWindowMs[phase]) / 1000.0;
+                    if (pull_at >= 0 && since(t0) >= pull_at) break;
+                }
             }
-            if (cable && !named)
-                for (const app::Cable& c : relay.cables()) named = named || c.waiting_for == 2;
-            if (cable && !measured && in_room >= 2) {
-                measured = true;
-                for (int i = 0; i < 2; i++) fps[i] = g[i].moves / std::max(0.1, since(t0) - plugged_at);
-                for (int i = 0; i < 2; i++) {
-                    g[i].sampling = false;
-                    std::lock_guard<std::mutex> lock(g[i].m);
-                    if (g[i].longest_still > pause) {
-                        pause = g[i].longest_still;
-                        pause_at = g[i].still_from - plugged_at;
-                        pause_side = i;
+            if (pulls && round == 0) {
+                const bool came = pull_at >= 0 && done == 0;
+                pulled = true; // from here on the players' own complaints do not count
+                if (came) {
+                    char b[80];
+                    snprintf(b, sizeof b, " pulled-at=%.1fs-after-plug", pull_at - plugged_at);
+                    extra += b;
+                    pull(); // while both players still stand where the phase found them
+                }
+                {
+                    std::lock_guard<std::mutex> lock(active_m);
+                    for (auto* a : active)
+                        if (a) a->stop();
+                }
+                meeting->cancel();
+                for (auto& t : players) t.join();
+                for (int i = 0; i < 2; i++)
+                    if (!g[i].error.empty()) errors += (errors.empty() ? "" : "\n  ") + g[i].id + ": " + g[i].error;
+                check(errors.empty(), errors);
+                check(came, std::string("the ") + (off ? "party block" : kPhases[phase]) + " never came");
+                return true;
+            }
+            for (auto& t : players) t.join();
+            if (cable) relay.counters(cable, &counters);
+            for (int i = 0; i < 2; i++)
+                if (!g[i].error.empty()) errors += (errors.empty() ? "" : "\n  ") + g[i].id + ": " + g[i].error;
+            check(errors.empty(), errors);
+            check(measured, "the rooms were never reached");
+            if (o.mode == "stagger") {
+                char b[120];
+                snprintf(b, sizeof b, " fps-from-plug=%.1f/%.1f waiting-for-named=%s", fps[0], fps[1], named ? "yes" : "no");
+                extra += b;
+                // The first game kept running while the second came late (samples of its frame counter that
+                // moved, per second; about 29.5 when nothing stalls, with the 15 ms sampling).
+                check(fps[0] >= kStaggerFloor, "the first game ran at " + std::to_string(fps[0]) +
+                                                   " sampled frames per second from plug to room, under " +
+                                                   std::to_string(kStaggerFloor));
+            }
+            return false;
+        };
+
+        std::vector<uint8_t> victim_save;
+        if (play_round(0)) {
+            if (off) {
+                victim_save = close_game(g[victim]);
+                relay.close_port((uint64_t)victim + 1);
+                check(valid_save(g[victim].id, victim_save), g[victim].id + ": its save after the turn off is not valid");
+                extra += " off=" + g[victim].id;
+            }
+            check(relay.cables().empty(), "the cable is still there after the pull");
+            // Whoever still runs must go on at speed for 5 s: its frame counter moving, no still over 2 s.
+            for (int i = 0; i < 2; i++) {
+                if (i == victim) continue;
+                std::lock_guard<std::mutex> lock(g[i].m);
+                g[i].longest_still = 0;
+                g[i].moves = 0;
+                g[i].answers = 0;
+                g[i].longest_quiet = 0;
+                g[i].sampling = true;
+            }
+            const auto from = Clock::now();
+            std::string seen = "not-seen-in-5s";
+            while (since(from) < 5) {
+                Sleep(50);
+                // The first generation: the game that drove the clock sees the cable gone once it next
+                // sends (status no longer 2, or 0xFF received); where it does not send in these 5 s,
+                // only the frame rate shows that no transfer hangs.
+                for (int i = 0; i < 2 && seen == "not-seen-in-5s" && unplug; i++) {
+                    if (drove[i] != 2) continue;
+                    std::vector<uint8_t> st, rx;
+                    if (g[i].channel.read(linkplay::kSerialStatus, 1, &st) && g[i].channel.read(linkplay::kSerialReceived, 1, &rx) &&
+                        st.size() == 1 && rx.size() == 1) {
+                        if (st[0] != 2) seen = "closed-the-link";
+                        else if (rx[0] == 0xFF) seen = "0xFF";
                     }
                 }
             }
+            for (int i = 0; i < 2; i++) {
+                if (i == victim) continue;
+                g[i].sampling = false;
+                std::lock_guard<std::mutex> lock(g[i].m);
+                const double took = since(from), rate = g[i].answers / took;
+                char b[160];
+                snprintf(b, sizeof b, " after-pull[%d]=%.0f-answers/s,quiet=%.2fs,counter=%.1f/s", i, rate, g[i].longest_quiet,
+                         g[i].moves / took);
+                extra += b;
+                // About 50 answers a second at the 15 ms sampling when the emulator runs freely.
+                check(rate >= 20 && g[i].longest_quiet <= 2.0,
+                      g[i].id + ": RetroArch did not go on after the pull (" + std::to_string(rate) +
+                          " memory reads answered a second, none for " + std::to_string(g[i].longest_quiet) + " s)");
+            }
+            if (unplug) extra += std::string(" driver-saw=") + (drove[0] == 2 || drove[1] == 2 ? seen : "no-driver-yet");
+            // Again. A game that still runs is reset as its cartridge asks (A+B+SELECT+START, held until
+            // its memory shows the reset, at most 20 s: a game caught in the party block may not read
+            // its buttons); one that does not reset is turned off as the app turns it off and started
+            // again from its save, as a player would. The turned-off game starts from its save. Then a
+            // new cable, and the trade or battle once more.
+            pulled = false;
+            cable = 0;
+            auto restart = [&](int i, const std::vector<uint8_t>& save) {
+                const auto rom = roms.find(o.game[i]);
+                const uint16_t port = relay.open_port((uint64_t)i + 1);
+                check(port != 0, "no link port for the game started again");
+                launch(g[i], o, rom->second, port, i, &save);
+                g[i].start_sampler(t0);
+            };
+            for (int i = 0; i < 2; i++) {
+                if (i == victim) continue;
+                const bool done = reset_by_buttons(g[i], 20);
+                extra += " " + g[i].id + (done ? "=reset" : "=restarted");
+                if (done) continue;
+                relay.unplug_game((uint64_t)i + 1);
+                const std::vector<uint8_t> save = close_game(g[i]);
+                relay.close_port((uint64_t)i + 1);
+                check(valid_save(g[i].id, save), g[i].id + ": its save after the turn off is not valid");
+                restart(i, save);
+            }
+            if (off) restart(victim, victim_save);
+            play_round(1);
+            check(cable != 0, "no new cable after the pull");
         }
-        for (auto& t : players) t.join();
-        if (cable) relay.counters(cable, &counters);
-        for (int i = 0; i < 2; i++)
-            if (!g[i].error.empty()) errors += (errors.empty() ? "" : "\n  ") + g[i].id + ": " + g[i].error;
-        check(errors.empty(), errors);
-        check(measured, "the rooms were never reached");
+
         std::vector<uint8_t> after[2];
         for (int i = 0; i < 2; i++) after[i] = close_game(g[i]);
         for (int i = 0; i < 2; i++) check(valid_save(g[i].id, after[i]), g[i].id + ": the save after quit is not valid");
+        Party start[2] = {party_in_save(g[0].id, g[0].start_save), party_in_save(g[1].id, g[1].start_save)};
+        for (int i = 0; i < 2; i++) check(!start[i].mons.empty(), g[i].id + ": a start save has no party");
+        check(start[0].mons[0] != start[1].mons[0], "the two start saves cannot be told apart");
+        const Party now[2] = {party_in_save(g[0].id, after[0]), party_in_save(g[1].id, after[1])};
         if (battle) {
             check(results[0] != 2 && results[1] != 2 && results[0] == -results[1], "the two games disagree about who won");
-        } else {
-            // Each trade gives the first Pokémon of each party, and the one received goes to the end.
-            // Play that through from the start saves (one trade, or three in a soak) and compare
-            // species, OT names and IDs; the second copy's first Pokémon has another ID.
-            Party want[2] = {party_in_save(g[0].id, g[0].start_save), party_in_save(g[1].id, g[1].start_save)};
-            for (int i = 0; i < 2; i++) check(!want[i].ots.empty(), g[i].id + ": a start save has no party");
-            check(want[0].ots[0] != want[1].ots[0], "the two start saves cannot be told apart");
-            const int trades = o.mode == "soak" ? 3 : 1;
-            for (int t = 0; t < trades; t++) {
-                const uint8_t sp0 = want[0].species[0], sp1 = want[1].species[0];
-                const auto ot0 = want[0].ots[0], ot1 = want[1].ots[0];
-                for (int i = 0; i < 2; i++) {
-                    want[i].species.erase(want[i].species.begin());
-                    want[i].ots.erase(want[i].ots.begin());
-                }
-                want[0].species.push_back(sp1);
-                want[0].ots.push_back(ot1);
-                want[1].species.push_back(sp0);
-                want[1].ots.push_back(ot0);
-            }
             for (int i = 0; i < 2; i++) {
-                const Party now = party_in_save(g[i].id, after[i]);
-                check(now.species == want[i].species && now.ots == want[i].ots,
-                      g[i].id + ": the save does not hold the party the " + std::to_string(trades) + " trade(s) give");
+                const std::string d = party_differences(g[i].id, start[i], now[i]);
+                check(d.empty(), g[i].id + ": a battle changed what a trade carries in its party (" + d + ")");
             }
-        }
-        if (o.mode == "stagger") {
-            char b[120];
-            snprintf(b, sizeof b, " fps-from-plug=%.1f/%.1f waiting-for-named=%s", fps[0], fps[1], named ? "yes" : "no");
-            extra = b;
-            // The first game kept running while the second came late (samples of its frame counter that
-            // moved, per second; about 29.5 when nothing stalls, with the 15 ms sampling).
-            check(fps[0] >= kStaggerFloor, "the first game ran at " + std::to_string(fps[0]) +
-                                               " sampled frames per second from plug to room, under " +
-                                               std::to_string(kStaggerFloor));
+        } else if (!pulls) {
+            // Each trade gives the first Pokémon of each party, and the one received goes to the end.
+            // Play that through from the start saves (one trade, or three in a soak) and compare what a
+            // trade carries unchanged; the second copy's first Pokémon has another OT ID.
+            Party want[2] = {start[0], start[1]};
+            const int trades = o.mode == "soak" ? 3 : 1;
+            for (int t = 0; t < trades; t++) trade_first(want[0], want[1]);
+            for (int i = 0; i < 2; i++) {
+                const std::string d = party_differences(g[i].id, want[i], now[i]);
+                check(d.empty(), g[i].id + ": the save does not hold the party the " + std::to_string(trades) +
+                                     " trade(s) give (" + d + ")");
+            }
+        } else {
+            // A pull may come before or after a game stored the first trade; on a real cable, too, the
+            // two can then differ. Each side either stored it or not, and the trade after the pull
+            // follows. In the receptionist's menu no trade has begun, so neither stored it.
+            std::string matched;
+            for (int k = 0; k < 4 && matched.empty(); k++) {
+                const bool kept[2] = {(k & 1) != 0, (k & 2) != 0};
+                if ((kept[0] || kept[1]) && phase == 0) continue;
+                Party want[2] = {start[0], start[1]};
+                Party first[2] = {start[0], start[1]};
+                trade_first(first[0], first[1]);
+                for (int i = 0; i < 2; i++)
+                    if (kept[i]) want[i] = first[i];
+                trade_first(want[0], want[1]);
+                if (party_differences(g[0].id, want[0], now[0]).empty() && party_differences(g[1].id, want[1], now[1]).empty())
+                    matched = kept[0] && kept[1] ? "both" : kept[0] ? g[0].id + "-only" : kept[1] ? g[1].id + "-only" : "neither";
+            }
+            if (matched.empty()) {
+                Party want[2] = {start[0], start[1]};
+                trade_first(want[0], want[1]);
+                check(false, "the parties match no outcome of a pull and one more trade (from the start saves: " + g[0].id + " " +
+                                 party_differences(g[0].id, want[0], now[0]) + "; " + g[1].id + " " +
+                                 party_differences(g[1].id, want[1], now[1]) + ")");
+            }
+            extra += " first-trade-stored=" + matched;
         }
         check(pause <= 2.0, "the connect pause was longer than 2 s");
         r.ok = true;
     } catch (const std::exception& e) {
-        meeting.cancel();
+        if (meeting) meeting->cancel();
+        {
+            std::lock_guard<std::mutex> lock(active_m);
+            for (auto* a : active)
+                if (a) a->stop();
+        }
         for (auto& t : players)
             if (t.joinable()) t.join();
         for (Game& x : g) {
@@ -555,14 +854,14 @@ Result run_one(const Options& o, int run, const std::map<std::string, Rom>& roms
     }
     char b[400];
     snprintf(b, sizeof b,
-             "%s run %d %s %s,%s %.0fs connect-pause=%.2fs(side %d, %.1fs after plug) frames=%llu/%llu answered=%llu "
+             "%s run %d %s%s%s %s,%s %.0fs connect-pause=%.2fs(side %d, %.1fs after plug) frames=%llu/%llu answered=%llu "
              "stand-ins=%llu at-once=%llu carried=%llu late=%llu forgotten=%llu one-exchange=%llu longest-wait=%.0fms",
-             r.ok ? "PASS" : "FAIL", run, o.mode.c_str(), o.game[0].c_str(), o.game[1].c_str(), since(t0), pause, pause_side,
-             pause_at, (unsigned long long)counters.frames[0], (unsigned long long)counters.frames[1],
-             (unsigned long long)counters.answered, (unsigned long long)counters.stand_ins,
-             (unsigned long long)counters.withheld, (unsigned long long)counters.carried, (unsigned long long)counters.dropped_late,
-             (unsigned long long)counters.forgotten, (unsigned long long)counters.one_exchange,
-             counters.longest_wait * 1000);
+             r.ok ? "PASS" : "FAIL", run, o.mode.c_str(), unplug ? "@" : "", unplug ? o.at.c_str() : "", o.game[0].c_str(),
+             o.game[1].c_str(), since(t0), pause, pause_side, pause_at, (unsigned long long)counters.frames[0],
+             (unsigned long long)counters.frames[1], (unsigned long long)counters.answered,
+             (unsigned long long)counters.stand_ins, (unsigned long long)counters.withheld, (unsigned long long)counters.carried,
+             (unsigned long long)counters.dropped_late, (unsigned long long)counters.forgotten,
+             (unsigned long long)counters.one_exchange, counters.longest_wait * 1000);
     r.line = std::string(b) + extra + (r.line.empty() ? "" : "\n  " + r.line);
     relay.set_log([](const std::string&) {}); // nothing writes to the file after it is closed
     relay.set_trace(nullptr);
@@ -744,10 +1043,12 @@ int run_saves(int argc, char** argv) {
 
 int run(int argc, char** argv) {
     Options o;
-    check(argc >= 4, "usage: link-check cable trade|battle|soak <gameA>,<gameB> --mute --runtime-dir DIR --roms DIR "
-                     "--saves DIR --work DIR [--runs N] [--seed N] [--speed N]");
+    check(argc >= 4, "usage: link-check cable trade|battle|soak|stagger|unplug|off <gameA>,<gameB> --mute --runtime-dir DIR "
+                     "--roms DIR --saves DIR --work DIR [--at menu|block|animation|battle] [--runs N] [--seed N] [--speed N]");
     o.mode = argv[2];
-    check(o.mode == "trade" || o.mode == "battle" || o.mode == "soak" || o.mode == "stagger", "unknown mode " + o.mode);
+    check(o.mode == "trade" || o.mode == "battle" || o.mode == "soak" || o.mode == "stagger" || o.mode == "unplug" ||
+              o.mode == "off",
+          "unknown mode " + o.mode);
     const std::string pair = argv[3];
     const size_t comma = pair.find(',');
     check(comma != std::string::npos, "expected <gameA>,<gameB>");
@@ -772,9 +1073,16 @@ int run(int argc, char** argv) {
         else if (key == "--runs") o.runs = std::max(1, atoi(v.c_str()));
         else if (key == "--speed") o.speed = std::min(8.0, std::max(1.0, atof(v.c_str())));
         else if (key == "--seed") o.seed = (uint32_t)strtoul(v.c_str(), nullptr, 10);
+        else if (key == "--at") o.at = v;
         else throw std::runtime_error("unknown option " + key);
     }
     check(o.muted, "every game runs muted: --mute is required");
+    if (o.mode == "unplug")
+        check(std::find(std::begin(kPhases), std::end(kPhases), o.at) != std::end(kPhases),
+              "unplug needs --at menu|block|animation|battle");
+    else check(o.at.empty(), "--at is for unplug only");
+    // The pull checks run at real speed: the frame rate after it is judged against the wall clock.
+    if (o.mode == "unplug" || o.mode == "off") check(o.speed == 1, o.mode + " runs at --speed 1 only");
     check(!o.runtime.empty() && !o.roms.empty() && !o.saves.empty() && !o.work.empty(),
           "--runtime-dir, --roms, --saves and --work are required");
     check(app::commands_protected(platform::path_utf8(o.runtime / "retroarch.exe")),
@@ -795,8 +1103,9 @@ int run(int argc, char** argv) {
         fflush(stdout);
         passed += r.ok;
     }
-    printf("%s cable %s %s,%s: %d of %d runs passed\n", passed == o.runs ? "PASS" : "FAIL", o.mode.c_str(),
-           o.game[0].c_str(), o.game[1].c_str(), passed, o.runs);
+    const std::string mode = o.mode + (o.at.empty() ? "" : "@" + o.at);
+    printf("%s cable %s %s,%s: %d of %d runs passed\n", passed == o.runs ? "PASS" : "FAIL", mode.c_str(), o.game[0].c_str(),
+           o.game[1].c_str(), passed, o.runs);
     return passed == o.runs ? 0 : 1;
 }
 

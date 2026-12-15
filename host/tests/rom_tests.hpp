@@ -250,18 +250,12 @@ inline void test_carts_and_read_rom() {
     auto carts = app::carts_from(dir, entries, catalog, false, &dups);
     CHECK(carts.size() == 2 && dups.size() == 1 && dups[0] == "c-red-again.gb");
     if (carts.size() == 2) {
-        CHECK(carts[0].game.id == "pokered" && carts[0].source.file == dir / "a-red.gb" && !carts[0].has_build());
+        CHECK(carts[0].game.id == "pokered" && carts[0].source.file == dir / "a-red.gb");
         CHECK(carts[1].game.id == "pokeblue" && carts[1].source.inner == "Blue.gb");
         std::vector<uint8_t> bytes;
         std::string err;
         CHECK(app::read_rom(carts[0].source, &bytes, &err) && bytes == red);
         CHECK(app::read_rom(carts[1].source, &bytes, &err) && bytes == blue);
-        // A build of the same game is attached; one of another game is not.
-        app::InstalledGame build = fake_game("pokered");
-        build.exe = dir / "pokered.exe";
-        build.rom = dir / "copy.gb";
-        app::attach_builds(carts, {build});
-        CHECK(carts[0].has_build() && carts[0].rom == dir / "copy.gb" && !carts[1].has_build());
         // The file changed since the scan: not used.
         write_bytes(dir / "a-red.gb", blue);
         CHECK(!app::read_rom(carts[0].source, &bytes, &err) && bytes.empty());
@@ -434,20 +428,18 @@ inline void test_dex_pictures_from_zip() {
     CHECK(s.game_id.empty() && s.problems.size() == 1);
 }
 
-inline void test_transfer_pak_needs_a_build() {
+inline void test_transfer_pak_needs_a_dump() {
     app::DataPaths paths{fresh_dir("roms-pak")};
     app::SaveLibrary lib(paths);
     std::string err;
     lib.load(&err);
     std::vector<app::InstalledGame> games = {fake_game("pokered"), fake_game("pokeblue"), fake_game("pokeyellow")};
-    games[0].rom = "roms/pokered.gb"; // a build's copy
-    games[2].source = app::RomSource{"roms/yellow.zip", "yellow.gbc", std::string(40, 'b')}; // in the ROMs folder
+    games[0].source = app::RomSource{"roms/red.gb", "", ""}; // in the folder, not known
+    games[2].source = app::RomSource{"roms/yellow.zip", "yellow.gbc", std::string(40, 'b')}; // a known dump
     lib.set_installed(games);
-    // A build of Stadium is given a build's copy, the game runtime a known dump; Blue's ROM is nowhere.
-    const auto build = app::pak::offered(lib, games);
-    CHECK(build.size() == 1 && build[0].game_id == "pokered");
-    const auto runtime = app::pak::offered(lib, games, true);
-    CHECK(runtime.size() == 1 && runtime[0].game_id == "pokeyellow");
+    // Stadium is given a known dump in the ROMs folder only; Blue's ROM is nowhere.
+    const auto carts = app::pak::offered(lib, games);
+    CHECK(carts.size() == 1 && carts[0].game_id == "pokeyellow");
 }
 
 // The player's own dumps, when their folder is given: only read.
@@ -484,6 +476,25 @@ inline void test_real_roms_folder() {
     }
     const auto set = app::dex::load_pictures(carts);
     CHECK(set.game_id == "pokecrystal" && set.pictures.size() == 251);
+    // Each Game Boy cartridge alone gives all its pictures, as many as the Pokedex it makes; a
+    // Nintendo 64 one gives none.
+    int decoded = 0;
+    for (const auto& c : carts) {
+        const auto one = app::dex::load_pictures({c});
+        const int size = app::dex::dex_size({c});
+        const bool gb = c.game.platform == "gb";
+        printf("  pictures of %s: %zu (Pokedex of %d)%s\n", c.game.id.c_str(), one.pictures.size(), size,
+               one.problems.empty() ? "" : (" " + one.problems[0]).c_str());
+        CHECK(size == (gb && app::dex::game_slot(c.game.id) >= app::dex::kFirstGen2Slot ? 251 : 151));
+        if (gb) {
+            CHECK(one.game_id == c.game.id && (int)one.pictures.size() == size && one.problems.empty());
+            for (const auto& pic : one.pictures) CHECK(!pic.rgba.empty());
+            decoded++;
+        } else {
+            CHECK(one.game_id.empty() && one.pictures.empty());
+        }
+    }
+    CHECK(decoded == 6);
     CHECK(listing(dir) == before); // nothing written
 }
 

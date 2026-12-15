@@ -91,16 +91,6 @@ bool split(const std::vector<uint8_t>& file, std::vector<uint8_t>* sram, std::ve
     return true;
 }
 
-bool engine_from_block(const std::vector<uint8_t>& block, std::vector<uint8_t>* rtc) {
-    if (block.size() != kClockBlockSize) return false;
-    rtc->assign(kEngineClockSize, 0);
-    put_le(rtc->data(), kEngineMagic, 4);
-    put_le(rtc->data() + 4, kEngineVersion, 4);
-    put_le(rtc->data() + kEngineTime, get_le(&block[kBlockTime], 8), 8);
-    for (size_t i = 0; i < kRegisters; i++) (*rtc)[kEngineRegisters + i] = block[i * 4];
-    return true;
-}
-
 bool block_from_engine(const std::vector<uint8_t>& rtc, std::vector<uint8_t>* block) {
     if (rtc.size() != kEngineClockSize || get_le(&rtc[0], 4) != kEngineMagic || get_le(&rtc[4], 4) != kEngineVersion)
         return false;

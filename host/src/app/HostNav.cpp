@@ -156,11 +156,6 @@ Use pad_use(const Gate& g, ControllerKind kind, int index, int key) {
     return Use::Host;
 }
 
-void add_routed_pads(Gate& g, const InputRouting& r, const std::vector<int>& keys) {
-    for (int key : keys)
-        if (pad_game(r, key) >= 0 && !has(g.game_pads, key)) g.game_pads.push_back(key);
-}
-
 int next_game(const std::vector<bool>& live, int focus, int dir) {
     const int n = (int)live.size();
     if (n == 0 || (dir != 1 && dir != -1)) return -1;

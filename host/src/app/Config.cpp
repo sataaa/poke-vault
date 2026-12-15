@@ -96,8 +96,8 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     read_bindings(b["gamepad"], out->bindings.generic);
     sanitize(out->bindings);
     out->saves_dir = j["savesDir"].as_string("");
-    out->install_root = j["installRoot"].as_string("");
     out->roms_folder = j["romsFolder"].as_string("");
+    out->old_games_folder = j["installRoot"].as_string("");
     out->setup_done = j["setupDone"].as_bool(false);
     out->shell_tips = std::clamp(j["shellTips"].as_int(0), 0, 3);
     // A config without a valid profile name sends the player through onboarding again.
@@ -128,7 +128,6 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     b.set("gamepad", bindings_json(c.bindings.generic));
     j.set("bindings", b);
     j.set("savesDir", c.saves_dir);
-    j.set("installRoot", c.install_root);
     j.set("romsFolder", c.roms_folder);
     j.set("setupDone", c.setup_done);
     j.set("shellTips", c.shell_tips);

@@ -11,7 +11,7 @@
 #   PV_SKIP_TESTS  set to 1 to skip the host unit tests
 #   PV_FORCE_TESTS set to 1 to run the tests even when nothing they use changed since they
 #                  last passed
-#   PV_LINK_CHECK  set to 1 to also build link-check.exe (the checks of the recompiled games)
+#   PV_LINK_CHECK  set to 1 to also build link-check.exe (the checks with real games)
 #   PV_REFERENCE_SAVES  folder of real Gen 1 .sav files the tests also read
 #                  (default <build dir>/../reference/saves, used when it exists)
 #   PV_ROMS_DIR    the player's ROMs folder: the tests also scan it (only read, nothing is copied)
@@ -22,9 +22,6 @@
 # Builds are incremental: sources are copied into the build folder only when they changed
 # (keeping their times), and MSBuild compiles only what changed. build.log ends with the
 # time of each stage.
-#
-# The tests also decode the Pokédex pictures of the games in the install
-# folder's games/, when it exists.
 #
 # Downloads the pinned OpenSiv3D SDK and project template, the Kosugi Maru font
 # and the UI sounds (each checked against its SHA-256 in pins.env), generates
@@ -101,7 +98,8 @@ sync "$REPO/host/tests/" "$PROJ/tests/"
 sync "$REPO/host/helper/" "$PROJ/helper/"
 sync "$REPO/tools/link-check/" "$PROJ/link-check/"
 sync "$REPO/tools/firewall-check/" "$PROJ/firewall-check/"
-sync "$REPO/protocol/pvproto.h" "$REPO/protocol/games.json" "$REPO/protocol/runtime.json" "$PROJ/protocol/"
+rm -f "$PROJ/protocol/pvproto.h" # older versions had the games' protocol there
+sync "$REPO/protocol/games.json" "$REPO/protocol/runtime.json" "$PROJ/protocol/"
 sync "$TPL/stdafx.h" "$TPL/stdafx.cpp" "$PROJ/"
 sync "$TPL/App/engine/" "$PROJ/App/engine/"
 python3 "$HERE/gen_project.py" "$TPL" "$PROJ"
@@ -156,7 +154,6 @@ if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
     REF_SAVES="${PV_REFERENCE_SAVES:-$BUILD/../reference/saves}"
     TEST_ARGS=("protocol\\games.json" "" "" "" "" "")
     if [[ -d "$REF_SAVES" ]]; then TEST_ARGS[1]="$(wslpath -w "$REF_SAVES")"; fi
-    if [[ -d "$APP/games" ]]; then TEST_ARGS[2]="$(wslpath -w "$APP/games")"; fi
     if [[ -n "${PV_ROMS_DIR:-}" ]]; then TEST_ARGS[5]="$(wslpath -w "$PV_ROMS_DIR")"; fi
     if [[ -n "${PV_RUNTIME_ARCHIVES:-}" ]]; then
         TEST_ARGS[3]="$(wslpath -w "$PV_RUNTIME_ARCHIVES")"
@@ -167,7 +164,7 @@ if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
     STAMP="$BUILD/tests.passed"
     KEY="$( { sha256sum "$TESTS_EXE" "$PROJ/protocol/games.json" "$PROJ/protocol/runtime.json" "$PROJ"/tests/golden/*
               printf '%s\n' "${TEST_ARGS[@]}" "${PV_RUNTIME_DOWNLOAD_ROOT:-}"
-              for d in "$REF_SAVES" "$APP/games" "${PV_ROMS_DIR:-}"; do [[ -n "$d" && -d "$d" ]] && find "$d" -type f -printf '%P %s %T@\n' | sort; done
+              for d in "$REF_SAVES" "${PV_ROMS_DIR:-}"; do [[ -n "$d" && -d "$d" ]] && find "$d" -type f -printf '%P %s %T@\n' | sort; done
               true; } | sha256sum | cut -d' ' -f1)"
     # The runtime install tests use folders outside the build: they always run when asked for.
     if [[ -n "${PV_RUNTIME_ARCHIVES:-}${PV_RUNTIME_DOWNLOAD_ROOT:-}" ]]; then PV_FORCE_TESTS=1; fi
@@ -197,8 +194,7 @@ sed "s/\r\?$/\r/" "$REPO/tools/firewall-check/firewall-check.bat" > "$BUILD/../f
 if [[ "${PV_LINK_CHECK:-0}" == 1 ]]; then
     mkdir -p "$BUILD/../link-check"
     cp "$PROJ/out/link-check/link-check.exe" "$REPO/protocol/games.json" "$BUILD/../link-check/"
-    rm -rf "$BUILD/../link-check/scripts"
-    cp -r "$REPO/tools/pvprobe/scripts/stadium-pak" "$BUILD/../link-check/scripts"
+    rm -rf "$BUILD/../link-check/scripts" # older versions copied Stadium's step files there
 fi
 
 # Install.

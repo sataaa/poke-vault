@@ -256,21 +256,32 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
 }
 
 // The library used to keep a Gen 2 save's clock as <save stem>.rtc beside it.
-// Moves each one into the block at the end of its save.
+// Moves each one into the block at the end of its save. One that cannot be folded in is moved
+// once into old-clock-files\ in the data folder (never deleted), so it is not looked at again.
+// (Not into quarantine\: every file there would be offered as a set-aside copy of a save.)
 void SaveLibrary::fold_old_clocks_locked() {
     std::error_code ec;
     for (const auto& [id, r] : m_saves) {
         if (r.deleted || !game_has_clock(r.game_id)) continue;
         const fs::path sav = canonical_locked(r), rtc = rtc_companion(sav);
         if (!fs::is_regular_file(rtc, ec) || !fs::is_regular_file(sav, ec)) continue;
-        auto leave = [&](const std::string& why) {
-            PV_LOG("old clock file %s left in place: %s", path_utf8(rtc).c_str(), why.c_str());
+        auto leave = [&](const std::string& why, bool for_good = true) {
+            if (!for_good) { // may work at the next start
+                PV_LOG("old clock file %s left in place: %s", path_utf8(rtc).c_str(), why.c_str());
+                return;
+            }
+            const fs::path to = m_paths.root / "old-clock-files" / (path_utf8(rtc.stem()) + "-" + platform::timestamp_compact() + ".rtc");
+            std::error_code e2;
+            fs::create_directories(to.parent_path(), e2);
+            fs::rename(rtc, to, e2);
+            PV_LOG("old clock file %s not folded into its save (%s): %s", path_utf8(rtc).c_str(), why.c_str(),
+                   e2 ? ("left in place, " + e2.message()).c_str() : ("moved to " + path_utf8(to)).c_str());
         };
         bool ok_rtc = false, ok_sav = false;
         const std::vector<uint8_t> clock = platform::read_bytes(rtc, &ok_rtc);
         std::vector<uint8_t> data = platform::read_bytes(sav, &ok_sav), sram, have, block;
         if (!ok_rtc || !ok_sav) {
-            leave("cannot read it or its save");
+            leave("cannot read it or its save", false);
             continue;
         }
         if (!gen2::block_from_engine(clock, &block)) {
@@ -285,7 +296,7 @@ void SaveLibrary::fold_old_clocks_locked() {
             data.insert(data.end(), block.begin(), block.end());
             std::string err;
             if (!platform::write_file_atomic(sav, data.data(), data.size(), &err)) {
-                leave(err);
+                leave(err, false);
                 continue;
             }
             PV_LOG("clock of save '%s' moved from its .rtc file into the save", id.c_str());
@@ -294,7 +305,7 @@ void SaveLibrary::fold_old_clocks_locked() {
             continue;
         } // else: an earlier fold stopped before removing the .rtc
         fs::remove(rtc, ec);
-        if (ec) leave(ec.message());
+        if (ec) leave(ec.message(), false);
     }
 }
 
@@ -419,8 +430,7 @@ bool SaveLibrary::is_locked(const std::string& save_id) const {
     return m_locks.count(save_id) > 0;
 }
 
-bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err,
-                                       ClockFile clock) {
+bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::path& working, std::string* err) {
     const std::optional<SaveRecord> rec = record(save_id);
     if (!rec) {
         if (err) *err = "no save record '" + save_id + "'";
@@ -446,8 +456,7 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
     const bool staged = n64::staged_cart(working);
     if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
         data = std::move(sram);
-        const bool made = !staged && (clock == ClockFile::Gambatte ? gen2::gambatte_from_block(block, unix_now(), &rtc)
-                                                                   : gen2::engine_from_block(block, &rtc));
+        const bool made = !staged && gen2::gambatte_from_block(block, unix_now(), &rtc);
         if (made &&
             !platform::write_file_atomic(rtc_companion(working), rtc.data(), rtc.size(), err))
             return false;

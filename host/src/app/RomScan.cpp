@@ -221,17 +221,6 @@ std::vector<InstalledGame> carts_from(const fs::path& folder, const std::vector<
     return out;
 }
 
-void attach_builds(std::vector<InstalledGame>& carts, const std::vector<InstalledGame>& builds) {
-    for (InstalledGame& c : carts)
-        for (const InstalledGame& b : builds)
-            if (b.game.id == c.game.id) {
-                c.install_dir = b.install_dir;
-                c.exe = b.exe;
-                c.rom = b.rom;
-                c.build_info = b.build_info;
-            }
-}
-
 bool read_rom(const RomSource& source, std::vector<uint8_t>* out, std::string* err) {
     out->clear();
     if (source.file.empty()) {

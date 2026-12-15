@@ -168,6 +168,12 @@ inline void run(const fs::path& golden_dir) {
     CHECK(value_of(cfg, "input_quit_gamepad_combo") == "0");
     for (const auto& [k, v] : cfg)
         if (starts_with(k, "input_")) CHECK(v != "f1" && v != "f2" && v != "f3" && v != "f4" && v != "escape");
+    // ...not even when Game Boy buttons are forced onto them behind the Settings validator's back.
+    app::RetroArchSession forced = s;
+    const int host_keys[] = {0x70, 0x71, 0x72, 0x73, 0x1B};
+    for (size_t b = 0; b < forced.keys.size(); b++) forced.keys[b] = host_keys[b % 5];
+    for (const auto& [k, v] : app::retroarch_settings(forced))
+        if (starts_with(k, "input_")) CHECK(v != "f1" && v != "f2" && v != "f3" && v != "f4" && v != "escape");
 
     // The player's keys.
     CHECK(value_of(cfg, "input_player1_a") == "x");
@@ -276,25 +282,20 @@ inline void run(const fs::path& golden_dir) {
 
     g_test = "play route";
     using app::PlayRoute;
-    CHECK(app::play_route("gb", "gambatte", true, true, false) == PlayRoute::Runtime);
-    CHECK(app::play_route("gb", "gambatte", true, true, true) == PlayRoute::Runtime);   // the runtime replaces the build
-    CHECK(app::play_route("gb", "gambatte", false, true, true) == PlayRoute::Build);    // no session layout for its save
-    CHECK(app::play_route("gb", "gambatte", false, true, false) == PlayRoute::None);
-    CHECK(app::play_route("gb", "gambatte", true, false, true) == PlayRoute::Build);    // no ROM in the folder (tests, tools)
-    CHECK(app::play_route("n64", "mupen64plus_next", false, true, true) == PlayRoute::Build);
-    CHECK(app::play_route("n64", "mupen64plus_next", false, true, false) == PlayRoute::None);
-    CHECK(app::play_route("gb", "mgba", true, true, false) == PlayRoute::None);
+    CHECK(app::play_route("gb", "gambatte", true, true) == PlayRoute::Runtime);
+    CHECK(app::play_route("gb", "gambatte", false, true) == PlayRoute::None); // no session layout for its save
+    CHECK(app::play_route("gb", "gambatte", true, false) == PlayRoute::None); // no ROM in the folder
+    CHECK(app::play_route("n64", "mupen64plus_next", false, true) == PlayRoute::None);
+    CHECK(app::play_route("gb", "mgba", true, true) == PlayRoute::None);
     for (const char* game : {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"}) {
         CHECK(app::has_session_layout(game));
-        CHECK(app::play_route("gb", "gambatte", app::has_session_layout(game), true, false) == PlayRoute::Runtime);
+        CHECK(app::play_route("gb", "gambatte", app::has_session_layout(game), true) == PlayRoute::Runtime);
     }
     // Both Stadiums play in the game runtime.
     CHECK(app::has_session_layout("pokestadium") && app::has_session_layout("pokestadium2"));
-    CHECK(app::play_route("n64", "mupen64plus_next", true, true, true) == PlayRoute::Runtime);
-    CHECK(app::play_route("n64", "mupen64plus_next", true, false, true) == PlayRoute::Build);
+    CHECK(app::play_route("n64", "mupen64plus_next", true, true) == PlayRoute::Runtime);
+    CHECK(app::play_route("n64", "mupen64plus_next", true, false) == PlayRoute::None);
     CHECK(!app::has_session_layout("other"));
-    CHECK(app::session_clock_file(true) == app::ClockFile::Gambatte);
-    CHECK(app::session_clock_file(false) == app::ClockFile::Engine);
 
     g_test = "command ports";
     app::LoopbackPort first, second;

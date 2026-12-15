@@ -99,12 +99,9 @@ struct Gate {
     bool capturing = false;          // Settings waits for a button to bind
     std::vector<int> runtime_slots;  // the XInput slot of each live game in the game runtime (-1: none)
     bool generic_connected = false;  // a controller that is not XInput is connected
-    std::vector<int> game_pads;      // pad keys a recompiled game is fed this frame (its own, a port, the focused one)
+    std::vector<int> game_pads;      // pad keys a game holds besides its slot (Stadium's controller ports)
     int menu_pad = -1;               // the pad key that drives an open handheld menu
 };
-// The controllers of `keys` that `r` feeds to a recompiled game go to g.game_pads: the same rule
-// for both, so a controller never moves a game and the host UI at once.
-void add_routed_pads(Gate& g, const InputRouting& r, const std::vector<int>& keys);
 enum class Use { Host, Game, Off };
 // Off: the window is in the background or Settings waits for a button. Game: a running game reads
 // it (its slot, its own controller or a Stadium port), or may (a generic controller while the game

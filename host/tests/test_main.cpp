@@ -2,7 +2,7 @@
 // parsing, the save library (commit, quarantine, many saves per game,
 // backups), Gen 1 and Gen 2 save reading, the Gen 2 clock, the end-of-session save rules, config
 // loading, input mapping, the running-games stage rules, the Nintendo 64
-// rules (its save, input, ports, TV and starts), the Transfer Pak (its saves stored all or
+// rules (its save, ports, TV and starts), the Transfer Pak (its saves stored all or
 // none, the picker, controllers in a dialog), the link cables, pixel conversion, and the
 // Pokédex (owned species across saves, decoding pictures from a ROM), and the game runtime
 // setup (pins, SHA-256, download, resume, check, repair, update; see runtime_tests.hpp), and the
@@ -13,17 +13,16 @@
 // folder (hashes, zips, the scan and its watch; rom_tests.hpp), and the game runtime session (the
 // generated RetroArch config against tests/golden, which way each game plays; retroarch_tests.hpp).
 //
-//   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [folder of installed games]
+//   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [""]
 //              [folder holding the pinned runtime archives] [work folder for installing them]
 //              [the player's ROMs folder, only read]
 //
 // The first optional folder adds checks against real saves (every *.sav in it must
-// be a valid Gen 1 save). The second one, the app's games folder, checks that the
-// pictures of every game installed there can be decoded. Pass "" to leave out
-// the first. None of these files are part of the repository.
+// be a valid Gen 1 save). The third argument is not used any more; pass "". Pass "" to
+// leave out any folder. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkBroker,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,Achievements}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,Dpapi}.cpp -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -52,7 +51,7 @@
 #include "app/Gen2Save.hpp"
 #include "app/InputMap.hpp"
 #include "app/Json.hpp"
-#include "app/LinkBroker.hpp"
+#include "app/LinkRules.hpp"
 #include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
 #include "app/SessionPolicy.hpp"
@@ -98,7 +97,6 @@ static void write_file(const fs::path& p, const std::string& s) {
 
 static std::string games_json_path;
 static std::string reference_saves_dir;
-static std::string installed_games_dir;
 
 // --- catalogue --------------------------------------------------------------
 
@@ -109,22 +107,18 @@ static void test_games_json() {
     CHECK(games.size() == 8);
     if (games.size() == 8) {
         CHECK(games[0].id == "pokered");
-        CHECK(games[0].exe == "pokered.exe");
-        CHECK(games[0].rom_file == "pokered.gb");
         CHECK(games[0].title == "Pok\xC3\xA9mon Red Version");
         CHECK(games[0].platform == "gb");
-        CHECK(games[2].rom_file == "pokeyellow.gbc");
+        CHECK(games[2].id == "pokeyellow");
         CHECK(games[3].id == "pokegold");
-        CHECK(games[3].rom_file == "pokegold.gbc");
         CHECK(games[4].id == "pokesilver");
         CHECK(games[5].id == "pokecrystal");
-        CHECK(games[5].exe == "pokecrystal.exe");
         CHECK(games[5].platform == "gb");
         CHECK(games[6].id == "pokestadium");
         CHECK(games[6].platform == "n64");
         CHECK(games[6].core == "mupen64plus_next" && games[0].core == "gambatte");
         CHECK(games[6].transfer_pak_games.size() == 3 && games[6].own_save_size == 0x20000);
-        CHECK(games[7].id == "pokestadium2" && games[7].exe.empty() && games[7].platform == "n64");
+        CHECK(games[7].id == "pokestadium2" && games[7].platform == "n64");
         CHECK(games[7].transfer_pak_games.size() == 6 && games[7].accepted.size() == 1);
         CHECK(games[7].accepted[0].rom_sha1 == "d8343e69a7dc63b869cf6361d87cde64444281d3");
         for (const auto& g : games) CHECK(!g.accepted.empty() && g.accepted[0].rom_sha1.size() == 40 && g.accepted[0].rom_size > 0);
@@ -133,70 +127,13 @@ static void test_games_json() {
     CHECK(!err.empty());
     auto none = app::parse_games_json("{\"games\": [{\"id\": \"x\"}]}", &err);
     CHECK(none.empty()); // no accepted dump: dropped
-}
-
-static void test_build_info() {
-    auto kv = app::parse_build_info(
-        "gameId=pokered\r\nengine=https://example/x.git@abc\n\nvcpkg=5f9 msvc=14.44 spoke=ON\n# note\nbuilt=2026\n");
-    CHECK(kv["gameId"] == "pokered");
-    CHECK(kv["engine"] == "https://example/x.git@abc");
-    CHECK(kv["msvc"] == "14.44");
-    CHECK(kv["spoke"] == "ON");
-    CHECK(kv["built"] == "2026");
-    CHECK(kv.count("# note") == 0);
-}
-
-static void test_scan() {
-    std::string err;
-    auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
-    fs::path root = fresh_dir("install");
-    // Red: valid. Blue: no BUILD-INFO. Yellow: wrong gameId. Stadium: absent. Junk: unknown folder.
-    for (const char* rom : {"pokered/pokered.gb", "pokeblue/pokeblue.gb", "pokeyellow/pokeyellow.gbc"})
-        write_file(root / rom, "ROM");
-    write_file(root / "pokered" / "pokered.exe", "MZ");
-    write_file(root / "pokered" / "BUILD-INFO.txt", "gameId=pokered\nmsvc=14.44\n");
-    write_file(root / "pokeblue" / "pokeblue.exe", "MZ");
-    write_file(root / "pokeyellow" / "pokeyellow.exe", "MZ");
-    write_file(root / "pokeyellow" / "BUILD-INFO.txt", "gameId=pokered\n");
-    write_file(root / "junk" / "BUILD-INFO.txt", "gameId=junk\n");
-    auto r = app::scan_install_root(root, catalog);
-    CHECK(r.games.size() == 1);
-    if (!r.games.empty()) {
-        CHECK(r.games[0].game.id == "pokered");
-        CHECK(r.games[0].build_info.at("msvc") == "14.44");
-        CHECK(r.games[0].exe.filename() == "pokered.exe");
-    }
-    CHECK(r.skipped.size() == 3);
-
-    // Missing exe with a valid BUILD-INFO is skipped too.
-    write_file(root / "pokeblue" / "BUILD-INFO.txt", "gameId=pokeblue\n");
-    fs::remove(root / "pokeblue" / "pokeblue.exe");
-    r = app::scan_install_root(root, catalog);
-    CHECK(r.games.size() == 1);
-
-    // All three valid: catalogue order, whatever the folder order.
-    write_file(root / "pokeblue" / "pokeblue.exe", "MZ");
-    write_file(root / "pokeyellow" / "BUILD-INFO.txt", "gameId=pokeyellow\n");
-    r = app::scan_install_root(root, catalog);
-    CHECK(r.games.size() == 3);
-    if (r.games.size() == 3) CHECK(r.games[2].rom.filename() == "pokeyellow.gbc");
-
-    // A game whose ROM was not installed next to it is skipped.
-    fs::remove(root / "pokeblue" / "pokeblue.gb");
-    r = app::scan_install_root(root, catalog);
-    CHECK(r.games.size() == 2);
-    write_file(root / "pokeblue" / "pokeblue.gb", "ROM");
-    r = app::scan_install_root(root, catalog);
-    CHECK(r.games.size() == 3);
-    if (r.games.size() == 3) {
-        CHECK(r.games[0].game.id == "pokered");
-        CHECK(r.games[1].game.id == "pokeblue");
-        CHECK(r.games[2].game.id == "pokeyellow");
-    }
-
-    // Empty and missing roots: no cartridges.
-    CHECK(app::scan_install_root(fresh_dir("empty"), catalog).games.empty());
-    CHECK(app::scan_install_root(g_tmp_root / "does-not-exist", catalog).games.empty());
+    // An older catalogue's build keys ("exe", "romFile", "protocolVersion") are ignored.
+    auto old = app::parse_games_json(
+        "{\"protocolVersion\": 2, \"games\": [{\"id\": \"pokered\", \"system\": \"gb\", \"core\": \"gambatte\", "
+        "\"exe\": \"pokered.exe\", \"romFile\": \"pokered.gb\", \"accepted\": [{\"romSize\": 1048576, "
+        "\"romSha1\": \"ea9bcae617fdf159b045185467ae58b2e4a48b9a\"}]}]}",
+        &err);
+    CHECK(err.empty() && old.size() == 1 && old[0].id == "pokered" && old[0].core == "gambatte");
 }
 
 static void test_cart_label() {
@@ -215,8 +152,6 @@ static void test_cart_label() {
 static app::InstalledGame fake_game(const std::string& id) {
     app::InstalledGame g;
     g.game.id = id;
-    g.game.exe = id + ".exe";
-    g.game.rom_file = id + ".gb";
     return g;
 }
 
@@ -671,18 +606,19 @@ static void test_gen2_formats() {
 static void test_gen2_clock_conversion() {
     using namespace app::gen2;
     std::vector<uint8_t> out, sram, block;
+    // The engine clock file of the earlier recompiled games, still found in old data folders.
     CHECK(block_from_engine(engine_clock(), &out) && out == clock_block());
-    CHECK(engine_from_block(clock_block(), &out) && out == engine_clock());
     // The engine's own cycle count and latch state have no place in the block.
     std::vector<uint8_t> running = engine_clock();
     running[16] = 0x2C;
     running[34] = 1;
     CHECK(block_from_engine(running, &out) && out == clock_block());
     // A time past 2^32 survives.
-    std::vector<uint8_t> late = clock_block();
-    late[44] = 1;
-    CHECK(engine_from_block(late, &out) && out[12] == 1);
-    CHECK(block_from_engine(out, &block) && block == late);
+    std::vector<uint8_t> late = engine_clock();
+    late[12] = 1;
+    std::vector<uint8_t> want = clock_block();
+    want[44] = 1;
+    CHECK(block_from_engine(late, &block) && block == want);
 
     // Not a clock file: wrong size, magic or version.
     std::vector<uint8_t> bad = engine_clock();
@@ -695,7 +631,6 @@ static void test_gen2_clock_conversion() {
     bad[4] = 2;
     CHECK(!block_from_engine(bad, &out));
     CHECK(!block_from_engine({}, &out));
-    CHECK(!engine_from_block({}, &out));
 
     // Splitting: no block, 48 bytes, and 44 bytes widened to 48.
     const std::vector<uint8_t> d = make_gen2(false);
@@ -812,7 +747,7 @@ static void test_gambatte_session_round_trip() {
     const std::vector<uint8_t> sram = make_gen2(false, 7);
     const std::vector<uint8_t> ten = app::gen2::make_block(3 * 86400 + 10 * 3600, false, (uint64_t)(now - 7200));
     write_bytes(canonical, sram + ten);
-    const std::vector<app::SaveUse> uses = {app::SaveUse{sid, working, 0, app::ClockFile::Gambatte}};
+    const std::vector<app::SaveUse> uses = {app::SaveUse{sid, working, 0}};
 
     // Start: the save RAM byte for byte, and the clock two hours on.
     app::SessionSaves first(lib, "pokegold-1", uses);
@@ -832,7 +767,7 @@ static void test_gambatte_session_round_trip() {
     // A clock without a block yet: none is written, and the game's own clock is kept at the end.
     write_bytes(canonical, sram);
     fs::remove_all(working.parent_path());
-    CHECK(lib.prepare_working_copy(sid, working, &err, app::ClockFile::Gambatte));
+    CHECK(lib.prepare_working_copy(sid, working, &err));
     CHECK(platform::read_bytes(working) == sram && !fs::exists(rtc));
     write_le_file(rtc, now - 42);
     CHECK(lib.commit_all(uses).ok);
@@ -840,10 +775,12 @@ static void test_gambatte_session_round_trip() {
     CHECK(stored.size() == 0x8000 + 48 && app::gen2::split(stored, &back, &block) && back == sram);
     CHECK(app::gen2::read_block(block, &c) && c.seconds == 42);
 
-    // The recompiled engine's sessions still get its own form.
-    write_bytes(canonical, sram + clock_block());
-    CHECK(lib.prepare_working_copy(sid, working, &err));
-    CHECK(platform::read_bytes(rtc) == engine_clock());
+    // A working copy an older version left with the engine's clock file is still stored with its clock.
+    write_bytes(working, sram);
+    write_bytes(rtc, engine_clock());
+    CHECK(lib.commit_all(uses).ok);
+    stored = platform::read_bytes(canonical);
+    CHECK(app::gen2::split(stored, &back, &block) && back == sram && block == clock_block());
 
     // A crash: the pair is set aside, and recovering it rebuilds the block at that time.
     write_bytes(working, sram);
@@ -994,8 +931,12 @@ static void test_gen2_session_round_trip() {
     fs::remove_all(working.parent_path());
     CHECK(lib.prepare_working_copy(sid, working, &err));
     CHECK(platform::read_bytes(working) == second);
-    CHECK(platform::read_bytes(rtc) == engine_clock(9));
+    CHECK(platform::read_bytes(rtc).size() == 8); // the core's own clock file
     CHECK(!lib.differs_from_canonical(sid, working));
+    CHECK(lib.commit(sid, working, &err));
+    std::vector<uint8_t> back, block;
+    app::gen2::BlockClock clock;
+    CHECK(app::gen2::split(platform::read_bytes(canonical), &back, &block) && back == second && app::gen2::read_block(block, &clock));
 
     // A clock file that is not one, or none at all: saved without a block.
     write_file(rtc, "garbage");
@@ -1183,10 +1124,21 @@ static void test_gen2_old_clock_files() {
     lib.load(&err);
     CHECK(platform::read_bytes(s / "pokegold.sav") == gold + clock_block());
     CHECK(!fs::exists(s / "pokegold.rtc"));
+    // One that cannot be folded in is moved aside once, into old-clock-files, never deleted.
+    auto aside = [&] {
+        std::vector<std::string> out;
+        std::error_code ec;
+        for (auto e = fs::directory_iterator(paths.root / "old-clock-files", ec); !ec && e != fs::directory_iterator(); e.increment(ec))
+            out.push_back(platform::read_text(e->path()));
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const std::string bad_text(bad_magic.begin(), bad_magic.end());
     CHECK(platform::read_bytes(s / (second + ".sav")) == gold);
-    CHECK(platform::read_text(s / (second + ".rtc")) == "CLOCK");
+    CHECK(!fs::exists(s / (second + ".rtc")));
     CHECK(platform::read_bytes(s / "pokecrystal.sav") == crystal);
-    CHECK(platform::read_bytes(s / "pokecrystal.rtc") == bad_magic);
+    CHECK(!fs::exists(s / "pokecrystal.rtc"));
+    CHECK((aside() == std::vector<std::string>{"CLOCK", bad_text}));
     CHECK(platform::read_bytes(s / "pokesilver.sav") == gold + clock_block());
     CHECK(!fs::exists(s / "pokesilver.rtc"));
     CHECK(platform::read_bytes(s / "pokered.sav") == red);
@@ -1197,7 +1149,14 @@ static void test_gen2_old_clock_files() {
     app::SaveLibrary again(paths);
     again.load(&err);
     CHECK(platform::read_bytes(s / "pokegold.sav") == gold + clock_block());
-    CHECK(fs::exists(s / "pokegold.rtc"));
+    CHECK(!fs::exists(s / "pokegold.rtc"));
+    const std::vector<uint8_t> e30 = engine_clock(30);
+    const std::vector<std::string> now = aside();
+    CHECK(now.size() == 3 && std::count(now.begin(), now.end(), std::string(e30.begin(), e30.end())) == 1);
+    // Nothing more to do at the next start.
+    app::SaveLibrary third(paths);
+    third.load(&err);
+    CHECK(aside().size() == 3 && platform::read_bytes(s / "pokegold.sav") == gold + clock_block());
 }
 
 static void test_revision_changes() {
@@ -1653,6 +1612,106 @@ static void test_old_library_json() {
     CHECK(again.record("pokered")->last_played == "2026-11-30 21:00");
 }
 
+// A data folder left by the app's earlier recompiled games: its config, its library with a clock
+// file beside a Gen 2 save, a stale lock whose copy has the engine's clock, and a save whose game
+// has no ROM. All of it still loads.
+static void test_old_data_folder() {
+    const fs::path root = fresh_dir("old-data-folder");
+    app::DataPaths paths{root};
+    write_file(root / "config.json",
+               "{\"profileName\":\"Sata\",\"installRoot\":\"D:\\\\games\\\\poke-vault\\\\app\",\"theme\":\"ultraball\","
+               "\"appVolume\":55,\"lastAppVolume\":55}");
+    app::Config c;
+    std::string err;
+    CHECK(app::load_config(root / "config.json", &c, &err));
+    CHECK(c.profile_name == "Sata" && c.theme == "ultraball" && c.app_volume == 55 && c.last_app_volume == 55);
+    CHECK(c.old_games_folder == "D:\\games\\poke-vault\\app"); // only to say it is no longer used
+    CHECK(app::save_config(root / "config.json", c, &err));
+    CHECK(platform::read_text(root / "config.json").find("installRoot") == std::string::npos);
+    app::Config again;
+    CHECK(app::load_config(root / "config.json", &again, &err) && again.old_games_folder.empty() && again.theme == "ultraball");
+
+    const fs::path session = paths.sessions() / "pokesilver-3";
+    const fs::path working = session / "pokesilver.sav";
+    std::string lock_path = platform::path_utf8(working);
+    std::string escaped;
+    for (char ch : lock_path) {
+        if (ch == '\\' || ch == '"') escaped += '\\';
+        escaped += ch;
+    }
+    write_file(paths.library(),
+               "{\"version\": 1, \"installed\": [{\"id\": \"pokered\"}, {\"id\": \"pokegold\"}, {\"id\": \"pokesilver\"}, {\"id\": \"pokecrystal\"}],\n"
+               " \"saves\": [{\"id\": \"pokered\", \"gameId\": \"pokered\", \"file\": \"pokered.sav\", \"lastPlayed\": \"2026-10-01 20:00\"},\n"
+               "  {\"id\": \"pokecrystal\", \"gameId\": \"pokecrystal\", \"file\": \"pokecrystal.sav\", \"lastPlayed\": \"2026-10-04 20:00\"},\n"
+               "  {\"id\": \"pokegold\", \"gameId\": \"pokegold\", \"file\": \"pokegold.sav\", \"lastPlayed\": \"2026-10-02 20:00\"},\n"
+               "  {\"id\": \"pokesilver\", \"gameId\": \"pokesilver\", \"file\": \"pokesilver.sav\", \"lastPlayed\": \"2026-10-03 20:00\"}],\n"
+               " \"cartridges\": {\"pokered\": \"pokered\", \"pokegold\": \"pokegold\", \"pokesilver\": \"pokesilver\", \"pokecrystal\": \"pokecrystal\"},\n"
+               " \"locks\": {\"pokesilver\": {\"instanceId\": \"pokesilver-3\", \"working\": \"" + escaped + "\"}}}\n");
+    const auto red = make_sram(kRed, 0x01, 4, 5, 6), gold = make_gen2(false), silver = make_gen2(false, 3);
+    write_bytes(paths.saves() / "pokered.sav", red);
+    write_bytes(paths.saves() / "pokegold.sav", gold);
+    write_bytes(paths.saves() / "pokegold.rtc", engine_clock()); // the clock beside the save
+    write_bytes(paths.saves() / "pokesilver.sav", silver);
+    const auto crystal = make_gen2(true) + clock_block(9); // already has its clock...
+    write_bytes(paths.saves() / "pokecrystal.sav", crystal);
+    write_bytes(paths.saves() / "pokecrystal.rtc", engine_clock()); // ...and an old clock file beside it
+    write_bytes(working, make_gen2(false, 4));
+    write_bytes(app::rtc_companion(working), engine_clock(7)); // the engine's clock in the session
+
+    app::SaveLibrary lib(paths);
+    const auto quarantined = lib.load(&err);
+    CHECK(err.empty());
+    // The clock moved into Gold's save; the stale lock's copy was set aside with its clock.
+    CHECK(platform::read_bytes(lib.canonical_path("pokegold")) == gold + clock_block());
+    CHECK(!fs::exists(paths.saves() / "pokegold.rtc"));
+    // Crystal keeps its own clock; the old file is moved aside once, never deleted.
+    CHECK(platform::read_bytes(lib.canonical_path("pokecrystal")) == crystal);
+    CHECK(!fs::exists(paths.saves() / "pokecrystal.rtc"));
+    std::vector<fs::path> aside;
+    std::error_code ec;
+    for (auto e = fs::directory_iterator(root / "old-clock-files", ec); !ec && e != fs::directory_iterator(); e.increment(ec))
+        aside.push_back(e->path());
+    CHECK(aside.size() == 1 && platform::read_bytes(aside[0]) == engine_clock());
+    CHECK(lib.list_quarantined("pokecrystal").empty()); // not offered as a set-aside save
+    CHECK(quarantined.size() == 1 && !lib.is_locked("pokesilver"));
+    CHECK(platform::read_bytes(lib.canonical_path("pokesilver")) == silver);
+    if (quarantined.size() == 1) {
+        CHECK(fs::exists(app::rtc_companion(quarantined[0])));
+        std::string id;
+        CHECK(lib.recover_quarantined(quarantined[0].parent_path(), &id, &err) == app::SaveEdit::Ok);
+        std::vector<uint8_t> back, block;
+        app::gen2::BlockClock clock;
+        CHECK(app::gen2::split(platform::read_bytes(lib.canonical_path(id)), &back, &block) && back == make_gen2(false, 4) &&
+              app::gen2::read_block(block, &clock));
+    }
+    // Only Red's ROM is in the ROMs folder: Gold's and Silver's saves still show.
+    app::InstalledGame r = fake_game("pokered");
+    r.source = app::RomSource{"roms/red.gb", "", std::string(40, 'a')};
+    lib.set_installed({r});
+    CHECK(lib.record("pokegold") && !lib.record("pokegold")->deleted);
+    CHECK(lib.saves_for_game("pokered").size() == 1 && lib.saves_for_game("pokegold").size() == 1);
+    CHECK(lib.saves_for_game("pokesilver").size() == 2); // its save and the recovered copy
+    CHECK(lib.saves_for_game("pokecrystal").size() == 1);
+    CHECK(lib.list_quarantined("pokesilver").empty()); // recovered
+    CHECK(lib.summarize("pokegold").valid && lib.summarize("pokered").info.badges == 1);
+    CHECK(lib.summarize("pokesilver").valid && lib.summarize("pokecrystal").valid);
+    CHECK(platform::read_bytes(lib.canonical_path("pokered")) == red && platform::read_bytes(lib.canonical_path("pokesilver")) == silver);
+    // A second start finds nothing more to fold or move.
+    {
+        app::SaveLibrary lib2(paths);
+        CHECK(lib2.load(&err).empty() && err.empty());
+        CHECK(platform::read_bytes(lib2.canonical_path("pokegold")) == gold + clock_block());
+        CHECK(platform::read_bytes(lib2.canonical_path("pokecrystal")) == crystal);
+        size_t n = 0;
+        for (auto e = fs::directory_iterator(root / "old-clock-files", ec); !ec && e != fs::directory_iterator(); e.increment(ec)) n++;
+        CHECK(n == 1);
+    }
+    // The next session of Gold gets the core's clock file.
+    const fs::path next = paths.sessions() / "pokegold-1" / "saves" / "Pokemon - Gold Version.srm";
+    CHECK(lib.prepare_working_copy("pokegold", next, &err));
+    CHECK(platform::read_bytes(next) == gold && platform::read_bytes(app::rtc_companion(next)).size() == 8);
+}
+
 static void test_move_saves_carries_backups() {
     app::DataPaths paths{fresh_dir("lib-move-backups")};
     app::SaveLibrary lib(paths);
@@ -1824,21 +1883,7 @@ static void test_library_broken_moved_aside() {
 
 static void test_session_save_policy() {
     using app::SessionEnd;
-    // Flush ack: only an ack with status 0 allows a commit.
-    CHECK(app::flush_allows_commit(true, 0));
-    CHECK(!app::flush_allows_commit(true, 1));
-    CHECK(!app::flush_allows_commit(true, 0xFFFFFFFFu));
-    CHECK(!app::flush_allows_commit(false, 0)); // timed out or abandoned
-    // With cartridges in the Transfer Pak nothing is stored before the game is gone.
-    CHECK(app::commits_after_flush(true, 0));
-    CHECK(!app::commits_after_flush(false, 0));
-    CHECK(!app::commits_after_flush(true, 1));
-    CHECK(!app::commits_after_flush(true, 4));
-    // Stadium gets longer than it waits itself for the end of a save, and closing the window allows for all of it.
-    for (bool closing : {false, true}) {
-        const app::OffTimes t = app::off_times(true, closing);
-        CHECK(t.flush > app::kStadiumWaits.flush && t.exit > app::kStadiumWaits.exit);
-    }
+    // Closing the window allows for all of a game's turn off.
     for (int paks : {0, 4}) {
         const app::OffTimes t = app::off_times(true, true);
         CHECK(app::closing_budget_ms(true, paks) >= t.flush + t.exit + (paks ? 500 : 0));
@@ -1931,22 +1976,21 @@ static void test_host_keys() {
     CHECK(held == 0 && pressed == 0);
 }
 
+// The pad bits keep the values of the earlier game protocol (A in bit 0 to Down in bit 7, then L,
+// R, Z and the C buttons), so nothing that stored or sent them reads another button.
+static void test_pad_bits() {
+    namespace pad = platform::pad;
+    const uint32_t bits[] = {pad::A, pad::B, pad::Select, pad::Start, pad::Right, pad::Left, pad::Up, pad::Down,
+                             pad::L, pad::R,  pad::Z,      pad::CUp,   pad::CDown, pad::CLeft, pad::CRight};
+    for (int i = 0; i < 15; i++) CHECK(bits[i] == (1u << i));
+    CHECK(pad::GbMask == 0xFFu);
+}
+
 static void test_input_mapping() {
     using app::GbButton;
     namespace pad = platform::pad;
     app::Bindings b = app::default_bindings();
-    CHECK(app::keyboard_mask(b, {}) == 0);
-    CHECK(app::keyboard_mask(b, {'X'}) == pad::A);
-    CHECK(app::keyboard_mask(b, {'Z', app::vk::Enter}) == (pad::B | pad::Start));
-    CHECK(app::keyboard_mask(b, {app::vk::Up, app::vk::Left}) == (pad::Up | pad::Left));
-
-    // Reserved keys never reach a game.
-    CHECK(app::keyboard_mask(b, {app::vk::F1, app::vk::F2, app::vk::F3, app::vk::F4, app::vk::Escape}) == 0);
-    CHECK(app::keyboard_mask(b, {app::vk::Escape, 'X'}) == pad::A);
-    // ...not even when forced into the table behind the validator's back.
-    b.key[(int)GbButton::Select] = app::vk::F2;
-    CHECK(app::keyboard_mask(b, {app::vk::F2}) == 0);
-    b = app::default_bindings();
+    CHECK(b.key[(int)GbButton::A] == 'X' && b.key[(int)GbButton::B] == 'Z' && b.key[(int)GbButton::Start] == app::vk::Enter);
 
     // Binding rules.
     CHECK(app::try_bind_key(b, GbButton::A, app::vk::F1) == app::BindResult::Reserved);
@@ -1956,10 +2000,9 @@ static void test_input_mapping() {
     CHECK(app::try_bind_key(b, GbButton::A, 0) == app::BindResult::Invalid);
     CHECK(app::try_bind_key(b, GbButton::A, 'X') == app::BindResult::Ok); // rebinding to itself is fine
     CHECK(app::try_bind_key(b, GbButton::A, 'K') == app::BindResult::Ok);
-    CHECK(app::keyboard_mask(b, {'K'}) == pad::A);
-    CHECK(app::keyboard_mask(b, {'X'}) == 0);
+    CHECK(b.key[(int)GbButton::A] == 'K');
     CHECK(app::try_bind_key(b, GbButton::B, 'X') == app::BindResult::Ok); // X is free again
-    CHECK(app::keyboard_mask(b, {'X'}) == pad::B);
+    CHECK(b.key[(int)GbButton::B] == 'X');
 
     // Controllers.
     app::Bindings d = app::default_bindings();
@@ -1974,11 +2017,6 @@ static void test_input_mapping() {
     CHECK(app::direction_mask(0.9, 0.0) == pad::Right);
     CHECK(app::direction_mask(-0.9, -0.9) == (pad::Left | pad::Up));
     CHECK(app::direction_mask(0.2, 0.3) == 0);
-
-    // Masks never leave the Game Boy bits.
-    CHECK((app::keyboard_mask(d, {'X', 'Z', app::vk::Enter, app::vk::Backspace, app::vk::Up, app::vk::Down,
-                                  app::vk::Left, app::vk::Right}) &
-           ~pad::GbMask) == 0);
 }
 
 // --- pixels -----------------------------------------------------------------
@@ -2234,68 +2272,29 @@ static void test_stage_routing_and_volume() {
     CHECK(pad1 != pad2 && pad1 != gen1 && pad2 != gen1);
     CHECK(pad_key(ControllerKind::XInput, -1) == -1);
 
+    // The handheld a controller's menu button opens: its own one, else the focused one.
     InputRouting r;
     r.window_active = r.keyboard_to_focus = r.pads_to_games = true;
     r.focus = 1;
-    r.keyboard = 0x01;
-    r.pads = {{pad1, 0x02}, {pad2, 0x04}};
     r.assigned = {-1, -1};
     r.live = {true, true};
-    // No controller chosen: the keyboard and every controller drive the focused handheld only.
-    auto out = route_input(r);
-    CHECK(out.size() == 2 && out[0] == 0 && out[1] == 0x07);
-    // Settings controller chosen: only it joins the keyboard.
-    r.settings_pad = pad1;
-    out = route_input(r);
-    CHECK(out[0] == 0 && out[1] == 0x03);
-    // Pad 2 assigned to Red (handheld 0), Blue focused: pad 2 moves Red only, the keyboard Blue.
+    CHECK(pad_target(r, pad1) == 1 && pad_target(r, pad2) == 1 && pad_target(r, -1) == -1);
+    r.settings_pad = pad1; // only the Settings controller follows the focus
+    CHECK(pad_target(r, pad1) == 1 && pad_target(r, pad2) == -1);
     r.settings_pad = -1;
     r.assigned = {pad2, -1};
-    out = route_input(r);
-    CHECK(out[0] == 0x04 && out[1] == 0x03);
-    // An assigned Settings controller drives its own handheld only.
-    r.settings_pad = pad2;
-    out = route_input(r);
-    CHECK(out[0] == 0x04 && out[1] == 0x01);
-    // Pad unplugged: its assignment is dropped and nothing reaches Red.
-    r.settings_pad = -1;
-    r.pads = {{pad1, 0x02}};
-    r.assigned = {pad2, -1};
+    CHECK(pad_target(r, pad2) == 0 && pad_target(r, pad1) == 1);
+    r.live = {false, true}; // powering off
+    CHECK(pad_target(r, pad2) == -1);
+    r.live = {true, true};
+    r.focus = -1;
+    CHECK(pad_target(r, pad1) == -1 && pad_target(r, pad2) == 0);
+    // An unplugged controller loses its handheld.
     r.assigned = surviving_assignments(r.assigned, {pad1});
     CHECK(r.assigned[0] == -1 && r.assigned[1] == -1);
     CHECK(surviving_assignments({pad2, pad1}, {pad1, pad2}) == std::vector<int>({pad2, pad1}));
     CHECK(surviving_assignments({-1, pad1}, {}) == std::vector<int>({-1, -1}));
     CHECK(surviving_assignments({}, {pad1}).empty());
-    out = route_input(r);
-    CHECK(out[0] == 0 && out[1] == 0x03);
-    // Host UI has the keyboard (menu, tabs): the focused game gets nothing, an assigned pad still plays.
-    r.pads = {{pad1, 0x02}, {pad2, 0x04}};
-    r.assigned = {pad2, -1};
-    r.keyboard_to_focus = false;
-    out = route_input(r);
-    CHECK(out[0] == 0x04 && out[1] == 0);
-    // A dialog is open: nothing at all.
-    r.pads_to_games = false;
-    out = route_input(r);
-    CHECK(out[0] == 0 && out[1] == 0);
-    // Window in the background: nothing at all.
-    r.keyboard_to_focus = r.pads_to_games = true;
-    r.window_active = false;
-    out = route_input(r);
-    CHECK(out[0] == 0 && out[1] == 0);
-    // A handheld powering off receives nothing.
-    r.window_active = true;
-    r.live = {false, true};
-    out = route_input(r);
-    CHECK(out[0] == 0 && out[1] == 0x03);
-    r.live = {true, false};
-    out = route_input(r);
-    CHECK(out[0] == 0x04 && out[1] == 0);
-    // No focus: only assigned pads play.
-    r.live = {true, true};
-    r.focus = -1;
-    out = route_input(r);
-    CHECK(out[0] == 0x04 && out[1] == 0);
 
     // Sound: only the focused handheld is audible, and not while it powers off.
     CHECK(is_audible(1, 1, false));
@@ -3051,346 +3050,56 @@ static void test_dex_picture_source() {
 
     const fs::path dir = fresh_dir("dex-roms");
     auto games = installed({"pokered", "pokeyellow", "pokecrystal"});
-    for (auto& g : games) g.rom = dir / (g.game.id + ".rom");
-    write_bytes(games[0].rom, make_gen1_rom("pokered"));
-    write_bytes(games[1].rom, make_gen1_rom("pokeyellow"));
-    write_bytes(games[2].rom, make_gen2_rom("pokecrystal"));
+    for (auto& g : games) g.source.file = dir / (g.game.id + ".rom");
+    write_bytes(games[0].source.file, make_gen1_rom("pokered"));
+    write_bytes(games[1].source.file, make_gen1_rom("pokeyellow"));
+    write_bytes(games[2].source.file, make_gen2_rom("pokecrystal"));
     PictureSet s = load_pictures(games);
     CHECK(s.game_id == "pokecrystal" && s.pictures.size() == 251 && s.problems.empty());
     // Crystal's ROM is damaged: Yellow's pictures, and the size stays 251.
-    write_file(games[2].rom, "not a ROM");
+    write_file(games[2].source.file, "not a ROM");
     s = load_pictures(games);
     CHECK(s.game_id == "pokeyellow" && s.pictures.size() == 151 && s.problems.size() == 1);
     CHECK(dex_size(games) == 251);
     // Crystal's is missing and Yellow's is another game's.
-    fs::remove(games[2].rom);
-    write_bytes(games[1].rom, make_gen1_rom("pokered"));
+    fs::remove(games[2].source.file);
+    write_bytes(games[1].source.file, make_gen1_rom("pokered"));
     s = load_pictures(games);
     CHECK(s.game_id == "pokered" && s.pictures.size() == 151 && s.problems.size() == 2);
-    fs::remove(games[0].rom);
+    fs::remove(games[0].source.file);
     s = load_pictures(games);
     CHECK(s.game_id.empty() && s.pictures.empty() && s.problems.size() == 3);
 }
 
-// The player's own installed games, when their folder is given.
-static void test_dex_installed_games() {
-    if (installed_games_dir.empty()) return;
-    std::string err;
-    const auto scan = app::scan_install_root(platform::path_from_utf8(installed_games_dir),
-                                             app::parse_games_json(platform::read_text(games_json_path), &err));
-    int n = 0;
-    for (const auto& g : app::dex::picture_sources(scan.games)) {
-        std::vector<app::dex::Picture> p;
-        const bool ok = app::dex::decode_pictures(g.game.id, platform::read_bytes(g.rom), &p, &err);
-        if (!ok) printf("     %s: %s\n", g.game.id.c_str(), err.c_str());
-        CHECK(ok);
-        CHECK((int)p.size() == app::dex::dex_size({g}));
-        n++;
-    }
-    printf("     pictures of %d installed game(s) decoded\n", n);
-}
-
 // --- link cable
-
-namespace {
-
-// A game's link port that writes down what it was told.
-struct FakePort : app::LinkPort {
-    struct Event {
-        char kind; // 'A'/'B' attached with that role, 'D' detached, 'P' packet
-        app::LinkPacket packet{};
-    };
-    std::mutex mutex;
-    std::condition_variable cv;
-    std::vector<Event> events;
-    bool reachable = true;
-    bool blocked = false;   // writes do not return until it is cleared
-    int blocked_writers = 0;
-    std::atomic<int> wakes{0};
-
-    bool add(char kind, const app::LinkPacket& p = {}) {
-        std::unique_lock<std::mutex> lock(mutex);
-        blocked_writers++;
-        cv.notify_all();
-        cv.wait(lock, [&] { return !blocked; });
-        blocked_writers--;
-        if (!reachable) return false;
-        events.push_back({kind, p});
-        return true;
-    }
-    bool attach(int role) override { return add(role == 0 ? 'A' : 'B'); }
-    bool detach() override { return add('D'); }
-    bool send(const app::LinkPacket& p) override { return add('P', p); }
-    void wake() override { wakes++; }
-
-    std::string kinds() {
-        std::lock_guard<std::mutex> lock(mutex);
-        std::string s;
-        for (const Event& e : events) s += e.kind;
-        return s;
-    }
-    void block(bool on) {
-        std::lock_guard<std::mutex> lock(mutex);
-        blocked = on;
-        cv.notify_all();
-    }
-    void wait_for_blocked_writer() {
-        std::unique_lock<std::mutex> lock(mutex);
-        cv.wait(lock, [&] { return blocked_writers > 0; });
-    }
-};
-
-app::LinkPacket numbered(uint8_t from, uint32_t n) {
-    app::LinkPacket p{};
-    p[0] = 104;
-    p[1] = from;
-    memcpy(&p[4], &n, 4);
-    return p;
-}
-
-} // namespace
-
-// The cable waits for the new game, then both are attached, once, before any packet.
-static void test_link_plug() {
-    using namespace app;
-    LinkBroker b;
-    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
-    b.ready(1, red);
-    const uint64_t id = b.connect(1, 2); // Blue (2) is still booting
-    CHECK(id != 0);
-    CHECK(b.cables().size() == 1 && !b.cables()[0].plugged && b.cables()[0].a == 1 && b.cables()[0].b == 2);
-    b.service(1);
-    CHECK(red->kinds().empty());
-    b.packet(1, numbered(1, 0)); // left over from an earlier cable: goes nowhere
-    b.ready(2, blue);
-    CHECK(b.cables()[0].plugged);
-    CHECK(red->kinds() == "A" && blue->kinds() == "B"); // the side it was started from is A
-    b.service(1);
-    b.service(2);
-    CHECK(red->kinds() == "A" && blue->kinds() == "B");
-    // Packets arrive unchanged on the other side only.
-    b.packet(1, numbered(1, 7));
-    b.packet(2, numbered(2, 8));
-    CHECK(red->kinds() == "AP" && blue->kinds() == "BP");
-    CHECK(blue->events[1].packet == numbered(1, 7) && red->events[1].packet == numbered(2, 8));
-    // One cable per game.
-    auto yellow = std::make_shared<FakePort>();
-    b.ready(3, yellow);
-    CHECK(b.connect(1, 3) == 0 && b.connect(3, 2) == 0 && b.connect(3, 3) == 0);
-    CHECK(b.cables().size() == 1);
-
-    // Two games that already run: plugged in by their workers, which are woken.
-    auto red2 = std::make_shared<FakePort>();
-    b.ready(4, red2);
-    CHECK(b.connect(4, 3) != 0);
-    CHECK(red2->wakes == 1 && yellow->wakes == 1 && red2->kinds().empty());
-    b.service(3);
-    CHECK(red2->kinds() == "A" && yellow->kinds() == "B"); // two cables with four games
-    CHECK(b.cables().size() == 2 && b.cables()[1].plugged);
-    b.packet(4, numbered(4, 1));
-    CHECK(yellow->kinds() == "BP" && red->kinds() == "AP");
-}
-
-static void test_link_unplug() {
-    using namespace app;
-    LinkBroker b;
-    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
-    b.ready(1, red);
-    b.ready(2, blue);
-    const uint64_t first = b.connect(1, 2);
-    b.service(1);
-    b.unplug(first);
-    CHECK(b.cables().empty()); // gone for the player at once
-    CHECK(red->wakes >= 2 && blue->wakes >= 2);
-    // Plugged in again before either worker looked: the old cable is out on both
-    // sides before the new one goes in, and the games see both.
-    const uint64_t second = b.connect(2, 1);
-    CHECK(second != 0 && second != first);
-    b.service(2);
-    CHECK(red->kinds() == "ADB" && blue->kinds() == "BDA");
-    b.packet(1, numbered(1, 1));
-    CHECK(blue->kinds() == "BDAP");
-    b.unplug(second);
-    b.unplug(second);
-    b.service(1);
-    b.service(2);
-    CHECK(red->kinds() == "ADBD" && blue->kinds() == "BDAPD");
-    b.packet(1, numbered(1, 2)); // too late: not delivered
-    CHECK(blue->kinds() == "BDAPD");
-
-    // A cable that was pulled before the second game ran never reaches a game.
-    auto yellow = std::make_shared<FakePort>();
-    const uint64_t third = b.connect(1, 3);
-    b.unplug(third);
-    b.ready(3, yellow);
-    b.service(1);
-    CHECK(yellow->kinds().empty() && red->kinds() == "ADBD");
-}
-
-// A game that turns off, crashes or never boots takes its cable with it.
-static void test_link_game_gone() {
-    using namespace app;
-    LinkBroker b;
-    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
-    b.ready(1, red);
-    b.connect(1, 2);
-    b.gone(2); // failed to boot
-    CHECK(b.cables().empty() && red->kinds().empty());
-    CHECK(b.connect(1, 2) == 0); // and cannot get a cable any more
-
-    b.ready(3, blue);
-    b.connect(1, 3);
-    b.service(1);
-    blue->reachable = false; // its process died
-    b.gone(3);
-    CHECK(b.cables().empty() && red->kinds() == "AD");
-
-    // A packet that cannot be delivered ends the link on both sides.
-    auto yellow = std::make_shared<FakePort>();
-    b.ready(4, yellow);
-    b.connect(1, 4);
-    b.service(4);
-    yellow->reachable = false;
-    b.packet(1, numbered(1, 1));
-    CHECK(b.cables().empty() && red->kinds() == "ADAD");
-
-    // So does a game that cannot be told about the cable.
-    auto blue2 = std::make_shared<FakePort>();
-    blue2->reachable = false;
-    b.ready(5, blue2);
-    b.connect(1, 5);
-    b.service(1);
-    CHECK(b.cables().empty() && red->kinds() == "ADADAD");
-    b.gone(1);
-    CHECK(red->kinds() == "ADADAD");
-}
-
-// Both games send at full speed from their own threads while the cable is pulled
-// and replugged: between an attach and the next detach each side gets an unbroken
-// run of the other one's packets.
-static void test_link_threads() {
-    using namespace app;
-    LinkBroker b;
-    std::shared_ptr<FakePort> port[2] = {std::make_shared<FakePort>(), std::make_shared<FakePort>()};
-    b.ready(0, port[0]);
-    b.ready(1, port[1]);
-    std::atomic<bool> stop{false};
-    std::vector<std::thread> threads;
-    for (int side = 0; side < 2; side++) {
-        threads.emplace_back([&, side] {
-            for (uint32_t n = 0; !stop; n++) b.packet((uint64_t)side, numbered((uint8_t)side, n));
-        });
-        threads.emplace_back([&, side] {
-            while (!stop) b.service((uint64_t)side);
-        });
-    }
-    int rounds = 0;
-    for (; rounds < 60; rounds++) {
-        uint64_t id = 0;
-        while ((id = b.connect((uint64_t)(rounds % 2), (uint64_t)(1 - rounds % 2))) == 0) std::this_thread::yield();
-        while (b.cables().empty() || !b.cables()[0].plugged) std::this_thread::yield();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        b.unplug(id);
-        CHECK(b.cables().empty());
-    }
-    stop = true;
-    for (auto& t : threads) t.join();
-    b.gone(0);
-    b.gone(1);
-    for (int side = 0; side < 2; side++) {
-        bool plugged = false, fresh = false, order = true, states = true;
-        int attaches = 0, detaches = 0, packets = 0;
-        uint32_t last = 0;
-        for (const auto& e : port[side]->events) {
-            if (e.kind == 'P') {
-                uint32_t n;
-                memcpy(&n, &e.packet[4], 4);
-                states = states && plugged && e.packet[1] == 1 - side;
-                order = order && (fresh || n == last + 1);
-                last = n;
-                fresh = false;
-                packets++;
-            } else {
-                states = states && plugged == (e.kind == 'D');
-                plugged = e.kind != 'D';
-                fresh = true;
-                (e.kind == 'D' ? detaches : attaches)++;
-            }
-        }
-        CHECK(states);
-        CHECK(order);
-        CHECK(packets > 0);
-        CHECK(attaches == rounds && detaches == rounds);
-    }
-}
-
-// A game that does not read its pipe holds up its own link only: what the UI calls returns at once.
-static void test_link_blocked_game() {
-    using namespace app;
-    LinkBroker b;
-    auto red = std::make_shared<FakePort>(), blue = std::make_shared<FakePort>();
-    auto yellow = std::make_shared<FakePort>(), red2 = std::make_shared<FakePort>();
-    b.ready(1, red);
-    b.ready(2, blue);
-    b.ready(3, yellow);
-    b.ready(4, red2);
-    const uint64_t id = b.connect(1, 2);
-    b.service(1);
-    blue->block(true);
-    std::thread reader([&] { b.packet(1, numbered(1, 1)); }); // stuck in the write to Blue
-    blue->wait_for_blocked_writer();
-    const auto begin = std::chrono::steady_clock::now();
-    CHECK(b.cables().size() == 1);
-    b.unplug(id);
-    CHECK(b.cables().empty());
-    const uint64_t other = b.connect(3, 4);
-    CHECK(other != 0);
-    b.service(1); // a worker does not wait for the stuck write either
-    b.service(3);
-    CHECK(yellow->kinds() == "A" && red2->kinds() == "B");
-    CHECK(std::chrono::steady_clock::now() - begin < std::chrono::milliseconds(500));
-    blue->block(false);
-    reader.join();
-    b.service(1);
-    CHECK(red->kinds() == "AD" && blue->kinds() == "BPD"); // nothing was lost, then the cable came out
-}
 
 static void test_link_rules() {
     using namespace app;
-    CHECK(has_link_cable("pokered") && has_link_cable("pokeblue") && has_link_cable("pokeyellow"));
-    CHECK(!has_link_cable("pokegold") && !has_link_cable("pokesilver") && !has_link_cable("pokecrystal"));
+    // Gen 1 and Gen 2 in any pair, never Stadium.
     const LinkGame red{1, "pokered", true}, blue{2, "pokeblue", true}, yellow{3, "pokeyellow", true},
-        gold{4, "pokegold", true}, off{5, "pokeblue", false};
+        gold{4, "pokegold", true}, off{5, "pokeblue", false}, crystal{6, "pokecrystal", true}, stadium{7, "pokestadium", true};
     const std::vector<Cable> none, red_blue = {{1, 1, 2, true}}, waiting = {{1, 1, 2, false}};
     CHECK(start_connected_refusal("pokeblue", &red, none, false) == LinkRefusal::None);
     CHECK(start_connected_refusal("pokeblue", &red, none, true) == LinkRefusal::Cap);
     CHECK(start_connected_refusal("pokeyellow", &red, red_blue, false) == LinkRefusal::FocusHasCable);
     CHECK(start_connected_refusal("pokeyellow", &blue, waiting, false) == LinkRefusal::FocusHasCable);
-    CHECK(start_connected_refusal("pokeyellow", &gold, none, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokeyellow", &gold, none, false) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokecrystal", &gold, none, false) == LinkRefusal::None);
     CHECK(start_connected_refusal("pokeyellow", &off, none, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokeyellow", &stadium, none, false) == LinkRefusal::FocusNotLinkable);
     CHECK(start_connected_refusal("pokeyellow", nullptr, none, false) == LinkRefusal::FocusNotLinkable);
-    CHECK(start_connected_refusal("pokecrystal", &red, none, false) == LinkRefusal::NotLinkable);
+    CHECK(start_connected_refusal("pokestadium", &red, none, false) == LinkRefusal::NotLinkable);
+    CHECK(linkable(red) && linkable(crystal) && !linkable(stadium));
 
     using Ids = std::vector<uint64_t>;
     CHECK(link_partners({red, blue}, none, 1) == Ids{2});
-    CHECK((link_partners({red, gold, yellow, blue}, none, 1) == Ids{3, 2}));
+    CHECK((link_partners({red, gold, yellow, blue}, none, 1) == Ids{4, 3, 2}));
+    CHECK((link_partners({red, gold, crystal, stadium}, none, 4) == Ids{1, 6}));
     CHECK(link_partners({red, blue, yellow}, red_blue, 1).empty()); // it has a cable
     CHECK(link_partners({red, blue, yellow}, red_blue, 3).empty()); // everyone else has one
-    CHECK(link_partners({red, gold, off}, none, 1).empty());
-    CHECK(link_partners({red, gold}, none, 4).empty());
+    CHECK(link_partners({red, off, stadium}, none, 1).empty());
+    CHECK(link_partners({red, stadium}, none, 7).empty());
     CHECK(link_partners({red}, none, 9).empty());
-    // The game runtime: Gen 1 and Gen 2 in any pair, only with another game in the runtime.
-    const LinkGame rt_red{11, "pokered", true, true}, rt_gold{12, "pokegold", true, true},
-        rt_crystal{13, "pokecrystal", true, true}, rt_off{14, "pokesilver", false, true};
-    CHECK((link_partners({rt_red, rt_gold, rt_crystal, red}, none, 11) == Ids{12, 13}));
-    CHECK((link_partners({rt_red, rt_gold, rt_off}, none, 12) == Ids{11}));
-    CHECK(link_partners({red, rt_gold}, none, 1).empty());
-    CHECK(start_connected_refusal("pokecrystal", &rt_gold, none, false, true) == LinkRefusal::None);
-    CHECK(start_connected_refusal("pokered", &rt_gold, none, false, true) == LinkRefusal::None);
-    CHECK(start_connected_refusal("pokered", &red, none, false, true) == LinkRefusal::FocusNotLinkable);
-    CHECK(start_connected_refusal("pokeblue", &rt_red, none, false, false) == LinkRefusal::FocusNotLinkable);
-    CHECK(start_connected_refusal("pokestadium", &rt_red, none, false, true) == LinkRefusal::NotLinkable);
-    CHECK(start_connected_refusal("pokesilver", &rt_off, none, false, true) == LinkRefusal::FocusNotLinkable);
     CHECK(cable_of(red_blue, 2) == &red_blue[0] && cable_of(red_blue, 3) == nullptr);
 }
 
@@ -3431,26 +3140,6 @@ static void test_stage_cable_input() {
     r.live[1] = false;
     CHECK(pad_target(r, pad2) == -1);
 
-    // With that menu open, neither the keyboard nor that controller reaches a game; others do.
-    r.focus = 0;
-    r.live = {true, true, true};
-    r.keyboard = gb_button_bit(GbButton::Start);
-    r.pads = {{pad1, gb_button_bit(GbButton::A)}, {pad2, gb_button_bit(GbButton::Up)}};
-    auto out = route_input(r);
-    CHECK(out[0] == (gb_button_bit(GbButton::Start) | gb_button_bit(GbButton::A)) && out[1] == gb_button_bit(GbButton::Up));
-    r.menu_pad = pad1;
-    out = route_input(r);
-    CHECK(out[0] == 0 && out[1] == gb_button_bit(GbButton::Up));
-    r.menu_pad = pad2;
-    out = route_input(r);
-    CHECK(out[0] == gb_button_bit(GbButton::A) && out[1] == 0);
-
-    // A button held while the menu closes stays hidden until it is released.
-    uint32_t hidden = gb_button_bit(GbButton::A);
-    CHECK(without_hidden(hidden, gb_button_bit(GbButton::A) | gb_button_bit(GbButton::Up)) == gb_button_bit(GbButton::Up));
-    CHECK(without_hidden(hidden, gb_button_bit(GbButton::Up)) == gb_button_bit(GbButton::Up));
-    CHECK(hidden == 0);
-    CHECK(without_hidden(hidden, gb_button_bit(GbButton::A)) == gb_button_bit(GbButton::A));
 }
 
 static void test_stage_cable_shape() {
@@ -3568,212 +3257,19 @@ static void test_stadium_save() {
     CHECK(move.busy);
 }
 
-static void test_n64_input() {
-    using app::GbButton;
-    namespace pad = platform::pad;
-    app::Bindings b = app::default_bindings();
-
-    // Keyboard: the player's own buttons, with Select as Z, and the fixed additions.
-    auto keys = [&](std::vector<int> held) { return app::n64_keyboard(b, held); };
-    CHECK(keys({}).plugged && keys({}).buttons == 0 && keys({}).x == 0 && keys({}).y == 0);
-    CHECK(keys({'X'}).buttons == pad::A);
-    CHECK(keys({'Z', app::vk::Enter}).buttons == (pad::B | pad::Start));
-    CHECK(keys({app::vk::Backspace}).buttons == pad::Z);
-    CHECK(keys({app::vk::LeftShift}).buttons == pad::Z);
-    CHECK(keys({app::vk::Up, app::vk::Left}).buttons == (pad::Up | pad::Left));
-    CHECK(keys({'Q', 'E'}).buttons == (pad::L | pad::R));
-    CHECK(keys({'I', 'J', 'K', 'L'}).buttons == (pad::CUp | pad::CLeft | pad::CDown | pad::CRight));
-    CHECK(keys({'W'}).y == 80 && keys({'W'}).x == 0);
-    CHECK(keys({'S'}).y == -80);
-    CHECK(keys({'A'}).x == -80);
-    CHECK(keys({'D'}).x == 80);
-    CHECK(keys({'A', 'D'}).x == 0);
-    CHECK(keys({'W', 'D'}).x == 57 && keys({'W', 'D'}).y == 57); // on the circle, not in the corner
-    // A key the player gave to a Game Boy button keeps that meaning.
-    CHECK(app::try_bind_key(b, GbButton::A, 'W') == app::BindResult::Ok);
-    CHECK(app::try_bind_key(b, GbButton::B, 'Q') == app::BindResult::Ok);
-    CHECK(keys({'W'}).buttons == pad::A && keys({'W'}).y == 0);
-    CHECK(keys({'Q'}).buttons == pad::B);
-    b = app::default_bindings();
-
-    // Xbox-style controller.
-    using app::ControllerKind;
-    auto xinput = [&](const app::ControllerState& c) { return app::n64_controller(b, ControllerKind::XInput, c); };
-    app::ControllerState c;
-    c.held = {app::xi::B, app::xi::LShoulder, app::xi::DpadDown};
-    CHECK(xinput(c).buttons == (pad::A | pad::L | pad::Down));
-    c.held = {app::xi::RShoulder};
-    CHECK(xinput(c).buttons == pad::R);
-    c = {};
-    c.left_trigger = 1;
-    CHECK(xinput(c).buttons == pad::Z);
-    c = {};
-    c.right_trigger = 1;
-    CHECK(xinput(c).buttons == pad::Z);
-    c = {};
-    c.right_x = 0.9;
-    c.right_y = -0.9; // right and up
-    CHECK(xinput(c).buttons == (pad::CRight | pad::CUp));
-    c = {};
-    c.left_x = -1; // the stick is no D-pad here
-    CHECK(xinput(c).buttons == 0 && xinput(c).x == -80 && xinput(c).y == 0);
-    c = {};
-    c.left_y = -1;
-    CHECK(xinput(c).y == 80); // up is positive on a Nintendo 64
-    // A bumper the player gave to a Game Boy button keeps that meaning.
-    app::Bindings bumper = b;
-    CHECK(app::try_bind_pad(bumper, ControllerKind::XInput, GbButton::Select, app::xi::LShoulder) ==
-          app::BindResult::Ok);
-    c = {};
-    c.held = {app::xi::LShoulder};
-    CHECK(app::n64_controller(bumper, ControllerKind::XInput, c).buttons == pad::Z);
-
-    // Dead zone: a circle of 15 %, then evenly up to 80, and never past the circle.
-    c = {};
-    c.left_x = 0.15;
-    CHECK(xinput(c).x == 0);
-    c.left_x = 0.1;
-    c.left_y = 0.1;
-    CHECK(xinput(c).x == 0 && xinput(c).y == 0);
-    c = {};
-    c.left_x = 0.17;
-    CHECK(xinput(c).x > 0 && xinput(c).x <= 3);
-    c.left_x = 0.575; // halfway between the dead zone and the edge
-    CHECK(xinput(c).x == 40);
-    c.left_x = 1;
-    c.left_y = 1;
-    CHECK(xinput(c).x == 57 && xinput(c).y == -57);
-
-    // Other controllers: the bound buttons, the hat and the first stick only.
-    c = {};
-    c.held = {1, 4, 5}; // button 1 is A, 4 and 5 are bound to nothing
-    c.hat = pad::Up;
-    c.left_x = 1;
-    c.right_x = 1;
-    c.left_trigger = 1;
-    const pad::Port generic = app::n64_controller(b, ControllerKind::Generic, c);
-    CHECK(generic.buttons == (pad::A | pad::Up));
-    CHECK(generic.x == 80);
-
-    // The keyboard and a controller share port 1.
-    pad::Port one = keys({'X'}), two = keys({'Z', 'D'});
-    CHECK(app::n64_merge(one, two).buttons == (pad::A | pad::B));
-    CHECK(app::n64_merge(one, two).x == 80);
-    CHECK(app::n64_merge(keys({'A'}), two).x == -80);
-
-    // What is still held from a menu stays out of the game until it is released.
-    c = {};
-    c.held = {app::xi::B, app::xi::LShoulder, app::xi::Start};
-    c.left_x = 1;
-    c.right_trigger = 1;
-    pad::Port hidden = xinput(c), shown = app::n64_without_hidden(hidden, xinput(c));
-    CHECK(shown.buttons == 0 && shown.x == 0 && shown.plugged);
-    c.held = {app::xi::B, app::xi::A}; // B (the game's A) still down, A pressed since
-    shown = app::n64_without_hidden(hidden, xinput(c));
-    CHECK(shown.buttons == pad::B && shown.x == 0);
-    c = {};
-    CHECK(app::n64_without_hidden(hidden, xinput(c)) == xinput(c));
-    c.held = {app::xi::B, app::xi::LShoulder};
-    c.left_x = -1;
-    shown = app::n64_without_hidden(hidden, xinput(c));
-    CHECK(shown.buttons == (pad::A | pad::L) && shown.x == -80);
-
-    // Shift chosen in Settings is not Z as well.
-    app::Bindings shift = b;
-    shift.key[0] = app::vk::Shift;
-    CHECK(app::n64_keyboard(shift, {app::vk::Shift, app::vk::LeftShift}).buttons == pad::A);
-
-    // The message carries the port, the stick and whether the port is in use.
-    pad::Port sent;
-    sent.plugged = true;
-    sent.buttons = pad::CUp;
-    sent.x = 12;
-    sent.y = -34;
-    const PvPad m = pad::message(2, sent);
-    CHECK(m.buttons == PV_PAD_C_UP && m.axis_x == 12 && m.axis_y == -34 && m.port == 2 && m.flags == 0);
-    CHECK(pad::message(3, pad::Port{}).flags == PV_PAD_UNPLUGGED && pad::message(3, pad::Port{}).port == 3);
-}
-
 static void test_port_assignment() {
-    namespace pad = platform::pad;
     using app::ControllerKind;
     auto key = [](int i) { return app::pad_key(ControllerKind::XInput, i); };
-    const int generic = app::pad_key(ControllerKind::Generic, 0);
-    const app::PortPads none{-1, -1, -1, -1};
-
-    // 0 to 5 controllers, all there from the start, none chosen in Settings.
-    CHECK(app::assign_ports(none, {}, -1) == none);
-    CHECK((app::assign_ports(none, {key(0)}, -1) == app::PortPads{key(0), -1, -1, -1}));
-    CHECK((app::assign_ports(none, {key(0), key(1)}, -1) == app::PortPads{key(0), key(1), -1, -1}));
-    CHECK((app::assign_ports(none, {key(0), key(1), key(2)}, -1) == app::PortPads{key(0), key(1), key(2), -1}));
-    CHECK((app::assign_ports(none, {key(0), key(1), key(2), key(3)}, -1) ==
-           app::PortPads{key(0), key(1), key(2), key(3)}));
-    CHECK((app::assign_ports(none, {key(0), key(1), key(2), key(3), generic}, -1) ==
-           app::PortPads{key(0), key(1), key(2), key(3)})); // the fifth one plays nothing
-
-    // The controller chosen in Settings has port 1, even when it comes last or fifth.
-    CHECK((app::assign_ports(none, {key(0), key(1)}, key(1)) == app::PortPads{key(1), key(0), -1, -1}));
-    CHECK((app::assign_ports(none, {key(0), key(1), key(2), key(3), generic}, generic) ==
-           app::PortPads{generic, key(0), key(1), key(2)}));
-    app::PortPads p = app::assign_ports(none, {key(0)}, generic); // not connected yet
-    CHECK((p == app::PortPads{key(0), -1, -1, -1}));
-    p = app::assign_ports(p, {key(0), generic}, generic);
-    CHECK((p == app::PortPads{generic, key(0), -1, -1}));
-
-    // Connection order, not number order; the others stay where they are when one goes.
-    p = app::assign_ports(none, {key(2)}, -1);
-    p = app::assign_ports(p, {key(0), key(2)}, -1);
-    p = app::assign_ports(p, {key(0), key(1), key(2)}, -1);
-    CHECK((p == app::PortPads{key(2), key(0), key(1), -1}));
-    p = app::assign_ports(p, {key(1), key(2)}, -1);
-    CHECK((p == app::PortPads{key(2), -1, key(1), -1}));
-    p = app::assign_ports(p, {key(1), key(2), key(3)}, -1);
-    CHECK((p == app::PortPads{key(2), key(3), key(1), -1}));
-
-    // What the game sees.
-    app::PortRouting r;
-    r.window_active = r.keyboard = r.pads = true;
-    r.keys = app::n64_keyboard(app::default_bindings(), {'X', 'W'});
-    r.ports = app::PortPads{key(0), key(1), -1, -1};
-    pad::Port held;
-    held.plugged = true;
-    held.buttons = pad::B;
-    held.x = -80;
-    r.controllers = {{key(0), held}, {key(1), held}, {key(2), held}};
-    pad::Ports out = app::route_ports(r);
-    CHECK(out[0].plugged && out[0].buttons == (pad::A | pad::B));
-    CHECK(out[1] == held);
-    CHECK(!out[2].plugged && !out[3].plugged);
-    CHECK(out[2] == pad::Port{} && out[3] == pad::Port{});
-
-    // Unplugging releases everything that controller held. Port 1 stays plugged in.
-    app::PortRouting gone = r;
-    gone.ports = app::assign_ports(r.ports, {}, -1);
-    gone.controllers.clear();
-    gone.keyboard = false;
-    out = app::route_ports(gone);
-    CHECK(out == pad::initial_ports());
-    CHECK(out[0].plugged && out[0].buttons == 0 && out[0].x == 0);
-    CHECK(!out[1].plugged && out[1].buttons == 0 && out[1].x == 0);
-
-    // Window in the background, or a dialog or the Pokédex over the stage: nothing held, still plugged in.
-    for (int background = 0; background < 2; background++) {
-        app::PortRouting quiet = r;
-        if (background)
-            quiet.window_active = false;
-        else
-            quiet.keyboard = quiet.pads = false;
-        out = app::route_ports(quiet);
-        for (int i = 0; i < pad::kPorts; i++) {
-            CHECK(out[i].plugged == (i < 2));
-            CHECK(out[i].buttons == 0 && out[i].x == 0 && out[i].y == 0);
-        }
+    // Stadium in the game runtime has one player: port 1 is the XInput slot it was started with.
+    CHECK((app::stadium_ports(0) == app::PortPads{key(0), -1, -1, -1}));
+    CHECK((app::stadium_ports(2) == app::PortPads{key(2), -1, -1, -1}));
+    CHECK((app::stadium_ports(-1) == app::PortPads{-1, -1, -1, -1}));
+    // Never a generic controller, and never a second port.
+    for (int slot = 0; slot < 4; slot++) {
+        const app::PortPads p = app::stadium_ports(slot);
+        CHECK(p[1] == -1 && p[2] == -1 && p[3] == -1);
+        CHECK(p[0] != app::pad_key(ControllerKind::Generic, slot));
     }
-    // The controller that has the menu open plays nothing meanwhile, and neither does the keyboard.
-    app::PortRouting menu = r;
-    menu.menu_pad = key(0);
-    out = app::route_ports(menu);
-    CHECK(out[0].plugged && out[0].buttons == 0 && out[1] == held);
 }
 
 static void test_tv_layout() {
@@ -4258,7 +3754,7 @@ static void test_pak_offered() {
     lib.load(&err);
     app::InstalledGame gold = fake_game("pokegold");
     std::vector<app::InstalledGame> games = {fake_game("pokeyellow"), gold, fake_game("pokered"), fake_game("pokeblue"), fake_game("pokestadium")};
-    for (auto& g : games) g.rom = fs::path("roms") / g.game.rom_file;
+    for (auto& g : games) g.source = app::RomSource{fs::path("roms") / (g.game.id + ".zip"), "", std::string(40, 'a')};
     lib.set_installed(games);
     // Decided by the game, never by the bytes: a Red save in Gold's cartridge is not offered.
     write_bytes(lib.canonical_path("pokegold"), make_sram(kRed, 1, 1, 1, 1));
@@ -4287,49 +3783,27 @@ static void test_pak_offered() {
     CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Ok);
     CHECK(app::pak::offered(lib, games).size() == 2);
 
-    // --pak
+    // --pak: one cartridge, in port 1, of a known dump in the ROMs folder.
     std::vector<app::PakCart> paks;
-    CHECK(app::pak::carts_for({"-", red2}, lib, games, &paks, &err));
-    CHECK(paks.size() == 1);
-    if (paks.size() == 1) CHECK(paks[0].port == 2 && paks[0].save_id == red2 && paks[0].game_id == "pokered" && paks[0].rom == fs::path("roms") / "pokered.gb");
+    CHECK(app::pak::carts_for({red2}, lib, games, &paks, &err) && paks.size() == 1);
+    if (paks.size() == 1)
+        CHECK(paks[0].port == 1 && paks[0].save_id == red2 && paks[0].game_id == "pokered" && paks[0].source.sha1.size() == 40 &&
+              paks[0].source.file == fs::path("roms") / "pokered.zip");
     CHECK(app::pak::carts_for({}, lib, games, &paks, &err) && paks.empty());
+    CHECK(app::pak::carts_for({red2, "-"}, lib, games, &paks, &err));
     for (const std::vector<std::string>& bad :
-         {std::vector<std::string>{red2, red2}, {"pokegold"}, {"pokeyellow"}, {"pokestadium"}, {"nope"}, {"", "", "", "", red2}})
+         {std::vector<std::string>{red2, red2}, {"pokegold"}, {"pokeyellow"}, {"pokestadium"}, {"nope"}})
         CHECK(!app::pak::carts_for(bad, lib, games, &paks, &err));
     CHECK(!app::pak::carts_for({"-", "-", "-", "-", "-"}, lib, games, &paks, &err)); // five ports, even empty
-    // The game runtime: one cartridge, in port 1, of a known dump in the ROMs folder.
-    CHECK(!app::pak::carts_for({red2}, lib, games, &paks, &err, true)); // only a build's copy
-    for (auto& g : games) g.source = app::RomSource{fs::path("roms") / (g.game.id + ".zip"), "", std::string(40, 'a')};
-    CHECK(app::pak::carts_for({red2}, lib, games, &paks, &err, true) && paks.size() == 1 && paks[0].port == 1 &&
-          paks[0].source.sha1.size() == 40);
-    CHECK(app::pak::carts_for({red2, "-"}, lib, games, &paks, &err, true));
-    CHECK(!app::pak::carts_for({"-", red2}, lib, games, &paks, &err, true));
-    CHECK(err.find("port 1 only") != std::string::npos && err.find("port 2") != std::string::npos);
+    CHECK(err == "a Nintendo 64 has four ports, and the game runtime one Transfer Pak, in port 1: give one save");
+    CHECK(!app::pak::carts_for({red2, "-", "-", "-", "-"}, lib, games, &paks, &err) && err.find("one Transfer Pak") != std::string::npos);
+    CHECK(!app::pak::carts_for({"-", red2}, lib, games, &paks, &err));
+    CHECK(err == "the game runtime has one Transfer Pak, in port 1; '" + red2 + "' is for port 2");
+    CHECK(!app::pak::carts_for({red2, "-", "-", red2}, lib, games, &paks, &err) && err.find("is for port 4") != std::string::npos);
     games[2].source.sha1.clear(); // Red's dump is not known: not offered
-    CHECK(app::pak::offered(lib, games, true).size() == 1);
-    for (auto& g : games) g.rom.clear(); // no builds: nothing for a build of Stadium
+    CHECK(app::pak::offered(lib, games).size() == 1);
+    for (auto& g : games) g.source = {}; // no ROMs folder: nothing is offered
     CHECK(app::pak::offered(lib, games).empty());
-}
-
-// Each port gets the ROM and the copy of its own save, and the copy is what gets stored.
-static void test_pak_load() {
-    const fs::path dir = fs::absolute("sessions") / "pokestadium-1";
-    const std::vector<app::PakCart> carts = {{1, "pokeblue-3", "pokeblue", "roms/blue.gb"}, {4, "pokered", "pokered", "roms/red.gb"}};
-    std::vector<app::SaveUse> uses = {{"pokestadium", dir / "pokestadium.sav", 0}};
-    const auto vars = app::pak::load(carts, dir, &uses);
-    CHECK(uses.size() == 3 && vars.size() == 4);
-    if (uses.size() != 3 || vars.size() != 4) return;
-    CHECK(uses[0].save_id == "pokestadium" && uses[0].port == 0);
-    for (size_t i = 0; i < carts.size(); i++) {
-        const app::SaveUse& u = uses[i + 1];
-        const std::wstring name = L"PSR_TRANSFER_PAK_P" + std::to_wstring(carts[i].port);
-        CHECK(u.save_id == carts[i].save_id && u.port == carts[i].port);
-        CHECK(u.working == dir / ("port" + std::to_string(carts[i].port)) / (carts[i].game_id + ".sav"));
-        CHECK(vars[i * 2].first == name + L"_ROM" && fs::path(vars[i * 2].second) == fs::absolute(carts[i].rom));
-        CHECK(vars[i * 2 + 1].first == name + L"_SAVE" && fs::path(vars[i * 2 + 1].second) == u.working);
-    }
-    uses.resize(1);
-    CHECK(app::pak::load({}, dir, &uses).empty() && uses.size() == 1);
 }
 
 static void test_pak_picker() {
@@ -4339,27 +3813,31 @@ static void test_pak_picker() {
     auto cart = [](const std::string& id, CartState state = CartState::Ready) { return app::pak::Cart{id, "pokered", 0, true, state}; };
     std::vector<app::pak::Cart> carts = {cart("none", CartState::NoData), cart("a"), cart("b"), cart("c"), cart("d"), cart("e"), cart("bad", CartState::Damaged)};
     Picker p(carts);
+    CHECK(p.port_count() == 1);
     CHECK(p.row() == Picker::Row::Carts && p.focused_cart() == 1); // the first one that can be used
     CHECK(!p.any_picked());
 
-    // The lowest empty port; the others keep theirs.
-    CHECK(p.toggle(1) == Pick::Picked && p.toggle(2) == Pick::Picked && p.toggle(3) == Pick::Picked);
-    CHECK(p.in_port(0) == "a" && p.in_port(1) == "b" && p.in_port(2) == "c" && p.in_port(3).empty());
-    CHECK(p.toggle(1) == Pick::Unpicked);
-    CHECK(p.in_port(0).empty() && p.port_of("b") == 1);
+    // The core takes one cartridge: a second pick is refused, a swap goes through.
+    CHECK(p.toggle(1) == Pick::Picked && p.in_port(0) == "a");
+    CHECK(p.toggle(2) == Pick::Full && p.port_of("b") == -1);
+    CHECK(p.toggle(1) == Pick::Unpicked && p.in_port(0).empty());
     CHECK(p.toggle(4) == Pick::Picked && p.port_of("d") == 0);
-    CHECK(p.toggle(1) == Pick::Picked && p.port_of("a") == 3);
-    CHECK(p.toggle(5) == Pick::Full && p.port_of("e") == -1);
     CHECK(p.toggle(0) == Pick::Unusable && p.toggle(6) == Pick::Unusable && p.toggle(99) == Pick::Unusable);
-    p.empty_port(1);
-    CHECK(p.port_of("b") == -1 && p.port_of("c") == 2);
+    // The core has one Transfer Pak: a picker asked for the console's four ports (or for none)
+    // still has exactly that one, and refuses a second cartridge.
+    static_assert(app::pak::kPorts == 1, "the N64 core takes one Transfer Pak cartridge");
+    for (int asked : {0, 1, 4, 9}) {
+        Picker q(carts, asked);
+        CHECK(q.port_count() == 1);
+        CHECK(q.toggle(1) == Pick::Picked && q.toggle(2) == Pick::Full && q.port_of("a") == 0 && q.port_of("b") == -1);
+    }
 
-    // What the session gets.
+    // What the session gets: the cartridge in controller 1's pak, with its game's ROM.
     app::InstalledGame red = fake_game("pokered");
-    red.rom = "red.gb";
+    red.source = app::RomSource{"roms/red.gb", "", std::string(40, 'a')};
     const auto out = p.session_carts({red});
-    CHECK(out.size() == 3);
-    if (out.size() == 3) CHECK(out[0].port == 1 && out[0].save_id == "d" && out[1].port == 3 && out[2].port == 4 && out[2].rom == "red.gb");
+    CHECK(out.size() == 1);
+    if (out.size() == 1) CHECK(out[0].port == 1 && out[0].save_id == "d" && out[0].source.file == "roms/red.gb");
 
     // Focus: along the carts, down to Start, left to No thanks, back up to the same cart.
     CHECK(!p.move(0, -1));
@@ -4374,18 +3852,18 @@ static void test_pak_picker() {
     p.focus_cart(0);
     CHECK(!p.move(-1, 0) && p.focused_cart() == 0);
 
-    // Saves that changed meanwhile are taken out; the focus stays on its save.
-    p.focus_cart(4);
-    carts[4].state = CartState::InUse;       // d, port 1
-    carts.erase(carts.begin() + 1);          // a, port 4
+    // A save that changed meanwhile is taken out; the focus stays on its save.
+    p.focus_cart(3);
+    carts[4].state = CartState::InUse; // d, in the pak
+    carts.erase(carts.begin() + 1);    // a
     const auto gone = p.refresh(carts);
-    CHECK((gone == std::vector<std::string>{"d", "a"}));
-    CHECK(p.focused_cart() == 3 && p.carts()[3].save_id == "d");
-    CHECK(p.port_of("c") == 2 && p.any_picked());
-    CHECK(p.refresh(carts).empty());
-    // The last one taken out: Start cannot be reached.
+    CHECK((gone == std::vector<std::string>{"d"}));
+    CHECK(p.focused_cart() == 2 && p.carts()[2].save_id == "c");
+    CHECK(!p.any_picked() && p.refresh(carts).empty());
+    // With the pak empty, Start cannot be reached.
+    CHECK(p.toggle(2) == Pick::Picked && p.any_picked());
     p.focus_button(Picker::kStart);
-    p.empty_port(2);
+    p.empty_port(0);
     CHECK(!p.any_picked() && p.focused_button() == Picker::kNoThanks);
     CHECK(!p.move(1, 0));
 
@@ -4397,14 +3875,6 @@ static void test_pak_picker() {
     CHECK(empty.row() == Picker::Row::Buttons && !empty.move(0, -1) && !empty.move(1, 0) && !empty.move(0, 1));
     CHECK(empty.refresh({cart("x")}).empty() && empty.focused_cart() == 0);
     CHECK(empty.move(0, -1) && empty.refresh({}).empty() && empty.row() == Picker::Row::Buttons);
-
-    // The game runtime's core takes one cartridge: a second pick is refused, a swap goes through.
-    Picker one(carts, app::pak::kRuntimePorts);
-    CHECK(one.port_count() == 1);
-    CHECK(one.toggle(1) == Pick::Picked && one.in_port(0) == carts[1].save_id);
-    CHECK(one.toggle(2) == Pick::Full && one.port_of(carts[2].save_id) == -1);
-    CHECK(one.toggle(1) == Pick::Unpicked && one.toggle(2) == Pick::Picked && one.port_of(carts[2].save_id) == 0);
-    CHECK(Picker(carts, 0).port_count() == 1 && Picker(carts, 9).port_count() == app::pak::kPorts);
 }
 
 // Stadium in the game runtime: the core's .srm, the cartridge beside the ROM, the loose ROM cache.
@@ -4628,8 +4098,8 @@ static void test_n64_gen2_carts() {
         const std::vector<std::string> six = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"};
 
         // The picker: Stadium takes Red, Blue and Yellow only; Stadium 2 all six, each checked as its own generation.
-        CHECK(app::pak::offered(lib, games, true).size() == 1);
-        const auto carts = app::pak::offered(lib, games, true, six);
+        CHECK(app::pak::offered(lib, games).size() == 1);
+        const auto carts = app::pak::offered(lib, games, six);
         CHECK(carts.size() == 3);
         if (carts.size() == 3) {
             CHECK(carts[0].save_id == "pokered" && carts[0].state == CartState::Ready);
@@ -4637,22 +4107,14 @@ static void test_n64_gen2_carts() {
             CHECK(carts[2].save_id == "pokecrystal" && carts[2].state == CartState::Damaged);
         }
         std::vector<app::PakCart> paks;
-        CHECK(!app::pak::carts_for({"pokegold"}, lib, games, &paks, &err, true));
+        CHECK(!app::pak::carts_for({"pokegold"}, lib, games, &paks, &err));
         CHECK(err.find("Red, Blue or Yellow") != std::string::npos);
-        CHECK(app::pak::carts_for({"pokegold"}, lib, games, &paks, &err, true, six) && paks.size() == 1 && paks[0].game_id == "pokegold");
-        CHECK(!app::pak::carts_for({"pokecrystal"}, lib, games, &paks, &err, true, six));
-        CHECK(!app::pak::carts_for({"pokegold", "-"}, lib, games, &paks, &err, false, six)); // no build's copy here
-        // The build route takes Gold too when its build's copy is there; the first Stadium's list never does.
-        for (auto& g : games) g.rom = fs::path("roms") / g.game.rom_file;
-        CHECK(app::pak::carts_for({"pokegold", "-"}, lib, games, &paks, &err, false, six) && paks.size() == 1 && paks[0].port == 1 &&
-              paks[0].game_id == "pokegold" && paks[0].rom == fs::path("roms") / "pokegold.gb");
-        CHECK(!app::pak::carts_for({"pokecrystal"}, lib, games, &paks, &err, false, six));
-        CHECK(!app::pak::carts_for({"pokegold"}, lib, games, &paks, &err, false));
-        CHECK(app::pak::offered(lib, games, false, six).size() == 3 && app::pak::offered(lib, games, false).size() == 1);
-        for (auto& g : games) g.rom.clear();
+        CHECK(app::pak::carts_for({"pokegold"}, lib, games, &paks, &err, six) && paks.size() == 1 && paks[0].game_id == "pokegold");
+        CHECK(!app::pak::carts_for({"pokecrystal"}, lib, games, &paks, &err, six));
+        CHECK(app::pak::carts_for({"pokegold", "-"}, lib, games, &paks, &err, six) && paks.size() == 1 && paks[0].port == 1);
         // A Nintendo 64 game that takes no Game Boy game offers nothing.
-        CHECK(app::pak::offered(lib, games, true, {}).empty());
-        CHECK(!app::pak::carts_for({"pokered"}, lib, games, &paks, &err, true, {}));
+        CHECK(app::pak::offered(lib, games, {}).empty());
+        CHECK(!app::pak::carts_for({"pokered"}, lib, games, &paks, &err, {}));
 
         auto open = [&] {
             auto s = std::make_unique<app::SessionSaves>(lib, "pokestadium2-1", uses);
@@ -4844,13 +4306,12 @@ static void test_n64_cart_open() {
 static void test_pak_picker_shape() {
     using namespace app::pak;
     const std::vector<std::string> six = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"};
-    CHECK(picker_shape(true, gen1_games()).ports == 1 && picker_shape(true, gen1_games()).nothing == NothingText::Gen1);
-    CHECK(picker_shape(false, gen1_games()).ports == kPorts);
-    CHECK(picker_shape(true, six).ports == 1 && picker_shape(true, six).nothing == NothingText::AnyGameBoy);
+    CHECK(picker_shape(gen1_games()).ports == 1 && picker_shape(gen1_games()).nothing == NothingText::Gen1);
+    CHECK(picker_shape(six).ports == 1 && picker_shape(six).nothing == NothingText::AnyGameBoy);
     // Decided by the games, not by how many: Crystal alone is the second generation.
-    CHECK(picker_shape(true, {"pokecrystal"}).nothing == NothingText::AnyGameBoy);
-    CHECK(picker_shape(true, {"pokered", "pokeblue", "pokeyellow", "pokered"}).nothing == NothingText::Gen1);
-    CHECK(picker_shape(true, {}).nothing == NothingText::Gen1);
+    CHECK(picker_shape({"pokecrystal"}).nothing == NothingText::AnyGameBoy);
+    CHECK(picker_shape({"pokered", "pokeblue", "pokeyellow", "pokered"}).nothing == NothingText::Gen1);
+    CHECK(picker_shape({}).nothing == NothingText::Gen1);
     CHECK(takes_game(six, "pokegold") && !takes_game(gen1_games(), "pokegold"));
 }
 
@@ -4947,7 +4408,6 @@ static void test_n64_interrupted_store() {
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
-    installed_games_dir = argc > 3 ? argv[3] : "";
     runtime_archives_dir = argc > 4 ? argv[4] : "";
     runtime_work_dir = argc > 5 ? argv[5] : "";
     roms_dir = argc > 6 ? argv[6] : "";
@@ -4964,8 +4424,6 @@ int main(int argc, char** argv) {
         {"games_json", test_games_json},
         {"cable_relay", test_cable_relay},
         {"link_relay_sockets", test_link_relay_sockets},
-        {"build_info", test_build_info},
-        {"scan", test_scan},
         {"move_saves", test_move_saves},
         {"cart_label", test_cart_label},
         {"save_commit", test_save_commit},
@@ -5002,6 +4460,7 @@ int main(int argc, char** argv) {
         {"recover_quarantined", test_recover_quarantined},
         {"delete_save", test_delete_save},
         {"old_library_json", test_old_library_json},
+        {"old_data_folder", test_old_data_folder},
         {"move_saves_carries_backups", test_move_saves_carries_backups},
         {"atomic_write", test_atomic_write},
         {"config", test_config},
@@ -5010,12 +4469,12 @@ int main(int argc, char** argv) {
         {"library_broken_moved_aside", test_library_broken_moved_aside},
         {"session_save_policy", test_session_save_policy},
         {"host_keys", test_host_keys},
+        {"pad_bits", test_pad_bits},
         {"input_mapping", test_input_mapping},
         {"stage_focus", test_stage_focus},
         {"stage_layout", test_stage_layout},
         {"stage_routing_and_volume", test_stage_routing_and_volume},
         {"stadium_save", test_stadium_save},
-        {"n64_input", test_n64_input},
         {"port_assignment", test_port_assignment},
         {"tv_layout", test_tv_layout},
         {"start_decisions", test_start_decisions},
@@ -5027,7 +4486,6 @@ int main(int argc, char** argv) {
         {"session_saves_interrupted", test_session_saves_interrupted},
         {"session_saves_first", test_session_saves_first},
         {"pak_offered", test_pak_offered},
-        {"pak_load", test_pak_load},
         {"pak_picker", test_pak_picker},
         {"n64_stage", test_n64_stage},
         {"n64_saves", test_n64_saves},
@@ -5038,11 +4496,6 @@ int main(int argc, char** argv) {
         {"pak_picker_shape", test_pak_picker_shape},
         {"stage_cable_input", test_stage_cable_input},
         {"stage_cable_shape", test_stage_cable_shape},
-        {"link_plug", test_link_plug},
-        {"link_unplug", test_link_unplug},
-        {"link_game_gone", test_link_game_gone},
-        {"link_threads", test_link_threads},
-        {"link_blocked_game", test_link_blocked_game},
         {"link_rules", test_link_rules},
         {"dex_owned_flags", test_dex_owned_flags},
         {"dex_names_and_size", test_dex_names_and_size},
@@ -5060,7 +4513,6 @@ int main(int argc, char** argv) {
         {"dex_lz3", test_dex_lz3},
         {"dex_rom_pictures", test_dex_rom_pictures},
         {"dex_picture_source", test_dex_picture_source},
-        {"dex_installed_games", test_dex_installed_games},
         {"bgra_to_rgba", test_bgra_to_rgba},
         {"json", test_json},
         {"sha256", test_sha256},
@@ -5102,6 +4554,7 @@ int main(int argc, char** argv) {
         {"nav_pads", nav_tests::test_nav_pads},
         {"nav_dialog_buttons", nav_tests::test_nav_dialog_buttons},
         {"nav_hints", nav_tests::test_nav_hints},
+        {"nav_booting_slot", nav_tests::test_nav_booting_slot},
         {"nav_routing_agrees", nav_tests::test_nav_routing_agrees},
         {"plain_keys", nav_tests::test_plain_keys},
         {"shell_tips_config", nav_tests::test_shell_tips_config},
@@ -5125,7 +4578,7 @@ int main(int argc, char** argv) {
         {"rom_scanner", rom_tests::test_rom_scanner},
         {"rom_scan_kept", rom_tests::test_rom_scan_kept},
         {"rom_dex_pictures_from_zip", rom_tests::test_dex_pictures_from_zip},
-        {"rom_transfer_pak_needs_a_build", rom_tests::test_transfer_pak_needs_a_build},
+        {"rom_transfer_pak_needs_a_dump", rom_tests::test_transfer_pak_needs_a_dump},
         {"rom_real_folder", rom_tests::test_real_roms_folder},
         {"retroarch_session", test_retroarch_session},
         {"achievements_request_and_replies", achievements_tests::test_request_and_replies},

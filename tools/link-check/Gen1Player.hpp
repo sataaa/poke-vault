@@ -97,10 +97,14 @@ public:
     uint8_t byte(uint32_t address) { return bytes(address, 1)[0]; }
     std::vector<uint8_t> bytes(uint32_t address, uint32_t length) {
         check_stop();
+        // A read may go unanswered while the emulator waits a moment on the link (a reconnect after
+        // a new cable); one that stays unanswered for 2 s is a stall, which the checks never allow.
         std::vector<uint8_t> v;
-        if (!m_game.read(address, length, &v) || v.size() != length) {
+        const auto until = Clock::now() + std::chrono::seconds(2);
+        while (!m_game.read(address, length, &v) || v.size() != length) {
             check_stop();
-            throw std::runtime_error("the game's memory cannot be read");
+            if (Clock::now() > until) throw std::runtime_error("the game's memory cannot be read (no answer for 2 s)");
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         return v;
     }

@@ -108,24 +108,10 @@ BindResult try_bind_pad(Bindings& b, ControllerKind kind, GbButton button, int c
 // range codes and duplicates (the first binding wins).
 void sanitize(Bindings& b);
 
-// Pad mask from the keys currently held. Reserved keys are ignored even if
-// somehow bound.
-uint32_t keyboard_mask(const Bindings& b, const std::vector<int>& held_vk);
 // Pad mask from the controller buttons currently held.
 uint32_t pad_mask(const Bindings& b, ControllerKind kind, const std::vector<int>& held_codes);
 // Direction bits from a stick or hat (x right-positive, y down-positive, -1..1).
 uint32_t direction_mask(double x, double y, double deadzone = 0.5);
-
-// --- Nintendo 64
-//
-// A, B, Start and the D-pad are the player's Game Boy buttons, and Select acts as Z.
-// The rest is fixed: W A S D the stick, Q and E the L and R buttons, I J K L the C
-// buttons, left Shift Z. Xbox-style controllers: left stick, right stick = C buttons,
-// bumpers L and R, triggers Z. Others: their first stick. A key or button the player
-// gave to a Game Boy button keeps that meaning.
-
-constexpr int kN64StickReach = 80;       // what a real stick reports when pushed all the way
-constexpr double kN64StickDeadZone = 0.15;
 
 // A controller as it is right now. Sticks: -1..1, right and down positive.
 struct ControllerState {
@@ -135,15 +121,6 @@ struct ControllerState {
     double left_trigger = 0, right_trigger = 0; // 0..1
     uint32_t hat = 0;      // Game Boy direction bits
 };
-
-platform::pad::Port n64_keyboard(const Bindings& b, const std::vector<int>& held_vk);
-platform::pad::Port n64_controller(const Bindings& b, ControllerKind kind, const ControllerState& c);
-// Two inputs in one port: every button of both, the stick of the first unless it rests.
-platform::pad::Port n64_merge(const platform::pad::Port& a, const platform::pad::Port& b);
-
-// What the game sees of a controller, without the buttons and the stick in `hidden` that
-// are still held from a menu. A button or the stick leaves `hidden` once it is released.
-platform::pad::Port n64_without_hidden(platform::pad::Port& hidden, platform::pad::Port held);
 
 // Technical names for logs and for keys shown as glyphs ("X", "F5", "←", "LB").
 // Names that are words (Enter, Menu, ...) are translated by the UI's string table.

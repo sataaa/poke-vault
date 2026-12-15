@@ -8,15 +8,13 @@
 #include <string>
 #include <vector>
 
-#include "../platform/GameEnvironment.hpp"
 #include "Catalogue.hpp"
 #include "SaveLibrary.hpp"
 #include "Session.hpp"
 
 namespace pv::app::pak {
 
-constexpr int kPorts = 4;        // controller ports of a Nintendo 64
-constexpr int kRuntimePorts = 1; // Transfer Pak cartridges the game runtime's core takes: one
+constexpr int kPorts = 1; // Transfer Pak cartridges the core takes: one, in controller 1's pak
 
 enum class CartState {
     Ready,
@@ -40,21 +38,20 @@ bool takes_gen2(const std::vector<std::string>& takes);
 // Whether `game` is in `takes`.
 bool takes_game(const std::vector<std::string>& takes, const std::string& game);
 
-// What the picker shows for a Nintendo 64 game: its ports (one in the game runtime, four for a
-// build) and, when nothing can be picked, which text says so.
+// What the picker shows for a Nintendo 64 game: its ports and, when nothing can be picked,
+// which text says so.
 enum class NothingText { Gen1, AnyGameBoy };
 struct PickerShape {
     int ports = kPorts;
     NothingText nothing = NothingText::Gen1;
 };
-PickerShape picker_shape(bool runtime, const std::vector<std::string>& takes);
+PickerShape picker_shape(const std::vector<std::string>& takes);
 
 // The save in the cartridge of each game the Transfer Pak takes (`takes`: the Nintendo 64 game's
 // transferPakGames; an empty list takes nothing) in shelf order, then the other saves of those
 // games, oldest first. Decided by the game a save belongs to, never by its bytes. Only games
-// whose ROM the Stadium that runs can be given: a known dump in the ROMs folder for the game
-// runtime (`runtime`), a build's own copy for a build.
-std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games, bool runtime = false,
+// whose ROM Stadium can be given: a known dump in the ROMs folder.
+std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games,
                           const std::vector<std::string>& takes = gen1_games());
 
 enum class Pick { Picked, Unpicked, Full, Unusable };
@@ -91,7 +88,7 @@ public:
     // One step; false when there is nothing in that direction.
     bool move(int dx, int dy);
 
-    // What the session needs. The ROM is the installed ROM of the save's own game.
+    // What the session needs. The ROM is the save's own game's ROM in the ROMs folder.
     std::vector<PakCart> session_carts(const std::vector<InstalledGame>& games) const;
 
 private:
@@ -103,14 +100,9 @@ private:
 };
 
 // Ports as given on the command line: save ids, "" or "-" for an empty port. False with the
-// reason when one of them is not a usable save. More than four are refused, and in the game
-// runtime (`runtime`) any save beyond port 1. `takes` as for offered().
+// reason when one of them is not a usable save, or a save is given for a port beyond port 1.
+// `takes` as for offered().
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,
-               std::vector<PakCart>* out, std::string* why, bool runtime = false,
-               const std::vector<std::string>& takes = gen1_games());
-
-// What Stadium is told about its Transfer Paks: for each cart the ROM and the session's copy of
-// the save, which is added to `uses`.
-platform::GameVariables load(const std::vector<PakCart>& carts, const fs::path& session_dir, std::vector<SaveUse>* uses);
+               std::vector<PakCart>* out, std::string* why, const std::vector<std::string>& takes = gen1_games());
 
 } // namespace pv::app::pak
