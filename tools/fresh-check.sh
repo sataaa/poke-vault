@@ -108,6 +108,8 @@ window() { # the real PokeVault.exe on a desktop nobody sees, with copies of the
     local rt=(--save-a "$(win "$SAVE_A")" --save-b "$(win "$SAVE_B")" --runtime-dir "$(win "$RUNTIME")" --roms "$(win "$ROMS")")
     check n64 n64 "${rt[@]}"
     check n64-interrupt n64-interrupt "${rt[@]}"
+    # Stadium 2 with Red, then Gold (gen2\gold_party_clock.sav beside the Red save).
+    check n64-2 n64-2 "${rt[@]}"
     log "PASS: window checks; pictures in $out"
     play_test "$from"
 }

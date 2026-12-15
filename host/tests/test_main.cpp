@@ -4590,6 +4590,269 @@ static void test_n64_saves() {
     CHECK(aside_count() == had + 3);
 }
 
+// Stadium 2 with a Gen 2 cartridge: the stage gets the 32 KiB of RAM alone, no clock file; what comes
+// back is that RAM with the library's own block unchanged, never a clock from the session.
+static void test_n64_gen2_carts() {
+    namespace n64 = app::n64;
+    using app::pak::CartState;
+    app::DataPaths paths{fresh_dir("n64-gen2")};
+    std::string err;
+    const auto gold = make_gen2(false), block = clock_block();
+    auto lab = make_gen2(false, 1);
+    for (size_t i : {0x0C, 0x1C}) lab[i] = 0x5A;
+    const fs::path sdir = paths.sessions() / "pokestadium2-1";
+    const auto st = n64::stage_plan(sdir, "pokestadium2");
+    const fs::path srm = sdir / "saves" / "pokestadium2.srm";
+    // The staged copy is exactly the stage's cart_save; nothing else in the session is.
+    CHECK(n64::staged_cart(st.cart_save) && n64::staged_cart(n64::stage_plan(sdir, "pokestadium").cart_save));
+    CHECK(!n64::staged_cart(srm) && !n64::staged_cart(sdir / "saves" / "pokegold.sav") && !n64::staged_cart(st.content) &&
+          !n64::staged_cart(st.dir / "pokestadium2.sav") && !n64::staged_cart(sdir / "port1" / "pokestadium2.z64.sav"));
+    std::vector<app::SaveUse> uses = {{"pokestadium2", srm, 0}, {"pokegold", st.cart_save, 1}};
+    auto any_rtc = [&] {
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(sdir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+            if (it->path().extension() == ".rtc") return true;
+        return false;
+    };
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        std::vector<app::InstalledGame> games = {fake_game("pokered"), fake_game("pokegold"), fake_game("pokecrystal"),
+                                                 fake_game("pokestadium"), fake_game("pokestadium2")};
+        for (auto& g : games) g.source = app::RomSource{fs::path("roms") / (g.game.id + ".zip"), "", std::string(40, 'a')};
+        lib.set_installed(games);
+        write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 1, 1, 1, 1));
+        write_bytes(lib.canonical_path("pokegold"), gold + block);
+        write_bytes(lib.canonical_path("pokecrystal"), make_gen2(false)); // a Gold save in Crystal's cartridge
+        const std::vector<std::string> six = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"};
+
+        // The picker: Stadium takes Red, Blue and Yellow only; Stadium 2 all six, each checked as its own generation.
+        CHECK(app::pak::offered(lib, games, true).size() == 1);
+        const auto carts = app::pak::offered(lib, games, true, six);
+        CHECK(carts.size() == 3);
+        if (carts.size() == 3) {
+            CHECK(carts[0].save_id == "pokered" && carts[0].state == CartState::Ready);
+            CHECK(carts[1].save_id == "pokegold" && carts[1].state == CartState::Ready);
+            CHECK(carts[2].save_id == "pokecrystal" && carts[2].state == CartState::Damaged);
+        }
+        std::vector<app::PakCart> paks;
+        CHECK(!app::pak::carts_for({"pokegold"}, lib, games, &paks, &err, true));
+        CHECK(err.find("Red, Blue or Yellow") != std::string::npos);
+        CHECK(app::pak::carts_for({"pokegold"}, lib, games, &paks, &err, true, six) && paks.size() == 1 && paks[0].game_id == "pokegold");
+        CHECK(!app::pak::carts_for({"pokecrystal"}, lib, games, &paks, &err, true, six));
+        CHECK(!app::pak::carts_for({"pokegold", "-"}, lib, games, &paks, &err, false, six)); // no build's copy here
+        // The build route takes Gold too when its build's copy is there; the first Stadium's list never does.
+        for (auto& g : games) g.rom = fs::path("roms") / g.game.rom_file;
+        CHECK(app::pak::carts_for({"pokegold", "-"}, lib, games, &paks, &err, false, six) && paks.size() == 1 && paks[0].port == 1 &&
+              paks[0].game_id == "pokegold" && paks[0].rom == fs::path("roms") / "pokegold.gb");
+        CHECK(!app::pak::carts_for({"pokecrystal"}, lib, games, &paks, &err, false, six));
+        CHECK(!app::pak::carts_for({"pokegold"}, lib, games, &paks, &err, false));
+        CHECK(app::pak::offered(lib, games, false, six).size() == 3 && app::pak::offered(lib, games, false).size() == 1);
+        for (auto& g : games) g.rom.clear();
+        // A Nintendo 64 game that takes no Game Boy game offers nothing.
+        CHECK(app::pak::offered(lib, games, true, {}).empty());
+        CHECK(!app::pak::carts_for({"pokered"}, lib, games, &paks, &err, true, {}));
+
+        auto open = [&] {
+            auto s = std::make_unique<app::SessionSaves>(lib, "pokestadium2-1", uses);
+            CHECK(s->open() == app::SessionSaves::Open::Ok);
+            return s;
+        };
+        // In: the 32 KiB of RAM, no clock file anywhere in the session.
+        auto s = open();
+        CHECK(platform::read_bytes(st.cart_save) == gold);
+        CHECK(!any_rtc());
+        CHECK(!s->changed());
+        // A look: Stadium 2's boot bytes are no change, and this core has it write all of 0x00-0x1F, not
+        // only 0x0C-0x0F and 0x1C-0x1F; nothing is rewritten.
+        auto look = gold;
+        for (size_t i = 0; i < n64::kBootScratchEnd; i++) look[i] = (uint8_t)(0x77 + i);
+        write_bytes(st.cart_save, look);
+        const auto stamp = fs::last_write_time(lib.canonical_path("pokegold"));
+        CHECK(s->commit().ok);
+        CHECK(platform::read_bytes(lib.canonical_path("pokegold")) == gold + block);
+        CHECK(fs::last_write_time(lib.canonical_path("pokegold")) == stamp);
+        s->close();
+
+        // A change in the Lab: the new RAM, the library's block byte for byte, even with a clock file there.
+        s = open();
+        write_bytes(st.cart_save, lab);
+        write_le_file(app::rtc_companion(st.cart_save), 12345);
+        CHECK(s->changed());
+        CHECK(s->commit().ok);
+        const auto stored = platform::read_bytes(lib.canonical_path("pokegold"));
+        CHECK(stored == lab + block);
+        std::vector<uint8_t> sram, kept;
+        CHECK(app::gen2::split(stored, &sram, &kept) && app::gen2::detect(sram) == app::gen2::Layout::GoldSilver && kept == block);
+        fs::remove(app::rtc_companion(st.cart_save));
+        s->close();
+
+        // A half-written cartridge: nothing is stored. A crash sets it aside as it is, named as damaged.
+        s = open();
+        auto torn = lab;
+        torn[0x2100] ^= 1;
+        write_bytes(st.cart_save, torn);
+        CHECK(!s->commit().ok);
+        CHECK(platform::read_bytes(lib.canonical_path("pokegold")) == lab + block);
+        bool aside = false;
+        for (const auto& a : s->set_aside())
+            if (a.save_id == "pokegold") aside = a.file.filename() == "pokegold-damaged.sav" && platform::read_bytes(a.file) == torn;
+        CHECK(aside);
+        s->close();
+        // A whole copy is set aside as Gold's save with its block.
+        s = open();
+        write_bytes(st.cart_save, lab);
+        aside = false;
+        for (const auto& a : s->set_aside())
+            if (a.save_id == "pokegold") aside = a.file.filename() == "pokegold.sav" && platform::read_bytes(a.file) == lab + block;
+        CHECK(aside);
+        s->close();
+        // The library's save cannot be split while the session runs: the copy is not stored without its
+        // block, and set aside as the RAM alone.
+        s = open();
+        write_bytes(st.cart_save, gold);
+        write_bytes(lib.canonical_path("pokegold"), lab + block + std::vector<uint8_t>(10, 1));
+        const auto failed = s->commit();
+        CHECK(!failed.ok && failed.error.find("clock") != std::string::npos);
+        aside = false;
+        for (const auto& a : s->set_aside())
+            if (a.save_id == "pokegold") aside = a.file.filename() == "pokegold-sram-only.sav" && platform::read_bytes(a.file) == gold;
+        CHECK(aside);
+        s->close();
+        // Such a save never goes into the Transfer Pak: an oversized file is not staged.
+        {
+            app::SessionSaves bad(lib, "pokestadium2-1", uses);
+            CHECK(bad.open() != app::SessionSaves::Open::Ok);
+            CHECK(!fs::exists(st.cart_save));
+            bad.close();
+        }
+        write_bytes(lib.canonical_path("pokegold"), lab + block);
+
+        // A Gold save that never had a clock comes back without one.
+        write_bytes(lib.canonical_path("pokegold"), gold);
+        s = open();
+        write_bytes(st.cart_save, lab);
+        CHECK(s->commit().ok);
+        CHECK(platform::read_bytes(lib.canonical_path("pokegold")) == lab);
+        s->close();
+        write_bytes(lib.canonical_path("pokegold"), gold + block);
+
+        // The app ends between the two files: Stadium 2's save new, Gold's still old.
+        s = open();
+        std::vector<uint8_t> flash(n64::kFlashSize, 0xFF);
+        flash[0x10] = 0x42;
+        write_bytes(srm, n64::srm_from_flash(flash));
+        write_bytes(st.cart_save, lab);
+        const fs::path crashed = paths.root / "crashed.json";
+        int calls = 0;
+        CHECK(lib.commit_all(uses, [&](const fs::path& target, std::string* e) {
+                     if (++calls == 2) fs::copy_file(paths.library(), crashed);
+                     return platform::replace_with_temporary(target, e);
+                 }).ok);
+        write_bytes(lib.canonical_path("pokegold"), gold + block);
+        fs::copy_file(crashed, paths.library(), fs::copy_options::overwrite_existing);
+    }
+    {
+        app::SaveLibrary again(paths);
+        CHECK(again.load(&err).empty());
+        CHECK(platform::read_bytes(again.canonical_path("pokegold")) == lab + block);
+        CHECK(!again.is_locked("pokegold") && !again.is_locked("pokestadium2"));
+    }
+    // The same, but the staged Gold copy is torn: nothing is finished, Gold keeps its save and block,
+    // both copies are set aside.
+    std::vector<uint8_t> own_before;
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        own_before = platform::read_bytes(lib.canonical_path("pokestadium2"));
+        app::SessionSaves s(lib, "pokestadium2-1", uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        std::vector<uint8_t> flash(n64::kFlashSize, 0xFF);
+        flash[0x20] = 0x43;
+        write_bytes(srm, n64::srm_from_flash(flash));
+        auto lab2 = lab;
+        lab2[0x2200] ^= 0x10;
+        const uint16_t sum = app::gen2::checksum(lab2.data(), app::gen2::Layout::GoldSilver);
+        lab2[0x2D69] = (uint8_t)sum;
+        lab2[0x2D6A] = (uint8_t)(sum >> 8);
+        write_bytes(st.cart_save, lab2);
+        const fs::path crashed = paths.root / "crashed-torn.json";
+        int calls = 0;
+        CHECK(lib.commit_all(uses, [&](const fs::path& target, std::string* e) {
+                     if (++calls == 2) fs::copy_file(paths.library(), crashed);
+                     return platform::replace_with_temporary(target, e);
+                 }).ok);
+        write_bytes(lib.canonical_path("pokegold"), lab + block);
+        write_bytes(lib.canonical_path("pokestadium2"), own_before);
+        fs::copy_file(crashed, paths.library(), fs::copy_options::overwrite_existing);
+        lab2[0x2100] ^= 1; // the copy is no longer whole
+        write_bytes(st.cart_save, lab2);
+    }
+    app::SaveLibrary third(paths);
+    CHECK(third.load(&err).size() == 2);
+    CHECK(platform::read_bytes(third.canonical_path("pokegold")) == lab + block);
+    CHECK(platform::read_bytes(third.canonical_path("pokestadium2")) == own_before);
+    bool damaged = false;
+    for (const auto& q : third.list_quarantined("pokegold")) damaged = damaged || q.file.filename() == "pokegold-damaged.sav";
+    CHECK(damaged);
+}
+
+// Opening a session refuses a cartridge that is not whole for its own game, or not of a game the
+// Transfer Pak takes, and leaves no lock; a Gen 1 save that was taken before is still taken.
+static void test_n64_cart_open() {
+    namespace n64 = app::n64;
+    app::DataPaths paths{fresh_dir("n64-cart-open")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokestadium2"), fake_game("pokered"), fake_game("pokegold"), fake_game("pokecrystal")});
+    const auto st = n64::stage_plan(paths.sessions() / "pokestadium2-1", "pokestadium2");
+    const std::vector<std::string> six = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"};
+    auto try_open = [&](const std::string& id, const std::vector<std::string>& takes) {
+        app::SessionSaves s(lib, "pokestadium2-1", {{id, st.cart_save, 1}});
+        s.take_carts_of(takes);
+        const auto r = s.open();
+        const std::string problem = s.problem_save();
+        s.close();
+        CHECK(!lib.is_locked(id));
+        return std::make_pair(r, problem);
+    };
+    using Open = app::SessionSaves::Open;
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 1, 1, 1, 1));
+    CHECK(app::summarize_bytes(make_sram(kRed, 1, 1, 1, 1)).valid);
+    CHECK(try_open("pokered", six).first == Open::Ok);
+    CHECK(try_open("pokered", app::pak::gen1_games()).first == Open::Ok);
+    // A Gen 1 save with a block after it was never taken (not whole for Red), and still is not.
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 1, 1, 1, 1) + clock_block());
+    CHECK(!lib.summarize("pokered").gen1);
+    CHECK(try_open("pokered", six) == std::make_pair(Open::Unusable, std::string("pokered")));
+    // Gold: whole, taken by Stadium 2 only.
+    write_bytes(lib.canonical_path("pokegold"), make_gen2(false) + clock_block());
+    CHECK(lib.summarize("pokegold").valid);
+    CHECK(try_open("pokegold", six).first == Open::Ok);
+    CHECK(try_open("pokegold", app::pak::gen1_games()) == std::make_pair(Open::Unusable, std::string("pokegold")));
+    // A Gold-layout save in Crystal's cartridge; a Gen 2 save with a wrong checksum.
+    write_bytes(lib.canonical_path("pokecrystal"), make_gen2(false));
+    CHECK(try_open("pokecrystal", six) == std::make_pair(Open::Unusable, std::string("pokecrystal")));
+    auto broken = make_gen2(false);
+    broken[0x2100] ^= 1;
+    write_bytes(lib.canonical_path("pokegold"), broken + clock_block());
+    CHECK(try_open("pokegold", six) == std::make_pair(Open::Unusable, std::string("pokegold")));
+}
+
+static void test_pak_picker_shape() {
+    using namespace app::pak;
+    const std::vector<std::string> six = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"};
+    CHECK(picker_shape(true, gen1_games()).ports == 1 && picker_shape(true, gen1_games()).nothing == NothingText::Gen1);
+    CHECK(picker_shape(false, gen1_games()).ports == kPorts);
+    CHECK(picker_shape(true, six).ports == 1 && picker_shape(true, six).nothing == NothingText::AnyGameBoy);
+    // Decided by the games, not by how many: Crystal alone is the second generation.
+    CHECK(picker_shape(true, {"pokecrystal"}).nothing == NothingText::AnyGameBoy);
+    CHECK(picker_shape(true, {"pokered", "pokeblue", "pokeyellow", "pokered"}).nothing == NothingText::Gen1);
+    CHECK(picker_shape(true, {}).nothing == NothingText::Gen1);
+    CHECK(takes_game(six, "pokegold") && !takes_game(gen1_games(), "pokegold"));
+}
+
 // Stadium's first session in the game runtime: a FlashRAM it never wrote makes no save.
 static void test_n64_first_look() {
     namespace n64 = app::n64;
@@ -4769,6 +5032,9 @@ int main(int argc, char** argv) {
         {"n64_saves", test_n64_saves},
         {"n64_first_look", test_n64_first_look},
         {"n64_interrupted_store", test_n64_interrupted_store},
+        {"n64_gen2_carts", test_n64_gen2_carts},
+        {"n64_cart_open", test_n64_cart_open},
+        {"pak_picker_shape", test_pak_picker_shape},
         {"stage_cable_input", test_stage_cable_input},
         {"stage_cable_shape", test_stage_cable_shape},
         {"link_plug", test_link_plug},

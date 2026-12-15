@@ -52,6 +52,40 @@ bool append_clock(const std::string& game_id, const fs::path& working, int64_t n
     else PV_LOG("%s is not a clock file (%zu bytes): the save is kept without its clock", path_utf8(rtc).c_str(), clock.size());
     return true;
 }
+
+// A staged Transfer Pak copy of a Gen 2 cartridge holds the 32 KiB of RAM alone: the library's
+// own block, as the save has it now, goes back after it byte for byte (none when it has none), and
+// no clock is ever made from the session. False, with the reason, when the library's save cannot
+// be read or is no Gen 2 save with or without a block: then nothing may be stored from the copy.
+// The save is locked from the start of the session until it is stored, recovered or set aside, and
+// the library changes no locked save, so the block is the one the session started with unless
+// the file was changed outside Poke Vault.
+bool keep_library_block(const std::string& game_id, const fs::path& working, const fs::path& canonical,
+                        std::vector<uint8_t>* data, std::string* err) {
+    if (!game_has_clock(game_id) || !n64::staged_cart(working) || data->size() != gen2::kSramSize) return true;
+    bool ok = false;
+    std::vector<uint8_t> sram, block;
+    const std::vector<uint8_t> library = platform::read_bytes(canonical, &ok);
+    if (!ok || !gen2::split(library, &sram, &block)) {
+        *err = "the clock of " + path_utf8(canonical) + " cannot be read (" + (ok ? std::to_string(library.size()) + " bytes" : "no file") +
+               "), so the cartridge's copy is not stored without it";
+        PV_LOG("%s", err->c_str());
+        return false;
+    }
+    data->insert(data->end(), block.begin(), block.end());
+    return true;
+}
+
+// Whether `data` (32 KiB, no clock) is a whole save of a Game Boy game: the checks of its own generation.
+bool whole_cartridge(const std::string& game_id, const std::vector<uint8_t>& data) {
+    if (data.size() != gen1::kSramSize) return false;
+    switch (format_for_game(game_id)) {
+    case SaveFormat::Gen1: return gen1::check(data) == gen1::Check::Ok;
+    case SaveFormat::GoldSilver: return gen2::detect(data) == gen2::Layout::GoldSilver;
+    case SaveFormat::Crystal: return gen2::detect(data) == gen2::Layout::Crystal;
+    default: return false;
+    }
+}
 } // namespace
 
 SaveFormat detect_format(const std::vector<uint8_t>& file) {
@@ -190,11 +224,19 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
         }
         // The same checks as when the session stored them: a Game Boy cartridge whole, a Nintendo 64
         // game's own save in the library's form. Only saves that changed were being stored.
-        const std::vector<uint8_t>& data = changes.back().data;
+        std::vector<uint8_t>& data = changes.back().data;
         const SaveFormat format = format_for_game(it->second.game_id);
-        const bool whole = format == SaveFormat::Gen1   ? data.size() == gen1::kSramSize && gen1::check(data) == gen1::Check::Ok
+        const fs::path working = path_from_utf8(l["working"].as_string());
+        const bool staged = n64::staged_cart(working);
+        const bool whole = format == SaveFormat::Gen1      ? whole_cartridge(it->second.game_id, data)
                            : format == SaveFormat::Stadium ? data.size() == kStadiumSaveSize
+                           : staged                        ? whole_cartridge(it->second.game_id, data)
                                                            : true;
+        std::string why;
+        if (whole && !keep_library_block(it->second.game_id, working, changes.back().target, &data, &why)) {
+            PV_LOG("storing the saves of the last session was interrupted, and '%s' cannot be finished: %s", save_id.c_str(), why.c_str());
+            return {};
+        }
         if (!whole) {
             PV_LOG("storing the saves of the last session was interrupted, and the copy of '%s' is not a whole save",
                    save_id.c_str());
@@ -398,15 +440,22 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
     }
     if (!check_size(*rec, canonical, data.size(), err)) return false;
     if (srm_working_copy(rec->game_id, working)) data = n64::srm_from_flash(data);
-    // Carts with a clock (Gold, Silver, Crystal): the game reads it from its own file.
+    // Carts with a clock (Gold, Silver, Crystal): the game reads it from its own file. A Transfer
+    // Pak cartridge gets the 32 KiB alone: the core keeps no clock, the block stays in the library.
     std::vector<uint8_t> sram, block, rtc;
+    const bool staged = n64::staged_cart(working);
     if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
         data = std::move(sram);
-        const bool made = clock == ClockFile::Gambatte ? gen2::gambatte_from_block(block, unix_now(), &rtc)
-                                                       : gen2::engine_from_block(block, &rtc);
+        const bool made = !staged && (clock == ClockFile::Gambatte ? gen2::gambatte_from_block(block, unix_now(), &rtc)
+                                                                   : gen2::engine_from_block(block, &rtc));
         if (made &&
             !platform::write_file_atomic(rtc_companion(working), rtc.data(), rtc.size(), err))
             return false;
+    } else if (game_has_clock(rec->game_id) && staged) {
+        if (err)
+            *err = path_utf8(canonical) + " has " + std::to_string(data.size()) +
+                   " bytes: no Gen 2 save with or without a clock, so it does not go into the Transfer Pak";
+        return false;
     }
     return platform::write_file_atomic(working, data.data(), data.size(), err);
 }
@@ -452,7 +501,7 @@ bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, boo
     }
     library_form(r.game_id, data);
     if (!check_size(r, use.working, data->size(), err)) return false;
-    if (use.port > 0 && (data->size() != gen1::kSramSize || gen1::check(*data) != gen1::Check::Ok)) {
+    if (use.port > 0 && !whole_cartridge(r.game_id, *data)) {
         *err = path_utf8(use.working) + (data->size() != gen1::kSramSize
                                              ? " has " + std::to_string(data->size()) + " bytes instead of " + std::to_string(gen1::kSramSize)
                                              : std::string(" is no whole save: its checksum is wrong"));
@@ -462,6 +511,7 @@ bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, boo
         *err = "the working copy " + path_utf8(use.working) + " is empty";
         return false;
     }
+    if (n64::staged_cart(use.working)) return keep_library_block(r.game_id, use.working, canonical_path(r.id), data, err);
     return append_clock(r.game_id, use.working, unix_now(), data, err);
 }
 
@@ -714,6 +764,28 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
         PV_LOG("%s has %zu bytes, not the core's %zu: set aside as it is", path_utf8(working).c_str(), data.size(),
                n64::kSrmSize);
     }
+    // A staged Gen 2 cartridge is set aside under its game's name: a whole one with the library's
+    // clock block, as a save that can be kept; anything else as it is, named for what it is.
+    if (auto it = m_saves.find(save_id); it != m_saves.end() && game_has_clock(game) && n64::staged_cart(working)) {
+        bool ok = false;
+        std::vector<uint8_t> data = platform::read_bytes(working, &ok);
+        if (ok) {
+            std::string why;
+            const bool whole = whole_cartridge(game, data);
+            if (whole && keep_library_block(game, working, canonical_locked(it->second), &data, &why)) {
+                dst = dir / path_from_utf8(game + ".sav");
+            } else {
+                dst = dir / path_from_utf8(game + (whole ? "-sram-only.sav" : "-damaged.sav"));
+                PV_LOG("%s set aside as %s: %s", path_utf8(working).c_str(), path_utf8(dst.filename()).c_str(),
+                       whole ? why.c_str() : ("no whole save of " + game + " (" + std::to_string(data.size()) + " bytes)").c_str());
+            }
+            if (!platform::write_file_atomic(dst, data.data(), data.size(), err)) return fs::path();
+            fs::remove(working, ec);
+            if (ec) PV_LOG("set aside %s, but the copy stays: %s", path_utf8(working).c_str(), ec.message().c_str());
+            touch();
+            return dst;
+        }
+    }
     fs::rename(working, dst, ec);
     if (ec) {
         // Different volume or locked file: copy, then leave the original in place.
@@ -859,6 +931,12 @@ SaveSummary summarize_file(const fs::path& p) {
     bool ok = false;
     std::vector<uint8_t> data = platform::read_bytes(p, &ok);
     if (!ok || data.empty()) return s;
+    return summarize_bytes(std::move(data));
+}
+
+SaveSummary summarize_bytes(std::vector<uint8_t> data) {
+    SaveSummary s;
+    if (data.empty()) return s;
     const SaveFormat format = detect_format(data);
     std::vector<uint8_t> sram, block;
     if (!gen2::split(data, &sram, &block)) sram = std::move(data);

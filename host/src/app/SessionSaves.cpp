@@ -1,5 +1,7 @@
 #include "SessionSaves.hpp"
 
+#include <algorithm>
+
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "N64Stage.hpp"
@@ -69,7 +71,16 @@ SessionSaves::Open SessionSaves::open() {
     for (const SaveUse& u : m_uses) {
         if (u.port > 0) {
             const std::optional<SaveRecord> r = m_library.record(u.save_id);
-            if (!r || format_for_game(r->game_id) != SaveFormat::Gen1 || !m_library.summarize(u.save_id).gen1) {
+            // A whole Game Boy save of its own game's generation and layout (Red, Blue, Yellow; Gold and
+            // Silver; Crystal), of a game this Transfer Pak takes; format and validity from one read.
+            const SaveFormat f = r ? format_for_game(r->game_id) : SaveFormat::Unknown;
+            bool read = false;
+            std::vector<uint8_t> data = platform::read_bytes(m_library.canonical_path(u.save_id), &read);
+            const SaveFormat in_file = read ? detect_format(data) : SaveFormat::Unknown;
+            const bool game_boy = f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal;
+            const bool taken = !m_cart_games_set || (r && std::find(m_cart_games.begin(), m_cart_games.end(), r->game_id) != m_cart_games.end());
+            const bool whole = game_boy && taken && in_file == f && summarize_bytes(std::move(data)).valid;
+            if (!whole) {
                 m_problem_save = u.save_id;
                 m_error = "save '" + u.save_id + "' cannot be used in a Transfer Pak";
                 return Open::Unusable;

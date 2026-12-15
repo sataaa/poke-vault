@@ -10,28 +10,56 @@ namespace pv::app::pak {
 
 namespace {
 
-CartState state_of(const SaveLibrary& library, const std::string& save_id) {
+bool game_boy_save(SaveFormat f) { return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal; }
+
+// Ready only when the save is whole and of its own game's generation.
+CartState state_of(const SaveLibrary& library, const std::string& save_id, SaveFormat format) {
     if (library.is_locked(save_id)) return CartState::InUse;
     const SaveSummary s = library.summarize(save_id);
     if (!s.has_data) return CartState::NoData;
-    return s.gen1 ? CartState::Ready : CartState::Damaged;
+    // Gold and Silver share a layout, Crystal has its own: the bytes must be of the game's.
+    bool read = false;
+    const std::vector<uint8_t> data = platform::read_bytes(library.canonical_path(save_id), &read);
+    const bool whole = s.valid && read && detect_format(data) == format;
+    return whole ? CartState::Ready : CartState::Damaged;
 }
 
 } // namespace
 
-std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games, bool runtime) {
+const std::vector<std::string>& gen1_games() {
+    static const std::vector<std::string> games{"pokered", "pokeblue", "pokeyellow"};
+    return games;
+}
+
+bool takes_gen2(const std::vector<std::string>& takes) {
+    return std::any_of(takes.begin(), takes.end(), [](const std::string& g) {
+        return format_for_game(g) == SaveFormat::GoldSilver || format_for_game(g) == SaveFormat::Crystal;
+    });
+}
+
+bool takes_game(const std::vector<std::string>& takes, const std::string& game) {
+    return std::find(takes.begin(), takes.end(), game) != takes.end();
+}
+
+PickerShape picker_shape(bool runtime, const std::vector<std::string>& takes) {
+    return PickerShape{runtime ? kRuntimePorts : kPorts, takes_gen2(takes) ? NothingText::AnyGameBoy : NothingText::Gen1};
+}
+
+std::vector<Cart> offered(const SaveLibrary& library, const std::vector<InstalledGame>& games, bool runtime,
+                          const std::vector<std::string>& takes) {
     std::vector<Cart> carts, others;
     std::map<std::string, std::string> created;
     for (int i = 0; i < (int)games.size(); i++) {
         const std::string& game = games[(size_t)i].game.id;
-        // Only Gen 1 cartridges whose ROM Stadium can be given: a known dump in the ROMs folder for the
-        // game runtime, a build's own copy for a build of Stadium.
+        // Only cartridges the Transfer Pak takes whose ROM Stadium can be given: a known dump in the
+        // ROMs folder for the game runtime, a build's own copy for a build of Stadium.
         const InstalledGame& g = games[(size_t)i];
         const bool rom = runtime ? !g.source.file.empty() && g.source.sha1.size() == 40 : !g.rom.empty();
-        if (format_for_game(game) != SaveFormat::Gen1 || !rom) continue;
+        const SaveFormat format = format_for_game(game);
+        if (!game_boy_save(format) || !takes_game(takes, game) || !rom) continue;
         const std::string here = library.cartridge_save(game);
         for (const SaveRecord& r : library.saves_for_game(game)) {
-            Cart c{r.id, game, i, r.id == here, state_of(library, r.id)};
+            Cart c{r.id, game, i, r.id == here, state_of(library, r.id, format)};
             created[r.id] = r.created; // empty for the oldest ones, so they sort first
             (c.in_cartridge ? carts : others).push_back(std::move(c));
         }
@@ -151,13 +179,13 @@ std::vector<PakCart> Picker::session_carts(const std::vector<InstalledGame>& gam
 }
 
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,
-               std::vector<PakCart>* out, std::string* why, bool runtime) {
+               std::vector<PakCart>* out, std::string* why, bool runtime, const std::vector<std::string>& takes) {
     out->clear();
     if (ports.size() > (size_t)kPorts) {
         *why = "there are only four ports";
         return false;
     }
-    const int usable = runtime ? kRuntimePorts : kPorts;
+    const int usable = picker_shape(runtime, takes).ports;
     for (size_t i = (size_t)usable; i < ports.size(); i++)
         if (!ports[i].empty() && ports[i] != "-") {
             *why = usable == 1 ? "the game runtime has a Transfer Pak in port 1 only, and '" + ports[i] + "' is for port " +
@@ -165,14 +193,16 @@ bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library
                                : "there are only " + std::to_string(usable) + " ports";
             return false;
         }
-    const std::vector<Cart> carts = offered(library, games, runtime);
+    const std::vector<Cart> carts = offered(library, games, runtime, takes);
+    const bool gen2 = takes_gen2(takes);
     for (size_t i = 0; i < ports.size(); i++) {
         const std::string& id = ports[i];
         if (id.empty() || id == "-") continue;
         const auto it = std::find_if(carts.begin(), carts.end(), [&](const Cart& c) { return c.save_id == id; });
         const bool twice = std::any_of(out->begin(), out->end(), [&](const PakCart& p) { return p.save_id == id; });
         if (it == carts.end() || it->state != CartState::Ready || twice) {
-            *why = "save '" + id + "' " + (twice ? "is given twice" : it == carts.end() ? "is no Red, Blue or Yellow save here" : "cannot be used now");
+            const std::string none = gen2 ? "is no save of a game this Transfer Pak takes" : "is no Red, Blue or Yellow save here";
+            *why = "save '" + id + "' " + (twice ? "is given twice" : it == carts.end() ? none : "cannot be used now");
             return false;
         }
         out->push_back(PakCart{(int)i + 1, id, it->game_id, games[(size_t)it->game].rom, games[(size_t)it->game].source});

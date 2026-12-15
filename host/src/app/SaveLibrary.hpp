@@ -56,6 +56,8 @@ struct SaveSummary {
 
 // Reads any save file (a backup, a set-aside copy) and what it says.
 SaveSummary summarize_file(const fs::path& file);
+// The same for bytes already read.
+SaveSummary summarize_bytes(std::vector<uint8_t> data);
 // The engine's clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
 // In the library the clock is part of the save file itself.
 fs::path rtc_companion(const fs::path& save_file);

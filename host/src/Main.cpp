@@ -9,7 +9,7 @@
 // --data-dir       keep config, saves and logs under DIR instead of %LOCALAPPDATA%\PokeVault
 // --play           start those cartridges, left to right, as soon as the shelf is shown
 // --link           with --play: join those two with a link cable once both run
-// --pak            with --play pokestadium: the saves in ports 1-4 of its Transfer Pak (- = empty port)
+// --pak            with --play pokestadium or pokestadium2: the saves in ports 1-4 of its Transfer Pak (- = empty port)
 // --log-frame-hash write the hash of the host's own copy of frame N to host.log
 // --runtime-dir    keep the game runtime in DIR instead of <exe dir>\..\retroarch
 // --open           start on the game runtime setup step, the firewall setup step (-continue: and press

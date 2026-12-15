@@ -288,11 +288,11 @@ inline void run(const fs::path& golden_dir) {
         CHECK(app::has_session_layout(game));
         CHECK(app::play_route("gb", "gambatte", app::has_session_layout(game), true, false) == PlayRoute::Runtime);
     }
-    // Stadium plays in the game runtime; Stadium 2 waits for its Gen 2 cartridges.
-    CHECK(app::has_session_layout("pokestadium"));
+    // Both Stadiums play in the game runtime.
+    CHECK(app::has_session_layout("pokestadium") && app::has_session_layout("pokestadium2"));
     CHECK(app::play_route("n64", "mupen64plus_next", true, true, true) == PlayRoute::Runtime);
     CHECK(app::play_route("n64", "mupen64plus_next", true, false, true) == PlayRoute::Build);
-    CHECK(!app::has_session_layout("pokestadium2") && !app::has_session_layout("other"));
+    CHECK(!app::has_session_layout("other"));
     CHECK(app::session_clock_file(true) == app::ClockFile::Gambatte);
     CHECK(app::session_clock_file(false) == app::ClockFile::Engine);
 

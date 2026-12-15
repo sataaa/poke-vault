@@ -688,6 +688,7 @@ void Session::runtime_worker() {
     uses.push_back(SaveUse{save_id, working, 0, session_clock_file(true)});
     if (n64 && !m_settings.paks.empty()) uses.push_back(SaveUse{m_settings.paks[0].save_id, stage.cart_save, 1});
     saves = std::make_unique<SessionSaves>(m_library, instance, uses);
+    if (n64) saves->take_carts_of(g.game.transfer_pak_games);
     const SessionSaves::Open opened = saves->open();
     out.backup_error = saves->backup_error();
     out.failed_save = saves->problem_save();

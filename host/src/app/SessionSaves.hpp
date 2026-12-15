@@ -31,6 +31,13 @@ public:
     SessionSaves(SaveLibrary& library, std::string instance_id, std::vector<SaveUse> uses)
         : m_library(library), m_instance_id(std::move(instance_id)), m_uses(std::move(uses)) {}
 
+    // The games the Nintendo 64 game's Transfer Pak takes: a save of any other game is refused for a
+    // port, whatever the picker let through.
+    void take_carts_of(std::vector<std::string> games) {
+        m_cart_games = std::move(games);
+        m_cart_games_set = true;
+    }
+
     // Locks every save or none, then backs up and copies each one. A failed backup does not
     // stop the game, see backup_error(). After a failure the caller still calls close().
     Open open();
@@ -54,6 +61,8 @@ private:
     std::string m_instance_id;
     std::vector<SaveUse> m_uses;
     bool m_locked = false;
+    std::vector<std::string> m_cart_games;
+    bool m_cart_games_set = false;
     std::string m_problem_save, m_error, m_backup_error;
 };
 

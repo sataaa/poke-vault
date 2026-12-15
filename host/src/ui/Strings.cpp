@@ -305,6 +305,7 @@ constexpr const char32_t* kEnglish[] = {
     U"This save can't be read",
     U"In a running game",
     U"No Red, Blue or Yellow save to use yet.",
+    U"No Game Boy Pokémon save to use yet.",
     U"All four ports are full. Take one out first.",
     U"The Transfer Pak holds one cartridge. Take it out first.",
     U"In the {} cartridge",
