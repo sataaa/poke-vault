@@ -57,74 +57,13 @@ stage_done() { # stage_done <name>: the time since the previous stage ended
 # sync <from> <to>: copy what changed, keeping file times, so MSBuild sees what is new.
 sync() { rsync -rt --delete "$@"; }
 
-fetch() { # fetch <url> <sha256> <file name>
-    local url="$1" sha="$2" out="$DL/$3"
-    if [[ -f "$out" ]] && echo "$sha  $out" | sha256sum -c --status; then return 0; fi
-    echo "downloading $3"
-    curl -fL --retry 3 -o "$out.part" "$url"
-    if ! echo "$sha  $out.part" | sha256sum -c --status; then
-        echo "SHA-256 mismatch for $3 (expected $sha, got $(sha256sum "$out.part" | cut -d' ' -f1))" >&2
-        rm -f "$out.part"
-        exit 1
-    fi
-    mv "$out.part" "$out"
-}
-
-fetch "$SIV3D_SDK_URL" "$SIV3D_SDK_SHA256" "OpenSiv3D_SDK_$SIV3D_VERSION.zip"
-fetch "$SIV3D_TEMPLATE_URL" "$SIV3D_TEMPLATE_SHA256" "OpenSiv3D_$SIV3D_VERSION.zip"
-fetch "$KOSUGI_MARU_URL" "$KOSUGI_MARU_SHA256" "KosugiMaru-Regular.ttf"
-fetch "$KOSUGI_MARU_LICENSE_URL" "$KOSUGI_MARU_LICENSE_SHA256" "KosugiMaru-LICENSE.txt"
-fetch "$KENNEY_SOUNDS_URL" "$KENNEY_SOUNDS_SHA256" "kenney_interfaceSounds.zip"
-
-# SDK and template, unpacked once per pinned hash.
-SDK="$BUILD/sdk"
-if [[ "$(cat "$SDK/.sha256" 2>/dev/null)" != "$SIV3D_SDK_SHA256" ]]; then
-    rm -rf "$SDK" && mkdir -p "$SDK"
-    unzip -q "$DL/OpenSiv3D_SDK_$SIV3D_VERSION.zip" -d "$SDK"
-    echo "$SIV3D_SDK_SHA256" > "$SDK/.sha256"
-fi
-TPL="$BUILD/template"
-if [[ "$(cat "$TPL/.sha256" 2>/dev/null)" != "$SIV3D_TEMPLATE_SHA256" ]]; then
-    rm -rf "$TPL" && mkdir -p "$TPL"
-    unzip -q "$DL/OpenSiv3D_$SIV3D_VERSION.zip" -d "$TPL"
-    echo "$SIV3D_TEMPLATE_SHA256" > "$TPL/.sha256"
-fi
-
-# Project folder: our sources + the template's precompiled header and engine resources.
-PROJ="$BUILD/proj"
-mkdir -p "$PROJ/App" "$PROJ/protocol"
-sync "$REPO/host/src/" "$PROJ/src/"
-sync "$REPO/host/tests/" "$PROJ/tests/"
-sync "$REPO/host/helper/" "$PROJ/helper/"
-sync "$REPO/tools/link-check/" "$PROJ/link-check/"
-sync "$REPO/tools/firewall-check/" "$PROJ/firewall-check/"
-rm -f "$PROJ/protocol/pvproto.h" # older versions had the games' protocol there
-sync "$REPO/protocol/games.json" "$REPO/protocol/runtime.json" "$PROJ/protocol/"
-sync "$TPL/stdafx.h" "$TPL/stdafx.cpp" "$PROJ/"
-sync "$TPL/App/engine/" "$PROJ/App/engine/"
-python3 "$HERE/gen_project.py" "$TPL" "$PROJ"
-# cmd.exe needs CRLF line endings for labels and goto.
-sed "s/\r\?$/\r/" "$HERE/build.bat" > "$PROJ/build.bat.new"
-if cmp -s "$PROJ/build.bat.new" "$PROJ/build.bat"; then rm "$PROJ/build.bat.new"; else mv "$PROJ/build.bat.new" "$PROJ/build.bat"; fi
-
-# Assets: font + licence, UI sounds + licence.
-STAGE="$BUILD/stage"
-rm -rf "$STAGE" && mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/sounds"
-cp "$DL/KosugiMaru-Regular.ttf" "$STAGE/assets/fonts/"
-cp "$DL/KosugiMaru-LICENSE.txt" "$STAGE/assets/fonts/LICENSE-KosugiMaru.txt"
-SND="$BUILD/sounds-unpacked"
-rm -rf "$SND" && mkdir -p "$SND"
-unzip -q "$DL/kenney_interfaceSounds.zip" -d "$SND"
-snd() { cp "$SND/Audio/$1.ogg" "$STAGE/assets/sounds/$2.ogg"; }
-snd tick_001 tick
-snd click_002 seat
-snd switch_002 power-on
-snd switch_005 power-off
-snd question_001 prompt
-snd confirmation_001 chime
-snd error_006 error
-cp "$SND/License.txt" "$STAGE/assets/sounds/LICENSE-KenneyInterfaceSounds.txt"
-cp "$HERE/THIRD-PARTY-NOTICES.txt" "$STAGE/"
+# shellcheck source=steps.sh
+source "$HERE/steps.sh"
+PYTHON=python3
+fetch_inputs
+unpack_siv3d
+stage_project
+stage_assets
 
 stage_done prepare
 
@@ -198,15 +137,7 @@ if [[ "${PV_LINK_CHECK:-0}" == 1 ]]; then
 fi
 
 # Install.
-EXE="$PROJ/Intermediate/PokeVault/Release/PokeVault.exe"
-mkdir -p "$APP"
-cp "$EXE" "$APP/PokeVault.exe"
-cp "$PROJ/out/pv-firewall/pv-firewall.exe" "$APP/pv-firewall.exe"
-cp "$REPO/protocol/games.json" "$APP/games.json"
-cp "$REPO/protocol/runtime.json" "$APP/runtime.json"
-rm -rf "$APP/assets"
-cp -r "$STAGE/assets" "$APP/assets"
-cp "$STAGE/THIRD-PARTY-NOTICES.txt" "$APP/"
+install_app "$APP"
 stage_done install
 {
     echo "stage times:"

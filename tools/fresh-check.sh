@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# fresh-check.sh -- does the README alone give a working app? Runs in WSL on a PC that can
+# fresh-check.sh -- does docs/building.md alone give a working app? Runs in WSL on a PC that can
 # already build Poke Vault.
 #
-# What it proves: a clone of the repository, built with only the commands of the README's
-# "Building from source" section (plus a build of link-check, which a player's build leaves out),
-# gives a PokeVault.exe that passes the window checks below with your game runtime, ROMs and saves.
+# What it proves: a clone of the repository, built with only the commands of the "Building
+# from source" section of docs/building.md (plus a build of link-check, which a player's build
+# leaves out), gives a PokeVault.exe that passes the window checks below with your game runtime, ROMs and saves.
 # It does not prove anything about a released download, or about a PC without Visual Studio.
 #
-#   tools/fresh-check.sh build              clone, then run the "Building from source" commands of the clone's README
+#   tools/fresh-check.sh build              clone, then run the "Building from source" commands of the clone's docs/building.md
 #   tools/fresh-check.sh build --update     the same in the clone that is there, after git pull
 #   tools/fresh-check.sh window             PokeVault.exe itself from the fresh install: first start, a
 #                                           game over its drawn screen, Red and Blue with a cable, and
@@ -33,7 +33,7 @@
 #                   unpacked RetroArch, only read; setup installs from it into the journey's own root
 #
 # `build` runs in a shell with an empty home folder and only the programs of a bare Ubuntu and
-# of the packages that the README names. That is not a new PC: libraries, headers and the
+# of the packages that docs/building.md names. That is not a new PC: libraries, headers and the
 # Visual Studio components that are installed here are still there.
 # Everything is written below PV_FRESH; evidence\ has the logs, lists and pictures.
 set -euo pipefail
@@ -171,22 +171,22 @@ verify_untouched() {
 
 # --- the build
 
-# The section of the README that is run.
+# The section of docs/building.md that is run.
 SECTIONS=("## Building from source")
 readme_section() { # [heading]
-    awk -v want="${1:-${SECTIONS[0]}}" '/^## /{on = ($0 == want)} on' "$CLONE/README.md"
+    awk -v want="${1:-${SECTIONS[0]}}" '/^## /{on = ($0 == want)} on' "$CLONE/docs/building.md"
 }
 readme_commands() { # <heading>: its only `sh` block
     readme_section "$1" | awk '/^ *```sh$/{on = 1; n++; next} /^ *```$/{on = 0} on {sub(/^ +/, ""); print} END {exit n != 1}'
 }
 readme_packages() { local s; for s in "${SECTIONS[@]}"; do readme_section "$s" | sed -n 's/^ *sudo apt install //p'; done; }
 
-# A folder with links to every program of a bare Ubuntu and of the README's packages.
+# A folder with links to every program of a bare Ubuntu and of the packages docs/building.md names.
 make_shell() {
     local bin="$1" name target packages
     rm -rf "$bin" && mkdir -p "$bin"
     packages="$(readme_packages)"
-    [[ -n "$packages" ]] || die "the README names no packages"
+    [[ -n "$packages" ]] || die "docs/building.md names no packages"
     # shellcheck disable=SC2086
     {
         dpkg-query -W -f '${Package} ${Essential}\n' | awk '$2 == "yes" {print $1}'
@@ -248,7 +248,7 @@ build() {
     log "commit $(git -C "$CLONE" log -1 --format='%H %s')"
     make_shell "$FRESH/shell"
     for section in "${SECTIONS[@]}"; do
-        commands="$(readme_commands "$section")" || die "the README must have one sh block under $section"
+        commands="$(readme_commands "$section")" || die "docs/building.md must have one sh block under $section"
         while read -r line; do
             [[ -n "$line" ]] || continue
             log "$ $line"
@@ -259,7 +259,7 @@ build() {
         done <<< "$commands"
     done
 
-    # What the README promises: the app.
+    # What docs/building.md promises: the app.
     [[ -f "$FRESH/app/PokeVault.exe" ]] || { log "FAIL: no PokeVault.exe"; return 1; }
     # The window step needs link-check, which a player's build leaves out.
     log "$ PV_LINK_CHECK=1 PV_SKIP_TESTS=1 tools/host-build/build.sh"
