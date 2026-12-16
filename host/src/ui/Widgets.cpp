@@ -1,5 +1,7 @@
 #include "Widgets.hpp"
 
+#include "app/Stage.hpp"
+
 #include "../platform/Win32Util.hpp"
 #include "../platform/Log.hpp"
 #include "Strings.hpp"
@@ -85,6 +87,29 @@ Array<String> wrap_lines(const String& s, double size, double width) {
 
 double text_box_height(const String& s, double size, double width) {
     return g_ui.font().height(px(size)) * (double)std::max<size_t>(1, wrap_lines(s, size, width).size());
+}
+
+double dialog_lines_height(const std::vector<DialogLine>& lines, double w) {
+    double h = 0;
+    for (const DialogLine& l : lines) h += px(l.gap_before) + text_box_height(l.text, l.size, w);
+    return h;
+}
+
+void draw_dialog_lines(const std::vector<DialogLine>& lines, double x, double y, double w, double bottom) {
+    for (const DialogLine& l : lines) {
+        y += px(l.gap_before);
+        const double h = std::min(text_box_height(l.text, l.size, w), bottom - y);
+        if (h < g_ui.font().height(px(l.size))) break; // not even one row fits above the buttons
+        text_box(l.text, l.size, RectF{x, y, w, h + px(2)}, l.color);
+        y += h;
+    }
+}
+
+RectF dialog_card(double width, const std::vector<DialogLine>& lines, double W, double H) {
+    // As tall as its lines need, but never taller than the page (its buttons stay on it).
+    const double wanted = px(128) + px(26) + dialog_lines_height(lines, px(width - 80)) + px(28 + 68 + 32);
+    const app::StageRect r = app::dialog_card_rect(px(width), wanted, W, H, px(16), px(128 + 26 + 28 + 68 + 32));
+    return RectF{r.x, r.y, r.w, r.h};
 }
 
 void text_box(const String& s, double size, const RectF& area, const ColorF& color) {

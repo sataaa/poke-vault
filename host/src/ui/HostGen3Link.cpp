@@ -378,36 +378,6 @@ void HostApp::update_gen3_links() {
     }
 }
 
-// Lines of a dialog's body, stacked from the top with the height each needs: the card grows so
-// that every line shows whole.
-struct DialogLine {
-    String text;
-    double size;
-    ColorF color;
-    double gap_before; // design pixels
-};
-
-static double dialog_lines_height(const std::vector<DialogLine>& lines, double w) {
-    double h = 0;
-    for (const DialogLine& l : lines) h += px(l.gap_before) + text_box_height(l.text, l.size, w);
-    return h;
-}
-
-static void draw_dialog_lines(const std::vector<DialogLine>& lines, double x, double y, double w) {
-    for (const DialogLine& l : lines) {
-        y += px(l.gap_before);
-        const double h = text_box_height(l.text, l.size, w);
-        text_box(l.text, l.size, RectF{x, y, w, h + px(2)}, l.color);
-        y += h;
-    }
-}
-
-// The card of a dialog whose body is `lines`: header 128, lines from 26 below it, then the buttons.
-static RectF dialog_card(double width, const std::vector<DialogLine>& lines, double W, double H) {
-    const double h = px(128) + px(26) + dialog_lines_height(lines, px(width - 80)) + px(28 + 68 + 32);
-    return RectF{W / 2 - px(width) / 2, H / 2 - h / 2, px(width), h};
-}
-
 // Plugging a cable between two Game Boy Advance games: both restart, achievements off, save first.
 // A cart started connected: its partner restarts, the cart starts linked.
 void HostApp::draw_gen3_link_modal(double scale) {
@@ -438,7 +408,7 @@ void HostApp::draw_gen3_link_modal(double scale) {
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(cart ? Str::Gen3StartTitle : Str::Gen3LinkTitle), t.accent);
-    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80));
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
     const String cancel = tr(Str::Cancel), go = tr(Str::Gen3LinkGo);
     const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
@@ -512,7 +482,7 @@ void HostApp::draw_gen3_unplug_modal(double scale) {
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::Gen3UnplugTitle), t.accent);
-    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80));
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
     const String keep = tr(Str::Gen3KeepLinked), go = tr(Str::Gen3UnplugGo);
     const double kw = std::max(pill_width(keep, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
@@ -540,12 +510,12 @@ void HostApp::draw_gen3_unplug_modal(double scale) {
 }
 
 // On a linked game's shell, beside the power LED's row: achievements are off while it is linked.
-void HostApp::draw_gen3_badge(const Handheld& h, const RectF& shell, double hs) {
+void HostApp::draw_gen3_badge(const Handheld& h, Vec2 right_top, double hs) {
     const Theme& t = T();
     const String label = tr(Str::Gen3AchievementsOff);
     const double fs = 17 * hs / g_ui.u;
     const double bw = (12 + 26 + 8 + 14) * hs + text_width(label, fs);
-    const RectF badge{shell.x + (552 - 8) * hs - bw, shell.y + 515 * hs, bw, 36 * hs};
+    const RectF badge{right_top.x - bw, right_top.y, bw, 36 * hs};
     badge.rounded(badge.h / 2).draw(t.surface_alt);
     badge.rounded(badge.h / 2).drawFrame(1.5 * hs, 0, with_alpha(t.ink_muted, 0.35));
     // A star with a line through it.
@@ -668,7 +638,7 @@ void HostApp::draw_catch_warn_modal(double scale) {
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::CatchWarnTitle), t.accent);
-    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80));
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
     const String cancel = tr(Str::Cancel), go = tr(Str::CatchWarnGo);
     const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));

@@ -36,9 +36,8 @@ String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
 
 // Where a handheld's game picture is (app::handheld_screen_rect).
-RectF handheld_screen(const RectF& shell, double hs, bool gba, bool sgb) {
-    const app::ScreenRect r = app::handheld_screen_rect(
-        shell.x, shell.y, hs, gba ? app::ScreenShape::GameBoyAdvance : sgb ? app::ScreenShape::SuperGameBoy : app::ScreenShape::GameBoy);
+RectF handheld_screen(const RectF& shell, double p, app::ScreenShape shape) {
+    const app::ScreenRect r = app::handheld_screen_rect(shell.x, shell.y, p, shape);
     return RectF{r.x, r.y, r.w, r.h};
 }
 std::string fmt_rect(const RectF& r) {
@@ -164,16 +163,25 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
         PV_LOG("Play: %s refused, the game runtime is not ready", g.game.id.c_str());
         return false;
     }
-    double k = 3.0;
+    app::StageSlot place; // where it will stand: the running ones and it, it focused
     if (!is_n64(index)) {
-        const auto slot = app::stage_layout((int)m_hh.size() + 1, (int)m_hh.size(), page_w(), page_h());
-        k = slot.empty() ? 3.0 : slot.back().scale;
+        std::vector<app::ScreenShape> shapes;
+        for (const auto& h : m_hh) shapes.push_back(target_shape(*h)); // a partner restarting for the cable: a Game Boy
+        // Its shape: a Game Boy Advance, or Red and Blue as a Super Game Boy when they start on mGBA.
+        const bool as_sgb = !g.game.gba() && !link && app::core_for_start(g.game, cable, sgb_allowed()).super_game_boy;
+        shapes.push_back(g.game.gba() ? app::ScreenShape::GameBoyAdvance
+                         : as_sgb     ? app::ScreenShape::SuperGameBoy
+                                      : app::ScreenShape::GameBoy);
+        // Should the stage still differ once it settles, place_game_windows sizes the window to the
+        // screen drawn then.
+        const auto slots = stage_slots(shapes, (int)m_hh.size(), true);
+        if (!slots.empty()) place = slots.back();
     }
     std::vector<int> taken;
     for (const auto& h : m_hh) taken.push_back(h->controller_index);
     const int slot = app::free_controller_slot(taken);
     app::CoreChoice chosen;
-    auto session = make_session(index, std::move(paks), cable, k, slot, m_next_serial, &chosen, link);
+    auto session = make_session(index, std::move(paks), cable, place, slot, m_next_serial, &chosen, link);
     if (!session) return false;
     auto h = std::make_unique<Handheld>();
     h->serial = m_next_serial++;
@@ -204,7 +212,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
     return true;
 }
 
-std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::PakCart> paks, bool cable, double k,
+std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::PakCart> paks, bool cable, app::StageSlot place,
                                                     int controller_index, uint64 link_id, app::CoreChoice* chosen,
                                                     const LinkStart* link) {
     const app::InstalledGame& g = m_games[index];
@@ -259,7 +267,11 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
             rt.width = (int)l.screen.w;
             rt.height = (int)l.screen.h;
         } else {
-            const RectF scr = handheld_screen(RectF{0, 0, 0, 0}, k / 3.0, g.game.gba(), choice.super_game_boy);
+            // The whole multiple of the place it will stand in, for the core it starts on.
+            const app::ScreenShape shape = g.game.gba() ? app::ScreenShape::GameBoyAdvance
+                                           : choice.super_game_boy ? app::ScreenShape::SuperGameBoy
+                                                                   : app::ScreenShape::GameBoy;
+            const RectF scr = handheld_screen(RectF{0, 0, 0, 0}, place.picture, shape);
             rt.width = (int)scr.w;
             rt.height = (int)scr.h;
         }
@@ -481,9 +493,10 @@ void HostApp::draw_stage() {
     }
     const double W = page_w(), H = page_h();
     const double dt = g_ui.dt;
-    const double top = px(124);
     const int n = (int)m_hh.size();
-    const auto slots = app::stage_layout(n, m_focus, W, (int)H);
+    std::vector<app::ScreenShape> shapes;
+    for (const auto& h : m_hh) shapes.push_back(shape_of(*h));
+    const auto slots = stage_slots(shapes, m_focus);
 
     // Shelf collapsing away while the first game boots.
     bool any_on = false;
@@ -496,20 +509,23 @@ void HostApp::draw_stage() {
     std::vector<RectF> shells(n);
     for (int i = 0; i < n; i++) {
         Handheld& h = *m_hh[i];
-        const double tx = slots[i].x, tk = slots[i].scale;
+        const double tx = slots[i].x, ty = slots[i].y, tp = slots[i].picture;
         if (!h.placed) {
             h.x = tx;
-            h.k = tk;
+            h.y = ty;
+            h.p = tp;
             h.placed = true;
         } else {
             h.x += (tx - h.x) * follow;
-            h.k += (tk - h.k) * follow;
+            h.y += (ty - h.y) * follow;
+            h.p += (tp - h.p) * follow;
             if (std::abs(tx - h.x) < 0.5) h.x = tx;
-            if (std::abs(tk - h.k) < 0.01) h.k = tk;
+            if (std::abs(ty - h.y) < 0.5) h.y = ty;
+            if (std::abs(tp - h.p) < 0.01) h.p = tp;
         }
-        const double hs = h.k / 3.0; // shell scale relative to the 3x reference
-        const double sw = std::round(580 * hs), sh = std::round(712 * hs);
-        const double sy = std::round(top + (H - top - sh) / 2 + 52 * hs / 2);
+        const app::ShellGeometry geo = geometry_of(h);
+        const double sw = geo.w, sh = geo.h;
+        const double sy = std::round(h.y);
         // Rises in on start and drops away on power off.
         const double rise = g_ui.animations ? ease_out(h.play_t / kSeat) : 1.0;
         double drop = 0;
@@ -526,18 +542,30 @@ void HostApp::draw_stage() {
 
     for (int i : order) {
         Handheld& h = *m_hh[i];
-        const double hs = h.k / 3.0;
+        const double hs = geometry_of(h).unit;
         double off_line = 0; // 0..1 screen shrink
         if (h.off_t >= 0) off_line = g_ui.animations ? clamp01(h.off_t / kPowerOff) : 1.0;
         const bool powered = h.play_t >= g_ui.dur(kSeat) && off_line < 1.0;
         double open = g_ui.animations ? clamp01((h.play_t - kSeat) / kPowerOn) : 1.0;
         if (h.off_t >= 0) open = 1.0 - off_line;
         const bool audible = app::is_audible(i, m_focus, h.off_t >= 0) && m_cfg.app_volume > 0;
-        draw_handheld(h, shells[i], hs, powered, open, audible);
+        draw_handheld(h, shells[i], powered, open, audible);
         // Where a game in the game runtime shows its own window this frame (see place_game_windows).
-        h.screen = handheld_screen(shells[i], hs, game_is_gba(h.game), h.sgb);
+        h.screen = handheld_screen(shells[i], h.p, shape_of(h));
         h.screen_open = powered && open >= 1.0;
-        h.settled = h.x == slots[i].x && h.k == slots[i].scale && h.play_t >= g_ui.dur(kSeat) && h.off_t < 0;
+        h.settled = h.x == slots[i].x && h.y == slots[i].y && h.p == slots[i].picture && h.play_t >= g_ui.dur(kSeat) &&
+                    h.off_t < 0;
+        if (h.settled && m_opts.data_dir && h.session) {
+            const std::string where = fmt_rect(h.screen) + " x" + std::to_string(slots[i].picture);
+            if (where != h.screen_logged) {
+                h.screen_logged = where;
+                PV_LOG("%s: screen %s on a %.0fx%.0f page, shell %s (%s)", h.session->instance_id().c_str(), where.c_str(), W, H,
+                       fmt_rect(shells[i]).c_str(),
+                       shape_of(h) == app::ScreenShape::GameBoyAdvance ? "Game Boy Advance"
+                       : shape_of(h) == app::ScreenShape::SuperGameBoy ? "Super Game Boy"
+                                                                        : "Game Boy");
+            }
+        }
 
         // The cart flies from the shelf or the top row into the slot.
         const double fly = g_ui.animations ? ease_out(h.play_t / kSeat) : 1.0;
@@ -546,8 +574,8 @@ void HostApp::draw_stage() {
             const auto label = app::cart_label(g.game.title);
             const RectF& sh = shells[i];
             const bool gba = game_is_gba(h.game);
-            const RectF to = gba ? RectF{sh.x + 160 * hs, sh.y - 40 * hs, 260 * hs, 191 * hs}
-                                 : RectF{sh.x + 140 * hs, sh.y - 52 * hs, 300 * hs, 345 * hs};
+            const RectF to = gba ? RectF{sh.x + sh.w / 2 - 130 * hs, sh.y - 36 * hs, 260 * hs, 191 * hs}
+                                 : RectF{sh.x + sh.w / 2 - 150 * hs, sh.y - 36 * hs, 300 * hs, 345 * hs};
             const RectF r{Math::Lerp(h.fly_from.x, to.x, fly), Math::Lerp(h.fly_from.y, to.y, fly),
                           Math::Lerp(h.fly_from.w, to.w, fly), Math::Lerp(h.fly_from.h, to.h, fly)};
             draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false, gba}, false);
@@ -605,8 +633,8 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
 
     const Theme& theme = T();
     const auto badge = [&](int i) {
-        const double hs = m_hh[i]->k / 3.0;
-        return Circle{shells[i].pos + Vec2{562, -4} * hs, 32 * hs};
+        const app::ShellGeometry g = geometry_of(*m_hh[i]);
+        return Circle{shells[i].pos + Vec2{g.speaker_x, g.speaker_y}, g.speaker_r};
     };
     int clicked_badge = -1, hovered_badge = -1;
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
@@ -651,8 +679,10 @@ void HostApp::draw_stage_volume(const std::vector<RectF>& shells, const std::vec
     const RectF shell = shells[*it];
     std::vector<app::StageRect> screens;
     for (const auto& hh : m_hh) screens.push_back({hh->screen.x, hh->screen.y, hh->screen.w, hh->screen.h});
-    const auto room = app::volume_panel({shell.x, shell.y, shell.w, shell.h}, screens, *it,
-                                        page_w(), page_h(), g_ui.u);
+    std::vector<app::StageRect> others;
+    for (const RectF& r : shells) others.push_back({r.x, r.y, r.w, r.h});
+    const auto room = app::volume_panel({shell.x, shell.y, shell.w, shell.h}, screens, *it, page_w(), page_h(), g_ui.u, others,
+                                        stage_keep_clear());
     const RectF panel{room.x, room.y, room.w, room.h};
     if (!panel.w) {
         if (mouse_down() && !g_ui.mouse_consumed) close_volume();
@@ -767,124 +797,230 @@ void HostApp::place_game_windows() {
     }
 }
 
-void HostApp::draw_handheld(const Handheld& h, const RectF& shell, double hs, bool powered, double open,
-                            bool audible) {
-    const Theme& t = T();
-    auto at = [&](double x, double y) { return Vec2{shell.x + x * hs, shell.y + y * hs}; };
-    auto rect = [&](double x, double y, double w, double hh) { return RectF{shell.x + x * hs, shell.y + y * hs, w * hs, hh * hs}; };
+app::ScreenShape HostApp::shape_of(const Handheld& h, bool drawn) const {
+    if (game_is_gba(h.game)) return app::ScreenShape::GameBoyAdvance;
+    return (drawn ? h.drawn_sgb : h.sgb) ? app::ScreenShape::SuperGameBoy : app::ScreenShape::GameBoy;
+}
 
-    const bool gba = game_is_gba(h.game);
-    // A Game Boy Advance: its shoulder buttons over the top corners (behind the shell).
-    if (gba) {
-        rect(26, -16, 150, 48).rounded(18 * hs, 18 * hs, 0, 0).draw(t.dpad);
-        rect(404, -16, 150, 48).rounded(18 * hs, 18 * hs, 0, 0).draw(t.dpad);
-    }
-    // Cart peeking out of the slot (behind the shell).
+app::ShellGeometry HostApp::geometry_of(const Handheld& h) const { return app::shell_geometry(shape_of(h), std::max(1.0, h.p)); }
+
+app::ScreenShape HostApp::target_shape(const Handheld& h) const {
+    if (h.restart == Handheld::Restart::ToGambatte) return app::ScreenShape::GameBoy;
+    if (h.restart == Handheld::Restart::ToSgb) return app::ScreenShape::SuperGameBoy;
+    return shape_of(h);
+}
+
+std::vector<app::StageSlot> HostApp::stage_slots(const std::vector<app::ScreenShape>& shapes, int focus, bool what_if) {
+    const double w = page_w(), h = page_h(), top = px(124);
+    const app::StageRect clear = stage_keep_clear();
+    StageLayoutCache& c = m_stage_cache[what_if ? 1 : 0];
+    if (c.shapes != shapes || c.focus != focus || c.w != w || c.h != h || c.top != top || c.cx != clear.x || c.cy != clear.y ||
+        c.cw != clear.w || c.ch != clear.h)
+        c = {shapes, focus, w, h, top, clear.x, clear.y, clear.w, clear.h, app::stage_layout(shapes, focus, w, h, top, clear)};
+    return c.slots;
+}
+
+app::StageRect HostApp::stage_keep_clear() const {
+    if (solo()) return {};
+    const RectF d = pokedex_dock_rect();
+    return {d.x - px(8), d.y, d.w + px(8), d.h};
+}
+
+void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible) {
+    if (shape_of(h) == app::ScreenShape::GameBoyAdvance) return draw_gba_handheld(h, shell, powered, open, audible);
+    // Upright, hugging its picture: the lens, then the controls in the band under it. Units: `u`
+    // (1 at a 432 px high picture); x from the left edge, y from the band's top.
+    const Theme& t = T();
+    const app::ShellGeometry geo = geometry_of(h);
+    const double u = geo.unit, W = geo.w / u;
+    const double band = (geo.lens.y + geo.lens.h) / u; // where the controls start, in units
+    auto at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + (band + y) * u}; };
+
+    // Cart standing out of the slot (behind the shell).
     if (h.game >= 0 && h.play_t >= g_ui.dur(kSeat)) {
         const auto& g = m_games[h.game];
-        const RectF peek = gba ? rect(160, -40, 260, 70) : rect(140, -52, 300, 90);
-        const Polygon pp = peek.rounded(14 * hs, 14 * hs, 0, 0);
-        pp.draw(gba ? t.cart_gba : t.cart_gb);
-        pp.drawFrame(2 * hs, hex(0x3A2A3124));
-        const RectF lab = gba ? rect(180, -30, 220, 30) : rect(166, -40, 248, 36);
-        lab.rounded(8 * hs).draw(game_color(g.game.id));
-        text_center(u8(app::cart_label(g.game.title).name).uppercased(), 20 * hs / g_ui.u, lab.center(),
-                    game_label_ink(g.game.id));
+        const RectF peek{shell.x + shell.w / 2 - 130 * u, shell.y - 36 * u, 260 * u, 70 * u};
+        const Polygon pp = peek.rounded(12 * u, 12 * u, 0, 0);
+        pp.draw(t.cart_gb);
+        pp.drawFrame(2 * u, hex(0x3A2A3124));
+        const RectF lab{peek.x + 18 * u, peek.y + 8 * u, peek.w - 36 * u, 24 * u};
+        lab.rounded(6 * u).draw(game_color(g.game.id));
+        text_center(u8(app::cart_label(g.game.title).name).uppercased(), 17 * u / g_ui.u, lab.center(), game_label_ink(g.game.id));
     }
 
-    const Polygon body = shell.rounded(32 * hs, 32 * hs, 96 * hs, 32 * hs);
+    const double r = 24 * u, rb = 72 * u;
+    const Polygon body = shell.rounded(r, r, rb, r);
     const double gl = h.glow;
-    if (gl > 0) RoundRect{shell, 32 * hs}.drawShadow(Vec2{0, 0}, px(18), px(8), times_alpha(t.glow, gl));
-    RoundRect{shell, 40 * hs}.drawShadow(Vec2{0, 18 * hs}, 40 * hs, 0, t.shadow);
-    body.draw(gba ? t.gba_shell : t.shell);
-    body.drawFrame(2 * hs, t.shell_edge);
+    if (gl > 0) RoundRect{shell, r}.drawShadow(Vec2{0, 0}, px(18), px(8), times_alpha(t.glow, gl));
+    RoundRect{shell, r}.drawShadow(Vec2{0, 14 * u}, 32 * u, 0, t.shadow);
+    body.draw(t.shell);
+    body.drawFrame(2 * u, t.shell_edge);
     if (gl > 0) {
-        shell.stretched(px(1.5)).rounded(32 * hs + px(1.5), 32 * hs + px(1.5), 96 * hs + px(1.5), 32 * hs + px(1.5))
-            .drawFrame(px(3), times_alpha(t.focus, gl));
-        shell.stretched(px(3.5)).rounded(32 * hs + px(3.5), 32 * hs + px(3.5), 96 * hs + px(3.5), 32 * hs + px(3.5))
-            .drawFrame(px(1), times_alpha(t.focus_edge, gl));
+        for (const auto& [grow, width, colour] : {std::tuple{px(1.5), px(3), t.focus}, std::tuple{px(3.5), px(1), t.focus_edge}})
+            shell.stretched(grow).rounded(r + grow, r + grow, rb + grow, r + grow).drawFrame(width, times_alpha(colour, gl));
     }
 
-    // Lens and screen
-    rect(30, 30, 520, 472).rounded(18 * hs, 18 * hs, 44 * hs, 18 * hs).draw(t.lens);
-    const RectF scr = handheld_screen(shell, hs, gba, h.drawn_sgb);
-    scr.draw(t.screen_off);
-    if (powered && open > 0) {
-        const double oh = std::max(scr.h * ease_out(open), 2.0 * hs);
-        const RectF band{scr.x, scr.center().y - oh / 2, scr.w, oh};
-        if (h.have_frame) {
-            const Rect old = Graphics2D::GetScissorRect();
-            const ScopedRenderStates2D rs{SamplerState::ClampNearest, RasterizerState::SolidCullNoneScissor};
-            Graphics2D::SetScissorRect(band.asRect());
-            h.tex.resized(scr.w, scr.h).draw(scr.pos);
-            Graphics2D::SetScissorRect(old);
-            if (open < 1.0) band.draw(ColorF{1, 1, 1, 0.6 * (1.0 - open)});
-        } else {
-            band.draw(open < 1.0 ? ColorF{0.96, 0.98, 0.93} : t.screen_off);
-        }
-        if (h.session && !h.have_frame && open >= 1.0 && h.session->seconds_since_start() > 2.0) {
-            if (!h.booting_logged) {
-                h.booting_logged = true;
-                PV_LOG("%s: Booting… shown on its screen", h.session->instance_id().c_str());
-            }
-            const double a = 0.45 + 0.55 * Periodic::Sine0_1(1.2s);
-            text_center(tr(Str::Booting), 26 * hs / g_ui.u, scr.center(), with_alpha(t.ink_muted, a));
-        }
-        if (h.session && h.session->turn_off_requested() && h.off_t < 0) {
-            const RectF bar{scr.x, scr.center().y - 36 * hs, scr.w, 72 * hs};
-            bar.draw(with_alpha(t.screen_off, 0.92));
-            text_center(tr(Str::SavingOneMoment), 24 * hs / g_ui.u, bar.center(), t.ink_muted);
-        } else if (h.restarting && h.off_t < 0) { // started again on the other core: its last still until it shows
-            const RectF bar{scr.x, scr.center().y - 36 * hs, scr.w, 72 * hs};
-            bar.draw(with_alpha(t.screen_off, 0.92));
-            text_center(tr(Str::Restarting), 24 * hs / g_ui.u, bar.center(), t.ink_muted);
-        }
+    // Lens and screen. While it restarts on the other core the old shape's still shows inside the new screen.
+    const RectF lens{shell.x + geo.lens.x, shell.y + geo.lens.y, geo.lens.w, geo.lens.h};
+    const double lr = 12 * u; // no rounder than the lens is wide around the picture
+    lens.rounded(lr, lr, std::min(36 * u, lr), lr).draw(t.lens);
+    RectF scr = handheld_screen(shell, h.p, shape_of(h));
+    const app::ScreenShape drawn = shape_of(h, true);
+    if (drawn != shape_of(h)) {
+        scr.draw(t.screen_off);
+        const app::ScreenRect old = app::picture_size(drawn, 1);
+        const app::ScreenRect f = app::fit_picture(old.w, old.h, scr.w, scr.h);
+        scr = RectF{scr.x + f.x, scr.y + f.y, f.w, f.h};
     }
+    draw_handheld_screen(h, scr, u, powered, open);
 
-    // Ports, LED, controls. The cable plugs into the sides, as on the Game Boy (a Game Boy Advance
-    // game too, on gpSP).
-    rect(-4, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
-    rect(574, 110, 10, 40).rounded(3 * hs).draw(t.link_port);
-    const Circle led{at(53, 533), 7 * hs};
+    // Ports, LED, controls (the cable plugs into the sides).
+    RectF{shell.x - 4 * u, shell.y + 40 * u, 10 * u, 40 * u}.rounded(3 * u).draw(t.link_port);
+    RectF{shell.x + shell.w - 6 * u, shell.y + 40 * u, 10 * u, 40 * u}.rounded(3 * u).draw(t.link_port);
+    const Circle led{at(24, 14), 6 * u};
     if (powered) {
-        led.drawShadow(Vec2{0, 0}, 8 * hs, 0, t.power_led);
+        led.drawShadow(Vec2{0, 0}, 7 * u, 0, t.power_led);
         led.draw(t.power_led);
     } else {
         led.draw(hex6(0xC9BFC4));
     }
-    rect(70, 590, 120, 40).rounded(8 * hs).draw(t.dpad);
-    rect(110, 550, 40, 120).rounded(8 * hs).draw(t.dpad);
-    Circle{at(473, 585), 33 * hs}.draw(t.accent);
-    Circle{at(389, 625), 33 * hs}.draw(t.accent);
-    for (double cx : {248.0, 328.0}) {
-        const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 684))};
-        RectF{Arg::center = at(cx, 684), 64 * hs, 16 * hs}.rounded(8 * hs).draw(t.start_select);
-    }
-    {
-        const Transformer2D rot{Mat3x2::Rotate(-30_deg, at(465, 662))};
-        for (int i = 0; i < 5; i++) RectF{shell.x + (420 + i * 18) * hs, shell.y + 640 * hs, 8 * hs, 44 * hs}.rounded(4 * hs).draw(hex(0x7F6E7866));
+    RectF{Arg::center = at(72, 56), 92 * u, 30 * u}.rounded(7 * u).draw(t.dpad);
+    RectF{Arg::center = at(72, 56), 30 * u, 92 * u}.rounded(7 * u).draw(t.dpad);
+    Circle{at(W - 46, 40), 25 * u}.draw(t.accent);
+    Circle{at(W - 106, 66), 25 * u}.draw(t.accent);
+    for (double cx : {W / 2 - 26, W / 2 + 30}) {
+        const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 88))};
+        RectF{Arg::center = at(cx, 88), 46 * u, 12 * u}.rounded(6 * u).draw(t.start_select);
     }
 
-    // Its own controller: a small badge on the shell, beside the power LED.
-    if (h.pad) {
-        const String label = fill(tr(Str::PadBadge), Format(h.pad->index + 1));
-        const double fs = 17 * hs / g_ui.u;
-        const double bw = (12 + 30 + 8 + 14) * hs + text_width(label, fs);
-        const RectF badge{shell.x + 76 * hs, shell.y + 515 * hs, bw, 36 * hs};
-        badge.rounded(badge.h / 2).draw(t.surface_alt);
-        badge.rounded(badge.h / 2).drawFrame(1.5 * hs, 0, with_alpha(t.ink_muted, 0.35));
-        const RectF icon{badge.x + 12 * hs, badge.center().y - 10 * hs, 30 * hs, 20 * hs};
-        icon.rounded(10 * hs).draw(t.ink_muted);
-        Circle{icon.x + 9 * hs, icon.center().y, 2.6 * hs}.draw(t.surface);
-        Circle{icon.x + 21 * hs, icon.center().y, 2.6 * hs}.draw(t.surface);
-        text_left_center(label, fs, Vec2{icon.x + icon.w + 8 * hs, badge.center().y}, t.ink);
+    // Its own controller: a small badge in the band, between the D-pad and the buttons.
+    if (h.pad) draw_pad_badge(h, at(W / 2 - 60, 10), u * 0.7);
+    draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
+}
+
+// The Game Boy Advance, wide as the real one, hugging its picture: the D-pad on the left wing with
+// Start and Select under it, A and B on the right wing, L and R on the top corners, the cart in the
+// top edge. Units: `u` (1 at a 320 px high picture).
+void HostApp::draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible) {
+    const Theme& t = T();
+    const app::ShellGeometry geo = geometry_of(h);
+    const double u = geo.unit, W = geo.w / u, H = geo.h / u;
+    auto at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + y * u}; };
+    auto rect = [&](double x, double y, double w, double hh) { return RectF{shell.x + x * u, shell.y + y * u, w * u, hh * u}; };
+
+    // The shoulder buttons over the top corners and the cart in the middle of the top edge (behind the body).
+    // (clear of the speaker badge over the top-right corner)
+    rect(56, -12, 140, 40).rounded(18 * u, 18 * u, 0, 0).draw(t.dpad);
+    rect(W - 56 - 140, -12, 140, 40).rounded(18 * u, 18 * u, 0, 0).draw(t.dpad);
+    if (h.game >= 0 && h.play_t >= g_ui.dur(kSeat)) {
+        const auto& g = m_games[h.game];
+        const Polygon pp = rect(W / 2 - 120, -36, 240, 60).rounded(12 * u, 12 * u, 0, 0);
+        pp.draw(t.cart_gba);
+        pp.drawFrame(2 * u, hex(0x3A2A3124));
+        const RectF lab = rect(W / 2 - 102, -28, 204, 24);
+        lab.rounded(6 * u).draw(game_color(g.game.id));
+        text_center(u8(app::cart_label(g.game.title).name).uppercased(), 17 * u / g_ui.u, lab.center(), game_label_ink(g.game.id));
     }
 
-    // A linked Game Boy Advance game: achievements are off while it runs on gpSP.
-    if (h.link_core) draw_gen3_badge(h, shell, hs);
+    const double rt = std::min(60 * u, geo.h / 2), rb = std::min(140 * u, geo.h / 2); // round wings, a flatter top
+    const Polygon body = shell.rounded(rt, rt, rb, rb);
+    const double gl = h.glow;
+    if (gl > 0) RoundRect{shell, rt}.drawShadow(Vec2{0, 0}, px(18), px(8), times_alpha(t.glow, gl));
+    RoundRect{shell, rt}.drawShadow(Vec2{0, 14 * u}, 32 * u, 0, t.shadow);
+    body.draw(t.gba_shell);
+    body.drawFrame(2 * u, t.shell_edge);
+    if (gl > 0) {
+        for (const auto& [grow, width, colour] : {std::tuple{px(1.5), px(3), t.focus}, std::tuple{px(3.5), px(1), t.focus_edge}})
+            shell.stretched(grow).rounded(rt + grow, rt + grow, rb + grow, rb + grow).drawFrame(width, times_alpha(colour, gl));
+    }
 
-    // Speaker badge: on while this game is audible (it follows focus).
-    const Circle spk{at(562, -4), 32 * hs};
+    // Lens and screen.
+    RectF{shell.x + geo.lens.x, shell.y + geo.lens.y, geo.lens.w, geo.lens.h}.rounded(12 * u).draw(t.lens);
+    draw_handheld_screen(h, handheld_screen(shell, h.p, app::ScreenShape::GameBoyAdvance), u, powered, open);
+
+    // The cable plugs into the sides, as on the Game Boy.
+    rect(-4, 40, 10, 40).rounded(3 * u).draw(t.link_port);
+    rect(W - 6, 40, 10, 40).rounded(3 * u).draw(t.link_port);
+    // Power LED at the top of the left wing.
+    const Circle led{at(30, 30), 6 * u};
+    if (powered) {
+        led.drawShadow(Vec2{0, 0}, 7 * u, 0, t.power_led);
+        led.draw(t.power_led);
+    } else {
+        led.draw(hex6(0xC9BFC4));
+    }
+    // D-pad, with Start and Select under it, on the left wing (96 units wide).
+    const double mid = H * 0.42;
+    RectF{Arg::center = at(50, mid), 76 * u, 26 * u}.rounded(6 * u).draw(t.dpad);
+    RectF{Arg::center = at(50, mid), 26 * u, 76 * u}.rounded(6 * u).draw(t.dpad);
+    for (double dy : {62.0, 84.0}) RectF{Arg::center = at(50, mid + dy), 40 * u, 12 * u}.rounded(6 * u).draw(t.start_select);
+    // A and B on the right wing.
+    Circle{at(W - 32, mid - 18), 20 * u}.draw(t.accent);
+    Circle{at(W - 74, mid + 14), 20 * u}.draw(t.accent);
+    // Speaker holes under them.
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) Circle{at(W - 70 + c * 16 + r * 6, mid + 62 + r * 16), 3.5 * u}.draw(hex(0x7F6E7866));
+
+    // Its own controller and the linked badge over the top edge, either side of the cart (never on the lens).
+    if (h.pad) draw_pad_badge(h, at(20, -36), u * 0.62);
+    if (h.link_core) draw_gen3_badge(h, at(W - 50, -36), u * 0.62);
+    draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
+}
+
+// The picture on a handheld's screen: off, the power-on line, its still, or a word over it.
+void HostApp::draw_handheld_screen(const Handheld& h, const RectF& scr, double hs, bool powered, double open) {
+    const Theme& t = T();
+    scr.draw(t.screen_off);
+    if (!powered || open <= 0) return;
+    const double oh = std::max(scr.h * ease_out(open), 2.0 * hs);
+    const RectF band{scr.x, scr.center().y - oh / 2, scr.w, oh};
+    if (h.have_frame) {
+        const Rect old = Graphics2D::GetScissorRect();
+        const ScopedRenderStates2D rs{SamplerState::ClampNearest, RasterizerState::SolidCullNoneScissor};
+        Graphics2D::SetScissorRect(band.asRect());
+        h.tex.resized(scr.w, scr.h).draw(scr.pos);
+        Graphics2D::SetScissorRect(old);
+        if (open < 1.0) band.draw(ColorF{1, 1, 1, 0.6 * (1.0 - open)});
+    } else {
+        band.draw(open < 1.0 ? ColorF{0.96, 0.98, 0.93} : t.screen_off);
+    }
+    if (h.session && !h.have_frame && open >= 1.0 && h.session->seconds_since_start() > 2.0) {
+        if (!h.booting_logged) {
+            h.booting_logged = true;
+            PV_LOG("%s: Booting… shown on its screen", h.session->instance_id().c_str());
+        }
+        const double a = 0.45 + 0.55 * Periodic::Sine0_1(1.2s);
+        text_center(tr(Str::Booting), 26 * hs / g_ui.u, scr.center(), with_alpha(t.ink_muted, a));
+    }
+    if (h.session && h.session->turn_off_requested() && h.off_t < 0) {
+        const RectF bar{scr.x, scr.center().y - 36 * hs, scr.w, 72 * hs};
+        bar.draw(with_alpha(t.screen_off, 0.92));
+        text_center(tr(Str::SavingOneMoment), 24 * hs / g_ui.u, bar.center(), t.ink_muted);
+    } else if (h.restarting && h.off_t < 0) { // started again on the other core: its last still until it shows
+        const RectF bar{scr.x, scr.center().y - 36 * hs, scr.w, 72 * hs};
+        bar.draw(with_alpha(t.screen_off, 0.92));
+        text_center(tr(Str::Restarting), 24 * hs / g_ui.u, bar.center(), t.ink_muted);
+    }
+}
+
+void HostApp::draw_pad_badge(const Handheld& h, Vec2 at, double hs) {
+    const Theme& t = T();
+    const String label = fill(tr(Str::PadBadge), Format(h.pad->index + 1));
+    const double fs = 17 * hs / g_ui.u;
+    const double bw = (12 + 30 + 8 + 14) * hs + text_width(label, fs);
+    const RectF badge{at.x, at.y, bw, 36 * hs};
+    badge.rounded(badge.h / 2).draw(t.surface_alt);
+    badge.rounded(badge.h / 2).drawFrame(1.5 * hs, 0, with_alpha(t.ink_muted, 0.35));
+    const RectF icon{badge.x + 12 * hs, badge.center().y - 10 * hs, 30 * hs, 20 * hs};
+    icon.rounded(10 * hs).draw(t.ink_muted);
+    Circle{icon.x + 9 * hs, icon.center().y, 2.6 * hs}.draw(t.surface);
+    Circle{icon.x + 21 * hs, icon.center().y, 2.6 * hs}.draw(t.surface);
+    text_left_center(label, fs, Vec2{icon.x + icon.w + 8 * hs, badge.center().y}, t.ink);
+}
+
+// Speaker badge: on while this game is audible (it follows focus).
+void HostApp::draw_speaker_badge(const Circle& spk, double hs, bool audible) {
+    const Theme& t = T();
     spk.drawShadow(Vec2{0, 4 * hs}, 14 * hs, 0, t.shadow);
     spk.draw(audible ? t.surface : t.bg);
     if (audible) spk.drawFrame(0, px(3), t.focus);
@@ -1143,8 +1279,15 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     const std::vector<MenuEntry> items = handheld_menu_entries(h);
     double w = px(252);
     for (const MenuEntry& e : items) w = std::max(w, text_width(e.label, 20) + px(12 + 46 + 14 + 12));
-    const double item_h = px(52), off_h = px(60), gap = px(10), pad = px(12);
-    const double h_menu = pad * 2 + off_h + (items.size() - 1) * (item_h + gap);
+    double item_h = px(52), off_h = px(60), gap = px(10), pad = px(12);
+    double h_menu = pad * 2 + off_h + (items.size() - 1) * (item_h + gap);
+    // Taller than the page under the top row (many controllers, a small window): its rows shrink to fit.
+    const double room = page_h() - px(124) - px(12);
+    if (h_menu > room && room > 0) {
+        const double k = room / h_menu;
+        item_h *= k, off_h *= k, gap *= k, pad *= k;
+        h_menu = room;
+    }
     // On the handheld's outer side; it may overlap the shell when space is tight.
     double x;
     double slide;
@@ -1156,7 +1299,10 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         if (x + w > page_w() - px(70)) x = page_w() - px(70) - w;
         slide = -px(24) * (1.0 - open);
     }
-    const RectF menu{x + slide, shell.y + px(30), w, h_menu};
+    // Beside the shell's top, under the top row, and on the page above all (a handheld in the lower
+    // row has its menu raised): the bottom limit comes last.
+    const double menu_y = std::min(std::max(shell.y + px(30), px(124)), page_h() - px(12) - h_menu);
+    const RectF menu{x + slide, menu_y, w, h_menu};
     const ScopedColorMul2D fade{ColorF{1, open}};
     RoundRect mr = menu.rounded(px(18));
     mr.drawShadow(Vec2{0, px(14)}, px(40), 0, t.modal_shadow);
@@ -1532,11 +1678,13 @@ void HostApp::layout_cables(const std::vector<RectF>& shells) {
             if (m_hh[i]->serial == c.b) ib = i;
         }
         if (ia >= 0 && ib >= 0) {
-            const app::CableEnds e = app::cable_ends(shells[ia].x, shells[ia].y, m_hh[ia]->k, shells[ib].x,
-                                                     shells[ib].y, m_hh[ib]->k);
-            c.from = Vec2{e.a.x, e.a.y};
-            c.to = Vec2{e.b.x, e.b.y};
-            c.scale = std::min(m_hh[ia]->k, m_hh[ib]->k) / 3.0;
+            std::vector<app::StageShell> all;
+            for (int i = 0; i < (int)m_hh.size() && i < (int)shells.size(); i++)
+                all.push_back(app::stage_shell(shells[i].x, shells[i].y, geometry_of(*m_hh[i])));
+            c.route = app::cable_route(all, ia, ib, page_w());
+            c.from = Vec2{c.route.a.x, c.route.a.y};
+            c.to = Vec2{c.route.b.x, c.route.b.y};
+            c.scale = std::min(geometry_of(*m_hh[ia]).unit, geometry_of(*m_hh[ib]).unit);
             c.placed = true;
         }
         if (!c.placed) continue;
@@ -1545,16 +1693,13 @@ void HostApp::layout_cables(const std::vector<RectF>& shells) {
         if (run <= 0) continue;
         const Vec2 end = c.from.lerp(c.to, run);
         const double sag = std::clamp(c.from.distanceFrom(end) * 0.24, 46 * c.scale, 190 * c.scale) * (0.35 + 0.65 * run);
-        for (int i = 0; i <= kCableParts; i++) {
-            const app::StagePoint p = app::cable_point({c.from.x, c.from.y}, {end.x, end.y}, sag, (double)i / kCableParts);
-            c.points.emplace_back(p.x, p.y);
-        }
-        // Behind every handheld that stands between its two.
-        for (int i = 0; i < kCableParts; i++) {
+        for (const app::StagePoint& p : app::cable_points(c.route, sag, run, kCableParts)) c.points.emplace_back(p.x, p.y);
+        // Behind every other handheld it passes (one between the two in a row).
+        for (size_t i = 0; i + 1 < c.points.size(); i++) {
             const Vec2 mid = (c.points[i] + c.points[i + 1]) / 2;
             bool seen = true;
-            for (int j = std::min(ia, ib) + 1; ia >= 0 && ib >= 0 && j < std::max(ia, ib); j++)
-                seen = seen && !shells[j].contains(mid);
+            for (int j = 0; j < (int)shells.size(); j++)
+                if (j != ia && j != ib) seen = seen && !shells[j].contains(mid);
             c.visible.push_back(seen);
         }
     }
@@ -1910,12 +2055,25 @@ void HostApp::update_cart_drag() {
     }
     const app::CartDrop drop = app::cart_drop(on_stage, over, can_start, can_connect);
     if (drop == app::CartDrop::StartConnected) {
-        // The port the cable will be plugged into: the new game joins the stage on the right, so
-        // the cable runs from this handheld's right port (as the cables are laid out).
+        // The port the cable will be plugged into: the side it leaves this handheld from once the new
+        // game stands on the stage (focused, on Gambatte or the link core), lit where it stands now.
         const RectF& sh = m_shells[over];
-        const double hs = m_hh[over]->k / 3.0;
-        const app::CableEnds e = app::cable_ends(sh.x, sh.y, m_hh[over]->k, sh.x + sh.w + 1, sh.y, m_hh[over]->k);
-        const RectF port{e.a.x - 5 * hs, e.a.y - 20 * hs, 10 * hs, 40 * hs};
+        const app::ShellGeometry geo = geometry_of(*m_hh[over]);
+        const double hs = geo.unit;
+        std::vector<app::ScreenShape> shapes;
+        for (const auto& h : m_hh) shapes.push_back(target_shape(*h));
+        if (shapes[over] == app::ScreenShape::SuperGameBoy) shapes[over] = app::ScreenShape::GameBoy; // restarts for the cable
+        shapes.push_back(g.game.gba() ? app::ScreenShape::GameBoyAdvance : app::ScreenShape::GameBoy);
+        const auto slots = stage_slots(shapes, (int)m_hh.size(), true);
+        bool right = true;
+        if (slots.size() == shapes.size()) {
+            std::vector<app::StageShell> after;
+            for (size_t i = 0; i < slots.size(); i++)
+                after.push_back(app::stage_shell(slots[i].x, slots[i].y, app::shell_geometry(shapes[i], slots[i].picture)));
+            right = app::cable_route(after, over, (int)m_hh.size(), page_w()).a_right;
+        }
+        const double port_x = sh.x + (right ? geo.port_right : geo.port_left);
+        const RectF port{port_x - 5 * hs, sh.y + geo.port_y - 20 * hs, 10 * hs, 40 * hs};
         const double pulse = g_ui.animations ? 0.6 + 0.4 * (0.5 + 0.5 * std::sin(g_ui.clock * Math::TwoPi / 1.2)) : 1.0;
         port.stretched(px(6)).rounded(px(8)).draw(with_alpha(t.focus, 0.35 * pulse));
         port.stretched(px(6)).rounded(px(8)).drawFrame(px(3), 0, with_alpha(t.focus, pulse));

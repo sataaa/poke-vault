@@ -2284,65 +2284,258 @@ static void test_stage_layout() {
     // Tall windows scale up.
     CHECK(handheld_scale(1, 0, 0, 2160) == 6);
     CHECK(handheld_scale(3, 0, 1, 2160) == 4);
-    // Shell sizes.
-    CHECK(shell_width(3) == 580 && shell_height(3) == 712);
-    CHECK(shell_width(2) == 387 && shell_height(2) == 475);
+    CHECK(stage_layout({}, -1, 1920, 1080, 124).empty());
+}
 
-    auto fits = [](const std::vector<StageSlot>& s, double w) {
+static void test_handheld_shapes() {
+    using namespace app;
+    using S = ScreenShape;
+    // A shell hugs its picture: the lens 12 units around it, the picture whole.
+    for (S shape : {S::GameBoy, S::SuperGameBoy, S::GameBoyAdvance})
+        for (int p = 1; p <= 6; p++) {
+            const ShellGeometry g = shell_geometry(shape, p);
+            const ScreenRect pic = picture_size(shape, p);
+            CHECK(g.screen.w == pic.w && g.screen.h == pic.h);
+            CHECK(g.lens.x >= 0 && g.lens.y >= 0 && g.lens.x + g.lens.w <= g.w && g.lens.y + g.lens.h <= g.h);
+            CHECK(g.screen.x > g.lens.x && g.screen.y > g.lens.y);
+            CHECK(g.speaker_x + g.speaker_r <= g.w && g.speaker_y - g.speaker_r >= -g.above - 0.5);
+            const ScreenRect r = handheld_screen_rect(10, 20, p, shape);
+            CHECK(r.x == 10 + g.screen.x && r.y == 20 + g.screen.y && r.w == pic.w && r.h == pic.h);
+        }
+    CHECK(picture_size(S::GameBoy, 3).w == 480 && picture_size(S::SuperGameBoy, 2).h == 448 && picture_size(S::GameBoyAdvance, 2).w == 480);
+    const ShellGeometry gb3 = shell_geometry(S::GameBoy, 3);
+    CHECK(gb3.w == 524 && gb3.h == 568 && gb3.screen.x == 22 && gb3.screen.y == 20);
+    const ShellGeometry gba2 = shell_geometry(S::GameBoyAdvance, 2);
+    CHECK(gba2.w == 696 && gba2.h == 368 && gba2.screen.x == 108 && gba2.screen.y == 24);
+
+    // No picture yet (multiple 0): the smallest shell, never a collapsed one.
+    for (S shape : {S::GameBoy, S::SuperGameBoy, S::GameBoyAdvance}) {
+        const ShellGeometry g0 = shell_geometry(shape, 0), g1 = shell_geometry(shape, 1);
+        CHECK(std::isfinite(g0.unit) && g0.w == g1.w && g0.h == g1.h && g0.port_y == g1.port_y && g0.w > 0);
+    }
+    // Facing ports side by side, the cable hanging between them.
+    {
+        const std::vector<StageShell> two{stage_shell(100, 200, gb3), stage_shell(900, 200, gba2)};
+        CableRoute r = cable_route(two, 0, 1, 1920);
+        CHECK(r.hangs && r.a_right && !r.b_right && r.a.x == 100 + gb3.w && r.a.y == 200 + gb3.port_y && r.b.x == 900);
+        r = cable_route(two, 1, 0, 1920);
+        CHECK(!r.a_right && r.b_right && r.a.x == 900 && r.b.x == 100 + gb3.w);
+    }
+    // Two rows: a cable never crosses a shell, whichever two it joins (2+1, 1+2 and both 2+2 pairings),
+    // nor side by side; it starts and ends at the ports it names.
+    {
+        const S kinds[3] = {S::GameBoy, S::SuperGameBoy, S::GameBoyAdvance};
+        std::vector<std::string> patterns;
+        int cables = 0;
+        for (auto [w, h] : {std::pair{1280.0, 720.0}, std::pair{1920.0, 1000.0}, std::pair{1920.0, 1080.0}})
+            for (int n = 2; n <= 4; n++) {
+                int combos = 1;
+                for (int i = 0; i < n; i++) combos *= 3;
+                for (int c = 0; c < combos; c++) {
+                    std::vector<S> shapes;
+                    for (int i = 0, x = c; i < n; i++, x /= 3) shapes.push_back(kinds[x % 3]);
+                    for (int f = 0; f < n; f++) {
+                        const double top = 124 * std::max(2.0 / 3.0, std::min(w / 1920, h / 1080));
+                        const auto slots = stage_layout(shapes, f, w, h, top);
+                        std::string pattern;
+                        std::vector<StageShell> shells;
+                        for (size_t i = 0; i < slots.size(); i++) {
+                            pattern += char('0' + slots[i].row);
+                            shells.push_back(stage_shell(slots[i].x, slots[i].y, shell_geometry(shapes[i], slots[i].picture)));
+                        }
+                        if (std::find(patterns.begin(), patterns.end(), pattern) == patterns.end()) patterns.push_back(pattern);
+                        for (int a = 0; a < n; a++)
+                            for (int b = 0; b < n; b++) {
+                                if (a == b) continue;
+                                // In one row only neighbours: a cable to one further on passes behind those between.
+                                if (slots[a].row == slots[b].row && std::abs(a - b) > 1 && pattern.find('1') == std::string::npos) continue;
+                                const CableRoute r = cable_route(shells, a, b, w);
+                                const double unit_ = std::min(shell_geometry(shapes[a], slots[a].picture).unit,
+                                                              shell_geometry(shapes[b], slots[b].picture).unit);
+                                const double sag = std::clamp(std::hypot(r.b.x - r.a.x, r.b.y - r.a.y) * 0.24, 46 * unit_, 190 * unit_);
+                                const auto pts = cable_points(r, sag, 1.0, 64);
+                                CHECK(r.a.x == (r.a_right ? shells[a].x + shells[a].w : shells[a].x) && r.a.y == shells[a].y + shells[a].port_y);
+                                CHECK(r.b.x == (r.b_right ? shells[b].x + shells[b].w : shells[b].x));
+                                CHECK(std::hypot(pts.front().x - r.a.x, pts.front().y - r.a.y) < 0.01 &&
+                                      std::hypot(pts.back().x - r.b.x, pts.back().y - r.b.y) < 0.01);
+                                bool hits = false;
+                                for (size_t k = 0; k < pts.size(); k++) {
+                                    const StagePoint p = pts[k];
+                                    if (std::hypot(p.x - r.a.x, p.y - r.a.y) < 4 || std::hypot(p.x - r.b.x, p.y - r.b.y) < 4) continue;
+                                    // every point, and the middle of each piece
+                                    for (const StagePoint q : {p, k + 1 < pts.size() ? StagePoint{(p.x + pts[k + 1].x) / 2, (p.y + pts[k + 1].y) / 2} : p})
+                                        for (const auto& sh : shells)
+                                            if (q.x > sh.x + 0.5 && q.x < sh.x + sh.w - 0.5 && q.y > sh.y + 0.5 && q.y < sh.y + sh.h - 0.5) hits = true;
+                                    if (p.x < 0 || p.x > w || p.y < top - 1 || p.y > h) hits = true;
+                                }
+                                CHECK(!hits);
+                                cables++;
+                            }
+                    }
+                }
+            }
+        for (const char* p : {"001", "011", "0011", "0101"})
+            CHECK(std::find(patterns.begin(), patterns.end(), std::string(p)) != patterns.end());
+        CHECK(cables > 1000);
+        // Plugging in: the part drawn grows from `a`.
+        const std::vector<StageShell> stacked{stage_shell(100, 100, gb3), stage_shell(700, 100, gb3), stage_shell(400, 800, gb3)};
+        const CableRoute r = cable_route(stacked, 0, 2, 1920);
+        CHECK(!r.hangs && !r.a_right && !r.b_right); // both outer on the left: down the left lane
+        const auto half = cable_points(r, 0, 0.5, 64), whole = cable_points(r, 0, 1, 64);
+        CHECK(half.front().x == r.a.x && half.back().y < whole.back().y);
+        // Their outer sides differ (1 and 4 of 2+2): out on each side and across the gap between the rows.
+        const std::vector<StageShell> square{stage_shell(100, 100, gb3), stage_shell(700, 100, gb3), stage_shell(100, 800, gb3),
+                                             stage_shell(700, 800, gb3)};
+        const CableRoute x = cable_route(square, 0, 3, 1920);
+        CHECK(!x.a_right && x.b_right);
+        double lowest = 0;
+        for (const auto& p : cable_points(x, 0, 1, 64))
+            if (p.x > 100 + gb3.w && p.x < 700) lowest = std::max(lowest, p.y); // between the columns: in the gap
+        CHECK(lowest > 100 + gb3.h && lowest < 800 - gb3.above);
+    }
+
+    // The layout: whole multiples; no shell (nor the room over it) touches another's; all inside the stage.
+    auto clear = [](const std::vector<StageSlot>& s, const std::vector<S>& shapes, double w, double h, double top) {
         for (size_t i = 0; i < s.size(); i++) {
-            if (s[i].x < 0 || s[i].x + s[i].w > w) return false;
-            if (i > 0 && s[i].x < s[i - 1].x + s[i - 1].w) return false; // no overlap
+            const ShellGeometry g = shell_geometry(shapes[i], s[i].picture);
+            if (s[i].w != g.w || s[i].h != g.h) return false;
+            if (s[i].x < 16 || s[i].x + s[i].w > w - 16 || s[i].y - g.above < top - 0.5 || s[i].y + s[i].h > h + 0.5) return false;
+            for (size_t j = 0; j < s.size(); j++) {
+                if (i == j) continue;
+                const ShellGeometry o = shell_geometry(shapes[j], s[j].picture);
+                // 16 px apart, side by side and between the rows.
+                const bool apart = s[i].x + s[i].w + 16 <= s[j].x + 0.5 || s[j].x + s[j].w + 16 <= s[i].x + 0.5 ||
+                                   s[i].y + s[i].h + 16 <= s[j].y - o.above + 0.5 || s[j].y + s[j].h + 16 <= s[i].y - g.above + 0.5;
+                if (!apart) return false;
+            }
         }
         return true;
     };
-    // Two games at 3x in 1920 x 1080: 200 px apart, centred (left 280, 1060).
-    auto two = stage_layout(2, 1, 1920, 1080);
-    CHECK(two.size() == 2);
-    CHECK(two[0].scale == 3 && two[1].scale == 3);
-    CHECK(two[0].x == 280 && two[1].x == 1060);
-    CHECK(fits(two, 1920));
-    // One game is centred.
-    auto one = stage_layout(1, 0, 1920, 1080);
-    CHECK(one.size() == 1 && one[0].x == 670);
-    // Three at 1920 x 1080: the focused one at 3x, left to right in order.
-    auto three = stage_layout(3, 2, 1920, 1080);
-    CHECK(three[0].scale == 2 && three[1].scale == 2 && three[2].scale == 3);
-    CHECK(three[0].x < three[1].x && three[1].x < three[2].x);
-    CHECK(fits(three, 1920));
-    // Four at 1920 x 1080 fit too.
-    auto four = stage_layout(4, 0, 1920, 1080);
-    CHECK(four[0].scale == 3 && four[3].scale == 2);
-    CHECK(fits(four, 1920));
-    // Three games at 2x fit a 1280 px window (1280 x 720).
-    auto small = stage_layout(3, 1, 1280, 720);
-    CHECK(small[0].scale == 2 && small[1].scale == 2 && small[2].scale == 2);
-    CHECK(fits(small, 1280));
-    // 1280 px wide but tall: the 3x focused one does not fit beside two at 2x, so it drops to 2x.
-    auto narrow = stage_layout(3, 0, 1280, 1000);
-    CHECK(narrow[0].scale == 2 && narrow[1].scale == 2 && narrow[2].scale == 2);
-    CHECK(fits(narrow, 1280));
-    // The pictures fit edge-to-edge at 1280x720, even when the shells overlap.
-    const auto crowded = stage_layout(4, 0, 1280, 720);
-    std::vector<StageRect> shells, screens;
-    constexpr double short_scale = 2.0 / 3.0;
-    for (const auto& slot : crowded) {
-        const double top = std::round(124 * short_scale);
-        const double shell_y = std::round(top + (720 - top - shell_height(slot.scale)) / 2 + 26 * short_scale);
-        shells.push_back({slot.x, shell_y, slot.w, shell_height(slot.scale)});
-        screens.push_back({std::round(slot.x + 50 * short_scale), std::round(shell_y + 50 * short_scale), 320, 288});
-    }
-    CHECK(screens.front().x == 0 && screens.back().x + screens.back().w == 1280);
-    for (int i = 0; i < 4; ++i) {
-        if (i > 0) CHECK(screens[i - 1].x + screens[i - 1].w <= screens[i].x);
-        const auto panel = volume_panel(shells[i], screens, i, 1280, 720, short_scale);
-        CHECK(panel.w > 0 && panel.h > 0);
-        CHECK(panel.x >= 0 && panel.y >= 0 && panel.x + panel.w <= 1280 && panel.y + panel.h <= 720);
-        for (const auto& picture : screens) {
-            CHECK(panel.x + panel.w <= picture.x || picture.x + picture.w <= panel.x ||
-                  panel.y + panel.h <= picture.y || picture.y + picture.h <= panel.y);
+    const double top720 = 124 * 2.0 / 3.0, top1080 = 124;
+    struct Case {
+        std::vector<S> shapes;
+        int focus;
+        std::vector<int> at720, at1080;
+    };
+    const std::vector<Case> cases = {
+        {{S::SuperGameBoy}, 0, {2}, {3}},                                  // Red alone: 512x448 at 1280x720
+        {{S::SuperGameBoy, S::SuperGameBoy}, 1, {2, 2}, {3, 3}},           // Red and Blue
+        {{S::GameBoy}, 0, {3}, {4}},
+        {{S::GameBoy, S::GameBoy}, 1, {3, 3}, {4, 4}},
+        {{S::GameBoyAdvance}, 0, {3}, {4}},
+        {{S::GameBoyAdvance, S::GameBoy}, 1, {2, 3}, {3, 4}},
+        {{S::GameBoyAdvance, S::GameBoyAdvance}, 1, {1, 1}, {2, 2}},       // two 2x GBA need 1440 px side by side
+    };
+    for (const Case& c : cases) {
+        const auto small = stage_layout(c.shapes, c.focus, 1280, 720, top720);
+        const auto big = stage_layout(c.shapes, c.focus, 1920, 1080, top1080);
+        CHECK(clear(small, c.shapes, 1280, 720, top720) && clear(big, c.shapes, 1920, 1080, top1080));
+        for (size_t i = 0; i < c.shapes.size(); i++) {
+            CHECK(small[i].picture == c.at720[i]);
+            CHECK(big[i].picture == c.at1080[i]);
         }
     }
-    CHECK(stage_layout(0, -1, 1920, 1080).empty());
+    // Two 2x GBA side by side need 2 x 696 + 3 x 16 = 1440 px; one over the other 2 x 408 + 16 = 832 px of the 637.
+    CHECK(2 * gba2.w + 3 * 16 > 1280 && 2 * (gba2.h + gba2.above) + 16 > 720 - top720);
+    // Three and four: two rows when one is too narrow, never overlapping, Game Boys never below main's
+    // scale where that fits; every focus.
+    const std::vector<std::vector<S>> crowds = {
+        {S::GameBoy, S::GameBoy, S::GameBoy},
+        {S::GameBoy, S::GameBoy, S::GameBoy, S::GameBoy},
+        {S::GameBoyAdvance, S::SuperGameBoy, S::GameBoyAdvance, S::GameBoy},
+        {S::GameBoyAdvance, S::GameBoyAdvance, S::GameBoy},
+        {S::GameBoy, S::GameBoyAdvance, S::GameBoyAdvance, S::GameBoy},
+    };
+    for (const auto& shapes : crowds)
+        for (int f = 0; f < (int)shapes.size(); f++)
+            for (auto [w, h, top] : {std::tuple{1280.0, 720.0, top720}, std::tuple{1920.0, 1080.0, top1080},
+                                     std::tuple{1920.0, 1000.0, 124 * 1000.0 / 1080}}) {
+                const auto s = stage_layout(shapes, f, w, h, top);
+                CHECK(s.size() == shapes.size() && clear(s, shapes, w, h, top));
+            }
+    // Three Game Boys: at 1280x720 the sizes of before exactly (one row at 2x); at 1080 never below
+    // them (the focused one 3x, the others 2x before), now 4x and 3x.
+    for (int f = 0; f < 3; f++) {
+        const auto small3 = stage_layout(crowds[0], f, 1280, 720, top720);
+        const auto big3 = stage_layout(crowds[0], f, 1920, 1080, top1080);
+        for (int i = 0; i < 3; i++) {
+            CHECK(small3[i].picture == handheld_scale(3, i, f, 720) && small3[i].row == 0);
+            CHECK(big3[i].picture >= handheld_scale(3, i, f, 1080));
+            CHECK(big3[i].picture == (i == f ? 4 : 3));
+        }
+    }
+    // Four Game Boys at 1280x720 (they overlapped at 2x before): four at 2x need 1480 px in a row and
+    // 826 px in two rows, so two (the focused one's) stay 2x and two are 1x, apart, in one row.
+    {
+        const auto s = stage_layout(crowds[1], 3, 1280, 720, top720);
+        CHECK(s[3].picture == 2 && s[2].picture == 2 && s[0].picture == 1 && s[1].picture == 1);
+        CHECK(4 * shell_geometry(S::GameBoy, 2).w + 5 * 16 > 1280);
+        for (const auto& x : stage_layout(crowds[1], 0, 1920, 1080, top1080)) CHECK(x.picture >= 2);
+    }
+    // A part kept clear (the Pokédex dock at the bottom right): a row beside it stays left of it.
+    {
+        const double k = 2.0 / 3.0;
+        const StageRect dock{1280 - 66 * k, 720 - 260 * k, 66 * k, 230 * k};
+        const std::vector<S> two{S::GameBoyAdvance, S::GameBoy};
+        const auto s = stage_layout(two, 1, 1280, 720, top720, dock);
+        CHECK(clear(s, two, 1280, 720, top720) && s[0].picture == 2 && s[1].picture == 2);
+        for (const auto& x : s) CHECK(x.x + x.w <= dock.x);
+        // Without it the Game Boy is 3x: 696 + 524 + 3 x 16 = 1268 px, more than the 1236 left of the dock.
+        CHECK(stage_layout(two, 1, 1280, 720, top720)[1].picture == 3);
+        const auto red = stage_layout({S::SuperGameBoy}, 0, 1280, 720, top720, dock);
+        CHECK(red[0].picture == 2 && red[0].x + red[0].w <= dock.x);
+        for (const auto& shapes : crowds)
+            for (const auto& x : stage_layout(shapes, 0, 1280, 720, top720, dock))
+                CHECK(x.x + x.w <= dock.x || x.y + x.h <= dock.y);
+    }
+    // Every handheld's volume panel finds a place clear of every picture, however crowded.
+    for (const auto& shapes : crowds)
+        for (int f = 0; f < (int)shapes.size(); f++) {
+            const double k = 2.0 / 3.0;
+            const auto s = stage_layout(shapes, f, 1280, 720, top720, {1280 - 66 * k, 720 - 260 * k, 66 * k, 230 * k});
+            std::vector<StageRect> screens;
+            for (size_t i = 0; i < s.size(); i++) {
+                const ScreenRect r = handheld_screen_rect(s[i].x, s[i].y, s[i].picture, shapes[i]);
+                screens.push_back({r.x, r.y, r.w, r.h});
+            }
+            for (int i = 0; i < (int)s.size(); i++) {
+                std::vector<StageRect> shells;
+                for (const auto& x : s) shells.push_back({x.x, x.y, x.w, x.h});
+                const StageRect dock{1280 - 66 * k, 720 - 260 * k, 66 * k, 230 * k};
+                const StageRect panel = volume_panel(shells[i], screens, i, 1280, 720, k, shells, dock);
+                CHECK(panel.w > 0 && panel.x >= 0 && panel.y >= top720 && panel.x + panel.w <= 1280 && panel.y + panel.h <= 720);
+                auto apart = [&](const StageRect& o) {
+                    return panel.x + panel.w <= o.x || o.x + o.w <= panel.x || panel.y + panel.h <= o.y || o.y + o.h <= panel.y;
+                };
+                for (const auto& p : screens) CHECK(apart(p));
+                for (int j = 0; j < (int)shells.size(); j++)
+                    if (j != i) CHECK(apart(shells[j]));
+                CHECK(apart(dock));
+            }
+        }
+    // Laid out fast enough to do again on any change: four Game Boys on a 3840x2160 window.
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int k = 0; k < 10; k++) (void)stage_layout(crowds[1], k % 4, 3840, 2160, 248);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 10;
+        std::printf("  stage_layout: four Game Boys at 3840x2160 in %.3f ms\n", ms);
+        CHECK(ms < 20);
+    }
+    // A dialog card never taller than the page: its buttons stay on it.
+    {
+        const StageRect fits = dialog_card_rect(613, 261, 1280, 720, 11, 170);
+        CHECK(fits.h == 261 && fits.y == (720 - 261) / 2.0);
+        const StageRect tall = dialog_card_rect(613, 900, 1280, 600, 11, 170);
+        CHECK(tall.h == 600 - 22 && tall.y == 11 && tall.y + tall.h <= 600 - 11);
+        const StageRect tiny = dialog_card_rect(613, 900, 1280, 150, 11, 170); // never shorter than header and buttons
+        CHECK(tiny.h == 170 && tiny.y == 0);
+    }
+    // FireRed, Red, LeafGreen, Gold at 1280x720: no overlap (checked above); Gold keeps 2x with the two
+    // Game Boy Advance games in the top row and Red and Gold under them.
+    {
+        const auto s = stage_layout(crowds[2], 1, 1280, 720, top720);
+        CHECK(s[0].row == 0 && s[2].row == 0 && s[1].row == 1 && s[3].row == 1 && s[3].picture == 2);
+    }
 }
 
 static void test_stage_routing_and_volume() {
@@ -3225,11 +3418,6 @@ static void test_stage_cable_input() {
 static void test_stage_cable_shape() {
     using namespace app;
     auto near = [](double a, double b) { return std::abs(a - b) < 0.01; };
-    // The ports that face each other, at each shell's own scale, whichever side it started from.
-    CableEnds e = cable_ends(100, 200, 3, 900, 200, 3);
-    CHECK(e.a_is_left && near(e.a.x, 679) && near(e.a.y, 330) && near(e.b.x, 901) && near(e.b.y, 330));
-    e = cable_ends(900, 260, 2, 100, 200, 3);
-    CHECK(!e.a_is_left && near(e.a.x, 900 + 2.0 / 3) && near(e.a.y, 260 + 260.0 / 3) && near(e.b.x, 679) && near(e.b.y, 330));
     // It starts and ends at the ports and its middle hangs by the given amount.
     const StagePoint p{0, 100}, q{200, 140};
     CHECK(near(cable_point(p, q, 60, 0).x, 0) && near(cable_point(p, q, 60, 0).y, 100));
@@ -4555,6 +4743,7 @@ int main(int argc, char** argv) {
         {"input_mapping", test_input_mapping},
         {"stage_focus", test_stage_focus},
         {"stage_layout", test_stage_layout},
+        {"handheld_shapes", test_handheld_shapes},
         {"solo_view", test_solo_view},
         {"stage_routing_and_volume", test_stage_routing_and_volume},
         {"stadium_save", test_stadium_save},

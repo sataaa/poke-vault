@@ -496,16 +496,10 @@ inline void run(const fs::path& golden_dir) {
         CHECK(!app::sgb_offer_eligible(true, true, false, true, false));
         CHECK(!app::sgb_offer_eligible(true, true, false, false, true));
 
-        // The drawn screens: the same width and footprint, centred on the Game Boy's.
-        using app::ScreenShape;
-        auto eq = [](app::ScreenRect r, double x, double y, double w, double h) {
-            return r.x == x && r.y == y && r.w == w && r.h == h;
-        };
-        CHECK(eq(app::handheld_screen_rect(0, 0, 1.0, ScreenShape::GameBoy), 50, 50, 480, 432));
-        CHECK(eq(app::handheld_screen_rect(0, 0, 1.0, ScreenShape::GameBoyAdvance), 50, 106, 480, 320));
-        CHECK(eq(app::handheld_screen_rect(0, 0, 1.0, ScreenShape::SuperGameBoy), 50, 56, 480, 420));
-        CHECK(eq(app::handheld_screen_rect(10, 20, 2.0 / 3.0, ScreenShape::SuperGameBoy), 43, 57, 320, 280));
-        CHECK(eq(app::handheld_screen_rect(10, 20, 2.0 / 3.0, ScreenShape::GameBoy), 43, 53, 320, 288));
+        // The drawn screens: whole multiples of each picture.
+        CHECK(app::handheld_screen_rect(0, 0, 3, app::ScreenShape::GameBoy).w == 480);
+        CHECK(app::handheld_screen_rect(0, 0, 2, app::ScreenShape::SuperGameBoy).w == 512);
+        CHECK(app::handheld_screen_rect(0, 0, 1, app::ScreenShape::GameBoyAdvance).h == 160);
         CHECK(!app::restart_allowed(app::turn_off_end(false, false), ""));
     }
 
