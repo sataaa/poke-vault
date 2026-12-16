@@ -2203,6 +2203,67 @@ static void test_stage_focus() {
     CHECK(!can_start_another(5));
 }
 
+static void test_solo_view() {
+    using namespace app;
+    auto eq = [](const ScreenRect& r, double x, double y, double w, double h) {
+        return r.x == x && r.y == y && r.w == w && r.h == h;
+    };
+    // Each picture shape on a 1920x1080 monitor: as high as the page, black at the sides.
+    CHECK(eq(fit_picture(160, 144, 1920, 1080), 360, 0, 1200, 1080)); // Game Boy 10:9
+    CHECK(eq(fit_picture(256, 224, 1920, 1080), 343, 0, 1234, 1080)); // Super Game Boy 8:7
+    CHECK(eq(fit_picture(240, 160, 1920, 1080), 150, 0, 1620, 1080)); // Game Boy Advance 3:2
+    CHECK(eq(fit_picture(320, 240, 1920, 1080), 240, 0, 1440, 1080)); // Nintendo 64 4:3
+    // A tall or narrow page: as wide as the page, black above and below.
+    CHECK(eq(fit_picture(240, 160, 1280, 1024), 0, 85, 1280, 853));
+    CHECK(eq(fit_picture(160, 144, 1000, 2000), 0, 550, 1000, 900));
+    // 16:10 and 4K.
+    CHECK(eq(fit_picture(240, 160, 1920, 1200), 60, 0, 1800, 1200));
+    CHECK(eq(fit_picture(160, 144, 3840, 2160), 720, 0, 2400, 2160));
+    // Same shape: the whole page.
+    CHECK(eq(fit_picture(320, 240, 1600, 1200), 0, 0, 1600, 1200));
+    // Nothing to fit.
+    CHECK(eq(fit_picture(0, 144, 1920, 1080), 0, 0, 0, 0));
+    CHECK(eq(fit_picture(160, 144, 0, 1080), 0, 0, 0, 0));
+    // Never larger than the page, never off it.
+    for (int w = 1280; w <= 1300; w++)
+        for (int h = 720; h <= 740; h++)
+            for (auto [pw, ph] : {std::pair{160, 144}, {256, 224}, {240, 160}, {320, 240}}) {
+                const ScreenRect r = fit_picture(pw, ph, w, h);
+                CHECK(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h);
+                CHECK(r.w == w || r.h == h);
+            }
+
+    // Which handheld the view shows next.
+    const std::vector<bool> two{true, true};
+    CHECK(solo_after(0, 0, true, two) == 0);                // stays
+    CHECK(solo_after(0, 1, true, two) == 1);                // follows the focus (F2, Ctrl+Tab)
+    CHECK(solo_after(1, 0, true, two) == 0);
+    CHECK(solo_after(0, 0, false, two) == -1);              // a dialog, the Pokédex, another tab: back to the stage
+    CHECK(solo_after(0, 1, false, two) == -1);
+    CHECK(solo_after(0, 0, true, {false, true}) == -1);     // turned off, turning off or restarting
+    CHECK(solo_after(0, 1, true, {false, true}) == -1);     // ...even when the focus already moved on
+    CHECK(solo_after(0, 1, true, {true, false}) == 0);      // the focus on one that cannot be shown: stays
+    CHECK(solo_after(0, -1, true, two) == 0);               // no focus: stays
+    CHECK(solo_after(0, 5, true, two) == 0);                // a focus past the end: stays
+    CHECK(solo_after(-1, 0, true, two) == -1);              // no view
+    CHECK(solo_after(2, 0, true, two) == -1);               // the handheld left the stage
+    CHECK(solo_after(0, 0, true, {}) == -1);
+
+    // What can be shown alone: only a live game with no restart and no turn off under way.
+    CHECK(solo_can_show(true, false, false, false));
+    CHECK(!solo_can_show(false, false, false, false)); // ended, or powering off
+    CHECK(!solo_can_show(true, true, false, false));   // started again on another core
+    CHECK(!solo_can_show(true, false, true, false));   // a restart asked for (cable, Super Game Boy)
+    CHECK(!solo_can_show(true, false, false, true));   // turn off asked for (saving)
+
+    // Where F1-F4 / Ctrl+Tab may move the focus while one game is shown.
+    CHECK(solo_focus(0, 1, {true, true}) == 1);   // another showable game: the view follows
+    CHECK(solo_focus(0, 1, {true, false}) == 0);  // restarting or turning off: focus and sound stay
+    CHECK(solo_focus(0, 3, {true, true}) == 0);   // no such handheld
+    CHECK(solo_focus(0, -1, {true, true}) == 0);
+    CHECK(solo_focus(-1, 1, {true, false}) == 1); // no view: as always
+}
+
 static void test_stage_layout() {
     using namespace app;
     // Scales at 1080 px.
@@ -4494,6 +4555,7 @@ int main(int argc, char** argv) {
         {"input_mapping", test_input_mapping},
         {"stage_focus", test_stage_focus},
         {"stage_layout", test_stage_layout},
+        {"solo_view", test_solo_view},
         {"stage_routing_and_volume", test_stage_routing_and_volume},
         {"stadium_save", test_stadium_save},
         {"port_assignment", test_port_assignment},

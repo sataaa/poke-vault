@@ -233,6 +233,7 @@ public:
             else if (o.what == "dex") dex();
             else if (o.what == "pad") pad();
             else if (o.what == "frame") frame();
+            else if (o.what == "fullscreen") fullscreen();
             else if (o.what == "n64") n64();
             else if (o.what == "n64-interrupt") n64_interrupt();
             else if (o.what == "n64-2") n64_2();
@@ -1360,7 +1361,7 @@ private:
         say("  Red waited 9 s for Blue at the receptionist: %s", waited ? "the cable named Blue" : "the games answered at once, nothing to name");
 
         // The menus' labels: each glyph drawn as a glyph, never as a solid box in the text colour.
-        menu_labels(w, "menu of handheld 2 open", "cable-menu-handheld", 3);
+        menu_labels(w, "menu of handheld 2 open", "cable-menu-handheld", 4); // Turn off, Fullscreen, Use another controller, the cable
         menu_labels(w, "--then-open cable-menu: open", "cable-menu-cable", 1);
 
         // Unplugged by the test option, as the cable menu does; both games keep running.
@@ -1612,11 +1613,11 @@ private:
     // After `opened` is in host.log, waits for `count` new "menu label" lines, takes a picture and
     // checks that the first glyph of each label is not a filled box: the ink of its box (the label's
     // height square at its left) must stay well under a solid fill.
-    void menu_labels(HWND w, const std::string& opened, const std::string& picture, int count) {
+    void menu_labels(HWND w, const std::string& opened, const std::string& picture, int count, bool last = false) {
         size_t from = std::string::npos;
         for (const auto until = Clock::now() + std::chrono::seconds(130);;) {
             const std::string log = text_of(paths.host_log());
-            from = log.find(opened);
+            from = last ? log.rfind(opened) : log.find(opened);
             if (from != std::string::npos && count_of(log.substr(from), "menu label '") >= (size_t)count) break;
             require(Clock::now() < until, "host.log never listed the labels after: " + opened);
             Sleep(50);
@@ -2040,7 +2041,7 @@ private:
         const HWND w = start(L" --play " + pair + L" --link " + pair + L" --mute --then-open settings,saves,library,menu-2,cable-menu,close-menu@20");
         resize_client(w, o.width, o.height);
         wait_live_games(w, 2, 30);
-        menu_labels(w, "menu of handheld 2 open", "menus-handheld", 3);
+        menu_labels(w, "menu of handheld 2 open", "menus-handheld", 4); // Turn off, Fullscreen, Use another controller, the cable
         menu_labels(w, "--then-open cable-menu: open", "menus-cable", 1);
         close_normally(w, 40);
         no_locks_left();
@@ -2817,6 +2818,124 @@ private:
             "clicks, two clicks in one go, Alt alone, the game window over its screen through move, snap, maximise, minimise and "
             "restore, the system menu at the strip, the strip's buttons from the top-row carts, Close and the close button asking "
             "first, the buttons by controller with tooltips and hints, and fullscreen without the strip (maximised again after it)");
+    }
+
+    // One game fullscreen from its handheld's menu: the window fills the monitor with no title strip,
+    // Red's window sits on the picture the app fitted (10:9, black around it) and stays owned; Esc
+    // (as the hook hands it over from the game window) goes back to the stage as it was; the menu
+    // opened over the fullscreen game offers the way back, and its item goes back too.
+    void fullscreen() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        HWND w = start(L" --play pokered --mute --then-open "
+                       L"wait-6,menu-1,pick-fullscreen,wait-3,key-esc,wait-3,menu-1,pick-fullscreen,wait-3,menu-1,wait-1,pick-fullscreen,wait-3@12");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 1, 30);
+        FrameLog before = wait_frame("restored", 10);
+        say("  %s", before.line.c_str());
+        // Red's window over its drawn screen on the stage (a picture each time, for fits_drawn_screen).
+        auto on_stage = [&](const std::string& label) {
+            const auto t0 = Clock::now();
+            for (;;) {
+                const auto games = live_games(w);
+                if (games.size() == 1) {
+                    require(games[0].owner == w, label + ": Red's window is no longer owned by the app");
+                    require(capture(w, "fullscreen-" + label), "cannot capture " + label);
+                    const POINT o = on_screen(w, 0, 0);
+                    const RECT in{games[0].r.left - o.x, games[0].r.top - o.y, games[0].r.right - o.x, games[0].r.bottom - o.y};
+                    if (fits_drawn_screen(in)) {
+                        say("  %-22s Red's window at %ld,%ld %ldx%ld in the inside, over its drawn screen, owned", label.c_str(), in.left,
+                            in.top, in.right - in.left, in.bottom - in.top);
+                        return;
+                    }
+                }
+                require(seconds_since(t0) < 8, label + ": Red's window is not over its drawn screen after 8 s");
+                Sleep(250);
+            }
+        };
+        on_stage("stage-before");
+        // The picture the app fitted, from its log line, and Red's window exactly there.
+        auto fullscreen_game = [&](const std::string& label, size_t nth) {
+            wait_log_count("game fullscreen on: ", nth, 20);
+            const FrameLog f = wait_frame("fullscreen", 5);
+            say("  %s", f.line.c_str());
+            require(f.strip == 0, label + ": fullscreen still has a title strip");
+            RECT c{};
+            GetClientRect(w, &c);
+            const WorkArea a = work_area(w);
+            const POINT o = on_screen(w, 0, 0);
+            const RECT in{o.x, o.y, o.x + c.right, o.y + c.bottom};
+            require(EqualRect(&in, &a.monitor), label + ": the window does not fill the monitor");
+            wait_log_count("game fullscreen: pokered", nth, 5);
+            const std::string log = log_since_start();
+            const size_t at = log.rfind("game fullscreen: pokered");
+            const size_t pic = log.find(" picture at ", at);
+            double x = 0, y = 0, pw = 0, ph = 0;
+            int page_w = 0, page_h = 0;
+            require(pic != std::string::npos &&
+                        sscanf(log.c_str() + pic, " picture at %lf,%lf,%lfx%lf on a %dx%d page", &x, &y, &pw, &ph, &page_w, &page_h) == 6,
+                    label + ": host.log does not say where the picture is");
+            require(page_w == c.right && page_h == c.bottom, label + ": the page is not the whole monitor");
+            // 10:9, as large as fits, centred.
+            const double k = std::min(page_w / 160.0, page_h / 144.0);
+            require(std::abs(pw - std::round(160 * k)) <= 1 && std::abs(ph - std::round(144 * k)) <= 1 &&
+                        std::abs(x - (page_w - pw) / 2) <= 1 && std::abs(y - (page_h - ph) / 2) <= 1,
+                    label + ": the picture is not 10:9, as large as fits and centred");
+            const RECT want{o.x + (LONG)x, o.y + (LONG)y, o.x + (LONG)(x + pw), o.y + (LONG)(y + ph)};
+            const auto t0 = Clock::now();
+            for (;;) {
+                const auto games = live_games(w);
+                if (games.size() == 1 && EqualRect(&games[0].r, &want)) {
+                    require(games[0].owner == w, label + ": Red's window is no longer owned by the app");
+                    break;
+                }
+                require(seconds_since(t0) < 8, label + ": Red's window is not on the fitted picture after 8 s");
+                Sleep(100);
+            }
+            Sleep(300);
+            require(capture(w, "fullscreen-" + label), "cannot capture " + label);
+            // Black around the picture: the corners of the page.
+            auto black = [&](int X, int Y) {
+                const uint8_t* p = &m_last[((size_t)Y * m_last_w + X) * 4];
+                return p[0] < 8 && p[1] < 8 && p[2] < 8;
+            };
+            require(black(2, 2) && black(m_last_w - 3, m_last_h - 3), label + ": the page around the picture is not black");
+            say("  %s: the window fills the monitor %ld,%ld-%ld,%ld with no strip; Red's window exactly on the 10:9 picture at "
+                "%.0f,%.0f %.0fx%.0f of a %dx%d page, owned; black around it",
+                label.c_str(), a.monitor.left, a.monitor.top, a.monitor.right, a.monitor.bottom, x, y, pw, ph, page_w, page_h);
+        };
+        auto back_on_stage = [&](const std::string& label, const std::string& why, size_t nth) {
+            wait_log_count("game fullscreen off (" + why + "): back to the stage, the window as before", nth, 20);
+            for (const auto t0 = Clock::now(); (before = frame_log()).strip == 0 || before.line.find("restored") == std::string::npos;) {
+                require(seconds_since(t0) < 5, label + ": the window is not restored with its strip after the fullscreen game");
+                Sleep(100);
+            }
+            say("  %s", before.line.c_str());
+            require(before.page_w == 1280 && before.page_h == 720, label + ": the page is not 1280x720 as before");
+            on_stage(label);
+        };
+
+        fullscreen_game("by-item", 1);
+        back_on_stage("after-esc", "Esc", 1);
+        fullscreen_game("by-item-again", 2);
+        wait_log_count("--then-open menu-1: menu of handheld 1 open", 3, 20);
+        m_strip = 0; // fullscreen: the page starts at the top of the picture
+        menu_labels(w, "--then-open menu-1: menu of handheld 1 open", "fullscreen-menu", 3, true);
+        m_strip = -1;
+        {
+            const std::string log = log_since_start();
+            const size_t open = log.rfind("--then-open menu-1: menu of handheld 1 open");
+            require(log.find("menu label 'Back to the stage'", open) != std::string::npos,
+                    "the menu over the fullscreen game does not offer Back to the stage");
+            say("  the menu over the fullscreen game: Turn off, Back to the stage, Use another controller; Red's still under it");
+        }
+        back_on_stage("after-item", "its menu's item", 1);
+        close_normally(w, 30);
+        sessions_in_log(1);
+        no_locks_left();
+        say("PASS window fullscreen: the handheld menu's Fullscreen fills the monitor with Red alone (10:9, centred, black "
+            "around, owned, no strip); Esc and the item Back to the stage return to the stage at 1280x720 with Red over its drawn "
+            "screen");
     }
 
     // A Game Boy Advance game: the five carts on the shelf, FireRed started on mGBA, its window on
@@ -5445,7 +5564,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -5528,7 +5647,7 @@ int window_main(int argc, char** argv) {
         return usage_window("gen3 and gen3-start need --gen3-saves, --runtime-dir (an installed game runtime with mGBA and gpSP, under the firewall's block rule) and --roms");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "sgb" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
-    if ((o.what == "pad" || o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+    if ((o.what == "pad" || o.what == "frame" || o.what == "fullscreen" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("pad and frame need --save-a (Red's save), --runtime-dir (an installed game runtime) and --roms");
     if (o.what == "dex" && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("dex needs --save-a (Red's save) and --runtime-dir (an installed game runtime); "

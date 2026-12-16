@@ -909,7 +909,13 @@ void HostApp::open_handheld_menu(Handheld& h, int pad) {
     m_menu_serial = h.serial;
     m_menu_controllers = false;
     m_menu_partners = false;
-    m_menu_item = 1; // focus never starts on Turn off
+    // Focus never starts on Turn off, nor on Fullscreen: the first other item (Keep playing on the
+    // TV, Use another controller on a handheld), so Enter or A on a menu just opened never changes
+    // the screen.
+    m_menu_item = 1;
+    const std::vector<MenuEntry> items = handheld_menu_entries(h);
+    for (int i = (int)items.size() - 1; i >= 1; i--)
+        if (items[i].kind != MenuItem::Fullscreen) m_menu_item = i;
     m_menu_pad = pad;
     m_menu_pad_held = 0;
     m_menu_t = 0;
@@ -923,9 +929,186 @@ void HostApp::close_handheld_menu() {
     m_menu_pad = -1;
 }
 
+// ---------------------------------------------------------------------------
+// one game fullscreen
+// ---------------------------------------------------------------------------
+
+HostApp::Handheld* HostApp::solo() const {
+    if (!m_solo_serial) return nullptr;
+    for (const auto& h : m_hh)
+        if (h->serial == m_solo_serial) return h.get();
+    return nullptr;
+}
+
+bool HostApp::showable(const Handheld& h) const {
+    return app::solo_can_show(h.live(), h.restarting, h.restart != Handheld::Restart::None,
+                              h.session && h.session->turn_off_requested());
+}
+
+int HostApp::solo_index() const {
+    for (int i = 0; i < (int)m_hh.size(); i++)
+        if (m_solo_serial && m_hh[i]->serial == m_solo_serial) return i;
+    return -1;
+}
+
+// The window goes fullscreen as F11 makes it (unless it already is), the game keeps the keys and
+// the sound, and the page shows only its picture.
+void HostApp::enter_solo(Handheld& h) {
+    int index = -1;
+    for (int i = 0; i < (int)m_hh.size(); i++)
+        if (m_hh[i].get() == &h) index = i;
+    if (index < 0) return;
+    if (!showable(h)) { // restarting, a restart asked for, or turning off: it stays on the stage
+        PV_LOG("game fullscreen: %s cannot be shown now (restarting or turning off); nothing changes",
+               h.session ? h.session->instance_id().c_str() : "?");
+        return;
+    }
+    if (!m_solo_serial) {
+        m_solo_made_full = false;
+        if (!Window::GetState().fullscreen) {
+            toggle_fullscreen();
+            if (!Window::GetState().fullscreen) {
+                PV_LOG("game fullscreen: the window did not go fullscreen, so the stage stays");
+                return;
+            }
+            m_solo_made_full = true;
+        }
+    }
+    m_solo_serial = h.serial;
+    m_solo_t = 0;
+    m_solo_press = false;
+    m_solo_logged = false;
+    m_zone = Zone::Content;
+    close_volume();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    if (m_drag_cart >= 0) cancel_cart_drag(); // the top row is not drawn in the view
+    m_drag_back = -1;
+    set_focus(index); // the keyboard goes back to the game (its window is asked to the front)
+    PV_LOG("game fullscreen on: %s (%s)", h.session ? h.session->instance_id().c_str() : "?",
+           m_solo_made_full ? "the window went fullscreen" : "the window was fullscreen already and stays so");
+}
+
+void HostApp::leave_solo(const char* why) {
+    if (!m_solo_serial) return;
+    Handheld* h = solo();
+    m_solo_serial = 0;
+    m_solo_press = false;
+    close_handheld_menu();
+    const bool turn_back = m_solo_made_full && Window::GetState().fullscreen;
+    m_solo_made_full = false;
+    if (turn_back) toggle_fullscreen(); // as F11 does: maximised again if it was
+    // The game had the keys: it keeps them back on the stage (unless what ended the view has them).
+    if (h && h->live() && m_modal == Modal::None && !m_dex_open) m_pending_game_focus = h->serial;
+    PV_LOG("game fullscreen off (%s): back to the stage%s", why, turn_back ? ", the window as before" : ", the window stays fullscreen");
+}
+
+void HostApp::update_solo() {
+    if (!m_solo_serial) return;
+    std::vector<bool> can;
+    const int shown = solo_index();
+    for (const auto& h : m_hh) can.push_back(showable(*h));
+    const bool full = Window::GetState().fullscreen;
+    const bool page_free = full && m_tab == Tab::Library && m_modal == Modal::None && !m_dex_open && !m_onboarding && running();
+    const int next = app::solo_after(shown, m_focus, page_free, can);
+    if (next < 0) {
+        leave_solo(!full ? "the window left fullscreen"
+                   : m_modal != Modal::None ? "a dialog opened"
+                   : m_dex_open ? "the Pokédex opened"
+                   : m_tab != Tab::Library ? "another tab"
+                                           : "the game is turning off, restarting or gone");
+        return;
+    }
+    if (m_hh[next]->serial != m_solo_serial) {
+        m_solo_serial = m_hh[next]->serial;
+        m_solo_logged = false;
+        close_handheld_menu(); // a menu of the game shown before, by mouse or by its controller
+        PV_LOG("game fullscreen: follows the focus to handheld %d", next + 1);
+    } else if (m_focus != next) {
+        // The focus went to a game that cannot be shown: the keys and the sound come back.
+        PV_LOG("game fullscreen: handheld %d cannot be shown, so the focus stays on handheld %d", m_focus + 1, next + 1);
+        set_focus(next);
+    }
+    m_solo_t += g_ui.dt;
+}
+
+void HostApp::draw_solo(Handheld& h) {
+    const RectF page = page_rect();
+    page.draw(ColorF{0, 0, 0});
+    // The picture's own shape: the Game Boy's 10:9, the Super Game Boy's 8:7 with its border, the
+    // Game Boy Advance's 3:2 and the Nintendo 64's 4:3.
+    const bool n64 = is_n64(h.game), gba = game_is_gba(h.game);
+    const double pw = n64 ? 320 : gba ? 240 : h.sgb ? 256 : 160, ph = n64 ? 240 : gba ? 160 : h.sgb ? 224 : 144;
+    const app::ScreenRect f = app::fit_picture(pw, ph, page.w, page.h);
+    const RectF scr{f.x, f.y, f.w, f.h};
+    // Its window goes there; the others show nowhere (their screens stay empty this frame).
+    h.screen = scr;
+    h.screen_open = h.play_t >= g_ui.dur(kSeat) && (!g_ui.animations || h.play_t >= kSeat + kPowerOn);
+    h.settled = true;
+    // Its last picture, for while something is drawn over it (its menu) or its window is not there yet.
+    if (h.have_frame) {
+        const ScopedRenderStates2D rs{n64 ? SamplerState::ClampLinear : SamplerState::ClampNearest};
+        h.tex.resized(scr.w, scr.h).draw(scr.pos);
+    }
+    const bool first = !m_solo_logged;
+    if (first && m_opts.data_dir) {
+        m_solo_logged = true;
+        PV_LOG("game fullscreen: %s picture at %.0f,%.0f,%.0fx%.0f on a %dx%d page, black around it",
+               h.session ? h.session->instance_id().c_str() : "?", scr.x, scr.y, scr.w, scr.h, page_w(), page_h());
+    }
+
+    // Its menu beside the picture (it may overlap it: the still shows while the menu is open).
+    const bool was_open = m_menu_open;
+    if (m_menu_open) {
+        Handheld* mh = handheld_by_serial(m_menu_serial);
+        if (mh && mh->off_t < 0) draw_handheld_menu(*mh, scr, false);
+        else close_handheld_menu();
+        // A click on the picture (its still) closes the menu too: the picture may fill the page.
+        if (m_menu_open && mouse_down() && !g_ui.mouse_consumed && scr.mouseOver()) {
+            close_handheld_menu();
+            g_ui.mouse_consumed = true;
+            g_ui.play(Sfx::Tick);
+        }
+    }
+    // A click on the black around the picture opens the game's menu, as a click on its handheld does.
+    const bool over_black = page.mouseOver() && !scr.mouseOver();
+    if (mouse_down()) m_solo_press = !was_open && !g_ui.mouse_consumed && over_black;
+    if (m_solo_press && !m_menu_open && over_black) Cursor::RequestStyle(CursorStyle::Hand);
+    if (mouse_up()) {
+        if (m_solo_press && !m_menu_open && over_black) {
+            open_handheld_menu(h, -1);
+            g_ui.play(Sfx::Tick);
+            PV_LOG("game fullscreen: a click beside the picture opened its menu");
+        }
+        m_solo_press = false;
+    }
+
+    // The way back, for the first seconds: Esc (or the controller's menu button), in the corner when
+    // the black beside the picture has room for it.
+    constexpr double kHint = 4.0, kHintFade = 0.4;
+    if (m_solo_t < kHint && !m_menu_open) {
+        const int code = g_ui.pad_last ? app::menu_button(m_cfg.bindings, g_ui.pad_last_kind) : -1;
+        const Hint hint = code >= 0 ? Hint{tr(Str::KeyEsc), pad_label(g_ui.pad_last_kind, code), tr(Str::HintMenu)}
+                                    : Hint{tr(Str::KeyEsc), tr(Str::KeyEsc), tr(Str::HintBack)};
+        const String& glyph = g_ui.pad_last ? hint.pad : hint.key; // what hint_bar draws
+        const double need = px(24) + std::max(px(34), text_width(glyph, 15) + px(18)) + px(8) + text_width(hint.label, 17) + px(24);
+        const bool room = need <= scr.x;
+        if (room) {
+            const double a = g_ui.animations ? clamp01((kHint - m_solo_t) / kHintFade) : 1.0;
+            const ScopedColorMul2D fade{ColorF{1, a}};
+            hint_bar({hint});
+        }
+        if (first && m_opts.data_dir)
+            PV_LOG("game fullscreen: the way back (%s %s) %s", glyph.toUTF8().c_str(), hint.label.toUTF8().c_str(),
+                   room ? "shown beside the picture" : "not shown: no room beside the picture");
+    }
+}
+
 std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h) const {
     std::vector<MenuEntry> out;
     out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
+    // The first item focused: this game alone on the whole screen, or back to the stage.
+    out.push_back({MenuItem::Fullscreen, -1, 0, tr(solo() == &h ? Str::LeaveFullscreen : Str::Fullscreen)});
     if (is_n64(h.game)) { // its controllers find their ports by themselves
         out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
         return out;
@@ -985,7 +1168,8 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     const bool keys = page_has_keys(); // not while a dialog covers the menu
     if ((keys && nav_up()) || m_menu_nav < 0) m_menu_item = std::max(0, m_menu_item - 1);
     if ((keys && nav_down()) || m_menu_nav > 0) m_menu_item = std::min(count - 1, m_menu_item + 1);
-    int activate = (keys && nav_enter()) || m_menu_confirm ? m_menu_item : -1;
+    const bool pick = std::exchange(m_menu_pick, false); // --then-open pick-fullscreen
+    int activate = (keys && nav_enter()) || m_menu_confirm || pick ? m_menu_item : -1;
 
     // Checks: where each label was drawn, once the menu is fully open (one frame later, so the
     // picture taken after the line shows it).
@@ -1035,6 +1219,16 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         if (e.kind == MenuItem::KeepPlaying) {
             const Vec2 c{tx + px(17), ir.center().y};
             Triangle{c + Vec2{-px(8), -px(10)}, c + Vec2{px(10), 0}, c + Vec2{-px(8), px(10)}}.draw(t.ink_muted);
+        } else if (e.kind == MenuItem::Fullscreen) {
+            // Four corners: pointing out to fill the screen, in to come back.
+            const Vec2 c{tx + px(17), ir.center().y};
+            const double r = px(10), l = px(6), in = solo() == &h ? -1.0 : 1.0;
+            for (const double sx : {-1.0, 1.0})
+                for (const double sy : {-1.0, 1.0}) {
+                    const Vec2 corner = in > 0 ? c + Vec2{sx * r, sy * r} : c + Vec2{sx * (r - l), sy * (r - l)};
+                    const Vec2 dx{-sx * l * in, 0}, dy{0, -sy * l * in};
+                    LineString{corner + dx, corner, corner + dy}.draw(LineStyle::RoundCap, px(2.4), t.ink_muted);
+                }
         } else if (e.kind == MenuItem::Controller) {
             const RectF padicon{tx, ir.center().y - px(11), px(34), px(22)};
             padicon.rounded(px(11)).draw(t.ink_muted);
@@ -1059,6 +1253,12 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const MenuEntry& e = items[activate];
         switch (e.kind) {
         case MenuItem::TurnOff: request_turn_off(h); break;
+        case MenuItem::Fullscreen:
+            close_handheld_menu();
+            g_ui.play(Sfx::Tick);
+            if (solo() == &h) leave_solo("its menu's item");
+            else enter_solo(h);
+            break;
         case MenuItem::KeepPlaying:
             close_handheld_menu();
             g_ui.play(Sfx::Tick);
@@ -1098,7 +1298,9 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
                 m_menu_controllers = false;
                 g_ui.play(Sfx::Tick);
                 // The list of controllers above may have closed: stay on this item.
-                m_menu_item = 2;
+                const std::vector<MenuEntry> now = handheld_menu_entries(h);
+                for (int i = 0; i < (int)now.size(); i++)
+                    if (now[i].kind == MenuItem::Connect) m_menu_item = i;
             }
             break;
         }

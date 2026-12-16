@@ -223,6 +223,27 @@ GameGain game_gain(double focus_fade, int app_volume, bool force_mute);
 // `taken` lists the slots of the running handhelds (-1 for none). -1 when all four are held.
 int free_controller_slot(const std::vector<int>& taken);
 
+// --- one game fullscreen (from its handheld's menu)
+
+// The largest rectangle of a `pic_w` x `pic_h` picture's shape that fits a `page_w` x `page_h` page,
+// centred, in whole pixels. Empty for an empty picture or page.
+ScreenRect fit_picture(double pic_w, double pic_h, double page_w, double page_h);
+
+// Which handheld the one-game view shows on the next frame, -1: the view ends. `shown`: the one it
+// shows now; `focus`: the focused handheld; `page_free`: the stage is the page and nothing covers
+// it for good (no dialog, no Pokédex, another tab); `showable`: per handheld, live and not turning
+// off or restarting. It ends when the page is not free or the handheld it shows cannot be shown
+// (turned off from its menu: back to the stage, never on to a neighbour); otherwise it follows the
+// focus to another showable handheld (F1-F4, Ctrl+Tab).
+int solo_after(int shown, int focus, bool page_free, const std::vector<bool>& showable);
+// Whether a handheld can be shown alone: booting or running (`live`), not started again on another
+// core (`restarting`), no such restart asked for (`restart_pending`) and no turn off asked for.
+bool solo_can_show(bool live, bool restarting, bool restart_pending, bool turn_off_asked);
+// The handheld the focus may go to while one game is shown alone: `wanted` when it can be shown,
+// else it stays on `shown` (F1-F4 or Ctrl+Tab never take the keys and the sound from the shown game
+// for one that cannot be shown). Without a view (`shown` < 0): `wanted`.
+int solo_focus(int shown, int wanted, const std::vector<bool>& showable);
+
 // --- dragging a top-row cart onto the stage
 
 // Dropped on a running handheld: started joined to it by a cable; on the empty stage: started on

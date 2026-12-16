@@ -11,6 +11,28 @@ ScreenRect handheld_screen_rect(double sx, double sy, double hs, ScreenShape sha
     return {std::round(sx + 50 * hs), std::round(sy + y * hs), std::round(480 * hs), std::round(h * hs)};
 }
 
+ScreenRect fit_picture(double pic_w, double pic_h, double page_w, double page_h) {
+    if (pic_w <= 0 || pic_h <= 0 || page_w <= 0 || page_h <= 0) return {};
+    const double k = std::min(page_w / pic_w, page_h / pic_h);
+    const double w = std::min(page_w, std::round(pic_w * k)), h = std::min(page_h, std::round(pic_h * k));
+    return {std::floor((page_w - w) / 2), std::floor((page_h - h) / 2), w, h};
+}
+
+bool solo_can_show(bool live, bool restarting, bool restart_pending, bool turn_off_asked) {
+    return live && !restarting && !restart_pending && !turn_off_asked;
+}
+
+int solo_focus(int shown, int wanted, const std::vector<bool>& showable) {
+    if (shown < 0) return wanted;
+    return wanted >= 0 && wanted < (int)showable.size() && showable[wanted] ? wanted : shown;
+}
+
+int solo_after(int shown, int focus, bool page_free, const std::vector<bool>& showable) {
+    const int n = (int)showable.size();
+    if (!page_free || shown < 0 || shown >= n || !showable[shown]) return -1;
+    return focus >= 0 && focus < n && showable[focus] ? focus : shown;
+}
+
 namespace {
 
 constexpr double kShellW3 = 580, kShellH3 = 712; // shell at 3x

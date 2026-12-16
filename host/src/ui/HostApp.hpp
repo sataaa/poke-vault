@@ -168,7 +168,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, KeepPlaying, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -228,6 +228,15 @@ private:
     bool game_windows_covered() const; // something is drawn where the game windows are
     void draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_left);
     void click_running_game(int index, double boot_animation);
+    // One game fullscreen, from its handheld's menu (HostStage.cpp): the window goes fullscreen as
+    // F11 makes it, and the page shows only that game's picture, as large as it fits, black around.
+    Handheld* solo() const;                   // the handheld shown so, nullptr: the stage as usual
+    bool showable(const Handheld& h) const;   // it can be shown so (app::solo_can_show)
+    int solo_index() const;                   // the shown handheld's index, -1: none
+    void enter_solo(Handheld& h);
+    void leave_solo(const char* why);         // back to the stage as it was
+    void update_solo();                       // the view follows the focus, or ends (app::solo_after)
+    void draw_solo(Handheld& h);
     // Pokémon Stadium (HostStadium.cpp)
     bool is_n64(int game) const;
     bool game_is_gba(int game) const; // a Game Boy Advance cartridge on the shelf (false out of range)
@@ -627,6 +636,14 @@ private:
     int m_page_snap = -1;         // the old page's layer during a change
     double m_page_t = -1;         // time into the page change, -1: none
     int m_page_dir = 1;
+
+    // one game fullscreen
+    uint64 m_solo_serial = 0;    // the handheld shown alone, 0: none
+    bool m_solo_made_full = false; // the view turned the window fullscreen (and turns it back)
+    double m_solo_t = 0;         // seconds since the view opened (its hint fades)
+    bool m_solo_press = false;   // a press on the black around the picture, menu closed
+    bool m_solo_logged = false;  // host.log has where the picture is
+    bool m_menu_pick = false;    // --then-open pick-fullscreen: the menu's Fullscreen item, picked
 
     // handheld menu
     bool m_menu_open = false;
