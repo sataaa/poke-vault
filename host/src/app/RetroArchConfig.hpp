@@ -61,6 +61,13 @@ bool is_n64_core(const std::string& core);
 bool is_gba_core(const std::string& core);
 // A Game Boy Advance game: mGBA without the Super Game Boy (its L and R buttons, its options).
 bool gba_session(const RetroArchSession& s);
+// The keys of a Game Boy Advance game's L and R buttons for the player's keys (A, B, Select, Start,
+// Right, Left, Up, Down; 0: none): A and S, or the next free key of Q, W, Z, 1 and E, D, C, 2 when
+// the player gave one to another button. 0: no key.
+std::pair<int, int> gba_shoulder_keys(const std::array<int, 8>& keys);
+// A Nintendo 64 button's fixed key (W A S D the stick, Q and E L and R, I J K L the C buttons):
+// `vk`, or 0 when the player gave it to a Game Boy button.
+int n64_fixed_key(const std::array<int, 8>& keys, int vk);
 
 // The session folder's parts, created before the start.
 std::vector<std::string> session_subfolders();

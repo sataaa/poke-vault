@@ -102,6 +102,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     draw_console(h, l, console_off, powered);
     draw_tv(h, l, tv_off, open);
     // A GameCube game's Game Boy Advance (port 2): its screen beside the TV, where its own window shows.
+    RectF gba_body{0, 0, 0, 0};
     if (h.game >= 0 && m_games[h.game].game.gamecube() && h.session && !h.session->paks().empty()) {
         const app::StageRect g = app::gba_beside_tv(l, W, (int)H, px(24));
         const RectF scr{g.x + tv_off.x, g.y, g.w, g.h};
@@ -117,11 +118,14 @@ void HostApp::draw_stadium_stage(Handheld& h) {
         scr.draw(t.tv_screen);
         if (place.label) text_center(tr(Str::GbaPortName), std::max(12.0, 11 * k / g_ui.u), Vec2{place.label_x + tv_off.x, place.label_y}, ColorF{0, 0.55});
         h.gba_screen = scr;
+        gba_body = body; // with its label above it
+        if (place.label) gba_body = RectF{body.x, std::min(body.y, place.label_y - 14 * k), body.w, body.y + body.h - std::min(body.y, place.label_y - 14 * k)};
     }
     // In the game runtime the game's own window covers the TV's screen once it stands still and is on.
     h.screen = RectF{l.screen.x + tv_off.x, l.screen.y + tv_off.y, l.screen.w, l.screen.h};
     h.screen_open = powered && open >= 1.0;
     h.settled = tv_off.x == 0 && console_off.y == 0 && h.off_t < 0;
+    draw_tv_controls(h, l, tv_off.x, gba_body);
 
     const RectF tv{l.tv.x + tv_off.x, l.tv.y, l.tv.w, l.tv.h};
     const RectF console{l.console.x, l.console.y + console_off.y, l.console.w, l.console.h};

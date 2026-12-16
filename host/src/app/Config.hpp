@@ -35,6 +35,7 @@ struct Config {
     bool setup_done = false;  // the setup steps after the name were gone through once
     bool achievements_hardcore = true; // with a RetroAchievements account: hardcore (true) or casual
     int shell_tips = 0;       // times the "click the screen" tip beside a handheld has shown (it stops at 3)
+    bool show_controls = true; // key caps on the running games' buttons and the TV's controller
 };
 
 // Loads config.json. Returns false when onboarding is needed:

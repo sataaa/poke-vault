@@ -591,6 +591,15 @@ enum class Str : int {
     RaOffNoHash,
     SetGbaBiosMissing,
     SetGbaBiosNotBios,
+    SetShowControls,
+    ControlsKeyboard,
+    ControlsController,
+    CapBackspace,
+    CapEnter,
+    CapSpace,
+    CapNum,
+    PadLt,
+    PadRt,
     Count
 };
 

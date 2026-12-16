@@ -79,6 +79,7 @@ Session::Session(SaveLibrary& library, SessionSettings settings)
     : m_library(library), m_settings(std::move(settings)), m_impl(std::make_unique<Impl>()) {
     m_volume = m_settings.volume;
     m_muted = m_settings.muted;
+    if (m_settings.runtime) m_keys = m_settings.runtime->keys;
     m_impl->turn_off_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     m_impl->kill_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     m_impl->wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);

@@ -19,7 +19,7 @@ String fill_first(const String& pattern, const String& arg) {
 }
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowAppVolume = 4,
-              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowMapFirst = 11,
+              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowShowControls = 11, kRowMapFirst = 12,
               kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
 static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
 static_assert(kRowAchievements == HostApp::kSettingsAchievementsRow);
@@ -29,6 +29,8 @@ const String& button_name(int i) {
                                                        Str::BtnRight, Str::BtnLeft, Str::BtnUp,     Str::BtnDown};
     return tr(names[i]);
 }
+
+} // namespace
 
 // Key caps that are words come from the string table; letters, digits, F-keys,
 // arrows and punctuation are shown as the app layer spells them.
@@ -62,8 +64,6 @@ String key_label(int c) {
     if (n.rfind("Key ", 0) == 0) return tr(Str::KeyCode).replaced(U"{}", u8(n.substr(4))); // unnamed key: its hex code
     return u8(n);
 }
-
-} // namespace
 
 String pad_label(app::ControllerKind kind, int c) {
     if (c == app::kNoBinding) return u8(app::pad_button_name(kind, c));
@@ -567,7 +567,34 @@ void HostApp::draw_settings() {
             g_ui.play(Sfx::Tick);
         }
         y += row_h + gap;
-        if (m_controllers.empty()) text(tr(Str::SetNoControllers), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
+        if (m_controllers.empty()) {
+            text(tr(Str::SetNoControllers), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
+            y += px(24);
+        }
+    }
+    // Show controls on screen: the key caps on the running games' buttons
+    {
+        const RectF r{cx, y, col_w, row_h};
+        mark(kRowShowControls, r);
+        if (m_opts.settings_walk && !m_set_named[(size_t)kRowShowControls]) { // for the window check
+            m_set_named[(size_t)kRowShowControls] = true;
+            PV_LOG("settings row %d: %s", kRowShowControls, tr(Str::SetShowControls).toUTF8().c_str());
+        }
+        RoundRect rr = r.rounded(px(18));
+        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+        rr.draw(t.surface);
+        text_left_center(tr(Str::SetShowControls), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
+        const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
+        text_right_center(m_cfg.show_controls ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
+        bool hit = toggle_switch(sw, m_cfg.show_controls, focus(kRowShowControls));
+        if (focus(kRowShowControls) && (activate == kRowShowControls || adjust != 0)) hit = true;
+        if (hit) {
+            m_cfg.show_controls = !m_cfg.show_controls;
+            PV_LOG("show controls on screen: %s", m_cfg.show_controls ? "on" : "off");
+            changed();
+            g_ui.play(Sfx::Tick);
+        }
+        y += row_h + gap;
     }
     // Mapping table
     {

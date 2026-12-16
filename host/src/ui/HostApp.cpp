@@ -16,6 +16,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <future>
 
 namespace pv::ui {
@@ -500,6 +501,7 @@ void HostApp::run_frame() {
     g_ui.clock += dt;
     g_ui.mouse_consumed = false;
     update_pad_nav();
+    update_controls_device();
     // --then-open click-undo: a press and a release of the left button over the Undo pill.
     m_click_undo_now = m_click_undo > 0;
     if (m_click_undo > 0) g_ui.test_pointer = m_click_undo-- == 2 ? ix::Pointer{true, true, false} : ix::Pointer{false, false, true};
@@ -712,6 +714,15 @@ void HostApp::run_then_open(bool setup) {
         const auto cables = all_cables();
         PV_LOG("--then-open unplug: taking out %zu cable(s)", cables.size());
         for (const app::Cable& c : cables) unplug_cable(c.id);
+    } else if (test && (tab == "controls-pad" || tab == "controls-keys")) {
+        // The on-screen controls show a controller's buttons, or the keys, as after a press of one.
+        m_controls_pad = tab == "controls-pad";
+        PV_LOG("--then-open %s: the on-screen controls show the %s", tab.c_str(), m_controls_pad ? "controller's buttons" : "keys");
+    } else if (test && (tab == "controls-off" || tab == "controls-on")) {
+        // Settings' "Show controls on screen", as its switch sets it.
+        m_cfg.show_controls = tab == "controls-on";
+        save_config();
+        PV_LOG("show controls on screen: %s (--then-open %s)", m_cfg.show_controls ? "on" : "off", tab.c_str());
     } else if (test && tab == "pick-fullscreen") {
         // The open handheld menu's Fullscreen (or Back to the stage) item, moved to and picked as Down and Enter do.
         Handheld* mh = m_menu_open ? handheld_by_serial(m_menu_serial) : nullptr;
@@ -1394,6 +1405,34 @@ uint32 HostApp::read_controller(app::ControllerKind kind, int index) const {
     if (kind == app::ControllerKind::XInput) xinput_held((size_t)index, held, ax, ay);
     else generic_held((size_t)index, held, ax, ay, hat);
     return app::pad_mask(m_cfg.bindings, kind, held) | app::direction_mask(ax, ay) | hat;
+}
+
+// Whose names the on-screen controls show: a key pressed (over the app or a game in front) shows
+// the keys, a controller's button, stick or trigger the controller's buttons, as the hint bar
+// follows the device used last. Only read while the app or one of its games is in front.
+void HostApp::update_controls_device() {
+    const HWND foreground = GetForegroundWindow();
+    const HWND owner = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
+    const bool ours = foreground && (foreground == owner || is_game_window(foreground));
+    bool key = false;
+    std::vector<std::pair<int, bool>> pads;
+    if (ours) {
+        for (int vk = 0x08; vk <= 0xFE && !key; vk++) key = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        for (const auto& c : m_controllers) {
+            const app::ControllerState st = controller_state(c.kind, c.index);
+            const app::PadReading r{!st.held.empty(), st.hat != 0, st.left_x, st.left_y, st.right_x, st.right_y, st.left_trigger, st.right_trigger};
+            const double dead = c.kind == app::ControllerKind::XInput ? app::kXInputDeadZone : app::kGenericDeadZone;
+            pads.push_back({app::pad_key(c.kind, c.index), app::pad_reading_active(r, dead)});
+        }
+    }
+    const bool was = m_controls_pad;
+    if (key && !m_controls_key_held) m_controls_pad = false;
+    // A controller's press counts from rest only: one held when it is first seen (a resting stick
+    // off centre, a stuck button) never switches the caps.
+    if (app::pad_pressed_now(m_controls_pads, pads)) m_controls_pad = true;
+    m_controls_key_held = key;
+    if (was != m_controls_pad && m_opts.data_dir && !m_hh.empty())
+        PV_LOG("on-screen controls: the %s", m_controls_pad ? "controller's buttons" : "keys");
 }
 
 app::ControllerState HostApp::controller_state(app::ControllerKind kind, int index) const {

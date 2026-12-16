@@ -456,6 +456,44 @@ StageRect gba_in_solo(const StageRect& tv, double page_w, double page_h, double 
     return {tv.x + tv.w - w - margin, tv.y + tv.h - h - margin, w, h};
 }
 
+StageRect pad_beside_tv(const TvLayout& l, double w, double h, double margin, double bottom, double least, double most) {
+    if (w <= 0 || h <= 0) return {};
+    const double room_w = l.tv.x - 2 * margin;
+    const double top = l.tv.y, room_h = std::min(l.tv.y + l.tv.h, bottom) - top;
+    const double k = std::min({room_w / w, room_h / h, most});
+    if (k < least || k <= 0) return {};
+    const double pw = std::floor(w * k), ph = std::floor(h * k);
+    const double y = std::clamp(std::round(l.screen.y + (l.screen.h - ph) / 2), top, top + room_h - ph);
+    return {std::round(margin + (room_w - pw) / 2), y, pw, ph};
+}
+
+StageRect card_page(double w, double h, double top, double margin, double hint_band) {
+    return {margin, top, std::max(0.0, w - 2 * margin), std::max(0.0, h - hint_band - top)};
+}
+
+StageRect card_beside(const StageRect& body, double w, double h, const StageRect& page, double gap,
+                      const std::vector<StageRect>& avoid, const std::vector<StageRect>& rather_not, bool under_first) {
+    if (w <= 0 || h <= 0 || w > page.w || h > page.h) return {};
+    auto meets = [](const StageRect& a, const StageRect& b) {
+        return b.w > 0 && b.h > 0 && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    };
+    const double cx = std::clamp(std::round(body.x + (body.w - w) / 2), page.x, page.x + page.w - w);
+    const double cy = std::clamp(std::round(body.y + (body.h - h) / 2), page.y, page.y + page.h - h);
+    const StageRect right{body.x + body.w + gap, cy, w, h}, left{body.x - gap - w, cy, w, h};
+    const StageRect under{cx, body.y + body.h + gap, w, h}, over{cx, body.y - gap - h, w, h};
+    const std::array<StageRect, 4> order = under_first ? std::array<StageRect, 4>{under, over, right, left}
+                                                       : std::array<StageRect, 4>{right, left, under, over};
+    auto ok = [&](const StageRect& r, bool strict) {
+        if (r.x < page.x || r.y < page.y || r.x + r.w > page.x + page.w || r.y + r.h > page.y + page.h) return false;
+        if (std::any_of(avoid.begin(), avoid.end(), [&](const StageRect& o) { return meets(r, o); })) return false;
+        return !strict || std::none_of(rather_not.begin(), rather_not.end(), [&](const StageRect& o) { return meets(r, o); });
+    };
+    for (const bool strict : {true, false})
+        for (const StageRect& r : order)
+            if (ok(r, strict)) return {std::round(r.x), std::round(r.y), r.w, r.h};
+    return {};
+}
+
 PortPads stadium_ports(int runtime_slot) {
     PortPads out{-1, -1, -1, -1};
     if (runtime_slot >= 0) out[0] = pad_key(ControllerKind::XInput, runtime_slot);
