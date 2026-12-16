@@ -302,6 +302,25 @@ int free_controller_slot(const std::vector<int>& taken);
 // centred, in whole pixels. Empty for an empty picture or page.
 ScreenRect fit_picture(double pic_w, double pic_h, double page_w, double page_h);
 
+// The largest whole multiple of a `pic_w` x `pic_h` picture that fits the page, centred, in whole
+// pixels; with `step` > 1 the multiple is kept a multiple of `step` once `step` fits. `multiple`
+// (when given) gets the multiple. When not even one whole picture fits: fit_picture, multiple 0.
+ScreenRect whole_picture(double pic_w, double pic_h, double page_w, double page_h, int step = 1, int* multiple = nullptr);
+
+// What a game shown alone draws: its picture's own size and how it is scaled to the page.
+enum class SoloSystem { GameBoy, SuperGameBoy, GameBoyAdvance, Nintendo64, GameCube };
+struct SoloPicture {
+    ScreenRect rect;
+    double pic_w = 0, pic_h = 0; // the picture's own size
+    int multiple = 0;            // 0: fitted (Fit, a GameCube game, or a page smaller than the picture)
+};
+// Game Boy 160x144, Super Game Boy 256x224 (its border included), Game Boy Advance 240x160 and
+// Nintendo 64 320x240 at a whole multiple with `whole_number` (the Nintendo 64 at an even one once
+// it fits, so its 640x480 screens are whole too); a GameCube game is always fitted at 4:3 (Dolphin
+// scales its picture to the window, so no multiple is exact). Otherwise as large as fits.
+SoloPicture solo_picture(SoloSystem system, bool whole_number, double page_w, double page_h);
+const char* solo_system_name(SoloSystem system);
+
 // Which handheld the one-game view shows on the next frame, -1: the view ends. `shown`: the one it
 // shows now; `focus`: the focused handheld; `page_free`: the stage is the page and nothing covers
 // it for good (no dialog, no Pokédex, another tab); `showable`: per handheld, live and not turning

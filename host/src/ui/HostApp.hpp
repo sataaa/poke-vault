@@ -286,6 +286,7 @@ private:
     void leave_solo(const char* why);         // back to the stage as it was
     void update_solo();                       // the view follows the focus, or ends (app::solo_after)
     void draw_solo(Handheld& h);
+    void set_fullscreen_whole(bool whole, const char* why); // Settings' Fullscreen picture: Whole-number or Fit
     // Pokémon Stadium (HostStadium.cpp)
     bool is_n64(int game) const;
     bool game_is_gba(int game) const; // a Game Boy Advance cartridge on the shelf (false out of range)
@@ -745,7 +746,8 @@ private:
     bool m_solo_made_full = false; // the view turned the window fullscreen (and turns it back)
     double m_solo_t = 0;         // seconds since the view opened (its hint fades)
     bool m_solo_press = false;   // a press on the black around the picture, menu closed
-    bool m_solo_logged = false;  // host.log has where the picture is
+    bool m_solo_logged = false;  // host.log has the view's way-back hint
+    bool m_solo_picture_logged = false; // host.log has where the picture is (again after the setting changes)
     bool m_menu_pick = false;    // --then-open pick-fullscreen: the menu's Fullscreen item, picked
 
     // handheld menu

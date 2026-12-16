@@ -365,7 +365,7 @@ private:
             cmd += (m_confirm_close ? L" --confirm-close" : L"") + std::wstring(L" --data-dir ") + quoted(paths.root.wstring());
         // Every check but sgb and looks keeps Red and Blue on Gambatte, as they were tested before the Super Game
         // Boy colours (only a muted run with its own data folder takes the option).
-        if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks") cmd += L" --no-sgb";
+        if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks" && o.what != "fullscreen") cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = o.real_desktop ? L"winsta0\\default" : L"pokevault-check";
@@ -2928,121 +2928,409 @@ private:
     }
 
     // One game fullscreen from its handheld's menu: the window fills the monitor with no title strip,
-    // Red's window sits on the picture the app fitted (10:9, black around it) and stays owned; Esc
-    // (as the hook hands it over from the game window) goes back to the stage as it was; the menu
-    // opened over the fullscreen game offers the way back, and its item goes back too.
+    // the game's window sits exactly on the picture the app logged, at the size Settings' Fullscreen
+    // picture asks for (Whole-number: the largest whole multiple of the picture, the default; Fit: as
+    // large as fits; a GameCube game always fitted), centred, owned, black around it. Red (a Super
+    // Game Boy with its border) from a 1280x720 window: both settings, Esc and the item Back to the
+    // stage return to the stage as it was. FireRed from a maximised window, Stadium, and Colosseum
+    // with a Game Boy Advance in port 2 (with --save-b, a Ruby save) in its corner: both settings.
+    // Every point is said; the run fails at the end when any failed. Pictures with the games'
+    // own pictures put in, into --out.
     void fullscreen() {
         m_own_appdata = true;
-        profile_with_save_a();
-        HWND w = start(L" --play pokered --mute --then-open "
-                       L"wait-6,menu-1,pick-fullscreen,wait-3,key-esc,wait-3,menu-1,pick-fullscreen,wait-3,menu-1,wait-1,pick-fullscreen,wait-3@12");
-        resize_client(w, 1280, 720);
-        wait_live_games(w, 1, 30);
-        FrameLog before = wait_frame("restored", 10);
-        say("  %s", before.line.c_str());
-        // Red's window over its drawn screen on the stage (a picture each time, for fits_drawn_screen).
-        auto on_stage = [&](const std::string& label) {
-            const auto t0 = Clock::now();
-            for (;;) {
-                const auto games = live_games(w);
-                if (games.size() == 1) {
-                    require(games[0].owner == w, label + ": Red's window is no longer owned by the app");
-                    require(capture(w, "fullscreen-" + label), "cannot capture " + label);
-                    const POINT o = on_screen(w, 0, 0);
-                    const RECT in{games[0].r.left - o.x, games[0].r.top - o.y, games[0].r.right - o.x, games[0].r.bottom - o.y};
-                    if (fits_drawn_screen(in)) {
-                        say("  %-22s Red's window at %ld,%ld %ldx%ld in the inside, over its drawn screen, owned", label.c_str(), in.left,
-                            in.top, in.right - in.left, in.bottom - in.top);
-                        return;
-                    }
-                }
-                require(seconds_since(t0) < 8, label + ": Red's window is not over its drawn screen after 8 s");
-                Sleep(250);
+        std::vector<std::string> failed;
+        auto scene = [&](const std::string& what, const std::function<void()>& run) {
+            try {
+                run();
+            } catch (const std::exception& e) {
+                say("  FAIL %s: %s", what.c_str(), e.what());
+                failed.push_back(what + ": " + e.what());
+                end_app();
+                // What is left in the sessions folder.
+                std::error_code ec;
+                if (fs::is_directory(paths.sessions(), ec))
+                    for (const auto& e2 : fs::directory_iterator(paths.sessions(), ec))
+                        say("  left: %s", platform::path_utf8(e2.path()).c_str());
             }
+            // The scene's host.log beside the pictures; then the data folder goes, once the ended
+            // games let go of it, so the next scene's log starts empty.
+            std::error_code ec;
+            fs::copy_file(paths.host_log(), o.out / ("host-" + what + ".log"), fs::copy_options::overwrite_existing, ec);
+            for (const auto at = Clock::now(); seconds_since(at) < 15; Sleep(250)) {
+                fs::remove_all(paths.root, ec);
+                if (!fs::exists(paths.root, ec)) break;
+            }
+            if (fs::exists(paths.root, ec)) say("  the data folder could not be emptied after %s", what.c_str());
         };
-        on_stage("stage-before");
-        // The picture the app fitted, from its log line, and Red's window exactly there.
-        auto fullscreen_game = [&](const std::string& label, size_t nth) {
-            wait_log_count("game fullscreen on: ", nth, 20);
+        // A picture of the page with the game windows' own pictures put in where they are.
+        auto picture = [&](HWND w, const std::string& name, const std::vector<HWND>& games) {
+            const bool ok = capture(w, name + "-host");
+            std::vector<uint8_t> comp = m_last;
+            POINT origin{0, 0};
+            ClientToScreen(w, &origin);
+            for (HWND g : games) {
+                std::vector<uint8_t> gpx;
+                int pw = 0, ph = 0;
+                RECT r{};
+                if (!g || !GetWindowRect(g, &r) || !window_picture(g, &gpx, &pw, &ph)) continue;
+                for (int y = 0; y < ph; y++)
+                    for (int x = 0; x < pw; x++) {
+                        const int cx = r.left - origin.x + x, cy = r.top - origin.y + y;
+                        if (cx < 0 || cy < 0 || cx >= m_last_w || cy >= m_last_h) continue;
+                        memcpy(&comp[((size_t)cy * m_last_w + cx) * 4], &gpx[((size_t)y * pw + x) * 4], 4);
+                    }
+            }
+            pictures::write_png_bgra(o.out / (name + ".png"), comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
+            say("picture %s.png (the games' pictures put in)", name.c_str());
+            return ok;
+        };
+        // The game's windows: RetroArch's, or Dolphin's TV and Game Boy Advance.
+        struct GameWindows {
+            HWND game = NULL, gba = NULL;
+        };
+        auto game_windows = [&](HWND w, DWORD dolphin) {
+            GameWindows g;
+            if (!dolphin) {
+                const auto games = live_games(w);
+                if (games.size() == 1) g.game = games[0].w;
+                return g;
+            }
+            struct All {
+                std::vector<WinState> v;
+            } all;
+            EnumDesktopWindows(
+                m_desk,
+                [](HWND h, LPARAM p) -> BOOL {
+                    const WinState s = state_of(h);
+                    if (can_be_seen(s)) ((All*)p)->v.push_back(s);
+                    return TRUE;
+                },
+                (LPARAM)&all);
+            for (const WinState& s : all.v) {
+                if (s.pid != dolphin || s.owner != w) continue;
+                wchar_t t[128] = {};
+                GetWindowTextW(s.w, t, 128);
+                (wcsncmp(t, L"GBA2", 4) == 0 ? g.gba : g.game) = s.w;
+            }
+            return g;
+        };
+        // The nth "game fullscreen: <inst> picture at" line: where, on which page, which picture and how.
+        struct Solo {
+            double x = 0, y = 0, w = 0, h = 0;
+            int page_w = 0, page_h = 0;
+            std::string system, how;
+            double pic_w = 0, pic_h = 0;
+            int multiple = 0;
+        };
+        auto solo_line = [&](const std::string& inst, size_t nth) {
+            const std::string key = "game fullscreen: " + inst + " picture at ";
+            wait_log_count(key, nth, 40);
+            const std::string log = text_of(paths.host_log());
+            size_t at = std::string::npos;
+            for (size_t i = 0, from = 0; i < nth; i++, from = at + 1) at = log.find(key, from);
+            const std::string line = log.substr(at, log.find('\n', at) - at);
+            Solo s;
+            const size_t open = line.rfind(" ("), close = line.rfind(')');
+            require(sscanf(line.c_str() + key.size() - 1, " %lf,%lf,%lfx%lf on a %dx%d page", &s.x, &s.y, &s.w, &s.h, &s.page_w, &s.page_h) == 6 &&
+                        open != std::string::npos && close != std::string::npos && close > open,
+                    "host.log does not say where the picture is: " + line);
+            // "(<system> <w>x<h>, <how>)"
+            const std::string inner = line.substr(open + 2, close - open - 2);
+            const size_t comma = inner.find(", "), space = inner.rfind(' ', comma);
+            require(comma != std::string::npos && space != std::string::npos &&
+                        sscanf(inner.c_str() + space + 1, "%lfx%lf", &s.pic_w, &s.pic_h) == 2,
+                    "host.log does not say which picture: " + line);
+            s.system = inner.substr(0, space);
+            s.how = inner.substr(comma + 2);
+            if (s.how.rfind("whole-number ", 0) == 0) s.multiple = atoi(s.how.c_str() + 13);
+            say("  %s", line.c_str());
+            return s;
+        };
+        // The rect the setting asks for, worked out here on its own.
+        auto expected = [](const Solo& s, bool whole) {
+            const double pw = s.system == "Game Boy" ? 160 : s.system == "Super Game Boy" ? 256 : s.system == "Game Boy Advance" ? 240
+                              : s.system == "Nintendo 64"                                   ? 320
+                                                                                            : 640;
+            const double ph = pw * (s.system == "Game Boy" ? 144.0 / 160 : s.system == "Super Game Boy" ? 224.0 / 256
+                                    : s.system == "Game Boy Advance"                             ? 160.0 / 240
+                                                                                                 : 0.75);
+            double w = 0, h = 0;
+            int n = whole && s.system != "GameCube" ? (int)std::floor(std::min(s.page_w / pw, s.page_h / ph)) : 0;
+            if (n >= 2 && s.system == "Nintendo 64") n -= n % 2;
+            if (n >= 1) {
+                w = pw * n, h = ph * n;
+            } else {
+                const double k = std::min(s.page_w / pw, s.page_h / ph);
+                w = std::round(pw * k), h = std::round(ph * k);
+            }
+            struct R {
+                double x, y, w, h;
+                int n;
+            };
+            return R{std::floor((s.page_w - w) / 2), std::floor((s.page_h - h) / 2), w, h, n};
+        };
+        // The game shown alone: the window fills the monitor with no strip, the picture where the
+        // setting puts it and the game's window exactly there, black around it; pictured.
+        auto solo_check = [&](HWND w, DWORD dolphin, const std::string& inst, const std::string& system, size_t nth, bool whole,
+                              const std::string& name) {
+            const Solo s = solo_line(inst, nth);
             const FrameLog f = wait_frame("fullscreen", 5);
-            say("  %s", f.line.c_str());
-            require(f.strip == 0, label + ": fullscreen still has a title strip");
+            require(f.strip == 0, name + ": fullscreen still has a title strip");
             RECT c{};
             GetClientRect(w, &c);
             const WorkArea a = work_area(w);
             const POINT o = on_screen(w, 0, 0);
             const RECT in{o.x, o.y, o.x + c.right, o.y + c.bottom};
-            require(EqualRect(&in, &a.monitor), label + ": the window does not fill the monitor");
-            wait_log_count("game fullscreen: pokered", nth, 5);
-            const std::string log = log_since_start();
-            const size_t at = log.rfind("game fullscreen: pokered");
-            const size_t pic = log.find(" picture at ", at);
-            double x = 0, y = 0, pw = 0, ph = 0;
-            int page_w = 0, page_h = 0;
-            require(pic != std::string::npos &&
-                        sscanf(log.c_str() + pic, " picture at %lf,%lf,%lfx%lf on a %dx%d page", &x, &y, &pw, &ph, &page_w, &page_h) == 6,
-                    label + ": host.log does not say where the picture is");
-            require(page_w == c.right && page_h == c.bottom, label + ": the page is not the whole monitor");
-            // 10:9, as large as fits, centred.
-            const double k = std::min(page_w / 160.0, page_h / 144.0);
-            require(std::abs(pw - std::round(160 * k)) <= 1 && std::abs(ph - std::round(144 * k)) <= 1 &&
-                        std::abs(x - (page_w - pw) / 2) <= 1 && std::abs(y - (page_h - ph) / 2) <= 1,
-                    label + ": the picture is not 10:9, as large as fits and centred");
-            const RECT want{o.x + (LONG)x, o.y + (LONG)y, o.x + (LONG)(x + pw), o.y + (LONG)(y + ph)};
-            const auto t0 = Clock::now();
-            for (;;) {
-                const auto games = live_games(w);
-                if (games.size() == 1 && EqualRect(&games[0].r, &want)) {
-                    require(games[0].owner == w, label + ": Red's window is no longer owned by the app");
+            require(EqualRect(&in, &a.monitor), name + ": the window does not fill the monitor");
+            require(s.page_w == c.right && s.page_h == c.bottom, name + ": the page is not the whole monitor");
+            require(s.system == system, name + ": the picture is a " + s.system + "'s, not a " + system + "'s");
+            const auto e = expected(s, whole);
+            require(std::abs(s.x - e.x) <= 1 && std::abs(s.y - e.y) <= 1 && std::abs(s.w - e.w) <= 1 && std::abs(s.h - e.h) <= 1 && s.multiple == e.n,
+                    name + ": the picture is not where " + (whole ? "Whole-number" : "Fit") + " puts it (want " + std::to_string((int)e.x) + "," +
+                        std::to_string((int)e.y) + " " + std::to_string((int)e.w) + "x" + std::to_string((int)e.h) + " x" + std::to_string(e.n) + ")");
+            const RECT want{o.x + (LONG)s.x, o.y + (LONG)s.y, o.x + (LONG)(s.x + s.w), o.y + (LONG)(s.y + s.h)};
+            GameWindows g;
+            for (const auto t0 = Clock::now();;) {
+                g = game_windows(w, dolphin);
+                RECT r{};
+                if (g.game && GetWindowRect(g.game, &r) && EqualRect(&r, &want)) {
+                    require(state_of(g.game).owner == w, name + ": the game's window is no longer owned by the app");
                     break;
                 }
-                require(seconds_since(t0) < 8, label + ": Red's window is not on the fitted picture after 8 s");
+                require(seconds_since(t0) < 8, name + ": the game's window is not on the picture after 8 s (at " + std::to_string(r.left - o.x) +
+                                                   "," + std::to_string(r.top - o.y) + " " + std::to_string(r.right - r.left) + "x" +
+                                                   std::to_string(r.bottom - r.top) + ")");
                 Sleep(100);
             }
-            Sleep(300);
-            require(capture(w, "fullscreen-" + label), "cannot capture " + label);
-            // Black around the picture: the corners of the page.
+            std::string gba_said;
+            if (dolphin) {
+                // The Game Boy Advance in its corner: its window exactly on the screen the app logged.
+                const std::string key = "game fullscreen: Game Boy Advance screen at ";
+                const std::string log = text_of(paths.host_log());
+                const size_t at = log.rfind(key);
+                double gx = 0, gy = 0, gw = 0, gh = 0;
+                require(at != std::string::npos && sscanf(log.c_str() + at + key.size(), "%lf,%lf,%lfx%lf", &gx, &gy, &gw, &gh) == 4,
+                        name + ": host.log does not say where the Game Boy Advance screen is");
+                const RECT gwant{o.x + (LONG)gx, o.y + (LONG)gy, o.x + (LONG)(gx + gw), o.y + (LONG)(gy + gh)};
+                for (const auto t0 = Clock::now();;) {
+                    g = game_windows(w, dolphin);
+                    RECT r{};
+                    if (g.gba && GetWindowRect(g.gba, &r) && EqualRect(&r, &gwant)) break;
+                    require(seconds_since(t0) < 8, name + ": the Game Boy Advance window is not on its screen in the corner after 8 s");
+                    Sleep(100);
+                }
+                RECT both{};
+                const RECT tv{(LONG)s.x, (LONG)s.y, (LONG)(s.x + s.w), (LONG)(s.y + s.h)}, gr{(LONG)gx, (LONG)gy, (LONG)(gx + gw), (LONG)(gy + gh)};
+                gba_said = "; the Game Boy Advance window exactly on its screen at " + std::to_string((int)gx) + "," + std::to_string((int)gy) +
+                           " " + std::to_string((int)gw) + "x" + std::to_string((int)gh) +
+                           (IntersectRect(&both, &tv, &gr) ? " (over the TV's corner)" : " (beside the TV)");
+            }
+            Sleep(700);
+            require(picture(w, name, {g.game, g.gba}), "cannot capture " + name);
             auto black = [&](int X, int Y) {
                 const uint8_t* p = &m_last[((size_t)Y * m_last_w + X) * 4];
                 return p[0] < 8 && p[1] < 8 && p[2] < 8;
             };
-            require(black(2, 2) && black(m_last_w - 3, m_last_h - 3), label + ": the page around the picture is not black");
-            say("  %s: the window fills the monitor %ld,%ld-%ld,%ld with no strip; Red's window exactly on the 10:9 picture at "
-                "%.0f,%.0f %.0fx%.0f of a %dx%d page, owned; black around it",
-                label.c_str(), a.monitor.left, a.monitor.top, a.monitor.right, a.monitor.bottom, x, y, pw, ph, page_w, page_h);
+            const bool corners = (s.x < 3 && s.y < 3) || black(2, 2);
+            require(corners && black(m_last_w - 3, 2), name + ": the page around the picture is not black");
+            // Whole-number: every picture pixel a solid n x n block in the game window's own picture.
+            std::string even;
+            if (e.n >= 1 && !dolphin && system != "Nintendo 64") {
+                std::vector<uint8_t> px;
+                int pw = 0, ph = 0;
+                if (window_picture(g.game, &px, &pw, &ph) && pw == (int)s.w && ph == (int)s.h) {
+                    size_t blocks = 0, uneven = 0;
+                    std::set<uint32_t> colours;
+                    for (int by = 0; by + e.n <= ph; by += e.n)
+                        for (int bx = 0; bx + e.n <= pw; bx += e.n) {
+                            blocks++;
+                            const uint8_t* first = &px[((size_t)by * pw + bx) * 4];
+                            colours.insert((uint32_t)first[0] | (uint32_t)first[1] << 8 | (uint32_t)first[2] << 16);
+                            bool same = true;
+                            for (int y = by; y < by + e.n && same; y++)
+                                for (int x = bx; x < bx + e.n && same; x++) same = memcmp(&px[((size_t)y * pw + x) * 4], first, 3) == 0;
+                            uneven += !same;
+                        }
+                    if (colours.size() < 2) {
+                        even = "; its picture is one colour, so the pixel blocks are not proven";
+                    } else {
+                        even = "; " + std::to_string(blocks - uneven) + " of " + std::to_string(blocks) + " picture pixels are solid " +
+                               std::to_string(e.n) + "x" + std::to_string(e.n) + " blocks";
+                        require(uneven * 100 <= blocks, name + ": the game's picture is not drawn in whole " + std::to_string(e.n) + "x" +
+                                                            std::to_string(e.n) + " pixels (" + std::to_string(uneven) + " of " +
+                                                            std::to_string(blocks) + " blocks uneven)");
+                    }
+                } else {
+                    even = "; the game window's own picture could not be read";
+                }
+            }
+            say("  ok   %s: %s %s at %.0f,%.0f %.0fx%.0f of a %dx%d page (%s), the window fills the monitor with no strip, the game's "
+                "window exactly there, owned, black around it%s%s",
+                name.c_str(), system.c_str(), whole ? "Whole-number" : "Fit", s.x, s.y, s.w, s.h, s.page_w, s.page_h, s.how.c_str(),
+                gba_said.c_str(), even.c_str());
         };
-        auto back_on_stage = [&](const std::string& label, const std::string& why, size_t nth) {
+        auto back_to = [&](HWND w, const std::string& name, const std::string& why, size_t nth, const std::string& state) {
             wait_log_count("game fullscreen off (" + why + "): back to the stage, the window as before", nth, 20);
-            for (const auto t0 = Clock::now(); (before = frame_log()).strip == 0 || before.line.find("restored") == std::string::npos;) {
-                require(seconds_since(t0) < 5, label + ": the window is not restored with its strip after the fullscreen game");
+            FrameLog f;
+            for (const auto t0 = Clock::now(); (f = frame_log()).strip == 0 || f.line.find(state) == std::string::npos;) {
+                require(seconds_since(t0) < 5, name + ": the window is not " + state + " with its strip after the fullscreen game");
                 Sleep(100);
             }
-            say("  %s", before.line.c_str());
-            require(before.page_w == 1280 && before.page_h == 720, label + ": the page is not 1280x720 as before");
-            on_stage(label);
+            say("  ok   %s: %s", name.c_str(), f.line.c_str());
+            return f;
+        };
+        auto maximise = [&](HWND w) {
+            PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            for (const auto at = Clock::now(); !IsZoomed(w); Sleep(100))
+                require(seconds_since(at) < 5, "the window did not maximise");
+            wait_frame("maximised", 5);
         };
 
-        fullscreen_game("by-item", 1);
-        back_on_stage("after-esc", "Esc", 1);
-        fullscreen_game("by-item-again", 2);
-        wait_log_count("--then-open menu-1: menu of handheld 1 open", 3, 20);
-        m_strip = 0; // fullscreen: the page starts at the top of the picture
-        menu_labels(w, "--then-open menu-1: menu of handheld 1 open", "fullscreen-menu", 3, true);
-        m_strip = -1;
-        {
-            const std::string log = log_since_start();
-            const size_t open = log.rfind("--then-open menu-1: menu of handheld 1 open");
-            require(log.find("menu label 'Back to the stage'", open) != std::string::npos,
-                    "the menu over the fullscreen game does not offer Back to the stage");
-            say("  the menu over the fullscreen game: Turn off, Back to the stage, Use another controller; Red's still under it");
+        // --- 1. Red as a Super Game Boy, from a 1280x720 window.
+        scene("red", [&] {
+            profile_with_save_a();
+            HWND w = start(L" --play pokered --mute --then-open "
+                           L"wait-6,menu-1,pick-fullscreen,wait-6,picture-fit,wait-6,picture-whole,wait-5,key-esc,wait-4,"
+                           L"menu-1,pick-fullscreen,wait-4,menu-1,wait-1,pick-fullscreen,wait-3@14");
+            resize_client(w, 1280, 720);
+            wait_live_games(w, 1, 30);
+            wait_log("[pokered-1] core mgba (Super Game Boy)", 20);
+            FrameLog before = wait_frame("restored", 10);
+            say("  %s", before.line.c_str());
+            // Red's window over its drawn screen on the stage.
+            auto on_stage = [&](const std::string& label) {
+                const auto t0 = Clock::now();
+                for (;;) {
+                    const auto games = live_games(w);
+                    if (games.size() == 1) {
+                        require(games[0].owner == w, label + ": Red's window is no longer owned by the app");
+                        require(picture(w, "fullscreen-" + label, {games[0].w}), "cannot capture " + label);
+                        const POINT o = on_screen(w, 0, 0);
+                        const RECT in{games[0].r.left - o.x, games[0].r.top - o.y, games[0].r.right - o.x, games[0].r.bottom - o.y};
+                        if (fits_drawn_screen(in)) {
+                            say("  ok   %-22s Red's window at %ld,%ld %ldx%ld in the inside, over its drawn screen, owned", label.c_str(),
+                                in.left, in.top, in.right - in.left, in.bottom - in.top);
+                            return;
+                        }
+                    }
+                    require(seconds_since(t0) < 8, label + ": Red's window is not over its drawn screen after 8 s");
+                    Sleep(250);
+                }
+            };
+            on_stage("red-stage-1280x720");
+            wait_log_count("game fullscreen on: ", 1, 30);
+            solo_check(w, 0, "pokered-1", "Super Game Boy", 1, true, "fullscreen-red-whole-number");
+            wait_log("fullscreen picture: fit (--then-open)", 15);
+            solo_check(w, 0, "pokered-1", "Super Game Boy", 2, false, "fullscreen-red-fit");
+            wait_log("fullscreen picture: whole-number (--then-open)", 15);
+            solo_check(w, 0, "pokered-1", "Super Game Boy", 3, true, "fullscreen-red-whole-number-again");
+            before = back_to(w, "red-after-esc", "Esc", 1, "restored");
+            require(before.page_w == 1280 && before.page_h == 720, "after Esc: the page is not 1280x720 as before");
+            on_stage("red-after-esc");
+            wait_log_count("game fullscreen on: ", 2, 20);
+            solo_check(w, 0, "pokered-1", "Super Game Boy", 4, true, "fullscreen-red-by-item-again");
+            wait_log_count("--then-open menu-1: menu of handheld 1 open", 3, 20); // the third: over the fullscreen game
+            m_strip = 0; // fullscreen: the page starts at the top of the picture
+            menu_labels(w, "--then-open menu-1: menu of handheld 1 open", "fullscreen-menu", 3, true);
+            m_strip = -1;
+            {
+                const std::string log = log_since_start();
+                const size_t open = log.rfind("--then-open menu-1: menu of handheld 1 open");
+                require(log.find("menu label 'Back to the stage'", open) != std::string::npos,
+                        "the menu over the fullscreen game does not offer Back to the stage");
+                say("  ok   the menu over the fullscreen game offers Back to the stage; Red's still under it");
+            }
+            before = back_to(w, "red-after-item", "its menu's item", 1, "restored");
+            require(before.page_w == 1280 && before.page_h == 720, "after the item: the page is not 1280x720 as before");
+            on_stage("red-after-item");
+            close_normally(w, 30);
+            sessions_in_log(1);
+            no_locks_left();
+        });
+
+        // --- 2. FireRed from a maximised window: Whole-number, then Fit, then Esc back to maximised.
+        scene("firered", [&] {
+            fresh_profile(true);
+            HWND w = start(L" --play pokefirered --mute --then-open menu-1,pick-fullscreen,wait-6,picture-fit,wait-6,key-esc@14");
+            wait_live_games(w, 1, 30);
+            maximise(w);
+            {
+                const auto games = live_games(w);
+                picture(w, "fullscreen-firered-stage-maximised", {games.empty() ? (HWND)NULL : games[0].w});
+            }
+            wait_log_count("game fullscreen on: ", 1, 30);
+            solo_check(w, 0, "pokefirered-1", "Game Boy Advance", 1, true, "fullscreen-firered-whole-number");
+            wait_log("fullscreen picture: fit (--then-open)", 15);
+            solo_check(w, 0, "pokefirered-1", "Game Boy Advance", 2, false, "fullscreen-firered-fit");
+            back_to(w, "firered-after-esc", "Esc", 1, "maximised");
+            close_normally(w, 30);
+            no_locks_left();
+        });
+
+        // --- 3. Stadium (Red in its Transfer Pak), from a 1280x720 window.
+        scene("stadium", [&] {
+            profile_with_save_a();
+            HWND w = start(L" --play pokestadium --pak " + wide(m_red) +
+                           L" --mute --then-open menu-1,pick-fullscreen,wait-6,picture-fit,wait-6,key-esc@24");
+            resize_client(w, 1280, 720);
+            wait_log("game window shown", 60);
+            wait_log_count("game fullscreen on: ", 1, 40);
+            solo_check(w, 0, "pokestadium-1", "Nintendo 64", 1, true, "fullscreen-stadium-whole-number");
+            wait_log("fullscreen picture: fit (--then-open)", 15);
+            solo_check(w, 0, "pokestadium-1", "Nintendo 64", 2, false, "fullscreen-stadium-fit");
+            back_to(w, "stadium-after-esc", "Esc", 1, "restored");
+            close_normally(w, 40);
+            no_locks_left();
+        });
+
+        // --- 4. Colosseum with Ruby in port 2: the TV fitted with either setting, the Game Boy
+        // Advance in its corner.
+        if (o.save_b.empty() || !fs::is_regular_file(o.save_b)) {
+            say("  NOT RUN colosseum: --save-b (a Ruby save for port 2) not given");
+        } else if (!fs::is_directory(runtime_dir() / "dolphin")) {
+            say("  NOT RUN colosseum: the game runtime has no Dolphin");
+        } else {
+            scene("colosseum", [&] {
+                fresh_profile(true);
+                std::string err, ruby_save;
+                {
+                    const auto text = read_file(o.app / "games.json");
+                    const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+                    app::InstalledGame ruby;
+                    for (const auto& g : catalog)
+                        if (g.id == "pokeruby") ruby.game = g;
+                    app::SaveLibrary library(paths);
+                    library.load(&err);
+                    library.set_installed({ruby});
+                    require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok,
+                            "cannot import " + o.save_b.string() + ": " + err);
+                    if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
+                }
+                HWND w = start(L" --play pokecolosseum --pak " + wide(ruby_save) +
+                               L" --mute --then-open menu-1,pick-fullscreen,wait-8,picture-fit,wait-8,key-esc@40");
+                resize_client(w, 1280, 720);
+                wait_log("Game Boy Advance screen shown", 90);
+                const DWORD dp = dolphin_pid(10);
+                require(dp != 0, "no Dolphin is running");
+                wait_log_count("game fullscreen on: ", 1, 40);
+                solo_check(w, dp, "pokecolosseum-1", "GameCube", 1, true, "fullscreen-colosseum-gba-whole-number-setting");
+                wait_log("fullscreen picture: fit (--then-open)", 15);
+                solo_check(w, dp, "pokecolosseum-1", "GameCube", 2, false, "fullscreen-colosseum-gba-fit");
+                back_to(w, "colosseum-after-esc", "Esc", 1, "restored");
+                close_normally(w, 60);
+                no_locks_left();
+            });
         }
-        back_on_stage("after-item", "its menu's item", 1);
-        close_normally(w, 30);
-        sessions_in_log(1);
-        no_locks_left();
-        say("PASS window fullscreen: the handheld menu's Fullscreen fills the monitor with Red alone (10:9, centred, black "
-            "around, owned, no strip); Esc and the item Back to the stage return to the stage at 1280x720 with Red over its drawn "
-            "screen");
+
+        if (!failed.empty()) {
+            std::string all;
+            for (const std::string& f : failed) all += "\n  " + f;
+            throw Failure(std::to_string(failed.size()) + " scene(s) failed:" + all);
+        }
+        say("PASS window fullscreen: Red as a Super Game Boy, FireRed, Stadium and Colosseum with a Game Boy Advance shown alone "
+            "fill the monitor, each game's window exactly on its picture: Whole-number at the largest whole multiple (the "
+            "Nintendo 64 an even one), Fit as large as fits, the GameCube fitted with both and its Game Boy Advance in the corner; "
+            "Esc and the item Back to the stage return to the stage as it was (1280x720 or maximised)");
     }
 
     // A Game Boy Advance game: the five carts on the shelf, FireRed started on mGBA, its window on

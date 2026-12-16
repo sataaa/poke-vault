@@ -2373,6 +2373,153 @@ static void test_solo_view() {
     CHECK(solo_focus(-1, 1, {true, false}) == 1); // no view: as always
 }
 
+static void test_solo_whole_number() {
+    using namespace app;
+    auto eq = [](const ScreenRect& r, double x, double y, double w, double h) {
+        return r.x == x && r.y == y && r.w == w && r.h == h;
+    };
+    // The common monitors, whole-number: each picture at its largest whole multiple, centred.
+    struct Case {
+        SoloSystem s;
+        double page_w, page_h;
+        int n;
+        double x, y;
+    };
+    const Case cases[] = {
+        // 1920x1080
+        {SoloSystem::GameBoy, 1920, 1080, 7, 400, 36},          // 1120x1008
+        {SoloSystem::SuperGameBoy, 1920, 1080, 4, 448, 92},     // 1024x896
+        {SoloSystem::GameBoyAdvance, 1920, 1080, 6, 240, 60},   // 1440x960
+        {SoloSystem::Nintendo64, 1920, 1080, 4, 320, 60},       // 1280x960 (2x of 640x480)
+        // 1280x720
+        {SoloSystem::GameBoy, 1280, 720, 5, 240, 0},            // 800x720
+        {SoloSystem::SuperGameBoy, 1280, 720, 3, 256, 24},      // 768x672
+        {SoloSystem::GameBoyAdvance, 1280, 720, 4, 160, 40},    // 960x640
+        {SoloSystem::Nintendo64, 1280, 720, 2, 320, 120},       // 640x480: 3x would split the 480i screens
+        // 1366x768
+        {SoloSystem::GameBoy, 1366, 768, 5, 283, 24},
+        {SoloSystem::SuperGameBoy, 1366, 768, 3, 299, 48},
+        {SoloSystem::GameBoyAdvance, 1366, 768, 4, 203, 64},
+        {SoloSystem::Nintendo64, 1366, 768, 2, 363, 144},
+        // 1920x1200
+        {SoloSystem::GameBoy, 1920, 1200, 8, 320, 24},
+        {SoloSystem::SuperGameBoy, 1920, 1200, 5, 320, 40},
+        {SoloSystem::GameBoyAdvance, 1920, 1200, 7, 120, 40},
+        {SoloSystem::Nintendo64, 1920, 1200, 4, 320, 120},
+        // 2560x1440
+        {SoloSystem::GameBoy, 2560, 1440, 10, 480, 0},
+        {SoloSystem::SuperGameBoy, 2560, 1440, 6, 512, 48},
+        {SoloSystem::GameBoyAdvance, 2560, 1440, 9, 200, 0},
+        {SoloSystem::Nintendo64, 2560, 1440, 6, 320, 0},
+        // 3840x2160
+        {SoloSystem::GameBoy, 3840, 2160, 15, 720, 0},
+        {SoloSystem::SuperGameBoy, 3840, 2160, 9, 768, 72},
+        {SoloSystem::GameBoyAdvance, 3840, 2160, 13, 360, 40},
+        {SoloSystem::Nintendo64, 3840, 2160, 8, 640, 120},      // 2560x1920, not 9x
+        // 1080x1920 (a portrait monitor)
+        {SoloSystem::GameBoyAdvance, 1080, 1920, 4, 60, 640},
+    };
+    for (const Case& c : cases) {
+        const SoloPicture p = solo_picture(c.s, true, c.page_w, c.page_h);
+        const bool ok = p.multiple == c.n && eq(p.rect, c.x, c.y, p.pic_w * c.n, p.pic_h * c.n);
+        CHECK(ok);
+        if (!ok)
+            std::printf("  %s on %.0fx%.0f: x%d at %.0f,%.0f %.0fx%.0f\n", solo_system_name(c.s), c.page_w, c.page_h, p.multiple, p.rect.x,
+                        p.rect.y, p.rect.w, p.rect.h);
+    }
+    // Fit: as before (fit_picture), multiple 0.
+    {
+        const SoloPicture p = solo_picture(SoloSystem::GameBoy, false, 1920, 1080);
+        CHECK(p.multiple == 0 && eq(p.rect, 360, 0, 1200, 1080));
+        const SoloPicture s = solo_picture(SoloSystem::SuperGameBoy, false, 1920, 1080);
+        CHECK(s.multiple == 0 && eq(s.rect, 343, 0, 1234, 1080));
+    }
+    // A GameCube game is fitted at 4:3 with either setting.
+    for (bool whole : {true, false}) {
+        const SoloPicture p = solo_picture(SoloSystem::GameCube, whole, 1920, 1080);
+        CHECK(p.multiple == 0 && eq(p.rect, 240, 0, 1440, 1080));
+    }
+    // A page smaller than one whole picture: fitted.
+    {
+        int n = -1;
+        const ScreenRect r = whole_picture(256, 224, 200, 150, 1, &n);
+        CHECK(n == 0 && eq(r, fit_picture(256, 224, 200, 150).x, fit_picture(256, 224, 200, 150).y, fit_picture(256, 224, 200, 150).w,
+                           fit_picture(256, 224, 200, 150).h));
+        // The Nintendo 64 between one and two: 1x of 320x240.
+        const SoloPicture p = solo_picture(SoloSystem::Nintendo64, true, 600, 400);
+        CHECK(p.multiple == 1 && eq(p.rect, 140, 80, 320, 240));
+    }
+    CHECK(eq(whole_picture(0, 144, 1920, 1080), 0, 0, 0, 0));
+    CHECK(eq(whole_picture(160, 144, 1920, 0), 0, 0, 0, 0));
+    // Always a whole multiple, inside the page, centred, never smaller than half of Fit's size, at
+    // every size: one check per system, the first size that fails printed.
+    for (SoloSystem s : {SoloSystem::GameBoy, SoloSystem::SuperGameBoy, SoloSystem::GameBoyAdvance, SoloSystem::Nintendo64}) {
+        bool ok = true;
+        for (int w = 640; w <= 4000 && ok; w += 37)
+            for (int h = 480; h <= 2400 && ok; h += 29) {
+                const SoloPicture p = solo_picture(s, true, w, h);
+                const ScreenRect f = fit_picture(p.pic_w, p.pic_h, w, h);
+                ok = p.multiple >= 1 && p.rect.w == p.pic_w * p.multiple && p.rect.h == p.pic_h * p.multiple && p.rect.x >= 0 &&
+                     p.rect.y >= 0 && p.rect.x + p.rect.w <= w && p.rect.y + p.rect.h <= h && p.rect.w * 2 > f.w &&
+                     std::abs(p.rect.x * 2 + p.rect.w - w) <= 1 && std::abs(p.rect.y * 2 + p.rect.h - h) <= 1;
+                if (!ok)
+                    std::printf("  %s on %dx%d: x%d at %.0f,%.0f %.0fx%.0f\n", solo_system_name(s), w, h, p.multiple, p.rect.x, p.rect.y,
+                                p.rect.w, p.rect.h);
+            }
+        CHECK(ok);
+    }
+    // The GameCube's Game Boy Advance corner beside the fitted TV: on the page, 3:2, and beside the TV
+    // (never over it) whenever the black beside it leaves the half-size screen its margins
+    // (16 + 120 + 16 = 152 px); at a whole multiple of 240x160 where 240 px fit there (ultra-wide).
+    struct Corner {
+        double w, h;
+        int multiple; // 0: not a whole multiple
+        bool beside;
+    };
+    const Corner corners[] = {
+        {1280, 720, 0, true},   // 160 px beside: 128x85
+        {1366, 768, 0, true},   // 171 px beside
+        {1920, 1080, 0, true},  // 240 px beside: 208x139
+        {1920, 1200, 0, true},  // 160 px beside
+        {2560, 1440, 1, true},  // 320 px beside: 240x160
+        {3840, 2160, 1, true},  // 480 px beside: 240x160
+        {2560, 1080, 2, true},  // 560 px beside: 480x320
+        {3440, 1440, 3, true},  // 760 px beside: 720x480
+        {1280, 1024, 0, false}, // 5:4: no black beside, over the TV's corner
+    };
+    for (const Corner& c : corners) {
+        const ScreenRect tv = solo_picture(SoloSystem::GameCube, true, c.w, c.h).rect;
+        const StageRect g = gba_in_solo(StageRect{tv.x, tv.y, tv.w, tv.h}, c.w, c.h, 16);
+        const bool beside = g.x >= tv.x + tv.w;
+        const bool whole = c.multiple > 0 && g.w == 240 * c.multiple && g.h == 160 * c.multiple;
+        const bool ok = g.w > 0 && g.h > 0 && g.x >= 0 && g.y >= 0 && g.x + g.w <= c.w && g.y + g.h <= c.h &&
+                        std::abs(g.w * 2 - g.h * 3) <= 2 && beside == c.beside && (c.multiple == 0 || whole);
+        CHECK(ok);
+        if (!ok) std::printf("  Game Boy Advance corner on %.0fx%.0f: %.0f,%.0f %.0fx%.0f\n", c.w, c.h, g.x, g.y, g.w, g.h);
+    }
+
+    // The setting in config.json: whole-number unless it says fit.
+    const fs::path d = g_tmp_root / "fullscreen-picture";
+    fs::create_directories(d);
+    std::string err;
+    Config c;
+    c.profile_name = "Ash";
+    CHECK(c.fullscreen_whole);
+    CHECK(save_config(d / "config.json", c, &err));
+    Config back;
+    back.fullscreen_whole = false;
+    CHECK(load_config(d / "config.json", &back, &err) && back.fullscreen_whole);
+    c.fullscreen_whole = false;
+    CHECK(save_config(d / "config.json", c, &err));
+    CHECK(load_config(d / "config.json", &back, &err) && !back.fullscreen_whole);
+    write_file(d / "old.json", "{\"version\":1,\"profileName\":\"Ash\"}");
+    back.fullscreen_whole = false;
+    CHECK(load_config(d / "old.json", &back, &err) && back.fullscreen_whole);
+    write_file(d / "odd.json", "{\"version\":1,\"profileName\":\"Ash\",\"fullscreenPicture\":\"stretch\"}");
+    back.fullscreen_whole = false;
+    CHECK(load_config(d / "odd.json", &back, &err) && back.fullscreen_whole);
+}
+
 static void test_stage_layout() {
     using namespace app;
     // Scales at 1080 px.
@@ -4858,6 +5005,7 @@ int main(int argc, char** argv) {
         {"stage_layout", test_stage_layout},
         {"handheld_shapes", test_handheld_shapes},
         {"solo_view", test_solo_view},
+        {"solo_whole_number", test_solo_whole_number},
         {"stage_routing_and_volume", test_stage_routing_and_volume},
         {"stadium_save", test_stadium_save},
         {"port_assignment", test_port_assignment},

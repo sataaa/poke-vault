@@ -641,6 +641,10 @@ enum class Str : int {
     SvGciImportWrongGame,
     SvGciImport,
     SvGciExport,
+    SetFullscreenPicture,
+    SetFullscreenPictureNote,
+    FullscreenFit,
+    FullscreenWhole,
     Count
 };
 

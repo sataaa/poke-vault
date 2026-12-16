@@ -19,7 +19,7 @@ String fill_first(const String& pattern, const String& arg) {
 }
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowAppVolume = 4,
-              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowShowControls = 11, kRowMapFirst = 12,
+              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowShowControls = 11, kRowFullscreen = 12, kRowMapFirst = 13,
               kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
 static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
 static_assert(kRowAchievements == HostApp::kSettingsAchievementsRow);
@@ -595,6 +595,40 @@ void HostApp::draw_settings() {
             g_ui.play(Sfx::Tick);
         }
         y += row_h + gap;
+    }
+    // Fullscreen picture: a game shown alone at a whole multiple of its picture, or as large as fits
+    {
+        const RectF r{cx, y, col_w, row_h};
+        mark(kRowFullscreen, r);
+        if (m_opts.settings_walk && !m_set_named[(size_t)kRowFullscreen]) { // for the window check
+            m_set_named[(size_t)kRowFullscreen] = true;
+            PV_LOG("settings row %d: %s", kRowFullscreen, tr(Str::SetFullscreenPicture).toUTF8().c_str());
+        }
+        RoundRect rr = r.rounded(px(18));
+        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+        rr.draw(t.surface);
+        text_left_center(tr(Str::SetFullscreenPicture), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
+        const double ch = px(48);
+        const double ww = std::max(px(120), text_width(tr(Str::FullscreenWhole), 20) + px(36));
+        const double fw = std::max(px(96), text_width(tr(Str::FullscreenFit), 20) + px(36));
+        const RectF whole{r.x + r.w - px(24) - ww, r.center().y - ch / 2, ww, ch};
+        const RectF fit{whole.x - px(12) - fw, whole.y, fw, ch};
+        const bool is_whole = m_cfg.fullscreen_whole;
+        bool pick_fit = chip(fit, tr(Str::FullscreenFit), !is_whole, focus(kRowFullscreen) && !is_whole);
+        bool pick_whole = chip(whole, tr(Str::FullscreenWhole), is_whole, focus(kRowFullscreen) && is_whole);
+        // Left: Fit, Right: Whole-number (as the chips stand); Enter or Space switches.
+        if (focus(kRowFullscreen)) {
+            if (adjust < 0) pick_fit = true;
+            if (adjust > 0) pick_whole = true;
+            if (activate == kRowFullscreen) (is_whole ? pick_fit : pick_whole) = true;
+        }
+        if ((pick_fit && is_whole) || (pick_whole && !is_whole)) {
+            set_fullscreen_whole(pick_whole, "Settings");
+            g_ui.play(Sfx::Tick);
+        }
+        y += row_h + gap;
+        text(tr(Str::SetFullscreenPictureNote), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
+        y += px(24);
     }
     // Mapping table
     {

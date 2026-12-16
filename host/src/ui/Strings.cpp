@@ -663,6 +663,10 @@ constexpr const char32_t* kEnglish[] = {
     U"That memory card file is from another game or another region's disc. Import a {} file made with the same disc. Nothing was imported.",
     U"Import .gci",
     U"Export .gci",
+    U"Fullscreen picture",
+    U"Whole-number keeps every pixel the same size",
+    U"Fit",
+    U"Whole-number",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
