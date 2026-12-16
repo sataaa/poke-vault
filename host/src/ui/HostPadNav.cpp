@@ -272,6 +272,14 @@ void HostApp::undo_last() {
 // ---------------------------------------------------------------------------
 
 void HostApp::draw_hint_bar() {
+    // One game shown alone: only the view's own hint (Esc / the menu button), drawn beside the picture.
+    if (m_solo_serial) {
+        if (m_opts.data_dir && m_hint_logged != 0) {
+            m_hint_logged = 0;
+            PV_LOG("hint bar: none (one game fullscreen)");
+        }
+        return;
+    }
     using B = app::nav::Button;
     app::nav::HintPage page;
     page.onboarding = m_onboarding;

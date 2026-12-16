@@ -561,6 +561,9 @@ enum class Str : int {
     CatchWarnTitle,
     CatchWarnGo,
     Gen3SaveNotStored,
+    // One game fullscreen (handheld menu)
+    Fullscreen,
+    LeaveFullscreen,
     Count
 };
 

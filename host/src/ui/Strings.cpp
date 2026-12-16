@@ -582,6 +582,9 @@ constexpr const char32_t* kEnglish[] = {
     U"Link anyway?",
     U"Link anyway",
     U"{0}'s save could not be stored, so the link was not made. Both games stay on their own.",
+    // One game fullscreen (handheld menu)
+    U"Fullscreen",
+    U"Back to the stage",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

@@ -549,6 +549,7 @@ void HostApp::run_frame() {
     handle_global_keys();
     run_then_open();
     handle_pad_menu();
+    update_solo();
 
     refresh_dex();
     const bool modal = m_modal != Modal::None;
@@ -563,7 +564,7 @@ void HostApp::run_frame() {
         // only while it is fully shown (not as it fades in or out).
         m_undo_feel = feel(key_of(ar), true);
         g_ui.mouse_consumed = true;
-    } else if (pokedex_dock_rect().mouseOver()) {
+    } else if (!solo() && pokedex_dock_rect().mouseOver()) {
         // The dock lies above the page, so it takes the click first.
         Cursor::RequestStyle(CursorStyle::Hand);
         tooltip_offer(tipkey::kDock, pokedex_dock_rect(), tr(Str::TipDock), false);
@@ -573,7 +574,9 @@ void HostApp::run_frame() {
 
     const bool stage = running();
     draw_page_layer(stage);
-    if (stage) {
+    if (stage && solo()) {
+        // One game fullscreen: no top row and no Pokédex dock around it.
+    } else if (stage) {
         // The top row slides in while the shelf collapses, and back out when the last game is off.
         const double reveal = m_tab != Tab::Library ? 1.0 : stage_reveal();
         if (reveal < 1.0) draw_top_bar();
@@ -584,7 +587,7 @@ void HostApp::run_frame() {
         m_drag_cart = m_drag_back = -1; // the last game ended: the top row and its drag are gone
         draw_top_bar();
     }
-    draw_dock();
+    if (!solo()) draw_dock();
 
     g_ui.mouse_consumed = modal;
     draw_dex();
@@ -689,6 +692,19 @@ void HostApp::run_then_open(bool setup) {
         const auto cables = all_cables();
         PV_LOG("--then-open unplug: taking out %zu cable(s)", cables.size());
         for (const app::Cable& c : cables) unplug_cable(c.id);
+    } else if (test && tab == "pick-fullscreen") {
+        // The open handheld menu's Fullscreen (or Back to the stage) item, moved to and picked as Down and Enter do.
+        Handheld* mh = m_menu_open ? handheld_by_serial(m_menu_serial) : nullptr;
+        if (mh) {
+            const std::vector<MenuEntry> items = handheld_menu_entries(*mh);
+            for (int i = 0; i < (int)items.size(); i++)
+                if (items[i].kind == MenuItem::Fullscreen) m_menu_item = i;
+            m_menu_pick = true;
+        }
+        PV_LOG("--then-open pick-fullscreen: %s", mh ? "its Fullscreen item" : "no menu open");
+    } else if (test && tab == "key-esc") {
+        PV_LOG("--then-open key-esc: Esc, as the keyboard hook hands it over from a game window");
+        host_key_presses.fetch_or(1u << app::kHostKeyEsc);
     } else if (test && tab == "close-menu") {
         close_handheld_menu();
         m_cable_menu = 0;
@@ -827,7 +843,10 @@ void HostApp::run_then_open(bool setup) {
 }
 
 void HostApp::draw_current_page(bool stage) {
-    if (stage && m_tab == Tab::Library) return draw_stage();
+    if (stage && m_tab == Tab::Library) {
+        if (Handheld* h = solo()) return draw_solo(*h);
+        return draw_stage();
+    }
     switch (m_tab) {
     case Tab::Library: draw_library(); break;
     case Tab::Saves: draw_saves(); break;
@@ -1090,14 +1109,23 @@ void HostApp::handle_global_keys() {
     {
         const int dir = (shortcuts & (1u << app::kHostKeyNextGame)) ? 1 : (shortcuts & (1u << app::kHostKeyPrevGame)) ? -1 : 0;
         if (dir && running() && m_modal == Modal::None && !editing) {
+            // While one game is shown alone, only to games that can be shown so.
             std::vector<bool> live;
-            for (const auto& h : m_hh) live.push_back(h->live());
+            for (const auto& h : m_hh) live.push_back(m_solo_serial ? showable(*h) : h->live());
             cycle_to = app::nav::next_game(live, m_focus, dir);
             if (cycle_to >= 0) PV_LOG("Ctrl+%sTab: focus handheld %d", dir < 0 ? "Shift+" : "", cycle_to + 1);
         }
     }
     // F11 and Alt+Enter: borderless fullscreen on and off; Ctrl+M: the UI sounds.
-    if (!editing && (shortcuts & (1u << app::kHostKeyFullscreen))) toggle_fullscreen();
+    if (!editing && (shortcuts & (1u << app::kHostKeyFullscreen))) {
+        // One game fullscreen: F11 goes back to the stage, and out of fullscreen.
+        if (!m_solo_serial) {
+            toggle_fullscreen();
+        } else {
+            leave_solo("F11");
+            if (Window::GetState().fullscreen) toggle_fullscreen();
+        }
+    }
     if (!editing && (shortcuts & (1u << app::kHostKeyMute))) toggle_ui_sounds();
     for (int key = 0; key < app::kMaxHandhelds; key++) {
         if ((!fkeys[key].down() && !(game_keys & (1u << key)) && key != cycle_to) || !running() || m_modal != Modal::None ||
@@ -1109,6 +1137,15 @@ void HostApp::handle_global_keys() {
                               m_cable_menu == 0;
         const app::FkeyAction action = app::fkey_action(key, (int)m_hh.size(), m_focus, at_games);
         if (action == app::FkeyAction::None || m_hh[key]->off_t >= 0) continue;
+        if (m_solo_serial && key != solo_index()) {
+            // One game shown alone: another game's key moves the view only to a game that can be shown.
+            std::vector<bool> can;
+            for (const auto& h : m_hh) can.push_back(showable(*h));
+            if (app::solo_focus(solo_index(), key, can) != key) {
+                PV_LOG("F%d: handheld %d cannot be shown alone now; the view stays", key + 1, key + 1);
+                continue;
+            }
+        }
         close_volume();
         close_dex();
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
@@ -1155,6 +1192,10 @@ void HostApp::handle_global_keys() {
             m_cable_menu = 0;
         } else if (m_cart_menu >= 0) {
             m_cart_menu = -1;
+        } else if (m_solo_serial) {
+            // One game fullscreen: Esc (from the game window too) or B goes back to the stage.
+            leave_solo(esc ? "Esc" : "the controller's Back");
+            g_ui.play(Sfx::Tick);
         } else if (m_zone == Zone::Row) {
             m_zone = Zone::Content;
             g_ui.play(Sfx::Tick);
@@ -1195,6 +1236,12 @@ void HostApp::handle_global_keys() {
             m_tab_focus = to;
         }
         m_keys_used_frame = Scene::FrameCount();
+        return;
+    }
+    if (pad_pressed(app::nav::Button::Menu) && m_solo_serial) {
+        leave_solo("the controller's Menu"); // the tabs are not drawn over one game fullscreen
+        m_keys_used_frame = Scene::FrameCount();
+        g_ui.play(Sfx::Tick);
         return;
     }
     if (pad_pressed(app::nav::Button::Menu)) {
@@ -1411,6 +1458,7 @@ void HostApp::handle_pad_menu() {
         const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
         const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
         if (target < 0) continue;
+        if (m_solo_serial && target != solo_index()) continue; // one game shown alone: only its menu
         Handheld& h = *m_hh[target];
         if (h.session && h.session->turn_off_requested()) continue; // it is saving
         m_zone = Zone::Content;
