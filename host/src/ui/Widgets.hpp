@@ -100,6 +100,8 @@ RectF text_fit(const String& s, double size, double min_size, const Vec2& left_c
                const ColorF& color);
 // Word-wrapped text inside `area`.
 void text_box(const String& s, double size, const RectF& area, const ColorF& color);
+// The height text_box needs to show all of `s` at that width (one line at least).
+double text_box_height(const String& s, double size, double width);
 
 void draw_texture_pattern(const RectF& area, const ColorF& stroke);
 void draw_background(const RectF& area);

@@ -293,8 +293,12 @@ void HostApp::autostart() {
                            std::all_of(m_opts.autolink.begin(), m_opts.autolink.end(), [&](const std::string& l) {
                                return std::find(m_opts.autoplay.begin(), m_opts.autoplay.end(), l) != m_opts.autoplay.end();
                            });
+    // Two Game Boy Advance games: the first starts on its own, the second starts connected to it
+    // once it runs (as its cart's Start connected does).
+    const bool gen3_pair = link_pair && app::gen3_link_game(m_opts.autolink[0]) && app::gen3_link_game(m_opts.autolink[1]);
     for (const std::string& id : m_opts.autoplay) {
         int i = game_index(id);
+        if (gen3_pair && id == m_opts.autolink[1]) continue;
         if (i < 0) {
             PV_LOG("--play %s: no such cartridge on the shelf", id.c_str());
         } else if (route(i) == app::PlayRoute::None || m_games[i].folder_missing) {
@@ -320,10 +324,13 @@ void HostApp::autostart() {
     }
     const int a = handheld_of_game(game_index(m_opts.autolink[0]));
     const int b = handheld_of_game(game_index(m_opts.autolink[1]));
-    // Two Game Boy Advance games: the link is asked for once both run (it restarts them).
-    if (a >= 0 && b >= 0 && a != b && app::gen3_link_game(m_opts.autolink[0]) && app::gen3_link_game(m_opts.autolink[1])) {
-        m_autolink_gen3 = {m_hh[a]->serial, m_hh[b]->serial};
-        PV_LOG("--link: asked for once both games run");
+    if (gen3_pair) {
+        if (a >= 0 && game_index(m_opts.autolink[1]) >= 0) {
+            m_autolink_gen3 = {m_hh[a]->serial, game_index(m_opts.autolink[1])};
+            PV_LOG("--link: %s starts connected once %s runs", m_opts.autolink[1].c_str(), m_opts.autolink[0].c_str());
+        } else {
+            PV_LOG("--link: these two games cannot be joined");
+        }
         return;
     }
     const auto partners = a >= 0 ? app::link_partners(link_games(), all_cables(), m_hh[a]->serial)
@@ -651,6 +658,32 @@ void HostApp::run_then_open(bool setup) {
             connect_cable(m_hh[a - 1]->serial, m_hh[b - 1]->serial);
         } else {
             PV_LOG("--then-open %s: no such handhelds", tab.c_str());
+        }
+    } else if (test && tab.rfind("cart-menu-", 0) == 0) {
+        // A top-row cart's menu, as a click on it opens it.
+        if (const int gi = game_index(tab.substr(10)); gi >= 0 && running() && handheld_of_game(gi) < 0) {
+            open_cart_menu(gi);
+            PV_LOG("--then-open %s: open", tab.c_str());
+        } else {
+            PV_LOG("--then-open %s: no such cart in the top row", tab.c_str());
+        }
+    } else if (test && tab == "cart-connect") {
+        // Start connected in the open cart menu, pressed on its next frame (only when it is enabled).
+        if (m_cart_menu >= 0) m_cart_test_connect = true;
+        else PV_LOG("--then-open cart-connect: no cart menu open");
+    } else if (test && tab.rfind("drop-", 0) == 0) {
+        // A top-row cart dropped on handheld N (1-based), as a drag there ends: drop-<game>-<N>.
+        const size_t dash = tab.rfind('-');
+        const int gi = game_index(tab.substr(5, dash - 5));
+        const int n = std::atoi(tab.c_str() + dash + 1) - 1;
+        if (gi < 0 || n < 0 || n >= (int)m_hh.size() || handheld_of_game(gi) >= 0 || !m_hh[n]->live()) {
+            PV_LOG("--then-open %s: no such cart or handheld", tab.c_str());
+        } else if (const String why = drop_refusal(gi, n); !why.isEmpty()) {
+            PV_LOG("--then-open %s: it cannot start connected there (%s); flies back", tab.c_str(), why.toUTF8().c_str());
+        } else {
+            PV_LOG("top-row cart %s dropped: starts connected (--then-open %s)", m_games[gi].game.id.c_str(), tab.c_str());
+            set_focus(n);
+            start_connected(gi);
         }
     } else if (test && tab == "unplug") {
         const auto cables = all_cables();

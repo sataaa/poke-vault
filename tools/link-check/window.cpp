@@ -184,11 +184,11 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|stage|cable|sgb|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3 --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|stage|cable|sgb|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
-            "                  [--gen3-saves DIR] (gen3: FireRed and LeafGreen saves standing in Viridian's Center 2F)\n"
+            "                  [--gen3-saves DIR] (gen3, gen3-start: FireRed and LeafGreen saves standing in Viridian's Center 2F)\n"
             "       link-check journey --app DIR --root NEW_DIR --runtime-from DIR --runtime-dir DIR --roms DIR --save-a RED.sav\n"
             "                  [--save-b YELLOW.sav] [--gold GOLD.sav] [--silver SILVER.sav] [--no-trace]\n",
             why);
@@ -240,6 +240,7 @@ public:
             else if (o.what == "journey") journey();
             else if (o.what == "gen2-link") gen2_link();
             else if (o.what == "gen3") gen3();
+            else if (o.what == "gen3-start") gen3_start();
             else if (o.what == "onboarding") {
                 plain();
                 enter_on_name();
@@ -4815,12 +4816,97 @@ private:
     // started again on gpSP (FireRed hosts on a free loopback port, LeafGreen joins 127.0.0.1), the
     // cable plugs in, the achievements-off badge, a trade played to its save, the unplug dialog
     // (Unplug and restart), both back on mGBA, and the traded Pokémon in both library saves.
-    void gen3() {
+    // A Game Boy Advance cart started connected to a running one: FireRed runs on mGBA; LeafGreen's
+    // top-row menu offers Start connected to FireRed (enabled), answered Cancel (nothing starts);
+    // then LeafGreen dropped on FireRed's handheld, answered Restart and link: LeafGreen starts on
+    // gpSP at once and hosts, FireRed restarts on gpSP and joins. The unplug dialog is captured
+    // (every line whole) and answered Keep linked.
+    void gen3_start() {
         m_own_appdata = true;
         fresh_profile(true);
         const fs::path fr_file = o.gen3_saves / "firered" / "firered-center.srm", lg_file = o.gen3_saves / "leafgreen" / "leafgreen-center.srm";
-        constexpr uint32_t kFireOt = 46696u | 14875u << 16, kLeafOt = 37678u | 32754u << 16;
         std::string fr_id, lg_id;
+        import_gen3_saves(fr_file, lg_file, &fr_id, &lg_id);
+        const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
+        const auto t0 = Clock::now();
+        const HWND w = start(L" --play pokefirered --mute --test-pads"
+                             L" --then-open wait-12,cart-menu-pokeleafgreen,cart-connect,wait-6,drop-pokeleafgreen-1,wait-30,unplug"
+                             L" --answer-restart cancel,restart,keep");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 1, 40);
+        std::string log = wait_log("[pokefirered-1] core mgba", 5);
+
+        // The cart menu: Start connected to FireRed is enabled; pressed, the dialog asks (Cancel focused).
+        log = wait_log("--then-open cart-menu-pokeleafgreen: open", 30);
+        Sleep(700);
+        require(capture(w, "gen3-start-menu"), "cannot capture the cart menu");
+        log = wait_log("--then-open cart-connect: ", 10);
+        require(last_line(log, "--then-open cart-connect: ").find("is enabled; pressed") != std::string::npos,
+                "Start connected to FireRed is not enabled in LeafGreen's menu: " + last_line(log, "--then-open cart-connect: "));
+        log = wait_log("link dialog: ", 10);
+        require(log.find("link dialog: pokefirered-1 would start again on gpsp and pokeleafgreen start linked to it (Cancel focused)") !=
+                    std::string::npos,
+                "the start-connected dialog does not name FireRed restarting and LeafGreen starting linked, on Cancel");
+        Sleep(500);
+        require(capture(w, "gen3-start-dialog"), "cannot capture the start-connected dialog");
+        log = wait_log("link dialog answered: Cancel", 10);
+        Sleep(1500);
+        log = text_of(paths.host_log());
+        require(log.find("Play: pokeleafgreen") == std::string::npos && log.find("restart: pokefirered") == std::string::npos,
+                "Cancel started LeafGreen or restarted FireRed");
+        require(live_games(w).size() == 1, "after Cancel FireRed is not running on its own");
+        say("  menu: Start connected to FireRed enabled (gen3-start-menu.png); the dialog on Cancel (gen3-start-dialog.png); Cancel started nothing");
+
+        // The drop, answered Restart and link.
+        log = wait_log("top-row cart pokeleafgreen dropped: starts connected", 20);
+        wait_log("link dialog answered: Restart and link", 15);
+        const auto asked = Clock::now();
+        log = wait_log("both games run on gpsp; the cable plugs in", 60);
+        say("  both on gpSP and the cable in %.1f s after the yes", seconds_since(asked));
+        require(last_line(log, "Play: pokeleafgreen").find(" on gpsp") != std::string::npos, "LeafGreen did not start on gpSP: " + last_line(log, "Play: pokeleafgreen"));
+        require(log.find("[pokeleafgreen-1] core mgba") == std::string::npos, "LeafGreen started on mGBA first");
+        require(count_of(log, "starting again on gpsp") == 1 && log.find("restart: pokefirered-1 turned off") != std::string::npos,
+                "FireRed alone was expected to start again on gpSP");
+        require(log.find("[pokeleafgreen-1] link host on port ") != std::string::npos, "LeafGreen does not host the link");
+        const std::string client = last_line(log, "[pokefirered-1] link client of ");
+        require(client.rfind("[pokefirered-1] link client of 127.0.0.1 port ", 0) == 0, "FireRed does not join on 127.0.0.1");
+        say("  %s; %s", last_line(log, "[pokeleafgreen-1] link host on port ").c_str(), client.c_str());
+        log = wait_log("the games talk", 45);
+        wait_log_count("achievements-off badge at", 2, 20);
+        Sleep(1500);
+        require(live_games(w).size() == 2, "two game windows were expected on gpSP");
+        require(capture(w, "gen3-start-linked"), "cannot capture the linked games");
+        {
+            const std::string lib = text_of(paths.library());
+            require(count_of(lib, "\"linked\":true") + count_of(lib, "\"linked\": true") == 2, "the two saves are not marked as played linked");
+        }
+        log = text_of(paths.host_log());
+        require(count_of(log, "link toast 'Link cable connected'") == 1, "not exactly one 'connected' toast");
+        say("  linked: RetroArch says the client joined; the badge on both; both saves marked (gen3-start-linked.png)");
+
+        // The unplug dialog, every line whole; Keep linked keeps the link.
+        log = wait_log("unplug dialog: ", 45);
+        require(log.find("(Keep linked focused)") != std::string::npos, "the unplug dialog does not open on Keep linked");
+        Sleep(600);
+        require(capture(w, "gen3-start-unplug"), "cannot capture the unplug dialog");
+        wait_log("unplug dialog answered: Keep linked", 10);
+        Sleep(1000);
+        log = text_of(paths.host_log());
+        require(log.find("starting again on mgba") == std::string::npos, "Keep linked restarted a game");
+        say("  unplug dialog captured (gen3-start-unplug.png); Keep linked kept both on gpSP");
+        close_normally(w, 40);
+        no_locks_left();
+        require(!fs::exists(o.data / "appdata" / "RetroArch"), "RetroArch wrote to APPDATA");
+        require(listing(o.runtime) == runtime_before, "something in the game runtime folder changed");
+        require(listing(o.roms) == roms_before, "something in the ROMs folder changed");
+        say("  the whole run took %.0f s", seconds_since(t0));
+        say("PASS window gen3-start");
+    }
+
+    // FireRed's and LeafGreen's Center saves imported into the fresh library, in their cartridges.
+    void import_gen3_saves(const fs::path& fr_file, const fs::path& lg_file, std::string* fr_out, std::string* lg_out) {
+        std::string& fr_id = *fr_out;
+        std::string& lg_id = *lg_out;
         {
             const auto text = read_file(o.app / "games.json");
             std::string err;
@@ -4840,6 +4926,15 @@ private:
             if (library.cartridge_save("pokeleafgreen") != lg_id) library.swap("pokeleafgreen", lg_id);
             require(!library.record(fr_id)->linked && !library.record(lg_id)->linked, "an imported save starts marked as linked");
         }
+    }
+
+    void gen3() {
+        m_own_appdata = true;
+        fresh_profile(true);
+        const fs::path fr_file = o.gen3_saves / "firered" / "firered-center.srm", lg_file = o.gen3_saves / "leafgreen" / "leafgreen-center.srm";
+        constexpr uint32_t kFireOt = 46696u | 14875u << 16, kLeafOt = 37678u | 32754u << 16;
+        std::string fr_id, lg_id;
+        import_gen3_saves(fr_file, lg_file, &fr_id, &lg_id);
         const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
         FlashWatch watch(m_desk ? m_desk : (m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL)));
         watch.start();
@@ -5350,7 +5445,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -5429,8 +5524,8 @@ int window_main(int argc, char** argv) {
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if (o.what == "gba" && o.runtime.empty()) return usage_window("gba needs --runtime-dir (an installed game runtime with mGBA)");
-    if (o.what == "gen3" && (o.gen3_saves.empty() || o.runtime.empty() || o.roms.empty()))
-        return usage_window("gen3 needs --gen3-saves, --runtime-dir (an installed game runtime with mGBA and gpSP, under the firewall's block rule) and --roms");
+    if ((o.what == "gen3" || o.what == "gen3-start") && (o.gen3_saves.empty() || o.runtime.empty() || o.roms.empty()))
+        return usage_window("gen3 and gen3-start need --gen3-saves, --runtime-dir (an installed game runtime with mGBA and gpSP, under the firewall's block rule) and --roms");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "sgb" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
     if ((o.what == "pad" || o.what == "frame" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
@@ -5464,7 +5559,7 @@ int window_main(int argc, char** argv) {
     if (const std::string running = running_user_programs(); !running.empty()) {
         // The link check only ever touches the programs it starts (they are in its job): another
         // RetroArch may run beside it.
-        if (o.what != "gen3" || running.find("PokeVault.exe") != std::string::npos) {
+        if ((o.what != "gen3" && o.what != "gen3-start") || running.find("PokeVault.exe") != std::string::npos) {
             fprintf(stderr, "running:%s. Close it and start this again; nothing was closed.\n", running.c_str());
             return 2;
         }

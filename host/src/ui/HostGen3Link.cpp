@@ -5,6 +5,9 @@
 // the saves are marked as played linked. Unplugging asks too (Keep linked focused) and starts both
 // again on mGBA. When one linked game turns off or ends, the other starts again on mGBA by itself:
 // a game alone on the link cannot go on.
+//
+// A Game Boy Advance cart started connected to a running one asks the same way: the cart boots on
+// gpSP at once and hosts, the running game restarts there and joins it.
 #include <algorithm>
 #include <utility>
 
@@ -57,19 +60,7 @@ void HostApp::ask_gen3_link(uint64 a, uint64 b) {
         g_ui.play(Sfx::Error);
         return;
     }
-    auto side = [&](uint64 s) {
-        app::Gen3Side g;
-        g.game = s;
-        if (const Handheld* h = handheld_by_serial(s)) {
-            const app::CableSide c = cable_side(*h);
-            g.id = c.id;
-            g.live = c.live;
-            g.has_cable = c.has_cable || h->link_core;
-            g.commands = c.cable_possible;
-        }
-        return g;
-    };
-    const app::Gen3Refusal why = app::gen3_link_refusal(side(a), side(b), have_link_core());
+    const app::Gen3Refusal why = app::gen3_link_refusal(gen3_side(a), gen3_side(b), have_link_core());
     if (why != app::Gen3Refusal::None) {
         PV_LOG("link dialog not opened: refused (%d)", (int)why);
         show_toast(tr(why == app::Gen3Refusal::NotGen3       ? Str::Gen3OnlyGen3
@@ -93,6 +84,124 @@ void HostApp::ask_gen3_link(uint64 a, uint64 b) {
     g_ui.play(Sfx::Prompt);
     PV_LOG("link dialog: %s and %s would start again on gpsp for the link (Cancel focused)",
            handheld_by_serial(a)->session->instance_id().c_str(), handheld_by_serial(b)->session->instance_id().c_str());
+}
+
+app::Gen3Side HostApp::gen3_side(uint64 serial) const {
+    app::Gen3Side g;
+    const Handheld* h = nullptr;
+    for (const auto& o : m_hh)
+        if (o->serial == serial) h = o.get();
+    if (!h) return g;
+    g.game = serial;
+    const app::CableSide c = cable_side(*h);
+    g.id = c.id;
+    g.live = c.live;
+    bool in_link = false;
+    for (const Gen3Link& l : m_links) in_link = in_link || l.host == serial || l.client == serial;
+    g.has_cable = c.has_cable || h->link_core || in_link;
+    g.commands = c.cable_possible;
+    return g;
+}
+
+String HostApp::cart_name(int index) const {
+    return index >= 0 && index < (int)m_games.size() ? Unicode::FromUTF8(app::cart_label(m_games[index].game.title).name) : String();
+}
+
+void HostApp::ask_gen3_start(uint64 partner, int index) {
+    if (index < 0 || index >= (int)m_games.size()) return;
+    const std::string id = m_games[index].game.id;
+    // As the cart menu: one start waits at a time, and never past the cap.
+    if (m_pending.waiting() || at_cap()) {
+        PV_LOG("link dialog not opened: %s", m_pending.waiting() ? "another game is about to start" : "the stage is full");
+        show_toast(tr(m_pending.waiting() ? Str::StartWaiting : Str::CapReached));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    if (restart_pending() || m_modal != Modal::None) {
+        PV_LOG("link dialog not opened: %s", m_modal != Modal::None ? "another dialog is open" : "a restart is under way");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    const app::Gen3StartPlan plan = app::plan_gen3_start(id, gen3_side(partner), have_link_core());
+    if (plan.refusal != app::Gen3Refusal::None) {
+        PV_LOG("link dialog not opened: %s cannot start connected (%d)", id.c_str(), (int)plan.refusal);
+        show_toast(tr(plan.refusal == app::Gen3Refusal::NotGen3       ? Str::Gen3OnlyGen3
+                      : plan.refusal == app::Gen3Refusal::NoCore      ? Str::Gen3NeedsRuntime
+                      : plan.refusal == app::Gen3Refusal::NoBlockRule ? Str::Gen3NoBlockRule
+                                                                      : Str::CableFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    m_link_ask = Gen3Link{};
+    m_link_ask.client = partner; // the running game restarts and joins
+    m_link_ask.start_game = index; // the cart starts on gpSP and hosts
+    m_link_warn = catch_warnings({running_save(partner), {id, m_library ? m_library->cartridge_save(id) : std::string()}});
+    for (const String& w : m_link_warn) PV_LOG("link dialog warns: %s", w.toUTF8().c_str());
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    m_modal = Modal::Gen3Link;
+    m_modal_t = 0;
+    m_modal_focus = 0; // Cancel
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("link dialog: %s would start again on gpsp and %s start linked to it (Cancel focused)",
+           handheld_by_serial(partner)->session->instance_id().c_str(), id.c_str());
+}
+
+// The yes to a cart started connected. Checked again first; then the cart boots on gpSP as the
+// host, and the partner turns off (saved and stored) to start again there as the client. When the
+// partner cannot turn off now, the cart turns off again and nothing is linked.
+void HostApp::confirm_gen3_start() {
+    Gen3Link l = m_link_ask;
+    const int index = l.start_game;
+    l.start_game = -1;
+    if (index < 0 || index >= (int)m_games.size()) return;
+    const std::string id = m_games[index].game.id;
+    const app::Gen3StartPlan plan = app::plan_gen3_start(id, gen3_side(l.client), have_link_core());
+    if (plan.refusal != app::Gen3Refusal::None || handheld_of_game(index) >= 0) {
+        PV_LOG("link: nothing starts, %s can no longer start connected", id.c_str());
+        show_toast(tr(Str::CableFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    if (m_pending.waiting() || at_cap()) {
+        PV_LOG("link: nothing starts, %s", m_pending.waiting() ? "another game is about to start" : "the stage is full");
+        show_toast(tr(m_pending.waiting() ? Str::StartWaiting : Str::CapReached));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    if (restart_pending()) {
+        PV_LOG("link: nothing starts, another restart is under way");
+        show_toast(tr(Str::RelinkBusy));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    LinkStart ls;
+    ls.role = plan.cart;
+    if (!start_game(index, false, &ls)) {
+        PV_LOG("link: %s did not start, so nothing restarts", id.c_str());
+        return;
+    }
+    Handheld& cart = *m_hh.back();
+    const app::Gen3Pair pair = app::gen3_start_pair(plan, cart.serial, l.client);
+    l.host = pair.host;
+    l.client = pair.client;
+    l.cart_hosted = true;
+    l.id = m_next_link_id++;
+    l.t = Scene::Time();
+    m_links.push_back(l);
+    Handheld* partner = handheld_by_serial(l.client);
+    if (!partner || !restart_handheld(*partner, Handheld::Restart::ToLink)) {
+        PV_LOG("link: the partner could not turn off to start again; %s turns off again", id.c_str());
+        m_links.pop_back();
+        request_turn_off(cart);
+        show_toast(tr(Str::Gen3LinkFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    PV_LOG("link %llu: %s starts on gpsp and hosts; %s starts again to join it", (unsigned long long)l.id,
+           cart.session->instance_id().c_str(), partner->session->instance_id().c_str());
 }
 
 void HostApp::ask_gen3_unplug(uint64 link) {
@@ -159,14 +268,14 @@ void HostApp::end_gen3_link(uint64 link, const char* why, const String& toast) {
 void HostApp::update_gen3_links() {
     if (m_autolink_gen3.first) {
         const Handheld* a = handheld_by_serial(m_autolink_gen3.first);
-        const Handheld* b = handheld_by_serial(m_autolink_gen3.second);
-        auto running = [](const Handheld* h) { return h && h->session && h->session->phase() == app::SessionPhase::Running; };
-        if (!a || !b || !a->live() || !b->live()) {
-            m_autolink_gen3 = {0, 0};
-            PV_LOG("--link: a game is no longer running");
-        } else if (running(a) && running(b) && m_modal == Modal::None) {
-            const auto pair = std::exchange(m_autolink_gen3, {0, 0});
-            connect_cable(pair.first, pair.second);
+        if (!a || !a->live()) {
+            m_autolink_gen3 = {0, -1};
+            PV_LOG("--link: the first game is no longer running");
+        } else if (a->session->phase() == app::SessionPhase::Running && cable_side(*a).cable_possible && m_modal == Modal::None) {
+            const auto pair = std::exchange(m_autolink_gen3, {0, -1});
+            for (int i = 0; i < (int)m_hh.size(); i++)
+                if (m_hh[i]->serial == pair.first) set_focus(i);
+            start_connected(pair.second);
         }
     }
     // Partners that could not start again on mGBA when their link ended: again, until they do.
@@ -218,7 +327,10 @@ void HostApp::update_gen3_links() {
             }
             marked = true;
         }
-        if (hv.on_link && l.host_run_t < 0) l.host_run_t = Scene::Time();
+        {
+            const bool client_started = client && client->session && client->restart == Handheld::Restart::None && client->link_core;
+            if (l.host_run_t < 0 && app::link_wait_starts(hv.on_link, client_started, l.cart_hosted)) l.host_run_t = Scene::Time();
+        }
         {
             app::LinkView lv;
             lv.joined = l.joined;
@@ -266,28 +378,67 @@ void HostApp::update_gen3_links() {
     }
 }
 
+// Lines of a dialog's body, stacked from the top with the height each needs: the card grows so
+// that every line shows whole.
+struct DialogLine {
+    String text;
+    double size;
+    ColorF color;
+    double gap_before; // design pixels
+};
+
+static double dialog_lines_height(const std::vector<DialogLine>& lines, double w) {
+    double h = 0;
+    for (const DialogLine& l : lines) h += px(l.gap_before) + text_box_height(l.text, l.size, w);
+    return h;
+}
+
+static void draw_dialog_lines(const std::vector<DialogLine>& lines, double x, double y, double w) {
+    for (const DialogLine& l : lines) {
+        y += px(l.gap_before);
+        const double h = text_box_height(l.text, l.size, w);
+        text_box(l.text, l.size, RectF{x, y, w, h + px(2)}, l.color);
+        y += h;
+    }
+}
+
+// The card of a dialog whose body is `lines`: header 128, lines from 26 below it, then the buttons.
+static RectF dialog_card(double width, const std::vector<DialogLine>& lines, double W, double H) {
+    const double h = px(128) + px(26) + dialog_lines_height(lines, px(width - 80)) + px(28 + 68 + 32);
+    return RectF{W / 2 - px(width) / 2, H / 2 - h / 2, px(width), h};
+}
+
 // Plugging a cable between two Game Boy Advance games: both restart, achievements off, save first.
+// A cart started connected: its partner restarts, the cart starts linked.
 void HostApp::draw_gen3_link_modal(double scale) {
-    for (uint64 s : {m_link_ask.host, m_link_ask.client})
+    const bool cart = m_link_ask.start_game >= 0;
+    for (uint64 s : {m_link_ask.host, m_link_ask.client}) {
+        if (s == 0 && cart) continue; // the cart, not started yet
         if (const Handheld* h = handheld_by_serial(s); !h || !h->live() || h->session->turn_off_requested()) {
             PV_LOG("link dialog closed: a game it names is no longer running");
             m_modal = Modal::None;
             return;
         }
+    }
+    if (cart && handheld_of_game(m_link_ask.start_game) >= 0) {
+        PV_LOG("link dialog closed: the cart it would start is running already");
+        m_modal = Modal::None;
+        return;
+    }
     const Theme& t = T();
     const double W = page_w(), H = page_h();
-    const double warn_h = px(62) * (double)m_link_warn.size();
-    const RectF card{W / 2 - px(480), H / 2 - px(240) - warn_h / 2, px(960), px(480) + warn_h};
+    std::vector<DialogLine> lines;
+    lines.push_back({cart ? format_str(tr(Str::Gen3StartLead), {handheld_name(m_link_ask.client), cart_name(m_link_ask.start_game)})
+                          : format_str(tr(Str::Gen3LinkLead), {handheld_name(m_link_ask.host), handheld_name(m_link_ask.client)}),
+                     26, t.ink, 0});
+    lines.push_back({tr(Str::Gen3LinkNoCount), 22, t.ink, 14});
+    lines.push_back({tr(Str::RestartLose), 22, t.ink_muted, 10});
+    for (const String& w : m_link_warn) lines.push_back({w, 21, t.danger, 12});
+    const RectF card = dialog_card(960, lines, W, H);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::Gen3LinkTitle), t.accent);
-    for (size_t i = 0; i < m_link_warn.size(); i++)
-        text_box(m_link_warn[i], 21, RectF{body.x + px(40), body.y + px(224) + px(62) * (double)i, body.w - px(80), px(58)}, t.danger);
-    text_box(format_str(tr(Str::Gen3LinkLead), {handheld_name(m_link_ask.host), handheld_name(m_link_ask.client)}), 26,
-             RectF{body.x + px(40), body.y + px(26), body.w - px(80), px(76)}, t.ink);
-    text_box(tr(app::kLinkedSaveCasualOnly ? Str::Gen3LinkCasual : Str::Gen3LinkNoCount), 22,
-             RectF{body.x + px(40), body.y + px(108), body.w - px(80), px(64)}, t.ink);
-    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(178), body.w - px(80), px(40)}, t.ink_muted);
+    const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(cart ? Str::Gen3StartTitle : Str::Gen3LinkTitle), t.accent);
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80));
 
     const String cancel = tr(Str::Cancel), go = tr(Str::Gen3LinkGo);
     const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
@@ -311,6 +462,7 @@ void HostApp::draw_gen3_link_modal(double scale) {
     if (!go_hit) return;
     m_modal = Modal::None;
     PV_LOG("link dialog answered: Restart and link");
+    if (cart) return confirm_gen3_start();
     Gen3Link l = m_link_ask;
     // Checked again now: both can still link (nothing restarts otherwise).
     for (uint64 s : {l.host, l.client}) {
@@ -352,15 +504,15 @@ void HostApp::draw_gen3_unplug_modal(double scale) {
     const uint64 host = it->host, client = it->client;
     const Theme& t = T();
     const double W = page_w(), H = page_h();
-    const RectF card{W / 2 - px(460), H / 2 - px(220), px(920), px(440)};
+    const std::vector<DialogLine> lines{
+        {format_str(tr(Str::Gen3UnplugLead), {handheld_name(host), handheld_name(client)}), 26, t.ink, 0},
+        {tr(Str::RestartLose), 22, t.ink_muted, 14},
+    };
+    const RectF card = dialog_card(920, lines, W, H);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::Gen3UnplugTitle), t.accent);
-    text_box(format_str(tr(Str::Gen3UnplugLead), {handheld_name(host), handheld_name(client)}), 26,
-             RectF{body.x + px(40), body.y + px(26), body.w - px(80), px(76)}, t.ink);
-    if (app::kLinkedSaveCasualOnly)
-        text_box(tr(Str::Gen3UnplugCasual), 22, RectF{body.x + px(40), body.y + px(108), body.w - px(80), px(40)}, t.ink);
-    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(152), body.w - px(80), px(40)}, t.ink_muted);
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80));
 
     const String keep = tr(Str::Gen3KeepLinked), go = tr(Str::Gen3UnplugGo);
     const double kw = std::max(pill_width(keep, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
@@ -422,7 +574,8 @@ std::pair<std::string, std::string> HostApp::running_save(uint64 serial) const {
 }
 
 // The owned count of a Gen 3 save: the running game's working copy first (it holds what the game
-// saved since it started), else the library's copy; -1 when neither reads.
+// saved since it started), else the library's copy; 0 for a save with no file yet (a new game, as a
+// cart never played that starts connected); -1 when a file is there but does not read.
 int HostApp::gen3_owned(const std::string& save) const {
     if (save.empty() || !m_library) return -1;
     std::vector<std::filesystem::path> files;
@@ -430,13 +583,16 @@ int HostApp::gen3_owned(const std::string& save) const {
         if (h->session && h->session->save_id() == save)
             if (std::filesystem::path w = h->session->working_copy(); !w.empty()) files.push_back(w);
     files.push_back(m_library->canonical_path(save));
+    bool any = false;
     for (const std::filesystem::path& f : files) {
+        std::error_code ec;
+        any = any || (!f.empty() && std::filesystem::exists(f, ec));
         bool ok = false;
         std::vector<uint8_t> bytes = platform::read_bytes(f, &ok), flash, footer;
         if (!ok || !app::gen3::split(bytes, &flash, &footer)) continue;
         if (const int n = app::gen3::owned_count(flash); n >= 0) return n;
     }
-    return -1;
+    return any ? -1 : 0;
 }
 
 bool HostApp::catch_signed_in() const {
@@ -506,13 +662,13 @@ bool HostApp::ask_catch_warning(uint64 a, uint64 b, int start_index) {
 void HostApp::draw_catch_warn_modal(double scale) {
     const Theme& t = T();
     const double W = page_w(), H = page_h();
-    const double lines_h = px(62) * (double)m_catch_ask.lines.size();
-    const RectF card{W / 2 - px(460), H / 2 - px(160) - lines_h / 2, px(920), px(320) + lines_h};
+    std::vector<DialogLine> lines;
+    for (const String& l : m_catch_ask.lines) lines.push_back({l, 24, t.ink, lines.empty() ? 0.0 : 12.0});
+    const RectF card = dialog_card(920, lines, W, H);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::CatchWarnTitle), t.accent);
-    for (size_t i = 0; i < m_catch_ask.lines.size(); i++)
-        text_box(m_catch_ask.lines[i], 24, RectF{body.x + px(40), body.y + px(26) + px(62) * (double)i, body.w - px(80), px(58)}, t.ink);
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80));
 
     const String cancel = tr(Str::Cancel), go = tr(Str::CatchWarnGo);
     const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
