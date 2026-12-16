@@ -638,6 +638,31 @@ constexpr const char32_t* kEnglish[] = {
     U"{} · 1 cartridge",
     U"{0} · {1} cartridges",
     U"Shelves",
+    // GameCube follow-ups
+    U"Before you start",
+    U"Save in a Pokémon Center first",
+    U"{0} trades and deposits Pokémon only with a {1} game that was saved inside a Pokémon Center. If you saved somewhere else, turn {0} off, play {1} on its own and save in a Pokémon Center.",
+    U"If {0} doesn't find the Game Boy Advance, click the TV and pick Restart the Game Boy Advance.",
+    U"Don't show again",
+    U"▶ Start",
+    U"Restart the Game Boy Advance",
+    U"The Game Boy Advance turns off and on again",
+    U"Memory card file",
+    U"No memory card file yet · the game makes one when you save",
+    U"1 block",
+    U"{} blocks",
+    U"Saved {}",
+    U"The file is damaged: its size doesn't match its blocks",
+    U"The game's file on its memory card",
+    U"GameCube memory card file (.gci)",
+    U"Import a memory card file into {}",
+    U"Export the memory card file of {}",
+    U"Memory card file imported · the one before is in Backups",
+    U"That isn't a GameCube memory card file (.gci): it has {} bytes. Nothing was imported.",
+    U"That memory card file is damaged: its size doesn't match its blocks. Nothing was imported.",
+    U"That memory card file is from another game or another region's disc. Import a {} file made with the same disc. Nothing was imported.",
+    U"Import .gci",
+    U"Export .gci",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
@@ -659,6 +684,7 @@ static_assert(names_one(Str::SgbOfferLeadOne) && names_two(Str::SgbOfferLeadTwo)
 static_assert(names_one(Str::RelinkFailed) && names_two(Str::RelinkFailedTwo), "restart failure names");
 static_assert(names_one(Str::RestartSetAside), "set-aside name");
 static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
+static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
 static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3StartLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");
 
 const std::array<String, (size_t)Str::Count>& english() {

@@ -173,10 +173,7 @@ void HostApp::finish_transfer_pak() {
     m_keys_used_frame = Scene::FrameCount(); // the shelf must not act on the same press
     if (!with_carts && !m_pak_start) return;
     std::vector<app::PakCart> carts = with_carts ? m_pak.session_carts(m_games) : std::vector<app::PakCart>{};
-    if (m_pak_gba) {
-        for (app::PakCart& c : carts) c.port = 2; // Colosseum, XD and Box trade through port 2 only
-        if (ask_box_warning(m_pak_game, carts)) return;
-    }
+    if (m_pak_gba) return start_gamecube_from_picker(m_pak_game, std::move(carts));
     start_session(m_pak_game, std::move(carts));
 }
 

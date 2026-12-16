@@ -103,6 +103,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->setup_done = j["setupDone"].as_bool(false);
     out->shell_tips = std::clamp(j["shellTips"].as_int(0), 0, 3);
     out->show_controls = j["showControls"].as_bool(true);
+    out->center_reminder_off = j["centerReminderOff"].as_bool(false);
     out->shelf = shelf_id(shelf_from_id(j["shelf"].as_string("all"))); // an unknown shelf: All
     // A config without a valid profile name sends the player through onboarding again.
     std::string name;
@@ -137,6 +138,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("setupDone", c.setup_done);
     j.set("shellTips", c.shell_tips);
     j.set("showControls", c.show_controls);
+    j.set("centerReminderOff", c.center_reminder_off);
     j.set("shelf", c.shelf);
     return platform::write_text_atomic(file, j.dump(), err);
 }

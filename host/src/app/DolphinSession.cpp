@@ -108,7 +108,7 @@ std::string gba_save_name(const fs::path& rom) { return path_utf8(rom.stem()) + 
 std::string key_name(int vk) {
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, (char)vk);
     if (vk >= 0x60 && vk <= 0x69) return "NUMPAD" + std::to_string(vk - 0x60);
-    if (vk >= 0x70 && vk <= 0x7B) return "F" + std::to_string(vk - 0x70 + 1);
+    if (vk >= 0x70 && vk <= 0x7B) return "F" + std::to_string(vk - 0x70 + 1); // F1-F12: F13-F24 are the reset key's
     switch (vk) {
     case 0x08: return "BACK";
     case 0x09: return "TAB";
@@ -257,7 +257,21 @@ std::string gba_ini(const SessionConfig& c) {
     return s;
 }
 
-std::string hotkeys_ini() { return "[Hotkeys]\n" + line("Device", "DInput/0/Keyboard Mouse"); }
+int gba_reset_key(const SessionConfig& c) {
+    for (int vk = kGbaResetKey; vk <= 0x87; vk++)
+        if (std::find(c.keys.begin(), c.keys.end(), vk) == c.keys.end()) return vk;
+    return 0;
+}
+
+std::string reset_key_name(int vk) { return vk >= 0x7C && vk <= 0x87 ? "F" + std::to_string(vk - 0x70 + 1) : std::string(); }
+
+std::string hotkeys_ini(const SessionConfig& c) {
+    // Only the Game Boy Advance's reset, on a key no usual keyboard has (F13, or the first of F14-F24
+    // the player's keys leave free): the host's "Restart the Game Boy Advance" sends it to the Game
+    // Boy Advance window. Every other hotkey stays unbound.
+    const std::string reset = reset_key_name(gba_reset_key(c));
+    return "[Hotkeys]\n" + line("Device", "DInput/0/Keyboard Mouse") + (reset.empty() ? std::string() : line("GBA Core/Reset", quoted(reset)));
+}
 
 std::string dsu_client_ini() { return "[Server]\n" + line("Enabled", "False") + line("Entries", ""); }
 
@@ -282,7 +296,7 @@ bool write_session(const SessionConfig& c, std::string* err) {
     }
     const std::pair<const char*, std::string> files[] = {
         {"Dolphin.ini", dolphin_ini(c)},   {"Qt.ini", qt_ini(c)},          {"GCPadNew.ini", gcpad_ini(c)},
-        {"GBA.ini", gba_ini(c)},           {"Hotkeys.ini", hotkeys_ini()}, {"DSUClient.ini", dsu_client_ini()},
+        {"GBA.ini", gba_ini(c)},           {"Hotkeys.ini", hotkeys_ini(c)}, {"DSUClient.ini", dsu_client_ini()},
         {"RetroAchievements.ini", achievements_ini(c)},
     };
     for (const auto& [name, text] : files)
@@ -328,6 +342,75 @@ std::vector<fs::path> game_gci_files(const fs::path& memcard, const std::string&
 }
 
 bool gci_whole(const std::vector<uint8_t>& gci) { return gci_blocks_ok(gci); }
+
+std::vector<std::string> save_disc_ids(const InstalledGame& g) {
+    if (g.disc_id.size() == 6) return {g.disc_id};
+    std::vector<std::string> out;
+    for (const AcceptedDisc& d : g.game.discs)
+        if (d.disc_id.size() == 6 && std::find(out.begin(), out.end(), d.disc_id) == out.end()) out.push_back(d.disc_id);
+    return out;
+}
+
+std::string gci_export_name(const std::vector<uint8_t>& gci, const std::string& fallback) {
+    const std::string own = gci_file_name(gci);
+    if (gci_whole(gci) && own.size() > 12) return own; // "01-GC6E-" and a name, ".gci"
+    std::string out;
+    for (char ch : fallback)
+        out += ((unsigned char)ch < 0x20 || std::string("\\/:*?\"<>|").find(ch) != std::string::npos) ? '_' : ch;
+    return (out.empty() ? std::string("memory card") : out) + ".gci";
+}
+
+GciInfo gci_info(const std::vector<uint8_t>& gci) {
+    GciInfo out;
+    if (gci.size() < 64) return out;
+    auto be32 = [&](size_t at) {
+        return (uint32_t)gci[at] << 24 | (uint32_t)gci[at + 1] << 16 | (uint32_t)gci[at + 2] << 8 | gci[at + 3];
+    };
+    out.whole = gci_whole(gci);
+    out.blocks = (int)((gci[0x38] << 8) | gci[0x39]);
+    // The comment: two 32-byte lines at its offset in the data (after the 64-byte header).
+    const uint32_t at = be32(0x3C);
+    if (out.whole && (uint64_t)at + 64 + 64 <= gci.size()) {
+        for (int ln = 0; ln < 2; ln++) {
+            std::string text;
+            for (size_t i = 0; i < 32; i++) {
+                const uint8_t c = gci[64 + at + ln * 32 + i];
+                if (!c) break;
+                if (c >= 0x20 && c < 0x7F) text += (char)c;
+            }
+            while (!text.empty() && text.back() == ' ') text.pop_back();
+            if (text.empty()) continue;
+            out.comment += (out.comment.empty() ? "" : " · ") + text;
+        }
+    }
+    // Seconds since 2000-01-01 00:00 (the console's local time).
+    const uint32_t secs = be32(0x28);
+    if (secs) {
+        int64_t days = secs / 86400, rest = secs % 86400;
+        int year = 2000;
+        for (;;) {
+            const int len = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 366 : 365;
+            if (days < len) break;
+            days -= len;
+            year++;
+        }
+        static const int month_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        int month = 0;
+        for (; month < 12; month++) {
+            const int len = month_days[month] + (month == 1 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 1 : 0);
+            if (days < len) break;
+            days -= len;
+        }
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d", year, month + 1, (int)days + 1, (int)(rest / 3600), (int)(rest / 60 % 60));
+        out.modified = buf;
+    }
+    return out;
+}
+
+bool center_reminder(const CatalogGame& gc_game, bool gba_in_port, bool dont_show) {
+    return gc_game.gamecube() && !gc_game.gba_port_games.empty() && gba_in_port && !dont_show;
+}
 
 bool gci_fits_disc(const std::vector<uint8_t>& gci, const std::string& disc_id) {
     return disc_id.size() == 6 && gci_whole(gci) && gci_game_code(gci) == disc_id.substr(0, 4) && gci_maker(gci) == disc_id.substr(4, 2);

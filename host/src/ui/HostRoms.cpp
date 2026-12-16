@@ -124,7 +124,7 @@ void HostApp::rebuild_games() {
     }
     // Another set of carts changes every index: wait until nothing on the stage or in the
     // Transfer Pak picker refers to one.
-    if (running() || m_modal == Modal::TransferPak || m_modal == Modal::BoxWarn || m_pak_game >= 0) {
+    if (running() || m_modal == Modal::TransferPak || m_modal == Modal::BoxWarn || m_modal == Modal::CenterNote || m_pak_game >= 0) {
         m_games_stale = true;
         return;
     }

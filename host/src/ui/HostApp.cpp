@@ -37,6 +37,24 @@ std::atomic<HWND> host_window{nullptr};
 std::atomic<unsigned> host_key_presses{0};
 std::atomic<bool> host_close_key{false};
 unsigned held_host_keys = 0; // only the hook thread uses it
+// The running GameCube game's windows and each pad's keys (one GameCube game runs at a time, alone).
+std::atomic<HWND> gc_tv_window{nullptr}, gc_gba_window{nullptr};
+std::array<std::atomic<uint64_t>, 4> gc_tv_keys{}, gc_gba_keys{};
+std::atomic<int> gc_menu_keys_taken{0}, gc_pad_keys_taken{0}; // counted for the log and the checks
+bool gc_f10_held = false; // only the hook thread uses it
+
+app::KeyBits load_bits(const std::array<std::atomic<uint64_t>, 4>& a) { return {a[0].load(), a[1].load(), a[2].load(), a[3].load()}; }
+
+// A key on its way to one of the GameCube game's windows: taken (true) per app::take_gc_window_key.
+bool take_gc_key(int code, bool down, bool shift, HWND foreground) {
+    const HWND tv = gc_tv_window.load(), gba = gc_gba_window.load();
+    const app::GcFront front = foreground && foreground == gba ? app::GcFront::Gba
+                               : foreground && foreground == tv ? app::GcFront::Tv
+                                                                : app::GcFront::None;
+    if (!app::take_gc_window_key(code, down, shift, front, load_bits(gc_tv_keys), load_bits(gc_gba_keys), gc_f10_held)) return false;
+    if (down) (code == app::kDikApps || code == app::kDikF10 ? gc_menu_keys_taken : gc_pad_keys_taken)++;
+    return true;
+}
 
 bool is_game_window(HWND w) {
     return w && (std::any_of(game_windows.begin(), game_windows.end(), [w](const auto& g) { return g.load() == w; }) ||
@@ -50,6 +68,13 @@ bool any_game_window() {
 LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
     if (code == HC_ACTION) {
         const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+        // A GameCube game's windows: each pad's keys kept from the other window, matched by the key
+        // Dolphin reads (scan code and extended flag). Injected keys (the host's own Game Boy Advance
+        // reset key among them) always go on.
+        if (gc_tv_window.load() && !(key->flags & LLKHF_INJECTED) &&
+            take_gc_key(app::dinput_key_of_scan(key->scanCode, (key->flags & LLKHF_EXTENDED) != 0),
+                        message == WM_KEYDOWN || message == WM_SYSKEYDOWN, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0, GetForegroundWindow()))
+            return 1;
         // With no game window there is nothing to take keys from: every key goes on at once, and
         // nothing stays held for a later game window.
         if (!any_game_window()) {
@@ -178,6 +203,7 @@ void HostApp::stop_key_hook() {
 }
 
 void HostApp::follow_game_foreground() {
+    publish_gamecube_keys();
     const HWND foreground = GetForegroundWindow();
     if (m_pending_game_focus && !handheld_by_serial(m_pending_game_focus)) m_pending_game_focus = 0;
     for (size_t i = 0; i < game_windows.size(); ++i) {
@@ -187,6 +213,21 @@ void HostApp::follow_game_foreground() {
         gba_windows[i] = gba;
         if (!window) continue;
         auto& handheld = *m_hh[i];
+        // A click on the Game Boy Advance screen (on the app's layer over it) picks that game and gives
+        // the screen the keys, as a click on a handheld does; the layer has put it in front already.
+        if (const int clicks = handheld.session->gba_clicks(); clicks != handheld.gba_clicks_seen) {
+            handheld.gba_clicks_seen = clicks;
+            if (gba && handheld.live() && !handheld.restarting) {
+                close_handheld_menu();
+                m_cart_menu = -1;
+                m_cable_menu = 0;
+                m_zone = Zone::Content;
+                set_focus((int)i);
+                handheld.keys_on_gba = true;
+                m_pending_game_focus = handheld.serial;
+                PV_LOG("%s: Game Boy Advance screen clicked: the keys go to it", handheld.session->instance_id().c_str());
+            }
+        }
         // Which of a GameCube game's two windows had the keys last.
         if (foreground == window) handheld.keys_on_gba = false;
         else if (gba && foreground == gba) handheld.keys_on_gba = true;
@@ -194,6 +235,45 @@ void HostApp::follow_game_foreground() {
         if (!foreground || (window != foreground && gba != foreground) || !handheld.live() || handheld.restarting) continue;
         if (m_pending_game_focus == handheld.serial) m_pending_game_focus = 0;
         if (!m_pending_game_focus && game_has_keyboard()) m_focus = (int)i;
+    }
+}
+
+// The running GameCube game's two windows and each pad's keys, for the keyboard hook.
+void HostApp::publish_gamecube_keys() {
+    const Handheld* gc = nullptr;
+    for (const auto& h : m_hh)
+        if (h->session && h->game >= 0 && h->game < (int)m_games.size() && m_games[h->game].game.gamecube() && h->session->game_window())
+            gc = h.get();
+    if (!gc) {
+        gc_tv_window = nullptr;
+        gc_gba_window = nullptr;
+        return;
+    }
+    if (gc->serial != m_gc_keys_serial) {
+        m_gc_keys_serial = gc->serial;
+        app::KeyBits tv{}, gba{};
+        for (const app::ControlCap& c : controls_of(*gc, app::ControlSet::GameCube))
+            for (int k : c.keys) app::set_pad_key(tv, k);
+        // The Game Boy Advance's keys only with one in port 2 (else nothing is kept from the TV).
+        if (!gc->session->paks().empty())
+            for (const app::ControlCap& c : controls_of(*gc, app::ControlSet::GameCubeGba))
+                for (int k : c.keys) app::set_pad_key(gba, k);
+        for (size_t i = 0; i < 4; i++) {
+            gc_tv_keys[i] = tv[i];
+            gc_gba_keys[i] = gba[i];
+        }
+    }
+    gc_tv_window = static_cast<HWND>(gc->session->game_window());
+    gc_gba_window = static_cast<HWND>(gc->session->gba_window());
+    const int menus = gc_menu_keys_taken.load(), pads = gc_pad_keys_taken.load();
+    if (menus != m_gc_menu_keys_logged) {
+        m_gc_menu_keys_logged = menus;
+        PV_LOG("%s: Shift+F10 or the Menu key kept from the Game Boy Advance window's menu (%d so far)",
+               gc->session->instance_id().c_str(), menus);
+    }
+    if (pads / 20 != m_gc_pad_keys_logged / 20 || (pads && !m_gc_pad_keys_logged)) {
+        m_gc_pad_keys_logged = pads;
+        PV_LOG("%s: a key of one pad kept from the other window (%d so far)", gc->session->instance_id().c_str(), pads);
     }
 }
 
@@ -304,7 +384,8 @@ void HostApp::autostart() {
             }
     }
     m_autostart_waiting = false;
-    if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || !is_n64(game_index(m_opts.autoplay[0]))))
+    if (!m_opts.pak.empty() && (m_opts.autoplay.empty() || !is_n64(game_index(m_opts.autoplay[0]))) &&
+        m_opts.then_open.find("port2-") == std::string::npos)
         PV_LOG("--pak needs --play pokestadium or pokestadium2");
     // A --link pair is two games both in --play: only then do they start for the cable.
     const bool link_pair = m_opts.autolink.size() == 2 && m_opts.autolink[0] != m_opts.autolink[1] &&
@@ -710,6 +791,41 @@ void HostApp::run_then_open(bool setup) {
             PV_LOG("top-row cart %s dropped: starts connected (--then-open %s)", m_games[gi].game.id.c_str(), tab.c_str());
             set_focus(n);
             start_connected(gi);
+        }
+    } else if (test && tab.rfind("port2-", 0) == 0) {
+        // A GameCube game started from the Game Boy Advance picker with the --pak save in port 2, as its
+        // Start does (the Pokémon Center reminder, then the Box warning, then the start).
+        const int gi = game_index(tab.substr(6));
+        std::vector<app::PakCart> carts;
+        std::string why;
+        if (tab != m_select_token) m_select_token = tab, m_select_tries = 0;
+        if (gi < 0 && ++m_select_tries < 120) {
+            // Until the disc was told apart it is not on the shelf: asked again every half second, for a minute.
+            m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+            m_opts.then_open_at = g_ui.clock + 0.5;
+        } else if (gi < 0 || !m_games[gi].game.gamecube() || running() || m_modal != Modal::None) {
+            PV_LOG("--then-open %s: no such GameCube game, or a game runs or a dialog is open", tab.c_str());
+        } else if (!app::pak::carts_for(m_opts.pak, *m_library, m_games, &carts, &why, m_games[gi].game.gba_port_games)) {
+            PV_LOG("--then-open %s: %s", tab.c_str(), why.c_str());
+        } else {
+            PV_LOG("--then-open %s: started from the picker with %zu cart(s) in port 2", tab.c_str(), carts.size());
+            start_gamecube_from_picker(gi, std::move(carts));
+        }
+    } else if (test && tab == "gba-restart") {
+        Handheld* gc = stadium();
+        if (gc && gc->session && gc->session->gba_window_shown()) restart_gba(*gc);
+        else PV_LOG("--then-open gba-restart: no Game Boy Advance on the stage");
+    } else if (test && tab.rfind("saves-", 0) == 0) {
+        // The Saves tab opened on a game, as its cart's Manage save does (a disc waits until it was told apart).
+        if (tab != m_select_token) m_select_token = tab, m_select_tries = 0;
+        if (const int gi = game_index(tab.substr(6)); gi < 0 && ++m_select_tries < 120) {
+            m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+            m_opts.then_open_at = g_ui.clock + 0.5;
+        } else if (gi >= 0) {
+            open_saves_on(gi);
+            PV_LOG("--then-open %s: open", tab.c_str());
+        } else {
+            PV_LOG("--then-open %s: no such cartridge", tab.c_str());
         }
     } else if (test && tab == "unplug") {
         const auto cables = all_cables();
@@ -1214,13 +1330,16 @@ void HostApp::handle_global_keys() {
         } else if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
-            m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn) { // Esc = Cancel
+            m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn ||
+            m_modal == Modal::CenterNote) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
             if (m_modal == Modal::CatchWarn) PV_LOG("catch warning answered: Cancel (Esc)");
             if (m_modal == Modal::BoxWarn) PV_LOG("Pokémon Box warning answered: Cancel (Esc)");
+            if (m_modal == Modal::CenterNote) PV_LOG("Pokémon Center reminder answered: Cancel (Esc)");
             clear_box_warning();
+            clear_center_reminder();
             if (m_modal == Modal::SgbOffer) decline_sgb_offer(" (Esc)");
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
@@ -2171,6 +2290,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
 void HostApp::draw_modal() {
     // The Box warning's game and carts live only as long as its dialog, whatever closed it.
     if (m_modal != Modal::BoxWarn && (m_box_start >= 0 || !m_box_carts.empty())) clear_box_warning();
+    if (m_modal != Modal::CenterNote && (m_center_start >= 0 || !m_center_carts.empty())) clear_center_reminder();
     if (m_modal == Modal::None) return;
     if (m_modal == Modal::TransferPak) return draw_transfer_pak();
     const Theme& t = T();
@@ -2211,6 +2331,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::Gen3Link) return draw_gen3_link_modal(scale);
     if (m_modal == Modal::Gen3Unplug) return draw_gen3_unplug_modal(scale);
     if (m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn) return draw_catch_warn_modal(scale);
+    if (m_modal == Modal::CenterNote) return draw_center_reminder(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);

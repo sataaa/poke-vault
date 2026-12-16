@@ -82,6 +82,34 @@ struct HostKeyEvent {
 // release was missed does not take the next plain press of that key.
 HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pressed);
 
+// --- a GameCube game's two windows (Dolphin's TV and its Game Boy Advance)
+//
+// Dolphin reads the keyboard for every pad while any of its windows is in front, so the host's
+// keyboard hook keeps each pad's keys from the other window: a press of a Game Boy Advance key with
+// the TV in front, or of a GameCube pad key with the Game Boy Advance in front, is taken. Releases
+// always go on (a key pressed before the focus moved must not stay down). Shift+F10 and the Menu
+// key would open the Game Boy Advance window's menu (Load ROM, Reset, Save State...): with that
+// window in front they are taken, press and release. Every other key goes on.
+//
+// Keys are matched as Dolphin reads them, by DirectInput key code (the scan code, +0x80 for an
+// extended key), not by virtual-key code: a number pad key with Num Lock off reports VK_UP and
+// the like but is still Dolphin's NUMPAD8, never the arrow key.
+enum class GcFront { None, Tv, Gba };
+using KeyBits = std::array<uint64_t, 4>; // one bit per DirectInput key code 0-255
+void set_key_bit(KeyBits& bits, int code);
+bool key_bit(const KeyBits& bits, int code);
+// The DirectInput key code of a virtual-key code, as Dolphin names it (key_name); -1 for none.
+// The generic Shift and Ctrl codes count as the left keys.
+int dinput_key(int vk_code);
+// A pad's key into `bits`: its DirectInput code; the generic Shift or Ctrl both left and right.
+void set_pad_key(KeyBits& bits, int vk_code);
+// The DirectInput key code of a key event (the low-level hook's scan code and extended flag).
+int dinput_key_of_scan(unsigned scan_code, bool extended);
+constexpr int kDikApps = 0xDD, kDikF10 = 0x44;
+// `f10_held`: a Shift+F10 press was taken and its F10 not released yet (cleared by any F10 release).
+bool take_gc_window_key(int code, bool down, bool shift, GcFront front, const KeyBits& tv_keys, const KeyBits& gba_keys,
+                        bool& f10_held);
+
 enum class ControllerKind { XInput, Generic };
 
 struct Bindings {

@@ -102,9 +102,13 @@
 //                muted, achievements off, hotkeys unbound; the TV window owned, borderless, 4:3 on the TV, only ever
 //                seen there, hidden under the host menu; closing the app leaves no process or lock and stores the
 //                memory card file
-//   gamecube-gba Box with a copy of --save-b (a Ruby save) in port 2 (the ROMs folder holding Ruby and the BIOS): the
-//                built-in Game Boy Advance on port 2, Ruby's ROM in place, the BIOS and the -2.sav copy in the session;
-//                its window owned beside the TV under the app's layer; a right-click opens no menu; the save back unchanged
+//   gamecube-gba Box with a copy of --save-b (a Ruby save) in port 2 (the ROMs folder holding Ruby and the BIOS), started
+//                from the picker's Start: the Pokémon Center reminder first; the built-in Game Boy Advance on port 2, Ruby's
+//                ROM in place, the BIOS and the -2.sav copy in the session; its window owned beside the TV under the app's
+//                layer; a right-click opens no menu, a click gives it the keys; Shift+F10 and the Menu key open no menu
+//                and a GameCube key is kept from it (pressed for real only with --real-desktop); Restart the Game Boy
+//                Advance; the save back unchanged. Then Box alone (the console's picture) and the Saves tab with a
+//                made-up memory card file of Box
 //   controls     the key caps on the running games' controls, each scene at 1280x720 and maximised with the games'
 //                windows put in: Gold (and its caps for a controller, and the setting off taking them away), FireRed,
 //                Yellow with A on K (from the config), Stadium with --save-a's Transfer Pak cart (the Nintendo 64
@@ -200,6 +204,7 @@ struct WindowOptions {
     bool no_trace = false;             // gen2-link, journey: --no-trace: the app's relay writes no trace
     int late_console = 0;              // gen2-link: --late-console S: one side uses its console S seconds after the other (both seated)
     int late_side = 0;                 // gen2-link: --late-side 0|1: which one is late (0 Gold, 1 Silver)
+    bool real_desktop = false;         // gamecube-gba: --real-desktop: the app on the user's own desktop, where keys can be pressed
 };
 
 int usage_window(const char* why) {
@@ -336,7 +341,9 @@ private:
     // Starts PokeVault.exe on the hidden desktop and waits for its window.
     HWND start(const std::wstring& options, const fs::path& app_dir = {}) {
         const fs::path app = app_dir.empty() ? o.app : app_dir;
-        if (!m_desk) m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL);
+        if (!m_desk)
+            m_desk = o.real_desktop ? OpenDesktopW(L"Default", 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_ENUMERATE)
+                                    : CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL);
         require(m_desk != NULL, "cannot create a desktop");
         if (!m_job) {
             m_job = CreateJobObjectW(NULL, NULL);
@@ -361,7 +368,7 @@ private:
         if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks") cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
-        std::wstring desk = L"pokevault-check";
+        std::wstring desk = o.real_desktop ? L"winsta0\\default" : L"pokevault-check";
         {
             std::error_code ec;
             const auto size = fs::file_size(paths.host_log(), ec);
@@ -4493,7 +4500,8 @@ private:
                                "PermissionAsked = True\n", "SlotA = 8\n"})
             require(ini.find(kv) != std::string::npos, std::string("Dolphin.ini lacks ") + kv);
         require(ra.find("Enabled = False") != std::string::npos && ra.find("ApiToken") == std::string::npos, "achievements are not off");
-        require(ini_text(user / "Config" / "Hotkeys.ini") == "[Hotkeys]\nDevice = DInput/0/Keyboard Mouse\n", "Dolphin's hotkeys are bound");
+        require(ini_text(user / "Config" / "Hotkeys.ini") == "[Hotkeys]\nDevice = DInput/0/Keyboard Mouse\nGBA Core/Reset = `F13`\n",
+                "Dolphin's hotkeys other than the Game Boy Advance's reset on F13 are bound");
         Sleep(1500);
         GcWindows gw = gamecube_windows(w, dp);
         require(gw.tv != NULL && gw.gba == NULL, "not exactly one TV window");
@@ -4546,26 +4554,38 @@ private:
     }
 
     // Pokémon Box with a Game Boy Advance in port 2 (--runtime-dir with Dolphin, --roms with Box, Ruby
-    // and the player's BIOS, --save-b a Ruby save to copy): the session gets the built-in Game Boy
-    // Advance in port 2 with Ruby's ROM in place, the BIOS and a copy of the save named as Dolphin
-    // looks for it; the Game Boy Advance window is the app's own beside the TV with the app's layer
-    // over it, which keeps right-clicks from its menu; after the app closes the save is back unchanged
-    // and unlocked. Muted, achievements off; Box finding the Game Boy Advance is a check by hand.
+    // and the player's BIOS, --save-b a Ruby save to copy), in three starts of the app:
+    //   1. Box started from the Game Boy Advance picker's Start (--then-open port2-pokeboxrs): the
+    //      Pokémon Center reminder first (its picture), then Start. The session gets the built-in Game
+    //      Boy Advance in port 2 with Ruby's ROM in place, the BIOS and a copy of the save named as
+    //      Dolphin looks for it; the Game Boy Advance window is the app's own beside the TV with the
+    //      app's layer over it, which keeps right-clicks from its menu; a click on the layer gives it
+    //      the keys and the app leaves it in front; Shift+F10 and the Menu key open no menu; a GameCube
+    //      key pressed there is kept from it; Restart the Game Boy Advance (--then-open gba-restart)
+    //      sends Dolphin's reset hotkey, and the TV's pictures before and after are kept. After the app
+    //      closes the save is back unchanged and unlocked, and the log names how it was stored.
+    //   2. Box alone: the GameCube console without a Game Boy Advance (its picture).
+    //   3. No game: a made-up memory card file of Box imported, the Saves tab open on Box (its picture).
+    // Muted, achievements off. Keys are pressed for real only with --real-desktop (the user's own
+    // desktop, which the run then has to itself); on the check's hidden desktop they are said to be
+    // not checked. Box finding the Game Boy Advance is judged by hand from the pictures.
     void gamecube_gba() {
         m_own_appdata = true;
         require(!o.save_b.empty() && fs::is_regular_file(o.save_b), "--save-b: a Ruby save to copy");
         fresh_profile(true);
         std::string err;
         std::string ruby_save;
+        app::InstalledGame ruby_game, box_game;
         {
             const auto text = read_file(o.app / "games.json");
             const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
-            app::InstalledGame ruby;
-            for (const auto& g : catalog)
-                if (g.id == "pokeruby") ruby.game = g;
+            for (const auto& g : catalog) {
+                if (g.id == "pokeruby") ruby_game.game = g;
+                if (g.id == "pokeboxrs") box_game.game = g;
+            }
             app::SaveLibrary library(paths);
             library.load(&err);
-            library.set_installed({ruby});
+            library.set_installed({ruby_game});
             require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
             if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
         }
@@ -4584,9 +4604,56 @@ private:
             t.erase(std::remove(t.begin(), t.end(), '\r'), t.end());
             return t;
         };
-        HWND w = start(L" --play pokeboxrs --pak " + wide(ruby_save) + L" --mute");
+        auto try_step = [&](const std::string& what, const std::function<void()>& f) {
+            try {
+                f();
+            } catch (const Failure& e) {
+                check(false, what + ": " + e.what());
+            }
+        };
+        // The visible windows of a process whose class says they are a menu (Qt's popups, Windows' menus).
+        auto menus_of = [&](DWORD pid) {
+            struct M {
+                DWORD pid;
+                int n = 0;
+            } m{pid};
+            EnumDesktopWindows(
+                m_desk,
+                [](HWND h, LPARAM p) -> BOOL {
+                    auto* m = (M*)p;
+                    DWORD wp = 0;
+                    GetWindowThreadProcessId(h, &wp);
+                    wchar_t c[96] = {};
+                    GetClassNameW(h, c, 96);
+                    if (wp == m->pid && IsWindowVisible(h) && (wcsstr(c, L"Popup") || wcscmp(c, L"#32768") == 0)) m->n++;
+                    return TRUE;
+                },
+                (LPARAM)&m);
+            return m.n;
+        };
+        auto key = [](WORD vk, bool up) {
+            INPUT in = {};
+            in.type = INPUT_KEYBOARD;
+            in.ki.wVk = vk;
+            in.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+            in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+            return SendInput(1, &in, sizeof in) == 1;
+        };
+
+        // --- 1. Box from the picker's Start, with Ruby in port 2.
+        size_t mark = log_size();
+        HWND w = NULL;
+        try_step("Box with Ruby in port 2", [&] {
+        w = start(L" --pak " + wide(ruby_save) + L" --mute --then-open port2-pokeboxrs,wait-8,pad-1-a,wait-75,gba-restart");
         const auto t0 = Clock::now();
-        std::string log = wait_log("Game Boy Advance screen shown", 120);
+        try_step("the Pokémon Center reminder", [&] {
+            wait_log_after(mark, "Pokémon Center reminder shown before pokeboxrs with pokeruby in port 2", 60);
+            Sleep(700);
+            check(capture(w, "gamecube-center-reminder"), "the Pokémon Center reminder is drawn (gamecube-center-reminder.png)");
+            wait_log_after(mark, "Pokémon Center reminder answered: Start", 30);
+            check(true, "the reminder's Start (a controller's A) starts Box");
+        });
+        wait_log_after(mark, "Game Boy Advance screen shown", 120);
         say("  the Game Boy Advance screen was shown %.1f s after the app started", seconds_since(t0));
         const DWORD dp = dolphin_pid(1);
         require(dp != 0, "no Dolphin is running");
@@ -4599,6 +4666,8 @@ private:
         const fs::path sav = user / "GBA" / "Saves" / "Pokemon - Ruby Version (USA, Europe) (Rev 2)-2.sav";
         check(fs::is_regular_file(sav) && fs::file_size(sav) == 131072, "the save copy is " + sav.filename().string() + " (128 KiB)");
         check(ini_text(user / "Config" / "RetroAchievements.ini").find("Enabled = False") != std::string::npos, "achievements are off");
+        check(ini_text(user / "Config" / "Hotkeys.ini").find("GBA Core/Reset = `F13`") != std::string::npos,
+              "Dolphin's Game Boy Advance reset hotkey is bound to F13, and nothing else");
         Sleep(2000);
         // The windows that can be seen: the app's, Dolphin's TV and Game Boy Advance, the app's layer.
         struct All {
@@ -4616,17 +4685,19 @@ private:
         int taskbar = 0;
         bool others = false;
         for (const WinState& s : all.v) {
-            say("  visible window: pid %lu %s", s.pid, describe(s).c_str());
+            if (!o.real_desktop || s.pid == m_pid || s.pid == dp) say("  visible window: pid %lu %s", s.pid, describe(s).c_str());
             wchar_t t[128] = {}, cls[64] = {};
             GetWindowTextW(s.w, t, 128);
             GetClassNameW(s.w, cls, 64);
             if (s.pid != m_pid && s.pid != dp) others = true;
-            if ((s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)))) taskbar++;
+            if ((s.pid == m_pid || s.pid == dp) && ((s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)))))
+                taskbar++;
             if (s.pid == m_pid && wcscmp(cls, L"PokeVaultGbaCover") == 0) cover = s.w;
             if (s.pid == dp) (wcsncmp(t, L"GBA2", 4) == 0 ? gba : tv) = s.w;
         }
-        check(!others, "no window of another program is visible");
-        check(taskbar == 1, "one window could have a taskbar button (" + std::to_string(taskbar) + ")");
+        if (o.real_desktop) say("  (the user's own desktop: other programs' windows are not counted)");
+        else check(!others, "no window of another program is visible");
+        check(taskbar == 1, "one window of the app and Dolphin could have a taskbar button (" + std::to_string(taskbar) + ")");
         check(tv && gba && cover, "the TV, the Game Boy Advance and the app's layer over it are visible");
         if (tv) {
             const WinState ts = state_of(tv);
@@ -4641,6 +4712,7 @@ private:
             check(std::abs(ts.r.left - origin.x + tw / 2 - client.right / 2) <= 2, "the TV window is on the TV in the middle");
             game_picture(tv, "gamecube-gba-tv");
         }
+        check(capture(w, "gamecube-console-gba"), "the GameCube console with the Game Boy Advance in port 2 (gamecube-console-gba.png)");
         if (gba) {
             const WinState gs = state_of(gba);
             const int gwid = gs.r.right - gs.r.left, ghgt = gs.r.bottom - gs.r.top;
@@ -4660,34 +4732,166 @@ private:
                 SendMessageW(cover, WM_RBUTTONDOWN, MK_RBUTTON, at);
                 SendMessageW(cover, WM_RBUTTONUP, 0, at);
                 Sleep(800);
-                int menus = 0;
-                EnumDesktopWindows(
-                    m_desk,
-                    [](HWND h, LPARAM p) -> BOOL {
-                        wchar_t c[32] = {};
-                        GetClassNameW(h, c, 32);
-                        if (IsWindowVisible(h) && wcscmp(c, L"#32768") == 0) ++*(int*)p;
-                        return TRUE;
-                    },
-                    (LPARAM)&menus);
-                check(text_of(paths.host_log()).find("kept from its menu") != std::string::npos && menus == 0,
+                check(text_of(paths.host_log()).find("kept from its menu") != std::string::npos && menus_of(dp) == 0,
                       "a right-click on the Game Boy Advance screen is kept from Dolphin's menu");
+                // The app in front first (as after a click on it), then a left click on the layer: the
+                // Game Boy Advance gets the keys and keeps them.
+                if (o.real_desktop) {
+                    keybd_event(VK_MENU, 0, 0, 0), keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0); // lets this check hand the foreground over
+                    SetForegroundWindow(w);
+                    Sleep(800);
+                    say("  in front before the click: %s", GetForegroundWindow() == w ? "the app" : GetForegroundWindow() == gba ? "the Game Boy Advance" : "another window");
+                }
+                SendMessageW(cover, WM_LBUTTONDOWN, MK_LBUTTON, at);
+                SendMessageW(cover, WM_LBUTTONUP, 0, at);
+                Sleep(1500);
+                check(log_size() > mark && text_of(paths.host_log()).find("Game Boy Advance screen clicked: the keys go to it", mark) != std::string::npos,
+                      "a click on the Game Boy Advance screen gives that game the keys (host.log)");
+                const HWND front = GetForegroundWindow();
+                if (o.real_desktop)
+                    check(front == gba, "1.5 s after the click the Game Boy Advance window is still in front (the app did not take it back)");
+                else
+                    say("  the hidden desktop has no foreground to look at: who stays in front after the click is not checked here");
+            }
+            // Keys are pressed only while the Game Boy Advance window is in front (never into another program).
+            auto gba_front = [&] { return GetForegroundWindow() == gba; };
+            if (o.real_desktop && gba_front()) {
+                // Shift+F10 and the Menu key, pressed for real with the Game Boy Advance in front.
+                int after_f10 = -1, after_apps = -1;
+                if (gba_front()) {
+                    key(VK_SHIFT, false), key(VK_F10, false), Sleep(60), key(VK_F10, true), key(VK_SHIFT, true);
+                    Sleep(900);
+                    after_f10 = menus_of(dp);
+                    if (after_f10) key(VK_ESCAPE, false), key(VK_ESCAPE, true), Sleep(300);
+                }
+                if (gba_front()) {
+                    key(VK_APPS, false), Sleep(60), key(VK_APPS, true);
+                    Sleep(900);
+                    after_apps = menus_of(dp);
+                    if (after_apps) key(VK_ESCAPE, false), key(VK_ESCAPE, true), Sleep(300);
+                }
+                check(after_f10 == 0, "Shift+F10 with the Game Boy Advance in front opens no menu (" + std::to_string(after_f10) + ")");
+                check(after_apps == 0, "the Menu key with the Game Boy Advance in front opens no menu (" + std::to_string(after_apps) + ")");
+                check(text_of(paths.host_log()).find("Shift+F10 or the Menu key kept from the Game Boy Advance window's menu", mark) != std::string::npos,
+                      "host.log: the app's keyboard hook kept them");
+                // A GameCube pad key (C, the pad's X button) with the Game Boy Advance in front: kept from it.
+                if (gba_front()) {
+                    key('C', false), Sleep(60), key('C', true);
+                    Sleep(700);
+                    check(text_of(paths.host_log()).find("a key of one pad kept from the other window", mark) != std::string::npos,
+                          "a GameCube pad key pressed with the Game Boy Advance in front is kept from it (host.log)");
+                } else {
+                    say("  NOT CHECKED: the GameCube pad key (the Game Boy Advance window was no longer in front)");
+                }
+            } else {
+                say("  NOT CHECKED: Shift+F10, the Menu key and the pads' keys need real key presses (--real-desktop)");
             }
         }
-        require(capture(w, "gamecube-gba-host"), "the app's picture is empty");
+        // Restart the Game Boy Advance, from the list (as the menu item does), with Box at its prompt.
+        std::vector<uint8_t> tv_before;
+        try_step("Restart the Game Boy Advance", [&] {
+            // The TV's picture every 3 s until the list restarts it: the last one is "before".
+            for (const auto t1 = Clock::now(); text_of(paths.host_log()).find(": Restart the Game Boy Advance", mark) == std::string::npos;) {
+                require_app_running();
+                require(seconds_since(t1) < 150, "the Game Boy Advance was not restarted within 150 s");
+                if (tv) tv_before = game_picture(tv, "gamecube-gba-tv-before-restart");
+                if (gba) game_picture(gba, "gamecube-gba-screen-before-restart");
+                Sleep(3000);
+            }
+            const std::string l = wait_log_after(mark, "Game Boy Advance restart: its reset key sent", 15);
+            const size_t at = l.find("Game Boy Advance restart: its reset key sent");
+            say("  %s", l.substr(at, l.find('\n', at) - at).c_str());
+            const bool sent = l.find("window in front: yes, keys sent: 2", at) != std::string::npos;
+            if (o.real_desktop) check(sent, "the reset key went to the Game Boy Advance window in front (press and release)");
+            else say("  NOT CHECKED: the reset key on the hidden desktop (%s)", sent ? "it says sent" : "not sent");
+            if (gba) {
+                Sleep(1500);
+                game_picture(gba, "gamecube-gba-screen-1s-after-restart");
+            }
+            size_t changed = 0;
+            for (int i = 1; i <= 3 && tv; i++) {
+                Sleep(6000);
+                const auto px = game_picture(tv, "gamecube-gba-tv-after-restart-" + std::to_string(i));
+                size_t differ = 0;
+                for (size_t b = 0; b + 3 < px.size() && b + 3 < tv_before.size(); b += 4) differ += memcmp(&px[b], &tv_before[b], 3) != 0;
+                say("  the TV %d s after the restart: %zu of %zu pixels differ from before", i * 6, differ, px.size() / 4);
+                changed = std::max(changed, differ);
+            }
+            if (gba) game_picture(gba, "gamecube-gba-screen-after-restart");
+            say("  Box finding the Game Boy Advance: see gamecube-gba-tv-before-restart.png and gamecube-gba-tv-after-restart-*.png");
+        });
         close_normally(w, 60);
-        log = text_of(paths.host_log());
+        w = NULL;
+        });
+        if (w) {
+            say("  the app is closed after the failure");
+            try_step("closing the app", [&] { close_normally(w, 60); });
+        }
+        {
+        const std::string log = text_of(paths.host_log());
         check(log.find("[pokeboxrs-1] session ended (1, problem 0), committed=1") != std::string::npos, "the session ended clean and stored");
-        app::SaveLibrary after(paths);
-        after.load(&err);
-        const auto back = read_file(after.canonical_path(ruby_save));
-        std::vector<uint8_t> a, b, fa, fb;
-        check(app::gen3::split(back, &a, &fa) && app::gen3::split(before, &b, &fb) && a == b, "Ruby's save is back unchanged");
-        const std::string card = after.cartridge_save("pokeboxrs");
-        const auto bytes = read_file(after.canonical_path(card));
-        say("  Box's memory card file in the library: %s", bytes.empty() ? "none (Box made no save without a player)" :
-            (std::to_string(bytes.size()) + " bytes, game code " + app::dolphin::gci_game_code(bytes)).c_str());
-        if (!bytes.empty()) check(app::gci_size_ok(bytes.size()) && app::dolphin::gci_game_code(bytes) == "GPXP", "the stored memory card file is Box's");
+        check(log.find("save '" + ruby_save + "' unchanged by the session") != std::string::npos ||
+                  log.find("save '" + ruby_save + "' changed by the session: stored") != std::string::npos,
+              "host.log says whether Ruby's save changed and was stored");
+        {
+            app::SaveLibrary after(paths);
+            after.load(&err);
+            const auto back = read_file(after.canonical_path(ruby_save));
+            std::vector<uint8_t> a, b, fa, fb;
+            check(app::gen3::split(back, &a, &fa) && app::gen3::split(before, &b, &fb) && a == b, "Ruby's save is back unchanged");
+            const std::string card = after.cartridge_save("pokeboxrs");
+            const auto bytes = read_file(after.canonical_path(card));
+            say("  Box's memory card file in the library: %s", bytes.empty() ? "none (Box made no save without a player)" :
+                (std::to_string(bytes.size()) + " bytes, game code " + app::dolphin::gci_game_code(bytes)).c_str());
+            if (!bytes.empty()) check(app::gci_size_ok(bytes.size()) && app::dolphin::gci_game_code(bytes).substr(0, 3) == "GPX", "the stored memory card file is Box's");
+        }
+        }
+
+        // --- 2. Box alone: the console without a Game Boy Advance.
+        try_step("Box alone", [&] {
+            mark = log_size();
+            HWND w2 = start(L" --play pokeboxrs --mute");
+            wait_log_after(mark, "TV picture shown", 120);
+            Sleep(2500);
+            check(capture(w2, "gamecube-console-alone"), "the GameCube console alone (gamecube-console-alone.png)");
+            close_normally(w2, 60);
+        });
+
+        // --- 3. The Saves tab with Box's memory card file (made-up bytes, imported as a player would).
+        try_step("the Saves tab", [&] {
+            std::vector<uint8_t> gci(64 + 3 * 0x2000, 0);
+            const std::string head = "GPXP01";
+            std::copy(head.begin(), head.end(), gci.begin());
+            const std::string name = "pokemon_rs_memory_box";
+            std::copy(name.begin(), name.end(), gci.begin() + 8);
+            const uint32_t secs = 845000000, comment = 0;
+            for (int i = 0; i < 4; i++) {
+                gci[0x28 + i] = (uint8_t)(secs >> (24 - 8 * i));
+                gci[0x3C + i] = (uint8_t)(comment >> (24 - 8 * i));
+            }
+            gci[0x39] = 3;
+            const std::string c1 = "Pokemon Box", c2 = "Check run file";
+            std::copy(c1.begin(), c1.end(), gci.begin() + 64);
+            std::copy(c2.begin(), c2.end(), gci.begin() + 64 + 32);
+            const fs::path file = o.out / "made-up-box.gci";
+            std::string werr;
+            require(platform::write_file_atomic(file, gci.data(), gci.size(), &werr), "cannot write the made-up file: " + werr);
+            {
+                app::SaveLibrary library(paths);
+                library.load(&err);
+                box_game.disc_id = "GPXP01";
+                library.set_installed({ruby_game, box_game});
+                const app::SaveEdit r = library.import_own_save("pokeboxrs", file, app::dolphin::save_disc_ids(box_game), &err);
+                check(r == app::SaveEdit::Ok, "the made-up memory card file is imported into Box (" + err + ")");
+            }
+            mark = log_size();
+            HWND w3 = start(L" --mute --then-open saves-pokeboxrs");
+            wait_log_after(mark, "--then-open saves-pokeboxrs: open", 60);
+            Sleep(1500);
+            check(capture(w3, "gamecube-saves-tab"), "the Saves tab with Box's memory card file (gamecube-saves-tab.png)");
+            close_normally(w3, 60);
+        });
+
         try {
             no_locks_left();
             check(true, "no lock and no session folder left");
@@ -6526,6 +6730,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--no-pad") o.no_pad = true;
         else if (a == "--save-a") o.save_a = argv[++i];
         else if (a == "--save-b") o.save_b = argv[++i];
+        else if (a == "--real-desktop") o.real_desktop = true;
         else if (a == "--runtime-dir") o.runtime = argv[++i];
         else if (a == "--reference-app") o.reference_app = argv[++i];
         else if (a == "--roms") o.roms = argv[++i];

@@ -8,6 +8,7 @@
 #include <array>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -21,6 +22,7 @@
 #include "../app/Config.hpp"
 #include "../app/ControlLabels.hpp"
 #include "../app/DexPictures.hpp"
+#include "../app/DolphinSession.hpp"
 #include "../app/Gen3Link.hpp"
 #include "../app/LinkRules.hpp"
 #include "../platform/LinkRelay.hpp"
@@ -102,7 +104,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -134,6 +136,7 @@ private:
         RectF screen;               // the drawn screen in this frame, empty when not drawn
         RectF gba_screen;           // a GameCube game's Game Boy Advance screen this frame, empty when none
         bool keys_on_gba = false;   // its Game Boy Advance window had the keys last (they go back there)
+        int gba_clicks_seen = 0;    // clicks on its Game Boy Advance screen already acted on
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
         int controller_index = -1;
@@ -176,7 +179,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -291,6 +294,7 @@ private:
     void draw_stadium_stage(Handheld& h);
     void draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& offset, double open);
     void draw_console(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered);
+    void draw_gamecube(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered);
     void draw_stadium_modal(double scale);
     // The key caps on the running games' controls (HostControls.cpp): on a handheld's buttons, on a
     // controller drawn beside the TV, and the keys of a GameCube's Game Boy Advance beside its
@@ -459,6 +463,13 @@ private:
     // Before a Ruby or Sapphire save without the National Pokédex goes into Pokémon Box (signed in):
     // true when the dialog opened (the game starts from it), false: start now.
     bool ask_box_warning(int game, const std::vector<app::PakCart>& carts);
+    // A GameCube game picked with Game Boy Advance carts for port 2: the Pokémon Center reminder,
+    // then the Box warning, then the start.
+    void start_gamecube_from_picker(int game, std::vector<app::PakCart> carts);
+    bool ask_center_reminder(int game, const std::vector<app::PakCart>& carts);
+    void clear_center_reminder();
+    void draw_center_reminder(double scale);
+    void restart_gba(Handheld& h);
     void draw_relink_modal(double scale);
     void draw_sgb_offer_modal(double scale);
     String handheld_names(const std::vector<uint64>& serials, Str one, Str two) const;
@@ -478,6 +489,9 @@ private:
     void request_turn_off(Handheld& h);
     void set_focus(int index);
     void start_key_hook();
+    void publish_gamecube_keys();
+    uint64 m_gc_keys_serial = 0;
+    int m_gc_menu_keys_logged = 0, m_gc_pad_keys_logged = 0;
     void stop_key_hook();
     void follow_game_foreground();
     void focus_game_or_host();
@@ -532,6 +546,14 @@ private:
     String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
     String save_meta(const app::SaveSummary& s, bool badges) const;
     String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"
+    // A GameCube game's memory card file: what it says (read again when the library changes).
+    const app::dolphin::GciInfo* gci_of(const std::string& save_id) const; // null: no file yet
+    void draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
+                      const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
+    void import_gci(int game_index, const std::filesystem::path& file);
+    void export_gci(const std::string& save_id, std::filesystem::path file);
+    String gci_line(const std::string& save_id) const;
+    String gci_file_line(const std::filesystem::path& file) const;      // a backup's                   // "Memory card file · 3 blocks"
     void open_saves_on(int game_index);
     void saves_edit_failed(app::SaveEdit r, const std::string& err);
     void switch_tab(Tab t);
@@ -641,6 +663,9 @@ private:
     };
     CatchAsk m_catch_ask;
     // The Pokémon Box warning: the game and the save it starts with once the player goes ahead.
+    int m_center_start = -1;
+    std::vector<app::PakCart> m_center_carts;
+    bool m_center_dont = false; // its "Don't show again", stored only when the game starts
     int m_box_start = -1;
     std::vector<app::PakCart> m_box_carts;
     std::vector<String> m_box_lines;
@@ -908,6 +933,8 @@ private:
     mutable uint64 m_sum_rev = 0;
     mutable std::map<std::string, app::SaveSummary> m_summaries;
     mutable std::map<std::filesystem::path, app::SaveSummary> m_file_summaries;
+    mutable std::map<std::string, std::optional<app::dolphin::GciInfo>> m_gci_infos;
+    mutable std::map<std::filesystem::path, String> m_gci_file_lines;
     struct SavesCache {
         uint64 rev = 0;
         int cart = -1;

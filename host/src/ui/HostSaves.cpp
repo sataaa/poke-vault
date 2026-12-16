@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "../app/Catalogue.hpp"
+#include "../app/DolphinSession.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -52,6 +53,8 @@ const app::SaveSummary& HostApp::summary(const std::string& save_id) const {
     if (m_library->revision() != m_sum_rev) {
         m_summaries.clear();
         m_file_summaries.clear();
+        m_gci_infos.clear();
+        m_gci_file_lines.clear();
         m_sum_rev = m_library->revision();
     }
     auto it = m_summaries.find(save_id);
@@ -63,11 +66,53 @@ const app::SaveSummary& HostApp::file_summary(const std::filesystem::path& file)
     if (m_library->revision() != m_sum_rev) {
         m_summaries.clear();
         m_file_summaries.clear();
+        m_gci_infos.clear();
+        m_gci_file_lines.clear();
         m_sum_rev = m_library->revision();
     }
     auto it = m_file_summaries.find(file);
     if (it == m_file_summaries.end()) it = m_file_summaries.emplace(file, app::summarize_file(file)).first;
     return it->second;
+}
+
+const app::dolphin::GciInfo* HostApp::gci_of(const std::string& save_id) const {
+    if (m_library->revision() != m_sum_rev) {
+        m_summaries.clear();
+        m_file_summaries.clear();
+        m_gci_infos.clear();
+        m_gci_file_lines.clear();
+        m_sum_rev = m_library->revision();
+    }
+    if (save_id.empty()) return nullptr;
+    auto it = m_gci_infos.find(save_id);
+    if (it == m_gci_infos.end()) {
+        bool read = false;
+        const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(save_id), &read);
+        std::optional<app::dolphin::GciInfo> info;
+        if (read && !bytes.empty()) info = app::dolphin::gci_info(bytes);
+        it = m_gci_infos.emplace(save_id, info).first;
+    }
+    return it->second ? &*it->second : nullptr;
+}
+
+String HostApp::gci_file_line(const std::filesystem::path& file) const {
+    if (m_library->revision() != m_sum_rev) gci_of(""); // clears the caches
+    auto it = m_gci_file_lines.find(file);
+    if (it != m_gci_file_lines.end()) return it->second;
+    bool read = false;
+    const app::dolphin::GciInfo g = app::dolphin::gci_info(platform::read_bytes(file, &read));
+    String line = !read ? tr(Str::SvUnreadable)
+                  : !g.whole ? tr(Str::SvGciDamaged)
+                             : (g.blocks == 1 ? tr(Str::SvGciBlocksOne) : fill_first(tr(Str::SvGciBlocksMany), Format(g.blocks)));
+    if (read && g.whole && !g.modified.empty()) line += U" · " + fill_first(tr(Str::SvGciSaved), u8(g.modified));
+    return m_gci_file_lines.emplace(file, line).first->second;
+}
+
+String HostApp::gci_line(const std::string& save_id) const {
+    const app::dolphin::GciInfo* g = gci_of(save_id);
+    if (!g) return tr(Str::SvGciNone);
+    if (!g->whole) return tr(Str::SvGciName) + U" · " + tr(Str::SvGciDamaged);
+    return tr(Str::SvGciName) + U" · " + (g->blocks == 1 ? tr(Str::SvGciBlocksOne) : fill_first(tr(Str::SvGciBlocksMany), Format(g->blocks)));
 }
 
 String HostApp::save_name(const app::SaveSummary& s) const {
@@ -90,8 +135,8 @@ String HostApp::save_line(const app::SaveSummary& s, bool badges) const {
 }
 
 void HostApp::open_saves_on(int game_index) {
-    // Only handheld cartridges have saves here.
-    if (game_index >= 0 && game_index < (int)m_games.size() && m_games[game_index].game.handheld()) {
+    // Handheld cartridges and the GameCube games (their memory card file) have saves here.
+    if (game_index >= 0 && game_index < (int)m_games.size() && (m_games[game_index].game.handheld() || m_games[game_index].game.gamecube())) {
         if (m_sv_cart != game_index) m_sv_open_t = 0;
         m_sv_cart = game_index;
         m_sv_focus_save = m_library->cartridge_save(m_games[game_index].game.id);
@@ -123,10 +168,11 @@ void HostApp::draw_saves() {
     m_sv_open_t += g_ui.dt;
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
 
-    // The cartridges that hold saves (Game Boy and Game Boy Advance; Stadium has none here).
+    // The cartridges that hold saves (Game Boy and Game Boy Advance) and the GameCube discs with their
+    // memory card file; Stadium's own save is not listed here.
     std::vector<int> carts;
     for (int i = 0; i < (int)m_games.size(); i++)
-        if (m_games[i].game.handheld()) carts.push_back(i);
+        if (m_games[i].game.handheld() || m_games[i].game.gamecube()) carts.push_back(i);
     if (carts.empty()) {
         const RectF card{std::round(area.center().x - px(480)), area.y + px(116), px(960), px(300)};
         const RectF body = card_with_header(card, tr(Str::TabSaves), tr(Str::EmptyTitle), t.accent);
@@ -142,6 +188,9 @@ void HostApp::draw_saves() {
     const app::InstalledGame& game = m_games[m_sv_cart];
     const std::string gid = game.game.id;
     const String short_name = u8(app::cart_label(game.game.title).name);
+    // A GameCube game: one save, its memory card file. Export, import (it replaces the file, the one
+    // before kept in Backups) and its backups; no new save, no swap, no delete.
+    const bool gc = game.game.gamecube();
 
     // Lists of the open cartridge, read again only when the library changes.
     SavesCache& c = m_sv_cache;
@@ -151,6 +200,12 @@ void HostApp::draw_saves() {
         c.saves = m_library->saves_for_game(gid);
         c.deleted = m_library->deleted_saves(gid);
         c.set_aside = m_library->list_quarantined(gid);
+        if (gc) {
+            c.saves.clear();
+            if (const auto own = m_library->record(m_library->cartridge_save(gid))) c.saves.push_back(*own);
+            c.deleted.clear();
+            c.set_aside.clear();
+        }
         c.deleted_backups.clear();
         c.deleted_newest.clear();
         for (const auto& d : c.deleted) {
@@ -166,10 +221,10 @@ void HostApp::draw_saves() {
     std::vector<SvRow> rows;
     std::vector<std::pair<double, String>> headings;
     double y = 0;
-    rows.push_back({RowKind::Actions, 0, y, 52, 2});
+    rows.push_back({RowKind::Actions, 0, y, 52, gc ? 1 : 2});
     y += 52 + 20;
     for (size_t i = 0; i < c.saves.size(); i++) {
-        rows.push_back({RowKind::Save, (int)i, y, kSaveRowH, 4});
+        rows.push_back({RowKind::Save, (int)i, y, kSaveRowH, gc ? 2 : 4});
         y += kSaveRowH + kRowGap;
     }
     if (!c.set_aside.empty()) {
@@ -195,7 +250,8 @@ void HostApp::draw_saves() {
                 m_sv_row = (int)r;
                 m_sv_follow = true;
                 // Start on a button that works: the save in the cartridge cannot be put in again.
-                if (m_sv_focus_save == in_cart) m_sv_col = summary(m_sv_focus_save).has_data ? 1 : 2;
+                if (gc) m_sv_col = 0;
+                else if (m_sv_focus_save == in_cart) m_sv_col = summary(m_sv_focus_save).has_data ? 1 : 2;
                 else m_sv_col = 0;
             }
         m_sv_focus_save.clear();
@@ -295,7 +351,7 @@ void HostApp::draw_saves() {
         const double tx = row.x + px(148);
         text_fit(u8(label.name), 26, 18, Vec2{tx, row.y + px(44)}, row.x + row.w - px(16) - tx, t.ink);
         const std::string sid = m_library->cartridge_save(g.game.id);
-        text_fit(save_line(summary(sid), false), 20, 14, Vec2{tx, row.y + px(84)}, row.x + row.w - px(16) - tx,
+        text_fit(g.game.gamecube() ? gci_line(sid) : save_line(summary(sid), false), 20, 14, Vec2{tx, row.y + px(84)}, row.x + row.w - px(16) - tx,
                  t.ink_muted);
         if (open && keys && m_sv_pane == 0) focus_ring(row.rounded(px(18)));
         if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
@@ -376,6 +432,15 @@ void HostApp::draw_saves() {
         }
         switch (r.kind) {
         case RowKind::Actions: {
+            if (gc) {
+                text_left_center(tr(Str::SvGciCount), 24, Vec2{rr.x + px(4), rr.center().y}, t.ink);
+                const String imp = tr(Str::SvGciImport);
+                const double iw = pill_width(imp, 20, 26);
+                const RectF ib{rr.x + rr.w - iw, rr.y, iw, rr.h};
+                if (fire(ri, 0, pill_button(ib, imp, ButtonKind::Secondary, focused(ri, 0), !cart_locked, 20)) && !cart_locked)
+                    do_import = true;
+                break;
+            }
             const int n = (int)c.saves.size();
             text_left_center(n == 1 ? tr(Str::SvCountOne) : fill_first(tr(Str::SvCountMany), Format(n)), 24,
                              Vec2{rr.x + px(4), rr.center().y}, t.ink);
@@ -391,6 +456,10 @@ void HostApp::draw_saves() {
         }
         case RowKind::Save: {
             const app::SaveRecord& rec = c.saves[r.index];
+            if (gc) {
+                draw_gci_row(rr, rec, ri, focused(ri, 0), focused(ri, 1), fire, do_export, do_backups);
+                break;
+            }
             const app::SaveSummary& s = summary(rec.id);
             const bool here = rec.id == in_cart;
             const bool locked = m_library->is_locked(rec.id);
@@ -505,7 +574,11 @@ void HostApp::draw_saves() {
             saves_edit_failed(r, err);
         }
     }
-    if (do_import) {
+    if (do_import && gc) {
+        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}, FileFilter{tr(Str::SvAllFiles), {}}}, U"",
+                                           fill_first(tr(Str::SvGciImportDialog), u8(game.game.title)));
+        if (file) import_gci(m_sv_cart, to_path(*file));
+    } else if (do_import) {
         const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvSavFilter), {U"sav"}}, FileFilter{tr(Str::SvAllFiles), {}}},
                                            U"", fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
         if (file) {
@@ -530,6 +603,15 @@ void HostApp::draw_saves() {
                 saves_edit_failed(r, err);
             }
         }
+    }
+    if (!do_export.empty() && gc) {
+        bool read = false;
+        const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(do_export), &read);
+        const String suggested = u8(app::dolphin::gci_export_name(bytes, safe_file_name(u8(game.game.title)).toUTF8()));
+        const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}}, U"",
+                                           fill_first(tr(Str::SvGciExportDialog), u8(game.game.title)), suggested);
+        if (file) export_gci(do_export, to_path(*file));
+        do_export.clear();
     }
     if (!do_export.empty()) {
         const app::SaveSummary& s = summary(do_export);
@@ -613,12 +695,13 @@ void HostApp::draw_backups_modal(double scale) {
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const auto rec = m_library->record(m_sv_target);
+    const bool gci_game = rec && app::format_for_game(rec->game_id) == app::SaveFormat::GameCube;
     String title = u8(m_sv_target);
     if (rec) {
         const int gi = game_index(rec->game_id);
         const app::SaveSummary& s = m_sv_target_deleted ? app::SaveSummary{} : summary(m_sv_target);
         const String game = gi >= 0 ? u8(app::cart_label(m_games[gi].game.title).name) : u8(rec->game_id);
-        title = game + U" · " + (m_sv_target_deleted ? u8(m_sv_target) : save_name(s));
+        title = game + U" · " + (m_sv_target_deleted ? u8(m_sv_target) : gci_game ? tr(Str::SvGciName) : save_name(s));
     }
     const ColorF ball = rec ? game_color(rec->game_id) : t.accent;
     const RectF body = card_with_header(card, tr(Str::SvBackupsKicker), title, ball);
@@ -646,7 +729,7 @@ void HostApp::draw_backups_modal(double scale) {
         rr.rounded(px(18)).draw(t.surface_alt);
         text_left_center(u8(b.when), 20, Vec2{rr.x + px(20), rr.center().y}, t.ink);
         const RectF rb{rr.x + rr.w - px(6) - lw, rr.y + px(5), lw, row_h - px(10)};
-        text_fit(save_line(file_summary(b.path), true), 20, 14, Vec2{rr.x + px(250), rr.center().y},
+        text_fit(gci_game ? gci_file_line(b.path) : save_line(file_summary(b.path), true), 20, 14, Vec2{rr.x + px(250), rr.center().y},
                  rb.x - px(16) - (rr.x + px(250)), t.ink_muted);
         if (pill_button(rb, label, ButtonKind::Secondary, m_modal_focus == i, !locked, 20) && !locked) restore = i;
         if (enter && m_modal_focus == i && !locked) restore = i;
@@ -728,6 +811,103 @@ void HostApp::draw_delete_modal(double scale) {
     } else {
         saves_edit_failed(r, err);
     }
+}
+
+// ---------------------------------------------------------------------------
+// a GameCube game's memory card file
+// ---------------------------------------------------------------------------
+
+void HostApp::draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
+                           const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups) {
+    const Theme& t = T();
+    const bool locked = m_library->is_locked(rec.id);
+    const app::dolphin::GciInfo* g = gci_of(rec.id);
+    RoundRect box = rr.rounded(px(18));
+    box.draw(t.surface_alt);
+    box.drawFrame(px(2), 0, with_alpha(t.success, 0.8));
+    // A memory card: a small card with its notch, in the game's colour.
+    const RectF mc{rr.x + px(24), rr.y + px(16), px(40), px(40)};
+    mc.rounded(px(6)).draw(game_color(rec.game_id));
+    RectF{mc.x + px(8), mc.y, px(24), px(8)}.draw(with_alpha(t.surface_alt, 0.9));
+    const double tx = rr.x + px(80);
+    const RectF name = text(tr(Str::SvGciName), 26, Vec2{tx, rr.y + px(16)}, t.ink);
+    double tagx = name.x + name.w + px(16);
+    if (locked) {
+        const String label = tr(Str::SvInUse);
+        const double w = pill_width(label, 17, 14);
+        const RectF tr2{tagx, name.center().y - px(15), w, px(30)};
+        tr2.rounded(tr2.h / 2).draw(with_alpha(t.accent, 0.12));
+        text_center(label, 17, tr2.center(), t.accent_text);
+        tagx += w + px(8);
+    }
+    const String note = locked ? tr(Str::SvInUseHint) : rec.imported_from.empty() ? String() : fill_first(tr(Str::SvFromFile), u8(rec.imported_from));
+    if (!note.isEmpty()) {
+        const double nx = std::max(tagx + px(8), rr.x + rr.w - px(24) - text_width(note, 17));
+        text_fit(note, 17, 13, Vec2{nx, name.center().y}, rr.x + rr.w - px(24) - nx, t.ink_muted);
+    }
+    String meta;
+    if (!g) {
+        meta = tr(Str::SvGciNone);
+    } else if (!g->whole) {
+        meta = tr(Str::SvGciDamaged);
+    } else {
+        meta = g->blocks == 1 ? tr(Str::SvGciBlocksOne) : fill_first(tr(Str::SvGciBlocksMany), Format(g->blocks));
+        if (!g->comment.empty()) meta = u8(g->comment) + U" · " + meta;
+        if (!g->modified.empty()) meta += U" · " + fill_first(tr(Str::SvGciSaved), u8(g->modified));
+    }
+    meta += U" · " + (rec.last_played.empty() ? tr(Str::DetailNeverPlayed) : fill_first(tr(Str::DetailLastPlayed), u8(rec.last_played)));
+    text_fit(meta, 20, 15, Vec2{tx, rr.y + px(70)}, rr.w - px(80 + 24), t.ink);
+
+    const String exp = tr(Str::SvGciExport), bk = tr(Str::SvBackups);
+    const double bh = px(48), by = rr.y + rr.h - px(16) - bh;
+    const double bw = pill_width(bk, 20, 24), ew = pill_width(exp, 20, 24);
+    const RectF bk_r{rr.x + rr.w - px(20) - bw, by, bw, bh};
+    const RectF exp_r{bk_r.x - px(10) - ew, by, ew, bh};
+    const bool can_export = g != nullptr;
+    if (fire(ri, 0, pill_button(exp_r, exp, ButtonKind::Secondary, focus_export, can_export, 20)) && can_export) do_export = rec.id;
+    if (fire(ri, 1, pill_button(bk_r, bk, ButtonKind::Secondary, focus_backups, true, 20))) do_backups = rec.id;
+}
+
+void HostApp::import_gci(int game_index, const std::filesystem::path& file) {
+    if (game_index < 0 || game_index >= (int)m_games.size()) return;
+    const app::InstalledGame& game = m_games[game_index];
+    std::string err;
+    std::filesystem::path backup;
+    const auto r = m_library->import_own_save(game.game.id, file, app::dolphin::save_disc_ids(game), &err, &backup);
+    if (r == app::SaveEdit::Ok) {
+        g_ui.play(Sfx::Seat);
+        show_toast(tr(Str::SvGciImported));
+        m_sv_focus_save = m_library->cartridge_save(game.game.id);
+        PV_LOG("memory card file of %s imported from %s%s", game.game.id.c_str(), platform::path_utf8(file).c_str(),
+               backup.empty() ? " (there was none before)" : (", the one before kept as " + platform::path_utf8(backup.filename())).c_str());
+        return;
+    }
+    if (r == app::SaveEdit::WrongSize || r == app::SaveEdit::WrongGame || r == app::SaveEdit::Unreadable) {
+        PV_LOG("import of %s refused: %s", platform::path_utf8(file).c_str(), err.c_str());
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file, ec);
+        const bool damaged = r == app::SaveEdit::WrongSize && !ec && app::gci_size_ok((size_t)size);
+        const String why = damaged                          ? tr(Str::SvGciImportDamaged)
+                           : r == app::SaveEdit::WrongSize  ? fill_first(tr(Str::SvGciImportWrongSize), Format(ec ? 0 : (uint64)size))
+                           : r == app::SaveEdit::WrongGame  ? fill_first(tr(Str::SvGciImportWrongGame), u8(app::cart_label(game.game.title).name))
+                                                            : tr(Str::SvImportUnreadable);
+        open_notice(tr(Str::TabSaves), tr(Str::SvImportFailedTitle), why);
+        return;
+    }
+    saves_edit_failed(r, err);
+}
+
+void HostApp::export_gci(const std::string& save_id, std::filesystem::path p) {
+    if (!p.has_extension()) p += ".gci";
+    std::string err;
+    const auto r = m_library->export_save(save_id, p, &err);
+    if (r == app::SaveEdit::Ok) {
+        g_ui.play(Sfx::Tick);
+        show_toast(fill_first(tr(Str::SvExported), u8(p.filename())));
+        return;
+    }
+    PV_LOG("export of '%s' to %s failed: %s", save_id.c_str(), platform::path_utf8(p).c_str(), err.c_str());
+    open_notice(tr(Str::TabSaves), tr(Str::SvExportFailedTitle), fill_first(tr(Str::SvExportFailedBody), u8(err.empty() ? std::string("-") : err)));
 }
 
 } // namespace pv::ui
