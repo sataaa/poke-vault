@@ -164,7 +164,7 @@ std::string dolphin_ini(const SessionConfig& c) {
     s += "[Analytics]\n" + line("Enabled", "False") + line("PermissionAsked", "True");
     s += "[AutoUpdate]\n" + line("UpdateTrack", "") + line("HashOverride", "");
     s += "[General]\n" + line("UseDiscordPresence", "False") + line("UseGameCovers", "False") + line("ISOPaths", "0");
-    s += "[Interface]\n" + line("ConfirmStop", "False") + line("UsePanicHandlers", "False") + line("OnScreenDisplayMessages", "True") +
+    s += "[Interface]\n" + line("ConfirmStop", "False") + line("UsePanicHandlers", "False") + line("OnScreenDisplayMessages", "False") +
          line("DebugModeEnabled", "False") + line("PauseOnFocusLost", "False");
     s += "[Display]\n" + line("Fullscreen", "False") + line("RenderToMain", "False") + line("KeepWindowOnTop", "False") +
          line("RenderWindowAutoSize", "False");
