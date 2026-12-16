@@ -176,6 +176,104 @@ static void test_cart_label() {
     CHECK(app::cart_label("Pok\xC3\xA9mon Crystal Version").name == "Crystal");
 }
 
+// The shelves of the cartridge row: the consoles of the catalogue's games, the tabs shown, the
+// fallback to All, and the choice kept in config.json.
+static void test_shelves() {
+    using app::Shelf;
+    std::string err;
+    const auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
+    CHECK(err.empty());
+    auto shelf = [&](const std::string& id) {
+        for (const auto& g : catalog)
+            if (g.id == id) return app::shelf_of(g);
+        return (Shelf)-1;
+    };
+    // Each game on its console's shelf: the Super Game Boy carts with the Game Boy, Gold, Silver and
+    // Crystal on the Game Boy Color (still on Gambatte, as Game Boy games), the discs on the GameCube.
+    for (const char* id : {"pokered", "pokeblue", "pokeyellow"}) CHECK(shelf(id) == Shelf::GameBoy);
+    for (const char* id : {"pokegold", "pokesilver", "pokecrystal"}) CHECK(shelf(id) == Shelf::GameBoyColor);
+    for (const char* id : {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"})
+        CHECK(shelf(id) == Shelf::GameBoyAdvance);
+    for (const char* id : {"pokestadium", "pokestadium2"}) CHECK(shelf(id) == Shelf::Nintendo64);
+    for (const char* id : {"pokecolosseum", "pokexd", "pokeboxrs"}) CHECK(shelf(id) == Shelf::GameCube);
+    for (const auto& g : catalog) {
+        if (g.id == "pokegold" || g.id == "pokesilver" || g.id == "pokecrystal") CHECK(g.platform == "gb" && g.handheld() && g.console == "gbc");
+        if (g.id == "pokered") CHECK(g.console.empty());
+    }
+    // A system with no shelf of its own stands with the Game Boy; "console" wins over the system.
+    app::CatalogGame odd;
+    odd.platform = "nes";
+    CHECK(app::shelf_of(odd) == Shelf::GameBoy);
+    odd.platform = "gb", odd.console = "gbc";
+    CHECK(app::shelf_of(odd) == Shelf::GameBoyColor);
+
+    // Ids, both ways; anything unknown is All.
+    for (int i = 0; i < app::kShelfCount; i++) CHECK(app::shelf_from_id(app::shelf_id((Shelf)i)) == (Shelf)i);
+    CHECK(std::string(app::shelf_id(Shelf::GameBoyColor)) == "gbc" && std::string(app::shelf_id(Shelf::GameCube)) == "gc");
+    CHECK(app::shelf_from_id("") == Shelf::All && app::shelf_from_id("snes") == Shelf::All && app::shelf_from_id("GBA") == Shelf::All);
+    CHECK(std::string(app::shelf_id((Shelf)42)) == "all");
+
+    auto carts = [&](std::vector<std::string> ids) {
+        std::vector<app::InstalledGame> out;
+        for (const auto& id : ids)
+            for (const auto& g : catalog)
+                if (g.id == id) out.push_back(app::InstalledGame{.game = g});
+        return out;
+    };
+    // No cartridges, or one console only: no tabs, everything shown.
+    CHECK(app::shelf_tabs({}).empty());
+    const auto gb_only = carts({"pokered", "pokeblue", "pokeyellow"});
+    CHECK(app::shelf_tabs(gb_only).empty());
+    CHECK(app::shown_shelf(Shelf::GameBoy, app::shelf_tabs(gb_only)) == Shelf::All);
+    CHECK((app::shelf_games(gb_only, Shelf::All) == std::vector<int>{0, 1, 2}));
+    // Every console: All first, then the consoles in a fixed order, whatever the order of the carts.
+    const auto every = carts({"pokecolosseum", "pokered", "pokestadium", "pokegold", "pokefirered", "pokeblue", "pokecrystal"});
+    CHECK((app::shelf_tabs(every) == std::vector<Shelf>{Shelf::All, Shelf::GameBoy, Shelf::GameBoyColor, Shelf::GameBoyAdvance,
+                                                         Shelf::Nintendo64, Shelf::GameCube}));
+    CHECK((app::shelf_games(every, Shelf::All) == std::vector<int>{0, 1, 2, 3, 4, 5, 6}));
+    CHECK((app::shelf_games(every, Shelf::GameBoy) == std::vector<int>{1, 5}));
+    CHECK((app::shelf_games(every, Shelf::GameBoyColor) == std::vector<int>{3, 6}));
+    CHECK((app::shelf_games(every, Shelf::GameBoyAdvance) == std::vector<int>{4}));
+    CHECK((app::shelf_games(every, Shelf::Nintendo64) == std::vector<int>{2}));
+    CHECK((app::shelf_games(every, Shelf::GameCube) == std::vector<int>{0}));
+    // Only the consoles owned: Game Boy, Game Boy Advance and GameCube.
+    const auto some = carts({"pokeyellow", "pokeruby", "pokexd"});
+    const auto some_tabs = app::shelf_tabs(some);
+    CHECK((some_tabs == std::vector<Shelf>{Shelf::All, Shelf::GameBoy, Shelf::GameBoyAdvance, Shelf::GameCube}));
+    CHECK(app::shelf_games(some, Shelf::Nintendo64).empty());
+    // The shown shelf: the chosen one while it has carts, else All.
+    CHECK(app::shown_shelf(Shelf::GameBoyAdvance, some_tabs) == Shelf::GameBoyAdvance);
+    CHECK(app::shown_shelf(Shelf::Nintendo64, some_tabs) == Shelf::All);
+    CHECK(app::shown_shelf(Shelf::All, some_tabs) == Shelf::All);
+    // A folder with the GameCube discs gone: the GameCube shelf falls back to All, and comes back
+    // with the discs (the choice itself is not overwritten).
+    const auto no_discs = carts({"pokeyellow", "pokeruby"});
+    CHECK(app::shown_shelf(Shelf::GameCube, app::shelf_tabs(no_discs)) == Shelf::All);
+    CHECK(app::shown_shelf(Shelf::GameCube, some_tabs) == Shelf::GameCube);
+    // A greyed cart (its folder missing) still counts.
+    auto missing = carts({"pokered", "pokeruby"});
+    missing[1].folder_missing = true;
+    CHECK(app::shelf_tabs(missing).size() == 3);
+
+    // The choice kept in config.json across restarts; All by default and for anything unknown.
+    const fs::path d = g_tmp_root / "shelves";
+    fs::create_directories(d);
+    app::Config c;
+    c.profile_name = "Ash";
+    CHECK(c.shelf == "all");
+    c.shelf = "gba";
+    CHECK(app::save_config(d / "config.json", c, &err));
+    app::Config back;
+    CHECK(app::load_config(d / "config.json", &back, &err) && back.shelf == "gba");
+    CHECK(app::Json::parse(platform::read_text(d / "config.json"), &err)["shelf"].as_string() == "gba");
+    write_file(d / "old.json", "{\"version\":1,\"profileName\":\"Ash\"}");
+    CHECK(app::load_config(d / "old.json", &back, &err) && back.shelf == "all");
+    write_file(d / "odd.json", "{\"version\":1,\"profileName\":\"Ash\",\"shelf\":\"snes\"}");
+    CHECK(app::load_config(d / "odd.json", &back, &err) && back.shelf == "all");
+    write_file(d / "num.json", "{\"version\":1,\"profileName\":\"Ash\",\"shelf\":3}");
+    CHECK(app::load_config(d / "num.json", &back, &err) && back.shelf == "all");
+}
+
 // --- saves ------------------------------------------------------------------
 
 static app::InstalledGame fake_game(const std::string& id) {
@@ -4710,6 +4808,7 @@ int main(int argc, char** argv) {
         {"link_relay_sockets", test_link_relay_sockets},
         {"move_saves", test_move_saves},
         {"cart_label", test_cart_label},
+        {"shelves", test_shelves},
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
         {"orphan_runtime_save", test_orphan_runtime_save},

@@ -73,7 +73,7 @@ void keep_connected(std::map<int, PadState>& pads, const std::vector<int>& keys)
 uint32_t dialog_gb_buttons(uint32_t nav);
 
 // --- the hint bar
-enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll };
+enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves };
 struct HintItem {
     Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, others none) or printed button
     HintLabel label;
@@ -84,12 +84,22 @@ struct HintPage {
     bool scroll = false; // ... and its keys are on a list that Up/Down scroll
     bool dex = false;    // the Pokédex is open
     bool stage = false;  // games run and the stage is shown: no bar
+    bool row = false;    // ... unless the keys are on the top row's shelves: Choose, LB/RB Shelves, Menu (the pages)
     bool shelf = false;  // the shelf: Enter plays
+    bool shelves = false; // ... and its keys are on the shelf tabs: Enter shows one, LB/RB change the shelf
     bool manage = false; // X opens the selected cart's saves (a Game Boy cart on the shelf)
     bool undo = false;   // Undo is offered and acts (no dialog open)
     bool frame = false;  // the keys are on the title strip's buttons: Choose, Back, Down to the tabs
 };
 std::vector<HintItem> hint_items(const HintPage& p);
+// --- the shelves of the cartridge row
+// The library page's keys stay on the shelf tabs (-2) only while they are on that page's content
+// with tabs to stand on: else they go back to the carts (-1). Other values pass through.
+int shelf_detail_focus(int focus, bool on_library_content, bool tabs);
+// The library selection is moved onto the shown shelf only when that shelf or its carts changed,
+// with no dialog open, no game running, no start waiting and no Transfer Pak picker using it.
+bool snap_selection_to_shelf(bool shelf_changed, bool selected_shown, bool modal, bool running, bool pending);
+
 // Whose names the bar shows: the keyboard's after a key press, a controller's after its press.
 enum class HintDevice { Keys, XInput, Generic };
 HintDevice hint_device(HintDevice before, bool key_pressed, bool pad_pressed, ControllerKind pad_kind);

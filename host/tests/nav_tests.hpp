@@ -147,6 +147,34 @@ inline void test_nav_hints() {
     CHECK((labels(shelf) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Manage, HintLabel::Tabs, HintLabel::Menu}));
     shelf.undo = true;
     CHECK(labels(shelf).back() == HintLabel::Undo);
+    HintPage tabs = shelf; // the keys on the shelf tabs: Enter shows one, LB/RB change the shelf
+    tabs.shelves = true;
+    CHECK((labels(tabs) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Shelves, HintLabel::Menu, HintLabel::Undo}));
+    CHECK(app::nav::hint_items(tabs)[1].button == app::nav::Button::TabNext);
+    // The top row's shelves while games run: Choose, LB/RB Shelves, Menu (the pages); else no bar there.
+    HintPage row;
+    row.stage = true;
+    CHECK(labels(row).empty());
+    row.row = true;
+    CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Shelves, HintLabel::Menu}));
+    CHECK(app::nav::hint_items(row)[2].button == app::nav::Button::Menu);
+    row.modal = true;
+    CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back}));
+
+    // The keys on the shelf tabs (-2) go back to the carts once they leave the library page's
+    // content (another zone or page, a game started) or the tabs are gone; other places pass.
+    CHECK(app::nav::shelf_detail_focus(-2, true, true) == -2);
+    CHECK(app::nav::shelf_detail_focus(-2, false, true) == -1);
+    CHECK(app::nav::shelf_detail_focus(-2, true, false) == -1);
+    for (int f : {-1, 0, 1}) CHECK(app::nav::shelf_detail_focus(f, false, false) == f);
+    // The selection moves onto the shown shelf only when the shelf (or its carts) changed, it is
+    // not already on it, and no dialog, game, waiting start or Transfer Pak picker uses it.
+    CHECK(app::nav::snap_selection_to_shelf(true, false, false, false, false));
+    CHECK(!app::nav::snap_selection_to_shelf(false, false, false, false, false)); // never every frame
+    CHECK(!app::nav::snap_selection_to_shelf(true, true, false, false, false));
+    CHECK(!app::nav::snap_selection_to_shelf(true, false, true, false, false)); // a dialog is open
+    CHECK(!app::nav::snap_selection_to_shelf(true, false, false, true, false)); // games run
+    CHECK(!app::nav::snap_selection_to_shelf(true, false, false, false, true)); // a start or the picker uses it
     HintPage dlg = shelf;
     dlg.modal = true; // nothing of the page, and no Undo, under a dialog
     CHECK((labels(dlg) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back}));

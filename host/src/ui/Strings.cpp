@@ -622,6 +622,22 @@ constexpr const char32_t* kEnglish[] = {
     U"Num{}",
     U"LT",
     U"RT",
+    // Shelves
+    U"All",
+    U"Game Boy",
+    U"Game Boy Color",
+    U"Game Boy Advance",
+    U"Nintendo 64",
+    U"GameCube",
+    U"All",
+    U"GB",
+    U"GBC",
+    U"GBA",
+    U"N64",
+    U"GC",
+    U"{} · 1 cartridge",
+    U"{0} · {1} cartridges",
+    U"Shelves",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

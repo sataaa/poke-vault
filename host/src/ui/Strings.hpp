@@ -600,6 +600,22 @@ enum class Str : int {
     CapNum,
     PadLt,
     PadRt,
+    // Shelves (in the order of app::Shelf)
+    ShelfAll,
+    ShelfGameBoy,
+    ShelfGameBoyColor,
+    ShelfGameBoyAdvance,
+    ShelfNintendo64,
+    ShelfGameCube,
+    ShelfShortAll,
+    ShelfShortGameBoy,
+    ShelfShortGameBoyColor,
+    ShelfShortGameBoyAdvance,
+    ShelfShortNintendo64,
+    ShelfShortGameCube,
+    TipShelfOne,
+    TipShelfMany,
+    HintShelves,
     Count
 };
 

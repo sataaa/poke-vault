@@ -119,6 +119,8 @@ uint32_t dialog_gb_buttons(uint32_t nav) {
 
 std::vector<HintItem> hint_items(const HintPage& p) {
     if (p.onboarding || p.transfer_pak) return {};
+    if (p.stage && p.row && !p.modal && !p.dex)
+        return {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Menu}};
     if (p.stage && !p.modal && !p.dex) return {};
     std::vector<HintItem> h;
     if (p.modal) {
@@ -132,6 +134,8 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     }
     if (p.dex) {
         h = {{Button::TabNext, HintLabel::Filter}, {Button::Back, HintLabel::Close}};
+    } else if (p.shelf && p.shelves) {
+        h = {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Menu}};
     } else {
         h.push_back({Button::Confirm, p.shelf ? HintLabel::Play : HintLabel::Choose});
         if (p.shelf && p.manage) h.push_back({Button::Extra, HintLabel::Manage});
@@ -140,6 +144,14 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     }
     if (p.undo) h.push_back({Button::Undo, HintLabel::Undo});
     return h;
+}
+
+int shelf_detail_focus(int focus, bool on_library_content, bool tabs) {
+    return focus == -2 && !(on_library_content && tabs) ? -1 : focus;
+}
+
+bool snap_selection_to_shelf(bool shelf_changed, bool selected_shown, bool modal, bool running, bool pending) {
+    return shelf_changed && !selected_shown && !modal && !running && !pending;
 }
 
 HintDevice hint_device(HintDevice before, bool key_pressed, bool pad_pressed, ControllerKind pad_kind) {

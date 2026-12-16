@@ -204,7 +204,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -248,6 +248,7 @@ public:
             else if (o.what == "gba") gba();
             else if (o.what == "looks") looks();
             else if (o.what == "controls") controls();
+            else if (o.what == "shelves") shelves();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "sgb") sgb();
@@ -3459,6 +3460,140 @@ private:
         say("PASS window controls");
     }
 
+    // The cartridge row by console: every shelf tab on the library page and in the top row (Red
+    // running), at 1280x720 and maximised, in both themes; the shelf picked is there again after a
+    // restart.
+    void shelves() {
+        m_own_appdata = true;
+        int failures = 0;
+        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "n64", "gc"};
+        auto scene = [&](const std::string& what, const std::function<void()>& run) {
+            try {
+                run();
+            } catch (const std::exception& e) {
+                say("  FAIL %s: %s", what.c_str(), e.what());
+                failures++;
+                end_app();
+            }
+        };
+        // What host.log says since this start.
+        auto wait_new = [&](const std::string& what, int seconds) {
+            for (const auto at = Clock::now();;) {
+                const std::string log = log_since_start();
+                if (log.find(what) != std::string::npos) return log;
+                require_app_running();
+                require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
+                Sleep(200);
+            }
+        };
+        // The theme for the next start (the profile, its library and its shelf are kept).
+        auto set_theme = [&](const char* theme) {
+            std::string err;
+            app::Json j = app::Json::parse(text_of(paths.config()), &err);
+            j.set("theme", theme);
+            std::ofstream(paths.config(), std::ios::binary) << j.dump();
+        };
+        // The tokens: wait for the shelf (the discs come last), then each shelf, Game Boy Advance last.
+        std::wstring chain = L" --then-open select-pokecolosseum";
+        for (const char* s : kShelves) chain += L",shelf-" + wide(s) + L",wait-9";
+        chain += L",shelf-gba";
+        // Each shelf as the app shows it, at 1280x720 and maximised.
+        auto walk = [&](HWND w, const std::string& page, const std::string& theme, bool games) {
+            int total = 0, sum = 0;
+            for (const char* s : kShelves) {
+                const std::string id = s;
+                const std::string log = wait_new("--then-open shelf-" + id + ": shelf " + id + " shown", 60);
+                const std::string want = "; shown " + id + " (chosen " + id + "), ";
+                const size_t found = log.rfind(want);
+                const std::string line = found == std::string::npos ? last_line(log, "shelves: ")
+                                                                    : log.substr(found, log.find('\n', found) - found);
+                say("  %s %s: %s", page.c_str(), id.c_str(), line.c_str());
+                const size_t at = found == std::string::npos ? std::string::npos : 0;
+                if (at == std::string::npos) {
+                    say("  FAIL %s %s: the %s shelf is not shown", page.c_str(), id.c_str(), id.c_str());
+                    failures++;
+                } else {
+                    const int n = std::atoi(line.c_str() + line.find("), ", at) + 3);
+                    if (id == "all") total = n;
+                    else sum += n;
+                    if (n < 1) {
+                        say("  FAIL %s %s: no carts on the shelf", page.c_str(), id.c_str());
+                        failures++;
+                    }
+                }
+                const std::string name = page + "-" + id + "-" + theme;
+                resize_client(w, 1280, 720);
+                Sleep(1300);
+                if (games) picture_with_games(w, name + "-1280x720");
+                else require(capture(w, name + "-1280x720"), "the picture is empty");
+                PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+                for (const auto t = Clock::now(); !IsZoomed(w) && seconds_since(t) < 5;) Sleep(100);
+                Sleep(1300);
+                if (games) picture_with_games(w, name + "-maximised");
+                else require(capture(w, name + "-maximised"), "the picture is empty");
+                PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+            }
+            say("  %s: All holds %d carts, the consoles' shelves %d", page.c_str(), total, sum);
+            if (total < 1 || total != sum) {
+                say("  FAIL %s: the consoles' shelves do not add up to All", page.c_str());
+                failures++;
+            }
+        };
+        // The library page, light: every tab of the five consoles; Game Boy Advance picked last.
+        scene("library-light", [&] {
+            fresh_profile(true);
+            const HWND w = start(L" --mute" + chain);
+            wait_new("shelves: all gb gbc gba n64 gc;", 90);
+            walk(w, "library", "light", false);
+            // The chain's last token picks Game Boy Advance a second time (after the GameCube).
+            for (const auto at = Clock::now();;) {
+                const std::string log = log_since_start();
+                const size_t first = log.find("--then-open shelf-gba:");
+                if (first != std::string::npos && log.find("--then-open shelf-gba:", first + 1) != std::string::npos) break;
+                require_app_running();
+                require(seconds_since(at) < 30, "the last shelf-gba did not come");
+                Sleep(200);
+            }
+            close_normally(w, 40);
+            std::string err;
+            const std::string kept = app::Json::parse(text_of(paths.config()), &err)["shelf"].as_string();
+            say("  config.json keeps the shelf: %s", kept.c_str());
+            if (kept != "gba") {
+                say("  FAIL the shelf picked is not kept in config.json");
+                failures++;
+            }
+        });
+        // After the restart, dark: the Game Boy Advance shelf again, then every tab.
+        scene("library-dark", [&] {
+            set_theme("ultraball");
+            const HWND w = start(L" --mute" + chain);
+            const std::string log = wait_new("shelves: all gb gbc gba n64 gc;", 90);
+            const std::string first = last_line(log, "shelves: ");
+            say("  after the restart: %s", first.c_str());
+            if (first.find("shown gba (chosen gba)") == std::string::npos) {
+                say("  FAIL the Game Boy Advance shelf is not shown again after the restart");
+                failures++;
+            }
+            resize_client(w, 1280, 720);
+            Sleep(1300);
+            require(capture(w, "library-restart-gba-dark-1280x720"), "the picture is empty");
+            walk(w, "library", "dark", false);
+            close_normally(w, 40);
+        });
+        // The top row with Red running, in both themes: the switcher on each shelf.
+        for (const char* theme : {"light", "dark"}) {
+            scene(std::string("top-row-") + theme, [&] {
+                set_theme(std::string(theme) == "dark" ? "ultraball" : "pokeball");
+                const HWND w = start(L" --play pokered --mute" + chain);
+                wait_live_games(w, 1, 60);
+                walk(w, "top-row", theme, true);
+                close_normally(w, 40);
+            });
+        }
+        if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
+        say("PASS window shelves");
+    }
+
     void gba() {
         m_own_appdata = true;
         static const char* kGames[] = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
@@ -6371,7 +6506,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -6455,6 +6590,8 @@ int window_main(int argc, char** argv) {
     if (o.what == "gamecube-gba" && o.save_b.empty()) return usage_window("gamecube-gba needs --save-b (a Ruby save to copy)");
     if (o.what == "controls" && (o.save_a.empty() || o.save_b.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("controls needs --save-a (Red's save, for Stadium's Transfer Pak), --save-b (a Ruby save to copy), --runtime-dir (with Dolphin) and --roms");
+    if (o.what == "shelves" && (o.runtime.empty() || o.roms.empty()))
+        return usage_window("shelves needs --runtime-dir (with Dolphin, so the GameCube discs are on the shelf) and --roms");
     if (o.what == "looks" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("looks needs --save-a (Red's save, Blue's beside it unless --save-b), --runtime-dir (with mGBA and gpSP under the firewall's block rule) and --roms");
     if ((o.what == "gen3" || o.what == "gen3-start") && (o.gen3_saves.empty() || o.runtime.empty() || o.roms.empty()))
