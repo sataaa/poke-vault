@@ -145,9 +145,11 @@ void HostApp::rebuild_games() {
         if (m_games[i].game.id == selected) m_selected = (int)i;
     }
     m_sv_cart = std::clamp(m_sv_cart, 0, std::max(0, (int)m_games.size() - 1));
-    m_row_focus = std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
+    if (m_row_focus >= 0 || app::shelf_tabs(m_games).empty()) // -1: the shelf switcher, kept while there are shelves
+        m_row_focus = std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
     m_cart_menu = -1;
     m_detail_focus = -1;
+    refresh_shelves(true); // the shelves hold indices into the new carts
     m_dex_rev = 0; // the Pokédex's size follows the games
     PV_LOG("shelf: %zu cartridge(s) from %s", m_games.size(), m_rv.folder.empty() ? "no ROMs folder" : m_rv.folder.c_str());
     const auto sources = app::dex::picture_sources(m_games);

@@ -246,6 +246,14 @@ private:
     void begin_page_change(int dir); // dir +1: to a later tab or a sub-page, -1: back
     void draw_shelf(double alpha, double offset_y);
     void draw_empty_state();
+    // --- shelves: the cartridge row by console (config.json "shelf")
+    void refresh_shelves(bool rebuilt = false);   // the tabs and the carts on the shown shelf, every frame
+    void set_shelf(app::Shelf s, const char* how); // the player's choice: kept in config.json
+    void step_shelf(int dir, const char* how);     // the next (+1) or previous (-1) tab, round
+    bool on_shelf(int game) const;
+    int shelf_pos(int game) const;                 // its place among the shown carts, -1: not shown
+    void draw_shelf_tabs(double y, double alpha, bool live); // the library page's tabs
+    void draw_row_shelves(const RectF& area, bool live);      // the top row's shelf switcher
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
@@ -666,7 +674,12 @@ private:
     int m_selected = 0;
     int m_select_tries = 0; // --then-open select-<id> while the shelf is still being read
     std::string m_select_token; // the select-<id> those tries are for
-    int m_detail_focus = -1; // -1 shelf, 0 Manage save, 1 Play
+    int m_detail_focus = -1; // -2 the shelf tabs, -1 shelf, 0 Manage save, 1 Play
+    std::vector<app::Shelf> m_shelf_tabs;      // All and each console with cartridges; empty: no tabs
+    app::Shelf m_shelf_shown = app::Shelf::All; // the chosen shelf, or All when it has no cartridges now
+    std::vector<int> m_on_shelf;               // the games on the shown shelf, in order
+    int m_shelf_focus = 0;                     // the tab the keys are on (m_detail_focus -2), index into m_shelf_tabs
+    std::string m_shelves_logged;              // what host.log last said of the shelves
     Array<motion::Spring> m_lift;     // each shelf cart's lift (selected, hovered, pressed)
     Array<motion::Spring> m_row_lift; // each top-row cart's rise
     bool m_shelf_snap = false; // the shelf appears at the selected cart instead of sliding to it
@@ -727,7 +740,7 @@ private:
     int m_cart_menu = -1; // game index, -1 = closed
     double m_cart_menu_t = 0;
     int m_cart_item = 0; // 0 on its own, 1 connected
-    int m_row_focus = 0;
+    int m_row_focus = 0; // game index; -1: the shelf switcher left of the carts
     int m_drag_cart = -1;          // the top-row cart being dragged onto the stage, -1: none
     Vec2 m_drag_grab{0, 0};        // where the pointer holds it, from its corner
     RectF m_drag_home;             // its place in the row

@@ -37,6 +37,7 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
         c.title = g["title"].as_string(c.id);
         c.platform = g["system"].as_string(g["platform"].as_string("gb"));
         c.core = g["core"].as_string("");
+        c.console = g["console"].as_string("");
         for (const Json& a : g["accepted"].items()) {
             AcceptedRom r;
             r.label = a["label"].as_string("");
@@ -109,6 +110,53 @@ bool disc_ra_accepted(const CatalogGame& game, const std::string& ra_hash) {
     for (const AcceptedDisc& d : game.discs)
         if (d.ra_hash == ra_hash) return true;
     return false;
+}
+
+namespace {
+constexpr const char* kShelfIds[kShelfCount] = {"all", "gb", "gbc", "gba", "n64", "gc"};
+} // namespace
+
+Shelf shelf_of(const CatalogGame& game) {
+    const Shelf s = shelf_from_id(game.console.empty() ? game.platform : game.console);
+    return s == Shelf::All ? Shelf::GameBoy : s; // a system without a shelf of its own: with the Game Boy
+}
+
+const char* shelf_id(Shelf s) {
+    const int i = (int)s;
+    return i >= 0 && i < kShelfCount ? kShelfIds[i] : kShelfIds[0];
+}
+
+Shelf shelf_from_id(const std::string& id) {
+    for (int i = 0; i < kShelfCount; i++)
+        if (id == kShelfIds[i]) return (Shelf)i;
+    return Shelf::All;
+}
+
+std::vector<Shelf> shelf_tabs(const std::vector<InstalledGame>& games) {
+    bool owned[kShelfCount] = {};
+    int consoles = 0;
+    for (const InstalledGame& g : games) {
+        const int s = (int)shelf_of(g.game);
+        if (!owned[s]) owned[s] = true, consoles++;
+    }
+    if (consoles < 2) return {};
+    std::vector<Shelf> tabs{Shelf::All};
+    for (int i = 1; i < kShelfCount; i++)
+        if (owned[i]) tabs.push_back((Shelf)i);
+    return tabs;
+}
+
+Shelf shown_shelf(Shelf chosen, const std::vector<Shelf>& tabs) {
+    for (Shelf s : tabs)
+        if (s == chosen) return chosen;
+    return Shelf::All;
+}
+
+std::vector<int> shelf_games(const std::vector<InstalledGame>& games, Shelf shelf) {
+    std::vector<int> out;
+    for (size_t i = 0; i < games.size(); i++)
+        if (shelf == Shelf::All || shelf_of(games[i].game) == shelf) out.push_back((int)i);
+    return out;
 }
 
 CartLabel cart_label(const std::string& title) {

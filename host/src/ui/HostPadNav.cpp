@@ -288,13 +288,22 @@ void HostApp::draw_hint_bar() {
     page.scroll = m_modal == Modal::Achievements && m_rp_focus == 1;
     page.dex = m_dex_open;
     page.stage = running() && m_tab == Tab::Library;
+    if (page.stage && m_zone == Zone::Row && !m_shelf_tabs.empty() && page_has_keys()) {
+        // The keys on the top row's shelves: LB/RB change the shelf there, Menu reaches the pages.
+        // Only where the bar is clear of every game picture.
+        const RectF bar{0, page_h() - px(24 + 34 + 6), px(620), px(34 + 12)};
+        page.row = true;
+        for (const auto& h : m_hh)
+            if (h->screen.w > 0 && h->screen.intersects(bar)) page.row = false;
+    }
     page.shelf = m_tab == Tab::Library && !running() && !m_games.empty();
+    page.shelves = page.shelf && m_zone == Zone::Content && m_detail_focus == -2 && !m_shelf_tabs.empty();
     page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.handheld();
     page.undo = undo_acts();
     page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
     const std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
     if (m_opts.data_dir) { // for the checks: what the bar lists, when that changes
-        static const char* names[] = {"Play", "Choose", "Back", "Close", "Tabs", "Menu", "Manage", "Filter", "Undo", "Scroll"};
+        static const char* names[] = {"Play", "Choose", "Back", "Close", "Tabs", "Menu", "Manage", "Filter", "Undo", "Scroll", "Shelves"};
         uint64 key = 1;
         std::string list;
         for (const auto& it : items) {
@@ -336,6 +345,7 @@ void HostApp::draw_hint_bar() {
         case L::Manage: return tr(Str::HintManage);
         case L::Filter: return tr(Str::HintFilter);
         case L::Scroll: return tr(Str::HintScroll);
+        case L::Shelves: return tr(Str::HintShelves);
         default: return tr(Str::HintUndo);
         }
     };

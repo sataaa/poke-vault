@@ -35,6 +35,7 @@ struct AcceptedDisc {
 struct CatalogGame {
     std::string id, title;
     std::string platform;   // the system: "gb", "gba", "n64" or "gc"
+    std::string console;    // the console it was made for, when it is not the system's own ("gbc"), else empty
     std::string core;       // "gambatte", "mgba", "mupen64plus_next", "dolphin"
     std::vector<AcceptedRom> accepted;
     std::vector<AcceptedDisc> discs;             // a GameCube game's discs
@@ -93,6 +94,22 @@ struct InstalledGame {
     DiscRa ra_state() const { return disc_ra_state(game, ra_hash); }
     bool folder_missing = false; // the ROMs folder is not there now: shown greyed, not playable
 };
+
+// The shelves of the cartridge row: one per console the player has games for, and All.
+enum class Shelf { All, GameBoy, GameBoyColor, GameBoyAdvance, Nintendo64, GameCube };
+constexpr int kShelfCount = 6;
+// The console a game stands with: its catalogue "console" when it has one, else its system.
+Shelf shelf_of(const CatalogGame& game);
+// As stored in config.json: "all", "gb", "gbc", "gba", "n64", "gc". Unknown: All.
+const char* shelf_id(Shelf s);
+Shelf shelf_from_id(const std::string& id);
+// The shelf tabs to show: All, then each console with at least one cartridge, in a fixed order.
+// Empty when the cartridges are of one console (or none): no tabs then.
+std::vector<Shelf> shelf_tabs(const std::vector<InstalledGame>& games);
+// The shelf shown: the chosen one when it has a tab, else All (the choice itself is kept).
+Shelf shown_shelf(Shelf chosen, const std::vector<Shelf>& tabs);
+// The cartridges on a shelf, as indices into `games`, in order.
+std::vector<int> shelf_games(const std::vector<InstalledGame>& games, Shelf shelf);
 
 // "Pokémon Red Version" -> {"Pokémon", "Red"}; text after ':' and a trailing " Version" are dropped.
 struct CartLabel {
