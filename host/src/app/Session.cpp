@@ -170,6 +170,16 @@ int Session::gba_menus_blocked() const {
     return m_impl->dolphin ? m_impl->dolphin->menus_blocked() : 0;
 }
 
+int Session::gba_clicks() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->dolphin ? m_impl->dolphin->gba_clicks() : 0;
+}
+
+void Session::reset_gba() {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    if (m_impl->dolphin) m_impl->dolphin->reset_gba();
+}
+
 void* Session::game_window() const {
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
     if (m_impl->dolphin) return m_impl->dolphin->window();
@@ -1037,6 +1047,7 @@ void Session::dolphin_worker() {
     launch.disc = g.source.file;
     launch.session_dir = session_dir;
     launch.gba = cart != nullptr;
+    launch.gba_reset_vk = dolphin::gba_reset_key(cfg);
     launch.owner = (HWND)rt.owner;
     platform::DolphinProcess* dp = nullptr;
     {

@@ -1315,6 +1315,8 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
     // The first item focused: this game alone on the whole screen, or back to the stage.
     out.push_back({MenuItem::Fullscreen, -1, 0, tr(solo() == &h ? Str::LeaveFullscreen : Str::Fullscreen)});
     if (is_n64(h.game)) { // its controllers find their ports by themselves
+        // A GameCube game's Game Boy Advance in port 2: its power switch, off and on again.
+        if (h.session && h.session->gba_window_shown()) out.push_back({MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)});
         out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
         return out;
     }
@@ -1444,6 +1446,11 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
                     const Vec2 dx{-sx * l * in, 0}, dy{0, -sy * l * in};
                     LineString{corner + dx, corner, corner + dy}.draw(LineStyle::RoundCap, px(2.4), t.ink_muted);
                 }
+        } else if (e.kind == MenuItem::GbaRestart) {
+            // A power switch: a ring open at the top with a bar through the gap.
+            const Vec2 c{tx + px(17), ir.center().y};
+            Circle{c, px(10)}.drawArc(30_deg, 300_deg, px(1.2), px(1.2), t.ink_muted);
+            Line{c + Vec2{0, -px(13)}, c + Vec2{0, -px(2)}}.draw(LineStyle::RoundCap, px(2.4), t.ink_muted);
         } else if (e.kind == MenuItem::Controller) {
             const RectF padicon{tx, ir.center().y - px(11), px(34), px(22)};
             padicon.rounded(px(11)).draw(t.ink_muted);
@@ -1478,6 +1485,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             close_handheld_menu();
             g_ui.play(Sfx::Tick);
             break;
+        case MenuItem::GbaRestart: restart_gba(h); break;
         case MenuItem::Controller:
             m_menu_controllers = !m_menu_controllers;
             m_menu_partners = false;

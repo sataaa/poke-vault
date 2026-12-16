@@ -184,6 +184,12 @@ public:
     // Sapphire and Emerald, dropped for FireRed and LeafGreen). Nothing is
     // created when it is refused.
     SaveEdit import_save(const std::string& game_id, const fs::path& file, std::string* new_id, std::string* err);
+    // A GameCube game's memory card file (.gci) replaces the game's own save: it must be a whole
+    // file (its block count matches its length) whose game code and maker are those of one of
+    // `disc_ids` ("GC6E01"). Refused while the save is in use. The bytes it had become its newest
+    // backup first (`backup`: that file, empty when it had none). Nothing changes when it is refused.
+    SaveEdit import_own_save(const std::string& game_id, const fs::path& file, const std::vector<std::string>& disc_ids,
+                             std::string* err, fs::path* backup = nullptr);
     // Writes the canonical bytes to `dest`. Allowed while the save is in use. A Gen 3 save is
     // written as the plain 128 KiB flash, without its clock.
     SaveEdit export_save(const std::string& save_id, const fs::path& dest, std::string* err);

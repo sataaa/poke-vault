@@ -110,6 +110,93 @@ HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pre
     return HostKeyRoute::Take;
 }
 
+void set_key_bit(KeyBits& bits, int c) {
+    if (c > 0 && c < 256) bits[(size_t)c / 64] |= 1ull << (c % 64);
+}
+
+bool key_bit(const KeyBits& bits, int c) { return c > 0 && c < 256 && (bits[(size_t)c / 64] >> (c % 64) & 1); }
+
+int dinput_key(int vk) {
+    // Set 1 scan codes, +0x80 for the extended keys (DirectInput's DIK_ codes).
+    static constexpr unsigned char letters[26] = {0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
+                                                  0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C};
+    static constexpr unsigned char numpad[10] = {0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49};
+    if (vk >= 'A' && vk <= 'Z') return letters[vk - 'A'];
+    if (vk >= '1' && vk <= '9') return 0x02 + (vk - '1');
+    if (vk == '0') return 0x0B;
+    if (vk >= 0x60 && vk <= 0x69) return numpad[vk - 0x60];
+    if (vk >= 0x70 && vk <= 0x79) return 0x3B + (vk - 0x70); // F1-F10
+    switch (vk) {
+    case 0x7A: return 0x57; // F11
+    case 0x7B: return 0x58; // F12
+    case 0x08: return 0x0E;
+    case 0x09: return 0x0F;
+    case 0x0D: return 0x1C;
+    case 0x10: case 0xA0: return 0x2A; // Shift, left Shift
+    case 0xA1: return 0x36;
+    case 0x11: case 0xA2: return 0x1D; // Ctrl, left Ctrl
+    case 0xA3: return 0x9D;
+    case 0x20: return 0x39;
+    case 0x21: return 0xC9;
+    case 0x22: return 0xD1;
+    case 0x23: return 0xCF;
+    case 0x24: return 0xC7;
+    case 0x25: return 0xCB;
+    case 0x26: return 0xC8;
+    case 0x27: return 0xCD;
+    case 0x28: return 0xD0;
+    case 0x2D: return 0xD2;
+    case 0x2E: return 0xD3;
+    case 0x5D: return kDikApps;
+    case 0x6A: return 0x37;
+    case 0x6B: return 0x4E;
+    case 0x6D: return 0x4A;
+    case 0x6E: return 0x53;
+    case 0x6F: return 0xB5;
+    case 0xBA: return 0x27;
+    case 0xBB: return 0x0D;
+    case 0xBC: return 0x33;
+    case 0xBD: return 0x0C;
+    case 0xBE: return 0x34;
+    case 0xBF: return 0x35;
+    case 0xC0: return 0x29;
+    case 0xDB: return 0x1A;
+    case 0xDC: return 0x2B;
+    case 0xDD: return 0x1B;
+    case 0xDE: return 0x28;
+    default: return -1;
+    }
+}
+
+void set_pad_key(KeyBits& bits, int vk) {
+    if (vk == 0x10) set_key_bit(bits, 0x36); // the generic Shift and Ctrl: the right keys as well
+    if (vk == 0x11) set_key_bit(bits, 0x9D);
+    set_key_bit(bits, dinput_key(vk));
+}
+
+int dinput_key_of_scan(unsigned scan, bool extended) { return (int)(scan & 0x7F) | (extended ? 0x80 : 0); }
+
+bool take_gc_window_key(int c, bool down, bool shift, GcFront front, const KeyBits& tv_keys, const KeyBits& gba_keys, bool& f10_held) {
+    // Any F10 release ends a held Shift+F10, whichever window is in front; only the Game Boy
+    // Advance's own is taken.
+    if (!down && c == kDikF10) {
+        const bool held = f10_held;
+        f10_held = false;
+        if (held && front == GcFront::Gba) return true;
+    }
+    if (front == GcFront::None) return false;
+    if (front == GcFront::Gba) {
+        if (c == kDikApps) return true;
+        if (c == kDikF10 && down && (shift || f10_held)) {
+            f10_held = true;
+            return true;
+        }
+    }
+    if (!down) return false;
+    if (front == GcFront::Tv) return key_bit(gba_keys, c) && !key_bit(tv_keys, c);
+    return key_bit(tv_keys, c) && !key_bit(gba_keys, c);
+}
+
 Bindings default_bindings() {
     Bindings b;
     // Keyboard: X/Z for A/B (A on the right, as on the handheld), Enter/Backspace for Start/Select.

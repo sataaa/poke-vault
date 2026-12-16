@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "Catalogue.hpp"
 #include "InputMap.hpp"
 #include "RetroArchConfig.hpp"
 
@@ -65,7 +66,7 @@ std::string dolphin_ini(const SessionConfig& c);
 std::string qt_ini(const SessionConfig& c);
 std::string gcpad_ini(const SessionConfig& c);
 std::string gba_ini(const SessionConfig& c);
-std::string hotkeys_ini();
+std::string hotkeys_ini(const SessionConfig& c);
 std::string dsu_client_ini();
 std::string achievements_ini(const SessionConfig& c);
 
@@ -124,6 +125,34 @@ struct GciAdoption {
     std::string error;
 };
 GciAdoption adopt_gci(const fs::path& memcard, const std::string& disc_id, const fs::path& working, const std::vector<uint8_t>& before);
+
+// The discs whose memory card file a game takes: the disc on the shelf (its game ID), or every disc
+// of the game when its ID is not known.
+std::vector<std::string> save_disc_ids(const InstalledGame& g);
+// The name a memory card file is exported under: Dolphin's own name for it ("01-GC6E-pokemon_colosseum.gci"),
+// which Dolphin and memory card managers read, else `fallback` with ".gci".
+std::string gci_export_name(const std::vector<uint8_t>& gci, const std::string& fallback);
+// What a memory card file says about itself: its blocks, the game's comment (printable ASCII only)
+// and when it was last written ("YYYY-MM-DD HH:MM", from the header's seconds since 2000).
+struct GciInfo {
+    bool whole = false;
+    int blocks = 0;
+    std::string comment, modified;
+};
+GciInfo gci_info(const std::vector<uint8_t>& gci);
+
+// Colosseum, XD and Box trade or deposit only with a Game Boy Advance game saved inside a Pokémon
+// Center. Before such a game starts with a Game Boy Advance in port 2 the player is reminded,
+// unless they asked not to be again (`dont_show`).
+bool center_reminder(const CatalogGame& gc_game, bool gba_in_port, bool dont_show);
+
+// The key Dolphin's "GBA Core/Reset" hotkey is bound to in the session: F13 (on no usual keyboard,
+// so no player presses it by chance), or the first of F14-F24 none of the player's keys is; 0 when
+// all are taken. The host sends it to restart the Game Boy Advance. Pads never get F13-F24
+// (key_name has no name for them).
+constexpr int kGbaResetKey = 0x7C; // VK_F13
+int gba_reset_key(const SessionConfig& c);
+std::string reset_key_name(int vk); // "F13".."F24", empty for any other key
 
 // Pokémon Box reads the Pokédex number of a Pokémon deposited from Ruby or Sapphire as its National
 // number unless that save has the National Pokédex (`national`: gen3::national_dex), so its species

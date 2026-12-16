@@ -171,6 +171,10 @@ public:
     bool owns_window(void* window) const;
     // Right-clicks kept from the Game Boy Advance window's menu (for the checks).
     int gba_menus_blocked() const;
+    // Clicks on the Game Boy Advance screen (each put its window in front).
+    int gba_clicks() const;
+    // Restarts the Game Boy Advance in port 2 (Dolphin's own reset, through its hotkey).
+    void reset_gba();
 
     SessionPhase phase() const { return m_phase.load(); }
     AchievementsNote achievements_note() const { return m_ra_note.load(); }

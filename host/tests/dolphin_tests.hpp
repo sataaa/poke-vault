@@ -321,8 +321,28 @@ inline void test_dolphin_session_files() {
     // The Game Boy Advance save Dolphin opens: the ROM's name, port 2.
     CHECK(gba_save_name(c.gba->rom) == "Pokemon - Ruby Version (USA, Europe) (Rev 2)-2.sav");
     CHECK(gba_save_name("D:/roms/Emerald.gba") == "Emerald-2.sav");
-    // No hotkey at all (Dolphin's defaults would take M and the number pad).
-    CHECK(hotkeys_ini() == "[Hotkeys]\nDevice = DInput/0/Keyboard Mouse\n");
+    // One hotkey only (Dolphin's defaults would take M and the number pad): the Game Boy Advance's
+    // reset, on F13, which the host sends for "Restart the Game Boy Advance".
+    CHECK(hotkeys_ini(c) == "[Hotkeys]\nDevice = DInput/0/Keyboard Mouse\nGBA Core/Reset = `F13`\n");
+    CHECK(gba_reset_key(c) == kGbaResetKey && reset_key_name(kGbaResetKey) == "F13" && reset_key_name(0x87) == "F24");
+    CHECK(reset_key_name(0x7B).empty() && reset_key_name(0x88).empty());
+    // The pads' keys stop at F12: F13-F24 are left to the reset key.
+    CHECK(key_name(0x70) == "F1" && key_name(0x7B) == "F12" && key_name(kGbaResetKey).empty() && key_name(0x87).empty());
+    for (const std::string& k : gc_pad_keys(c)) CHECK(k != "F13");
+    for (const std::string& k : gba_pad_keys(c)) CHECK(k != "F13");
+    // The player bound F13 (and F14) to buttons: the reset takes the first free one, F15, and no pad gets them.
+    SessionConfig f13 = c;
+    f13.keys[0] = 0x7C;
+    f13.keys[3] = 0x7D;
+    CHECK(gba_reset_key(f13) == 0x7E && has_line(hotkeys_ini(f13), "GBA Core/Reset = `F15`"));
+    for (const std::string& k : gc_pad_keys(f13)) CHECK(k != "F13" && k != "F14" && k != "F15");
+    for (const PadBinding& b : gc_pad_bindings(f13)) CHECK(b.vk != 0x7C && b.vk != 0x7D);
+    // F13-F20 on the eight buttons: F21.
+    SessionConfig all = c;
+    for (size_t i = 0; i < all.keys.size(); i++) all.keys[i] = 0x7C + (int)i;
+    CHECK(gba_reset_key(all) == 0x7C + (int)all.keys.size());
+    for (size_t i = 0; i < all.keys.size(); i++) all.keys[i] = 0x80 + (int)i; // F17-F24 taken, F13 free
+    CHECK(gba_reset_key(all) == 0x7C);
     CHECK(has_line(dsu_client_ini(), "Enabled = False"));
     // The window places: the TV's geometry and the frameless tool window of port 2.
     const std::string qt = qt_ini(c);
@@ -595,6 +615,207 @@ inline void test_box_warning_and_gba_place() {
     CHECK(wide.w == 720 && wide.h == 480 && wide.x >= tv.x + tv.w);
     const StageRect s2 = gba_in_solo(StageRect{0, 0, 1440, 1080}, 1440, 1080, 16);
     CHECK(s2.w == 360 && s2.x + s2.w == 1440 - 16 && s2.y + s2.h == 1080 - 16);
+}
+
+// A GameCube game's memory card file in the Saves tab: import (the disc's own, whole, a backup of the
+// one before first, never while in use), export under Dolphin's name, what the file says; the
+// Pokémon Center reminder's rule.
+inline void test_memory_card_import_export() {
+    g_test = "memory card import and export";
+    using namespace app::dolphin;
+    app::DataPaths paths{fresh_dir("gci-import")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    app::InstalledGame box, red;
+    box.game.id = "pokeboxrs";
+    box.game.platform = "gc";
+    box.game.gba_port_games = {"pokeruby"};
+    box.game.discs = {{"Box (Europe)", "GPXP01", 1, "", 0}, {"Box (USA)", "GPXE01", 1, "", 0}};
+    box.disc_id = "GPXP01";
+    red.game.id = "pokered";
+    red.game.platform = "gb";
+    lib.set_installed({box, red});
+    const std::string id = lib.cartridge_save("pokeboxrs");
+    const fs::path dir = fresh_dir("gci-files");
+    const auto first = fake_gci("GPXP", "01", "pokemon_rs_memory_box", 3, 0x11);
+    const auto second = fake_gci("GPXP", "01", "pokemon_rs_memory_box", 3, 0x22);
+    write_bytes(dir / "first.gci", first);
+    write_bytes(dir / "second.gci", second);
+    // The disc on the shelf decides; with its ID unknown, any disc of the game.
+    CHECK((save_disc_ids(box) == std::vector<std::string>{"GPXP01"}));
+    app::InstalledGame unknown = box;
+    unknown.disc_id.clear();
+    CHECK((save_disc_ids(unknown) == std::vector<std::string>{"GPXP01", "GPXE01"}));
+    // A first import: no backup (nothing was there).
+    fs::path backup;
+    CHECK(lib.import_own_save("pokeboxrs", dir / "first.gci", save_disc_ids(box), &err, &backup) == app::SaveEdit::Ok);
+    bool read = false;
+    CHECK(platform::read_bytes(lib.canonical_path(id), &read) == first && read && backup.empty());
+    CHECK(lib.record(id)->imported_from == "first.gci");
+    CHECK(lib.cartridge_save("pokeboxrs") == id && lib.saves_for_game("pokeboxrs").empty()); // still its one own save
+    // A second: the first becomes the newest backup.
+    CHECK(lib.import_own_save("pokeboxrs", dir / "second.gci", save_disc_ids(box), &err, &backup) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(id), &read) == second && !backup.empty() && platform::read_bytes(backup, &read) == first);
+    CHECK(lib.list_backups(id).size() == 1);
+    // Refused, and nothing changes: another region's disc, another game, a damaged file, not a .gci, in use, not a GameCube game.
+    write_bytes(dir / "usa.gci", fake_gci("GPXE", "01", "pokemon_rs_memory_box", 3, 0x33));
+    CHECK(lib.import_own_save("pokeboxrs", dir / "usa.gci", save_disc_ids(box), &err, &backup) == app::SaveEdit::WrongGame);
+    CHECK(lib.import_own_save("pokeboxrs", dir / "usa.gci", save_disc_ids(unknown), &err, &backup) == app::SaveEdit::Ok); // either disc
+    CHECK(lib.import_own_save("pokeboxrs", dir / "second.gci", save_disc_ids(box), &err, &backup) == app::SaveEdit::Ok);
+    write_bytes(dir / "colo.gci", fake_gci("GC6E", "01", "pokemon_colosseum", 3, 0x44));
+    write_bytes(dir / "maker.gci", fake_gci("GPXP", "8P", "pokemon_rs_memory_box", 3, 0x44));
+    CHECK(lib.import_own_save("pokeboxrs", dir / "colo.gci", save_disc_ids(box), &err, nullptr) == app::SaveEdit::WrongGame);
+    CHECK(lib.import_own_save("pokeboxrs", dir / "maker.gci", save_disc_ids(box), &err, nullptr) == app::SaveEdit::WrongGame);
+    auto damaged = second;
+    damaged[0x39] = 2;
+    write_bytes(dir / "damaged.gci", damaged);
+    CHECK(lib.import_own_save("pokeboxrs", dir / "damaged.gci", save_disc_ids(box), &err, nullptr) == app::SaveEdit::WrongSize);
+    write_bytes(dir / "save.sav", std::vector<uint8_t>(0x8000, 1));
+    CHECK(lib.import_own_save("pokeboxrs", dir / "save.sav", save_disc_ids(box), &err, nullptr) == app::SaveEdit::WrongSize);
+    CHECK(lib.import_own_save("pokeboxrs", dir / "missing.gci", save_disc_ids(box), &err, nullptr) == app::SaveEdit::Unreadable);
+    CHECK(lib.import_own_save("pokered", dir / "second.gci", {"GPXP01"}, &err, nullptr) == app::SaveEdit::WrongGame);
+    CHECK(lib.acquire(id, "pokeboxrs-1", fresh_dir("gci-session") / "x.gci"));
+    CHECK(lib.import_own_save("pokeboxrs", dir / "first.gci", save_disc_ids(box), &err, nullptr) == app::SaveEdit::Locked);
+    lib.release(id);
+    CHECK(platform::read_bytes(lib.canonical_path(id), &read) == second);
+    // Export: the file as it is, under Dolphin's own name.
+    CHECK(lib.export_save(id, dir / "out.gci", &err) == app::SaveEdit::Ok && platform::read_bytes(dir / "out.gci", &read) == second);
+    CHECK(gci_export_name(second, "Pokémon Box") == "01-GPXP-pokemon_rs_memory_box.gci");
+    CHECK(gci_export_name(std::vector<uint8_t>(10), "Pokémon Box: Ruby/Sapphire") == "Pokémon Box_ Ruby_Sapphire.gci");
+    CHECK(gci_export_name(damaged, "Box") == "Box.gci");
+    // What it says: blocks, comment, time written.
+    auto described = second;
+    const uint32_t comment_at = 0x100, secs = 86400u * 366 + 3600 * 13 + 60 * 5; // 2001-01-01 13:05
+    for (int i = 0; i < 4; i++) {
+        described[0x3C + i] = (uint8_t)(comment_at >> (24 - 8 * i));
+        described[0x28 + i] = (uint8_t)(secs >> (24 - 8 * i));
+    }
+    const std::string l1 = "Pokemon Box", l2 = "Memory Box   ";
+    std::fill(described.begin() + 64 + comment_at, described.begin() + 64 + comment_at + 64, (uint8_t)0);
+    std::copy(l1.begin(), l1.end(), described.begin() + 64 + comment_at);
+    std::copy(l2.begin(), l2.end(), described.begin() + 64 + comment_at + 32);
+    const GciInfo info = gci_info(described);
+    CHECK(info.whole && info.blocks == 3 && info.comment == "Pokemon Box · Memory Box" && info.modified == "2001-01-01 13:05");
+    CHECK(!gci_info(damaged).whole && gci_info({}).blocks == 0);
+    // The reminder: a GameCube game that takes a Game Boy Advance, one in port 2, not turned off.
+    CHECK(center_reminder(box.game, true, false));
+    CHECK(!center_reminder(box.game, false, false) && !center_reminder(box.game, true, true));
+    app::CatalogGame stadium;
+    stadium.platform = "n64";
+    stadium.gba_port_games = {"pokeruby"};
+    CHECK(!center_reminder(stadium, true, false) && !center_reminder(red.game, true, false));
+    // Its "Don't show again", kept in config.json (off when the file is older than it).
+    app::Config cfg;
+    cfg.profile_name = "Ash";
+    cfg.center_reminder_off = true;
+    const fs::path cfg_file = fresh_dir("center-config") / "config.json";
+    CHECK(app::save_config(cfg_file, cfg, &err));
+    app::Config back;
+    CHECK(app::load_config(cfg_file, &back, &err) && back.center_reminder_off);
+    write_file(cfg_file, "{\"version\":1,\"profileName\":\"Ash\"}");
+    CHECK(app::load_config(cfg_file, &back, &err) && !back.center_reminder_off);
+}
+
+// A GameCube game's two windows: each pad's keys only to its own window, the Game Boy Advance
+// window's menu keys taken. Keys are matched by the DirectInput code Dolphin reads.
+inline void test_gamecube_window_keys() {
+    g_test = "gamecube window keys";
+    using app::GcFront;
+    // The codes: letters, the number pad (Num Lock on or off), arrows (extended), Shift and Ctrl.
+    CHECK(app::dinput_key('X') == 0x2D && app::dinput_key('M') == 0x32 && app::dinput_key('1') == 0x02 && app::dinput_key('0') == 0x0B);
+    CHECK(app::dinput_key(0x68) == 0x48 && app::dinput_key(0x26) == 0xC8 && app::dinput_key(0x0D) == 0x1C && app::dinput_key(0x6F) == 0xB5);
+    CHECK(app::dinput_key(0x10) == 0x2A && app::dinput_key(0xA0) == 0x2A && app::dinput_key(0xA1) == 0x36);
+    CHECK(app::dinput_key(0x11) == 0x1D && app::dinput_key(0xA2) == 0x1D && app::dinput_key(0xA3) == 0x9D);
+    CHECK(app::dinput_key(0x7B) == 0x58 && app::dinput_key(0x7C) == -1 && app::dinput_key(0) == -1);
+    CHECK(app::dinput_key_of_scan(0x48, false) == 0x48 && app::dinput_key_of_scan(0x48, true) == 0xC8 && app::dinput_key_of_scan(0x5D, true) == app::kDikApps);
+    CHECK(app::dinput_key(0x5D) == app::kDikApps && app::dinput_key(0x79) == app::kDikF10);
+    app::KeyBits tv{}, gba{};
+    for (int vk : {(int)'X', 0x26 /*Up*/, 0x10 /*Shift*/, 0x11 /*Ctrl*/, (int)'B'}) app::set_pad_key(tv, vk);
+    for (int vk : {(int)'M', 0x68 /*Num8*/, 0x64 /*Num4*/, (int)'B'}) app::set_pad_key(gba, vk); // B in both: never taken
+    CHECK(app::key_bit(tv, 0x2D) && !app::key_bit(tv, 0x32) && !app::key_bit(tv, 0) && !app::key_bit(tv, 300));
+    // The generic Shift and Ctrl hold both left and right keys.
+    CHECK(app::key_bit(tv, 0x2A) && app::key_bit(tv, 0x36) && app::key_bit(tv, 0x1D) && app::key_bit(tv, 0x9D));
+    bool f10 = false;
+    auto take = [&](int code, bool down, bool shift, GcFront f) { return app::take_gc_window_key(code, down, shift, f, tv, gba, f10); };
+    const int X = 0x2D, M = 0x32, B = 0x30, Q = 0x10, up = 0xC8, num8 = 0x48, num4 = 0x4B, left = 0xCB;
+    // The TV in front: the Game Boy Advance's presses are taken, its own and other keys go on.
+    CHECK(take(M, true, false, GcFront::Tv) && take(num8, true, false, GcFront::Tv));
+    CHECK(!take(X, true, false, GcFront::Tv) && !take(up, true, false, GcFront::Tv) && !take(B, true, false, GcFront::Tv));
+    CHECK(!take(Q, true, false, GcFront::Tv) && !take(app::kDikApps, true, false, GcFront::Tv) && !take(app::kDikF10, true, true, GcFront::Tv));
+    // Num Lock off: number pad 8 and 4 send VK_UP and VK_LEFT but their scan codes are not extended:
+    // still the Game Boy Advance's D-pad (taken with the TV in front), never the GameCube's arrows.
+    CHECK(take(app::dinput_key_of_scan(0x48, false), true, false, GcFront::Tv) && take(app::dinput_key_of_scan(0x4B, false), true, false, GcFront::Tv));
+    CHECK(!take(app::dinput_key_of_scan(0x48, false), true, false, GcFront::Gba) && !take(num4, true, false, GcFront::Gba));
+    // The real arrows are the GameCube's (extended): kept from the Game Boy Advance; left is no pad's.
+    CHECK(take(app::dinput_key_of_scan(0x48, true), true, false, GcFront::Gba) && !take(left, true, false, GcFront::Gba));
+    // Right Shift or Ctrl count as the GameCube's Shift or Ctrl.
+    CHECK(take(0x36, true, false, GcFront::Gba) && take(0x9D, true, false, GcFront::Gba) && !take(0x36, true, false, GcFront::Tv));
+    // Releases always go on (a key pressed before the focus moved must not stay down).
+    CHECK(!take(M, false, false, GcFront::Tv) && !take(X, false, false, GcFront::Gba));
+    // The Game Boy Advance in front: the GameCube pad's presses are taken, its own go on.
+    CHECK(take(X, true, false, GcFront::Gba) && take(up, true, false, GcFront::Gba));
+    CHECK(!take(M, true, false, GcFront::Gba) && !take(B, true, false, GcFront::Gba) && !take(0x64 /*F13*/, true, false, GcFront::Gba));
+    // Its menu keys: the Menu key (press and release), Shift+F10 and that F10's release.
+    CHECK(take(app::kDikApps, true, false, GcFront::Gba) && take(app::kDikApps, false, false, GcFront::Gba));
+    CHECK(!take(app::kDikF10, true, false, GcFront::Gba) && !f10); // F10 alone goes on
+    CHECK(take(app::kDikF10, true, true, GcFront::Gba) && f10);
+    CHECK(take(app::kDikF10, true, false, GcFront::Gba) && f10); // its repeat, Shift let go first
+    CHECK(take(app::kDikF10, false, false, GcFront::Gba) && !f10);
+    CHECK(!take(app::kDikF10, false, false, GcFront::Gba));
+    // Any F10 release clears a held Shift+F10, whichever window is in front (only the Game Boy
+    // Advance's own release is taken).
+    CHECK(take(app::kDikF10, true, true, GcFront::Gba) && f10);
+    CHECK(!take(app::kDikF10, false, false, GcFront::None) && !f10);
+    CHECK(take(app::kDikF10, true, true, GcFront::Gba) && f10);
+    CHECK(!take(app::kDikF10, false, false, GcFront::Tv) && !f10);
+    CHECK(!take(app::kDikF10, true, false, GcFront::Gba) && !f10); // so the next F10 alone goes on
+    CHECK(!take(M, true, false, GcFront::None) && !take(app::kDikApps, true, false, GcFront::None));
+    // No Game Boy Advance in port 2: an empty key set, nothing kept from the TV.
+    const app::KeyBits none{};
+    CHECK(!app::take_gc_window_key(M, true, false, GcFront::Tv, tv, none, f10) && !app::take_gc_window_key(num8, true, false, GcFront::Tv, tv, none, f10));
+}
+
+// An import of a memory card file the library cannot record: nothing changes (the file it had back,
+// no new backup).
+inline void test_memory_card_import_undone() {
+    g_test = "memory card import undone";
+    using namespace app::dolphin;
+    app::DataPaths paths{fresh_dir("gci-import-undo")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    app::InstalledGame box;
+    box.game.id = "pokeboxrs";
+    box.game.platform = "gc";
+    box.game.discs = {{"Box (Europe)", "GPXP01", 1, "", 0}};
+    box.disc_id = "GPXP01";
+    lib.set_installed({box});
+    const std::string id = lib.cartridge_save("pokeboxrs");
+    const fs::path dir = fresh_dir("gci-undo-files");
+    const auto first = fake_gci("GPXP", "01", "pokemon_rs_memory_box", 3, 0x11);
+    const auto second = fake_gci("GPXP", "01", "pokemon_rs_memory_box", 3, 0x22);
+    write_bytes(dir / "first.gci", first);
+    write_bytes(dir / "second.gci", second);
+    // With no file before: the import is taken back, no file left.
+    fs::path tmp = paths.library();
+    tmp += ".tmp";
+    fs::create_directories(tmp); // library.json's temporary name taken by a folder: it cannot be written
+    fs::path backup;
+    CHECK(lib.import_own_save("pokeboxrs", dir / "first.gci", save_disc_ids(box), &err, &backup) == app::SaveEdit::WriteFailed);
+    CHECK(!fs::exists(lib.canonical_path(id)) && lib.list_backups(id).empty() && lib.record(id)->imported_from.empty());
+    fs::remove_all(tmp);
+    CHECK(lib.import_own_save("pokeboxrs", dir / "first.gci", save_disc_ids(box), &err, &backup) == app::SaveEdit::Ok);
+    // With a file before: it is back as it was, and no backup was added.
+    fs::create_directories(tmp);
+    CHECK(lib.import_own_save("pokeboxrs", dir / "second.gci", save_disc_ids(box), &err, &backup) == app::SaveEdit::WriteFailed);
+    bool read = false;
+    CHECK(platform::read_bytes(lib.canonical_path(id), &read) == first && read);
+    CHECK(lib.list_backups(id).empty() && lib.record(id)->imported_from == "first.gci");
+    fs::remove_all(tmp);
+    app::SaveLibrary disk(paths);
+    disk.load(&err);
+    CHECK(disk.record(id)->imported_from == "first.gci");
 }
 
 } // namespace dolphin_tests

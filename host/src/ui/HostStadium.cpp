@@ -204,6 +204,7 @@ void HostApp::draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& off
 }
 
 void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered) {
+    if (h.game >= 0 && m_games[h.game].game.gamecube()) return draw_gamecube(h, l, offset, powered);
     const Theme& t = T();
     const double k = l.console_scale;
     const RectF body{l.console.x + offset.x, l.console.y + offset.y, l.console.w, l.console.h};
@@ -249,6 +250,90 @@ void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2
         Circle{c, 23 * k}.draw(ColorF{0, 0.45});
         Circle{c, 23 * k}.drawFrame(2.5 * k, 0, plugged ? t.power_led : ColorF{1, 0.22});
         text_center(Format(port + 1), 17 * k / g_ui.u, c, plugged ? ColorF{1} : ColorF{1, 0.45});
+    }
+}
+
+// A GameCube: a cube seen from the front and a little above, its handle at the back of the top,
+// the disc lid on the top (the disc's colour seen through it once the game is in), a memory card
+// in slot A and four controller ports along the front. Port 1 has the controller's plug, port 2
+// the Game Boy Advance cable's when one is plugged in; their cords hang below. Drawn in the same
+// 400 x 150 frame (and the 40 above it) as the Nintendo 64.
+void HostApp::draw_gamecube(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered) {
+    const Theme& t = T();
+    const double k = l.console_scale;
+    const RectF body{l.console.x + offset.x, l.console.y + offset.y, l.console.w, l.console.h};
+    auto at = [&](double x, double y) { return Vec2{body.x + x * k, body.y + y * k}; };
+    auto rect = [&](double x, double y, double w, double hh) { return RectF{body.x + x * k, body.y + y * k, w * k, hh * k}; };
+    const bool in = h.game >= 0 && h.play_t >= g_ui.dur(kConsoleIn);
+    const bool gba = h.game >= 0 && h.session && !h.session->paks().empty();
+    const ColorF top_face = t.console.lerp(ColorF{1, 1, 1}, 0.10), dark = t.console.lerp(ColorF{0, 0, 0}, 0.30);
+
+    // Cords first: they hang from the ports, behind nothing but the page.
+    const double port_y = 108, port_x0 = 110, port_dx = 60;
+    auto cord = [&](int port, const ColorF& c) {
+        const Vec2 from = at(port_x0 + port * port_dx, port_y + 10);
+        const Vec2 to = at(port_x0 + port * port_dx + (port == 0 ? -40 : 46), 150 + 34);
+        Bezier3{from, from + Vec2{0, 40 * k}, to + Vec2{0, -16 * k}, to}.draw(LineStyle::RoundCap, 7 * k, c);
+    };
+    if (h.game >= 0) cord(0, t.controller.lerp(ColorF{0, 0, 0}, 0.2));
+    if (gba) cord(app::dolphin::kGbaPort - 1, t.link_cable);
+
+    // The cube: shadow, the top face going back, the front face.
+    RoundRect{rect(60, -4, 280, 154), 22 * k}.drawShadow(Vec2{0, 14 * k}, 32 * k, 0, t.shadow);
+    // The handle at the back, above the top face.
+    rect(118, -40, 164, 10).rounded(5 * k).draw(dark);
+    for (double x : {118.0, 272.0}) rect(x, -38, 10, 12).rounded(3 * k).draw(dark);
+    const Polygon top{at(60, -2), at(88, -30), at(312, -30), at(340, -2)};
+    top.draw(top_face);
+    top.drawFrame(2 * k, ColorF{1, 0.10});
+    // The disc lid: a round lid seen from above, the disc's colour through it once the game is in.
+    const Ellipse lid{at(200, -16), 88 * k, 11 * k};
+    lid.draw(ColorF{0, 0.22});
+    lid.drawFrame(1.5 * k, ColorF{1, 0.12});
+    if (in) {
+        Ellipse{at(200, -16), 54 * k, 6.5 * k}.draw(game_color(m_games[h.game].game.id));
+        Ellipse{at(200, -16), 10 * k, 1.6 * k}.draw(ColorF{0, 0.35});
+    }
+    const Polygon front = rect(60, -2, 280, 152).rounded(6 * k, 6 * k, 26 * k, 26 * k);
+    front.draw(t.console);
+    front.drawFrame(2 * k, ColorF{1, 0.10});
+    // Power and reset buttons, the power lamp.
+    rect(84, 14, 46, 16).rounded(8 * k).draw(ColorF{1, 0.16});
+    rect(140, 14, 30, 16).rounded(8 * k).draw(ColorF{1, 0.10});
+    const Circle led{at(312, 22), 7 * k};
+    if (powered) {
+        led.drawShadow(Vec2{0, 0}, 9 * k, 0, t.power_led);
+        led.draw(t.power_led);
+    } else {
+        led.draw(hex6(0x8A7F85));
+    }
+    // Two memory card slots; slot A holds the game's memory card (its file lives in the library).
+    for (int slot = 0; slot < 2; slot++) {
+        const RectF r = rect(96 + slot * 128, 46, 80, 14);
+        r.rounded(4 * k).draw(ColorF{0, 0.32});
+        if (slot == 0 && h.game >= 0) rect(108, 40, 56, 12).rounded(2 * k).draw(hex6(0x3B3F4A));
+    }
+    // Four ports; a ring marks the ones with something plugged in.
+    rect(78, 86, 244, 44).rounded(22 * k).draw(ColorF{0, 0.20});
+    for (int port = 0; port < 4; port++) {
+        const Vec2 c = at(port_x0 + port * port_dx, port_y);
+        const bool cable = port == app::dolphin::kGbaPort - 1 && gba;
+        const bool plugged = (port == 0 && h.game >= 0) || cable;
+        Circle{c, 17 * k}.draw(ColorF{0, 0.45});
+        Circle{c, 17 * k}.drawFrame(2.5 * k, 0, plugged ? t.power_led : ColorF{1, 0.22});
+        if (plugged) {
+            // The plug: the controller's round one, the cable's in its own colour.
+            const ColorF pc = cable ? t.link_cable : t.controller;
+            RectF{Arg::center = c, 18 * k, 22 * k}.rounded(5 * k).draw(pc);
+            RectF{Arg::center = c + Vec2{0, -3 * k}, 10 * k, 4 * k}.draw(ColorF{0, 0.35});
+        } else {
+            text_center(Format(port + 1), 15 * k / g_ui.u, c, ColorF{1, 0.45});
+        }
+    }
+    // Which port is which: the numbers above the plugged ones.
+    for (int port = 0; port < 2; port++) {
+        const bool plugged = port == 0 ? h.game >= 0 : gba;
+        if (plugged) text_center(Format(port + 1), 13 * k / g_ui.u, at(port_x0 + port * port_dx, 76), ColorF{1, 0.6});
     }
 }
 

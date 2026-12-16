@@ -43,6 +43,7 @@ struct DolphinLaunch {
     std::string instance_id;
     std::filesystem::path exe, user, disc, session_dir;
     bool gba = false; // a Game Boy Advance in port 2: its window is looked for too
+    int gba_reset_vk = 0; // the key Dolphin's Game Boy Advance reset hotkey is bound to (0: none)
     HWND owner = NULL;
 };
 
@@ -82,6 +83,12 @@ public:
     bool take_still(GameStill& out, uint64_t after_sequence);
     // Right-clicks the cover ate (the menu it keeps away), for the checks.
     int menus_blocked() const { return m_menus_blocked.load(); }
+    // Left clicks on the cover (each put the Game Boy Advance window in front): the host gives that game the keys.
+    int gba_clicks() const { return m_gba_clicks.load(); }
+    // Restarts the Game Boy Advance as its power switch would: the window thread puts its window in
+    // front and presses the key Dolphin's own "GBA Core/Reset" hotkey is bound to in the session.
+    void reset_gba() { m_reset_gba = true; }
+    int gba_resets() const { return m_gba_resets.load(); }
 
     // Gives the windows back and asks Dolphin to stop (WM_CLOSE to the render window: the game
     // stops, the memory card and the Game Boy Advance save are written, Dolphin exits). While
@@ -106,6 +113,7 @@ private:
     void apply_gba();
     bool capture(GameStill* out);
     void make_cover();
+    void press_gba_reset();
     const char* id() const { return m_launch.instance_id.c_str(); }
     static LRESULT CALLBACK cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp);
 
@@ -116,7 +124,8 @@ private:
     std::atomic<HWND> m_hwnd{NULL}, m_gba{NULL}, m_cover{NULL};
     std::atomic<bool> m_ready{false}, m_shown{false}, m_gba_shown{false}, m_close_requested{false};
     std::atomic<int> m_audio{-1};
-    std::atomic<int> m_menus_blocked{0};
+    std::atomic<int> m_menus_blocked{0}, m_gba_clicks{0}, m_gba_resets{0};
+    std::atomic<bool> m_reset_gba{false};
     int64_t m_spawn_ms = 0, m_running_ms = 0, m_last_find_ms = 0;
 
     std::mutex m_mutex; // guards m_want, m_want_gba, m_still

@@ -725,4 +725,115 @@ void HostApp::draw_catch_warn_modal(double scale) {
     m_catch_pass = false;
 }
 
+// ---------------------------------------------------------------------------
+// a GameCube game with a Game Boy Advance in port 2
+// ---------------------------------------------------------------------------
+
+void HostApp::start_gamecube_from_picker(int game, std::vector<app::PakCart> carts) {
+    for (app::PakCart& c : carts) c.port = app::dolphin::kGbaPort; // Colosseum, XD and Box trade through port 2 only
+    if (ask_center_reminder(game, carts)) return;
+    if (ask_box_warning(game, carts)) return;
+    start_session(game, std::move(carts));
+}
+
+void HostApp::clear_center_reminder() {
+    m_center_start = -1;
+    m_center_carts.clear();
+    m_center_dont = false;
+}
+
+bool HostApp::ask_center_reminder(int game, const std::vector<app::PakCart>& carts) {
+    if (game < 0 || game >= (int)m_games.size()) return false;
+    if (!app::dolphin::center_reminder(m_games[game].game, !carts.empty(), m_cfg.center_reminder_off)) return false;
+    if (m_modal != Modal::None) return false;
+    m_center_start = game;
+    m_center_carts = carts;
+    m_center_dont = false;
+    m_modal = Modal::CenterNote;
+    m_modal_t = 0;
+    m_modal_focus = 2; // Start: it only reminds
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("Pokémon Center reminder shown before %s with %s in port 2 (Start focused)", m_games[game].game.id.c_str(),
+           carts[0].game_id.c_str());
+    return true;
+}
+
+void HostApp::draw_center_reminder(double scale) {
+    const Theme& t = T();
+    const double W = page_w(), H = page_h();
+    if (m_center_start < 0 || m_center_start >= (int)m_games.size() || m_center_carts.empty()) {
+        m_modal = Modal::None;
+        return;
+    }
+    const String gc = Unicode::FromUTF8(app::cart_label(m_games[m_center_start].game.title).name);
+    String gba = Unicode::FromUTF8(m_center_carts[0].game_id);
+    for (const auto& g : m_games)
+        if (g.game.id == m_center_carts[0].game_id) gba = Unicode::FromUTF8(app::cart_label(g.game.title).name);
+    std::vector<DialogLine> lines{{format_str(tr(Str::CenterLead), {gc, gba}), 26, t.ink, 0.0},
+                                  {format_str(tr(Str::CenterRestart), {gc}), 22, t.ink_muted, 14.0}};
+    RectF card = dialog_card(920, lines, W, H);
+    card.h += px(64); // the "Don't show again" row
+    card.y = std::max(px(16), H / 2 - card.h / 2);
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::CenterKicker), tr(Str::CenterTitle), game_color(m_games[m_center_start].game.id));
+    const double by = card.y + card.h - px(32 + 68);
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), by - px(64 + 12));
+
+    // Focus: 0 "Don't show again", 1 Cancel, 2 Start.
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = std::max(0, m_modal_focus - 1);
+    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = std::min(2, m_modal_focus + 1);
+    if (KeyUp.down() || pressed(app::GbButton::Up)) m_modal_focus = 0;
+    if (KeyDown.down() || pressed(app::GbButton::Down)) m_modal_focus = 2;
+    const RectF sw{card.x + px(40), by + px(68) / 2 - px(18), px(64), px(36)};
+    bool toggle = toggle_switch(sw, m_center_dont, m_modal_focus == 0);
+    text_left_center(tr(Str::CenterDontShow), 22, Vec2{sw.x + sw.w + px(14), sw.center().y}, t.ink);
+    const String cancel = tr(Str::Cancel), go = tr(Str::CenterGo);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
+    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
+    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
+    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 1);
+    bool go_hit = pill_button(gr, go, ButtonKind::Primary, m_modal_focus == 2);
+    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) {
+        if (m_modal_focus == 0) toggle = true;
+        else (m_modal_focus == 1 ? cancel_hit : go_hit) = true;
+    }
+    if (pressed(app::GbButton::B)) cancel_hit = true;
+    if (toggle) {
+        m_center_dont = !m_center_dont;
+        m_modal_focus = 0;
+        g_ui.play(Sfx::Tick);
+    }
+    if (cancel_hit) {
+        PV_LOG("Pokémon Center reminder answered: Cancel");
+        m_modal = Modal::None;
+        clear_center_reminder();
+        return;
+    }
+    if (!go_hit) return;
+    m_modal = Modal::None;
+    if (m_center_dont) {
+        m_cfg.center_reminder_off = true;
+        save_config();
+    }
+    PV_LOG("Pokémon Center reminder answered: Start%s", m_center_dont ? " (don't show again: stored)" : "");
+    const int game = std::exchange(m_center_start, -1);
+    std::vector<app::PakCart> carts = std::exchange(m_center_carts, {});
+    clear_center_reminder();
+    if (ask_box_warning(game, carts)) return;
+    start_session(game, std::move(carts));
+}
+
+void HostApp::restart_gba(Handheld& h) {
+    close_handheld_menu();
+    if (!h.session || !h.session->gba_window_shown()) return;
+    h.keys_on_gba = true; // the reset leaves its window in front
+    h.session->reset_gba();
+    show_toast(tr(Str::GbaRestarted));
+    g_ui.play(Sfx::Tick);
+    PV_LOG("%s: Restart the Game Boy Advance", h.session->instance_id().c_str());
+}
+
 } // namespace pv::ui

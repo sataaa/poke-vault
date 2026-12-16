@@ -174,6 +174,21 @@ void DolphinProcess::find_windows() {
     if (m_launch.gba && f.gba && f.gba != m_gba.load()) take_gba(f.gba);
 }
 
+// Minimised far off every screen: a minimised window of ours has no taskbar button, and Windows would
+// otherwise show its small title bar at the lower left of the desktop.
+static void put_away(HWND w, bool async = false) {
+    WINDOWPLACEMENT wp = {sizeof wp};
+    if (!GetWindowPlacement(w, &wp)) { // minimised where Windows puts it, at least
+        if (async) ShowWindowAsync(w, SW_SHOWMINNOACTIVE);
+        else ShowWindow(w, SW_SHOWMINNOACTIVE);
+        return;
+    }
+    wp.flags = WPF_SETMINPOSITION | (async ? WPF_ASYNCWINDOWPLACEMENT : 0);
+    wp.ptMinPosition = POINT{-32000, -32000};
+    wp.showCmd = SW_SHOWMINNOACTIVE;
+    SetWindowPlacement(w, &wp);
+}
+
 // The render window becomes the host's while it is still minimised: owned by the host window (above
 // it, minimised with it), a tool window (no taskbar button), no caption or frame.
 void DolphinProcess::take_render(HWND w) {
@@ -186,6 +201,7 @@ void DolphinProcess::take_render(HWND w) {
     SetWindowLongPtrW(w, GWLP_HWNDPARENT, (LONG_PTR)m_launch.owner);
     SetWindowPos(w, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     drop_taskbar_button(w);
+    if (iconic) put_away(w);
     PV_LOG("[%s] render window %p taken after %.2f s (%s)", id(), (void*)w, (now_ms() - m_spawn_ms) / 1000.0,
            iconic ? "still minimised" : "NOT minimised");
 }
@@ -243,7 +259,10 @@ LRESULT CALLBACK DolphinProcess::cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM 
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
         if (self)
-            if (HWND gba = self->m_gba.load()) SetForegroundWindow(gba); // Dolphin reads keys only with its window in front
+            if (HWND gba = self->m_gba.load()) {
+                self->m_gba_clicks++; // first: the host must see the click before it sees the foreground change
+                SetForegroundWindow(gba); // Dolphin reads keys only with its window in front
+            }
         return 0;
     case WM_LBUTTONUP:
     case WM_MBUTTONDOWN:
@@ -343,6 +362,52 @@ void DolphinProcess::tick() {
     }
     apply();
     apply_gba();
+    if (m_reset_gba.exchange(false)) press_gba_reset();
+}
+
+void DolphinProcess::press_gba_reset() {
+    const HWND g = m_gba.load();
+    if (!g || !m_gba_shown.load()) {
+        PV_LOG("[%s] Game Boy Advance not restarted: its window is not shown", id());
+        return;
+    }
+    // Dolphin's hotkeys act for the window in front: the Game Boy Advance's, then its reset key, then
+    // the window that was in front gets it back. Never sent when another window stays in front.
+    const HWND before = GetForegroundWindow();
+    const BOOL front = SetForegroundWindow(g);
+    for (int i = 0; i < 25 && GetForegroundWindow() != g; i++) Sleep(10);
+    if (GetForegroundWindow() != g) {
+        PV_LOG("[%s] Game Boy Advance not restarted: its window could not be brought to the front (asked: %s)", id(), front ? "yes" : "no");
+        return;
+    }
+    const int vk = m_launch.gba_reset_vk;
+    if (!vk) {
+        PV_LOG("[%s] Game Boy Advance not restarted: no free key for its reset hotkey", id());
+        return;
+    }
+    Sleep(60);
+    INPUT in[2] = {};
+    for (INPUT& k : in) {
+        k.type = INPUT_KEYBOARD;
+        k.ki.wVk = (WORD)vk;
+        k.ki.wScan = (WORD)MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
+    }
+    // The press only while the Game Boy Advance window is still in front (the player may have
+    // clicked elsewhere meanwhile); the release always, so no key is left down.
+    UINT down = 0;
+    const bool still_front = GetForegroundWindow() == g;
+    if (still_front) down = SendInput(1, &in[0], sizeof(INPUT));
+    Sleep(120); // held long enough for Dolphin's hotkey poll
+    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    const UINT up = SendInput(1, &in[1], sizeof(INPUT));
+    if (!still_front) {
+        PV_LOG("[%s] Game Boy Advance not restarted: another window came to the front", id());
+        return;
+    }
+    m_gba_resets++;
+    PV_LOG("[%s] Game Boy Advance restart: its reset key sent (window in front: %s, keys sent: %u)", id(),
+           GetForegroundWindow() == g ? "yes" : "no", down + up);
+    if (before && before != g) SetForegroundWindow(before);
 }
 
 namespace {
@@ -405,7 +470,7 @@ void DolphinProcess::apply() {
                 m_still = std::move(s);
             }
             m_still_ms = now;
-            ShowWindow(w, SW_SHOWMINNOACTIVE);
+            put_away(w);
             m_shown = false;
             m_applied = RECT{0, 0, 0, 0};
         }
@@ -437,7 +502,7 @@ void DolphinProcess::apply_gba() {
     if (!show) {
         if (m_gba_shown.load() || (IsWindowVisible(g) && !IsIconic(g))) {
             if (cover) ShowWindow(cover, SW_HIDE);
-            ShowWindow(g, SW_SHOWMINNOACTIVE);
+            put_away(g);
             m_gba_shown = false;
             m_gba_applied = RECT{0, 0, 0, 0};
         }
@@ -477,8 +542,8 @@ bool DolphinProcess::request_close() {
     // Out of sight first (the host draws the still in their place), never waiting on Dolphin's
     // threads: then they can be given back without showing anywhere.
     if (HWND c = m_cover.load()) ShowWindowAsync(c, SW_HIDE);
-    if (HWND g = m_gba.load(); g && IsWindow(g)) ShowWindowAsync(g, SW_SHOWMINNOACTIVE);
-    ShowWindowAsync(w, SW_SHOWMINNOACTIVE);
+    if (HWND g = m_gba.load(); g && IsWindow(g)) put_away(g, true);
+    put_away(w, true);
     for (int i = 0; i < 40 && (!IsIconic(w) || (m_gba.load() && !IsIconic(m_gba.load()))); i++) Sleep(5);
     m_shown = false;
     m_gba_shown = false;
