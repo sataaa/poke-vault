@@ -138,7 +138,7 @@ bool HostApp::relaunch(Handheld& h) {
         for (const auto& o : m_hh) {
             app::ScreenShape shape = target_shape(*o);
             if (o.get() == &h && to == Handheld::Restart::ToGambatte) shape = app::ScreenShape::GameBoy;
-            if (o.get() == &h && to == Handheld::Restart::ToSgb) shape = app::ScreenShape::SuperGameBoy;
+            if (o.get() == &h && to == Handheld::Restart::ToSgb) shape = app::game_boy_shape(true, m_cfg.sgb_border);
             shapes.push_back(shape);
         }
         const auto slots = stage_slots(shapes, m_focus, true);
@@ -180,6 +180,7 @@ bool HostApp::relaunch(Handheld& h) {
     if (m_modal == Modal::MidSave && m_midsave_serial == h.serial) m_modal = Modal::None, m_midsave_serial = 0;
     h.from_sgb = to == Handheld::Restart::ToGambatte;
     h.sgb = chosen.super_game_boy;
+    h.sgb_border = m_cfg.sgb_border;
     h.link_core = link.has_value();
     h.badge_logged = false;
     h.restart = Handheld::Restart::None;
@@ -230,9 +231,14 @@ void HostApp::update_relink() {
             const String names = handheld_names(failed, Str::RelinkFailed, Str::RelinkFailedTwo);
             show_toast(names.isEmpty() ? tr(Str::CableFailed) : names);
             g_ui.play(Sfx::Error);
-            // A game that left the Super Game Boy for this cable is offered the way back.
+            // A game that left the Super Game Boy for this cable is offered the way back (a cart started
+            // connected for it too).
             bool queued = false;
-            for (uint64 s : r.restart) {
+            std::vector<uint64> left = r.restart;
+            for (uint64 s : {r.a, r.b})
+                if (const Handheld* h = handheld_by_serial(s); h && h->from_sgb && std::find(left.begin(), left.end(), s) == left.end())
+                    left.push_back(s);
+            for (uint64 s : left) {
                 const Handheld* h = handheld_by_serial(s);
                 // (one still on its way to Gambatte is asked once it runs there)
                 if (h && (h->from_sgb || h->restart == Handheld::Restart::ToGambatte || h->restarting) &&

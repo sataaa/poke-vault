@@ -285,6 +285,104 @@ inline void test_disc_probe_race() {
     }
 }
 
+// A data folder whose scan once told the discs apart (a game runtime with Dolphin), started with a
+// game runtime without it: the discs wait under Not recognised and no GameCube shelf shows; with
+// DolphinTool back they return from the scan's memory, without being read again.
+inline void test_discs_without_dolphin() {
+    g_test = "discs without dolphin";
+    const auto catalog = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+    const fs::path dir = fresh_dir("disc-no-dolphin");
+    write_file(dir / "gc" / "Colosseum.rvz", "not really a disc");
+    write_file(dir / "gc" / "Other.iso", std::string("GALE01\0\x01 another disc", 20));
+    write_bytes(dir / "red.gb", rom_tests::fake_gb("POKEMON RED", 0, 1));
+    // The pure rule: a disc told apart shows as waiting; other files, and a disc with Dolphin, as found.
+    app::RomEntry colo;
+    colo.path = "gc/Colosseum.rvz", colo.game_id = "pokecolosseum", colo.disc_id = "GC6E01", colo.disc_revision = 0;
+    colo.ra_hash = "0123456789abcdef0123456789abcdef";
+    const app::RomEntry waiting = app::entry_shown(colo, false);
+    CHECK(waiting.problem == "pending" && !waiting.recognised() && waiting.not_recognised());
+    CHECK(app::entry_shown(colo, true).recognised() && app::entry_shown(colo, true).problem.empty());
+    app::RomEntry cart;
+    cart.path = "red.gb", cart.game_id = "pokered";
+    CHECK(app::entry_shown(cart, false).recognised());
+    app::RomEntry bios;
+    bios.path = "gba_bios.bin", bios.bios = true;
+    CHECK(app::entry_shown(bios, false).bios && !app::entry_shown(bios, false).not_recognised());
+    app::RomEntry zipped;
+    zipped.path = "XD.zip", zipped.problem = "zipped disc";
+    CHECK(app::entry_shown(zipped, false).problem == "zipped disc");
+    // The scanner: the cache from the earlier look holds both discs as told apart.
+    std::vector<app::RomFileStamp> files;
+    app::list_rom_files(dir, &files);
+    std::vector<app::RomEntry> cached;
+    for (const auto& f : files) {
+        app::RomEntry c = f.path.find("Colosseum") != std::string::npos ? colo : app::RomEntry{};
+        if (f.path.find("Other") != std::string::npos) c.disc_id = "GALE01", c.disc_revision = 1, c.like_detail = "GALE01";
+        if (f.path == "red.gb") c.game_id = "pokered", c.sha1 = "trusted from the cache";
+        c.path = f.path, c.size = f.size, c.mtime = f.mtime;
+        cached.push_back(c);
+    }
+    std::mutex mutex;
+    std::vector<app::RomEntry> committed;
+    std::atomic<int> asked{0};
+    app::DiscProbe probe = [&](const fs::path&, app::DiscHeader* h, std::string*, const std::atomic<bool>*) {
+        asked++;
+        h->disc_id = "GC6E01";
+        h->revision = 0;
+        h->ra_hash = "0123456789abcdef0123456789abcdef";
+        return true;
+    };
+    auto find = [](const app::RomScanner& s, const std::string& path) {
+        for (const auto& e : s.view().files)
+            if (e.path == path) return e;
+        return app::RomEntry{};
+    };
+    const std::string colo_path = platform::path_utf8(fs::path("gc") / "Colosseum.rvz");
+    {
+        app::RomScanner scanner(
+            catalog,
+            [&](const std::string&, const std::vector<app::RomEntry>& f) {
+                std::lock_guard<std::mutex> lock(mutex);
+                committed = f;
+            },
+            0.05);
+        scanner.start(platform::path_utf8(dir), cached, true); // no DolphinTool
+        // From the first picture on: the disc waits, no GameCube cartridge, Red stays.
+        CHECK(find(scanner, colo_path).problem == "pending" && !find(scanner, colo_path).recognised());
+        auto carts = app::carts_from(dir, scanner.view().files, catalog, false);
+        CHECK(carts.size() == 1 && carts[0].game.id == "pokered");
+        bool gc_shelf = false;
+        for (app::Shelf s : app::shelf_tabs(carts)) gc_shelf = gc_shelf || s == app::Shelf::GameCube;
+        CHECK(!gc_shelf);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the folder is watched: still waiting
+        CHECK(find(scanner, colo_path).problem == "pending");
+        // DolphinTool back: the disc returns from the scan's memory, not read again.
+        scanner.set_disc_probe(probe);
+        CHECK(rom_tests::eventually([&] { return find(scanner, colo_path).recognised(); }, 5));
+        CHECK(asked.load() == 0);
+        carts = app::carts_from(dir, scanner.view().files, catalog, false);
+        CHECK(carts.size() == 2);
+    }
+    // A scan run without DolphinTool stores what was found, not the waiting look.
+    {
+        app::RomScanner scanner(
+            catalog,
+            [&](const std::string&, const std::vector<app::RomEntry>& f) {
+                std::lock_guard<std::mutex> lock(mutex);
+                committed = f;
+            },
+            0.05);
+        scanner.start(platform::path_utf8(dir), cached, false);
+        write_bytes(dir / "blue.gb", rom_tests::fake_gb("POKEMON BLUE", 0, 2)); // the listing changes: a scan runs
+        CHECK(rom_tests::eventually([&] { return find(scanner, "blue.gb").size > 0 && !scanner.view().scanning; }, 5));
+        CHECK(find(scanner, colo_path).problem == "pending");
+        std::lock_guard<std::mutex> lock(mutex);
+        bool kept = false;
+        for (const auto& e : committed) kept = kept || (e.path == colo_path && e.game_id == "pokecolosseum" && e.ra_hash.size() == 32);
+        CHECK(kept);
+    }
+}
+
 inline app::dolphin::SessionConfig sample_config(bool gba) {
     app::dolphin::SessionConfig c;
     c.user = fs::path("D:/data/sessions/pokeboxrs-1/User");

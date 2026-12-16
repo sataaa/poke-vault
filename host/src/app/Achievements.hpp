@@ -82,6 +82,13 @@ bool forget_account(const fs::path& file, std::string* err);
 // Whether a session gets the account: never in an unattended (muted) run.
 bool session_gets_account(bool signed_in, bool muted);
 
+// The small mark in the top row while achievements are on (an account is signed in): the sign-in
+// works, or the service refused the saved token (expired or no longer valid) and it is to be signed
+// in again. None while signed out or signing out. Known from the app's own sign-in and what the
+// games and the achievements view were told; never a request of its own.
+enum class SignInMark { None, SignedIn, Refused };
+SignInMark sign_in_mark(bool signed_in, bool refused, bool signing_out);
+
 // Session configs: whether one has achievements on or holds an account, and the same text
 // without the account (name, token and password lines dropped). Achievements stay marked on, so
 // the test tools still see that the session is not theirs to drive.

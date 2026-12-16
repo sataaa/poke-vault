@@ -29,6 +29,10 @@ CoreChoice core_for_start(const CatalogGame& game, bool with_cable, bool sgb_all
     return {game.core, false};
 }
 
+bool on_gambatte_for_cable(const CatalogGame& game, bool with_cable, bool sgb_allowed) {
+    return with_cable && core_for_start(game, false, sgb_allowed).super_game_boy && !core_for_start(game, true, sgb_allowed).super_game_boy;
+}
+
 bool restart_allowed(SessionEnd end, const std::string& commit_error) {
     return end == SessionEnd::TurnedOff && commit_error.empty();
 }

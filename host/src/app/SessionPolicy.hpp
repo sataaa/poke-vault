@@ -36,6 +36,9 @@ struct CoreChoice {
     bool super_game_boy = false;
 };
 CoreChoice core_for_start(const CatalogGame& game, bool with_cable, bool sgb_allowed);
+// A cart started on Gambatte only because of the cable (started connected): without the cable it
+// would have been a Super Game Boy, so an unplug offers it the way back, as a game restarted for it.
+bool on_gambatte_for_cable(const CatalogGame& game, bool with_cable, bool sgb_allowed);
 
 // Whether a session opens a link port on the relay: a linkable game on Gambatte, with a relay.
 bool wants_link_port(const std::string& game_id, bool super_game_boy, bool has_relay);

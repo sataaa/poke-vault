@@ -170,9 +170,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
         for (const auto& h : m_hh) shapes.push_back(target_shape(*h)); // a partner restarting for the cable: a Game Boy
         // Its shape: a Game Boy Advance, or Red and Blue as a Super Game Boy when they start on mGBA.
         const bool as_sgb = !g.game.gba() && !link && app::core_for_start(g.game, cable, sgb_allowed()).super_game_boy;
-        shapes.push_back(g.game.gba() ? app::ScreenShape::GameBoyAdvance
-                         : as_sgb     ? app::ScreenShape::SuperGameBoy
-                                      : app::ScreenShape::GameBoy);
+        shapes.push_back(g.game.gba() ? app::ScreenShape::GameBoyAdvance : app::game_boy_shape(as_sgb, m_cfg.sgb_border));
         // Should the stage still differ once it settles, place_game_windows sizes the window to the
         // screen drawn then.
         const auto slots = stage_slots(shapes, (int)m_hh.size(), true);
@@ -188,6 +186,10 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
     h->serial = m_next_serial++;
     h->game = index;
     h->sgb = h->drawn_sgb = chosen.super_game_boy;
+    h->sgb_border = m_cfg.sgb_border; // as it starts; a change in Settings reaches the next start
+    // Started connected on Gambatte, where it would otherwise be a Super Game Boy: an unplug offers it
+    // the way back as well, not only the partner that restarted for the cable.
+    h->from_sgb = !link && app::on_gambatte_for_cable(g.game, cable, sgb_allowed());
     h->link_core = app::is_link_core(chosen.core); // a cart started connected: on gpSP from its first frame
     if (m_runtime) h->controller_index = slot;
     h->session = std::move(session);
@@ -233,6 +235,7 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.game = g;
     s.game.game.core = choice.core;
     s.super_game_boy = choice.super_game_boy;
+    s.sgb_border = m_cfg.sgb_border;
     if (linked) {
         s.netplay = link->role;
         s.netplay_port = link->port;
@@ -308,8 +311,7 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
         } else {
             // The whole multiple of the place it will stand in, for the core it starts on.
             const app::ScreenShape shape = g.game.gba() ? app::ScreenShape::GameBoyAdvance
-                                           : choice.super_game_boy ? app::ScreenShape::SuperGameBoy
-                                                                   : app::ScreenShape::GameBoy;
+                                                        : app::game_boy_shape(choice.super_game_boy, m_cfg.sgb_border);
             const RectF scr = handheld_screen(RectF{0, 0, 0, 0}, place.picture, shape);
             rt.width = (int)scr.w;
             rt.height = (int)scr.h;
@@ -842,10 +844,15 @@ void HostApp::place_game_windows() {
         const RectF& r = h.screen;
         const bool visible = !covered && r.w > 0 && h.screen_open && h.settled && h.off_t < 0 &&
                              !h.session->turn_off_requested() && m_opts.ui_step <= 0;
+        // Its screen drawn under the host's own layer (a menu, a dialog, the Pokédex): the still there
+        // follows the game. Not while it saves to turn off or starts again (the game is not there), nor
+        // in the checks' fixed-step pictures.
+        const bool live = !visible && r.w > 0 && h.screen_open && h.off_t < 0 && !h.session->turn_off_requested() &&
+                          h.restart == Handheld::Restart::None && !h.restarting && m_opts.ui_step <= 0;
         const bool was_shown = h.session->window_shown();
         if (was_shown && !visible && m_opts.mute && m_opts.data_dir)
             PV_LOG("game screen showing still: %s", h.session->instance_id().c_str());
-        h.session->place_window((int)r.x, (int)r.y + top, (int)r.w, (int)r.h, client.x, client.y, visible);
+        h.session->place_window((int)r.x, (int)r.y + top, (int)r.w, (int)r.h, client.x, client.y, visible, live);
         const RectF& g = h.gba_screen;
         if (g.w > 0 || h.session->gba_window_shown())
             h.session->place_gba_window((int)g.x, (int)g.y + top, (int)g.w, (int)g.h, client.x, client.y, visible && g.w > 0);
@@ -856,14 +863,14 @@ void HostApp::place_game_windows() {
 
 app::ScreenShape HostApp::shape_of(const Handheld& h, bool drawn) const {
     if (game_is_gba(h.game)) return app::ScreenShape::GameBoyAdvance;
-    return (drawn ? h.drawn_sgb : h.sgb) ? app::ScreenShape::SuperGameBoy : app::ScreenShape::GameBoy;
+    return app::game_boy_shape(drawn ? h.drawn_sgb : h.sgb, h.sgb_border);
 }
 
 app::ShellGeometry HostApp::geometry_of(const Handheld& h) const { return app::shell_geometry(shape_of(h), std::max(1.0, h.p)); }
 
 app::ScreenShape HostApp::target_shape(const Handheld& h) const {
     if (h.restart == Handheld::Restart::ToGambatte) return app::ScreenShape::GameBoy;
-    if (h.restart == Handheld::Restart::ToSgb) return app::ScreenShape::SuperGameBoy;
+    if (h.restart == Handheld::Restart::ToSgb) return app::game_boy_shape(true, m_cfg.sgb_border);
     return shape_of(h);
 }
 
@@ -1238,7 +1245,7 @@ void HostApp::draw_solo(Handheld& h) {
     const app::SoloSystem system = gc    ? app::SoloSystem::GameCube
                                    : n64 ? app::SoloSystem::Nintendo64
                                    : gba ? app::SoloSystem::GameBoyAdvance
-                                   : h.sgb ? app::SoloSystem::SuperGameBoy
+                                   : h.sgb && h.sgb_border ? app::SoloSystem::SuperGameBoy
                                            : app::SoloSystem::GameBoy;
     const app::SoloPicture pic = app::solo_picture(system, m_cfg.fullscreen_whole, page.w, page.h);
     const app::ScreenRect f = pic.rect;
@@ -1333,6 +1340,14 @@ void HostApp::set_fullscreen_whole(bool whole, const char* why) {
     PV_LOG("fullscreen picture: %s (%s)", whole ? "whole-number" : "fit", why);
 }
 
+void HostApp::set_sgb_border(bool shown, const char* why) {
+    if (m_cfg.sgb_border != shown) {
+        m_cfg.sgb_border = shown;
+        save_config();
+    }
+    PV_LOG("Super Game Boy border: %s, for games started from now on (%s)", shown ? "shown" : "hidden", why);
+}
+
 std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h) const {
     std::vector<MenuEntry> out;
     out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
@@ -1351,10 +1366,10 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
             out.push_back({MenuItem::ControllerChoice, (int)i, 0, m_controllers[i].name});
     }
     // Below the controller item, where a repeated press does not pull the cable by accident.
-    // A Game Boy Advance game links on gpSP: without it in the runtime the cable item is shown
-    // turned off, and says why.
-    if (game_is_gba(h.game) && !have_link_core()) {
-        out.push_back({MenuItem::CableUnavailable, -1, 0, tr(Str::CableUnavailable)});
+    // A cable that cannot work is shown turned off and says why (its target: the reason): a Game Boy
+    // Advance game without gpSP in the runtime, or a link game running without the firewall rule.
+    if (const app::CableOff off = app::cable_item_off(cable_side(h), have_link_core()); off != app::CableOff::None) {
+        out.push_back({MenuItem::CableUnavailable, -1, (uint64)off, tr(off == app::CableOff::NeedsLinkCore ? Str::CableUnavailable : Str::ConnectCable)});
         return out;
     }
     const std::vector<app::Cable> cables = all_cables();
@@ -1448,7 +1463,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const bool off = e.kind == MenuItem::CableUnavailable; // shown, but it does nothing: hover says why
         const ScopedColorMul2D dim{ColorF{1, off ? kDisabledAlpha : 1.0}};
         if (off && (f.over || m_menu_item == i))
-            tooltip_offer(tipkey::kNoCable | h.serial, ir, tr(Str::Gen3NeedsRuntime), m_menu_item == i && !f.over, 0.4);
+            tooltip_offer(tipkey::kNoCable | h.serial, ir, cable_off_reason(e.target), m_menu_item == i && !f.over, 0.4);
         if (m_menu_item == i) {
             rr.draw(t.surface_alt);
             focus_ring(rr);
@@ -1489,7 +1504,19 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             Circle{ir.x + px(28), ir.center().y, px(6)}.draw(t.accent);
         }
         tx += px(46);
-        log_label(e.label, text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink), open);
+        if (off && item_h >= px(46)) { // greyed, its reason on a small line under the label (the tooltip and toast carry it too)
+            const String why = tr(e.target == (uint64)app::CableOff::NeedsLinkCore ? Str::CableOffCoreShort : Str::CableOffRuleShort);
+            log_label(e.label, text_fit(e.label, 18, 14, Vec2{tx, ir.center().y - px(10)}, ir.x + ir.w - px(12) - tx, t.ink), open);
+            const RectF wr = text_fit(why, 14, 11, Vec2{tx, ir.center().y + px(12)}, ir.x + ir.w - px(12) - tx, t.ink_muted);
+            if (log_now)
+                PV_LOG("menu item '%s' turned off: '%s' under it at %.0f,%.0f,%.0fx%.0f; %s", e.label.toUTF8().c_str(), why.toUTF8().c_str(),
+                       wr.x, wr.y, wr.w, wr.h, cable_off_reason(e.target).toUTF8().c_str());
+        } else {
+            log_label(e.label, text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink), open);
+            if (off && log_now)
+                PV_LOG("menu item '%s' turned off (no room for its reason line): %s", e.label.toUTF8().c_str(),
+                       cable_off_reason(e.target).toUTF8().c_str());
+        }
         if (f.over && !off) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired) activate = i;
         y += item_h + gap;
@@ -1552,9 +1579,10 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             break;
         }
         case MenuItem::CableUnavailable: // it says why, and stays open
-            show_toast(tr(Str::Gen3NeedsRuntime));
+            show_toast(cable_off_reason(e.target));
             g_ui.play(Sfx::Error);
-            PV_LOG("cable item of %s: unavailable, the game runtime has no gpSP", h.session ? h.session->instance_id().c_str() : "?");
+            PV_LOG("cable item of %s: unavailable, %s", h.session ? h.session->instance_id().c_str() : "?",
+                   e.target == (uint64)app::CableOff::NeedsLinkCore ? "the game runtime has no gpSP" : "it runs without the firewall rule");
             break;
         case MenuItem::CablePartner:
             connect_cable(h.serial, e.target);
@@ -1601,6 +1629,10 @@ std::vector<app::Cable> HostApp::all_cables() const {
             out.push_back(c);
         }
     return out;
+}
+
+String HostApp::cable_off_reason(uint64 off) const {
+    return tr(off == (uint64)app::CableOff::NeedsLinkCore ? Str::Gen3NeedsRuntime : Str::CableNeedsRule);
 }
 
 String HostApp::handheld_name(uint64 serial) const {
@@ -1650,6 +1682,7 @@ app::CableSide HostApp::cable_side(const Handheld& h) const {
     bool in_link = false;
     for (const Gen3Link& l : m_links) in_link = in_link || l.host == h.serial || l.client == h.serial;
     s.link_possible = !in_link && !h.link_core && s.cable_possible && have_link_core();
+    s.no_rule = h.session && h.session->phase() == app::SessionPhase::Running && h.session->runs_without_rule();
     return s;
 }
 

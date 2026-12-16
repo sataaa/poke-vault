@@ -209,7 +209,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|fixes --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -262,6 +262,7 @@ public:
             else if (o.what == "pad") pad();
             else if (o.what == "frame") frame();
             else if (o.what == "fullscreen") fullscreen();
+            else if (o.what == "fixes") fixes();
             else if (o.what == "n64") n64();
             else if (o.what == "n64-interrupt") n64_interrupt();
             else if (o.what == "n64-2") n64_2();
@@ -365,7 +366,9 @@ private:
             cmd += (m_confirm_close ? L" --confirm-close" : L"") + std::wstring(L" --data-dir ") + quoted(paths.root.wstring());
         // Every check but sgb and looks keeps Red and Blue on Gambatte, as they were tested before the Super Game
         // Boy colours (only a muted run with its own data folder takes the option).
-        if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks" && o.what != "fullscreen") cmd += L" --no-sgb";
+        if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks" && o.what != "fullscreen" &&
+            o.what != "fixes")
+            cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = o.real_desktop ? L"winsta0\\default" : L"pokevault-check";
@@ -2925,6 +2928,285 @@ private:
             "clicks, two clicks in one go, Alt alone, the game window over its screen through move, snap, maximise, minimise and "
             "restore, the system menu at the strip, the strip's buttons from the top-row carts, Close and the close button asking "
             "first, the buttons by controller with tooltips and hints, and fullscreen without the strip (maximised again after it)");
+    }
+
+    // Fixes found by playing, each a scene of its own (the data folder emptied between them):
+    // the shelf without Dolphin (discs identified once with --runtime-from, a runtime with Dolphin,
+    // then --runtime-dir without it: no GameCube shelf, the discs under Not recognised); the Game Boy
+    // Advance BIOS row's note on its own line; the link cable item greyed with its reason in a
+    // runtime without the firewall rule (--runtime-from) and as before with it (--runtime-dir); the
+    // RetroAchievements mark in the top row (a made-up account in memory); Red (Blue beside it) as a
+    // Super Game Boy with its border hidden (the 160x144 picture) whose picture keeps moving under its menu (pictures
+    // a second apart differ); Colosseum's TV the same under its menu (with Dolphin); the CPU four
+    // games take with a menu open and closed. Every point is said; the run fails at the end when any failed.
+    void fixes() {
+        m_own_appdata = true;
+        std::vector<std::string> failed;
+        auto scene = [&](const std::string& what, const std::function<void()>& run) {
+            // --mode a,b: only those scenes.
+            if (!o.mode.empty() && ("," + o.mode + ",").find("," + what + ",") == std::string::npos) return;
+            try {
+                run();
+            } catch (const std::exception& e) {
+                say("  FAIL %s: %s", what.c_str(), e.what());
+                failed.push_back(what + ": " + e.what());
+                end_app();
+            }
+            m_runtime_override.clear();
+            m_seed_library.clear();
+            std::error_code ec;
+            fs::copy_file(paths.host_log(), o.out / ("host-" + what + ".log"), fs::copy_options::overwrite_existing, ec);
+            for (const auto at = Clock::now(); seconds_since(at) < 15; Sleep(250)) {
+                fs::remove_all(paths.root, ec);
+                if (!fs::exists(paths.root, ec)) break;
+            }
+            if (fs::exists(paths.root, ec)) say("  the data folder could not be emptied after %s", what.c_str());
+        };
+        const bool with_dolphin = !o.runtime_from.empty() && fs::is_directory(o.runtime_from / "dolphin");
+        // The line host.log holds since this start that starts with `key` (the last one), or "".
+        auto last_line = [&](const std::string& key) {
+            const std::string log = log_since_start();
+            const size_t at = log.rfind(key);
+            return at == std::string::npos ? std::string() : log.substr(at, log.find('\n', at) - at);
+        };
+        auto wait_new = [&](const std::string& what, int seconds) {
+            for (const auto at = Clock::now();; Sleep(200)) {
+                const std::string log = log_since_start();
+                if (log.find(what) != std::string::npos) return log;
+                require_app_running();
+                require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
+            }
+        };
+        // How many of the sampled pixels inside `r` (window coordinates) differ between two pictures.
+        auto differ_in = [&](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, RECT r, size_t* all) {
+            r.left = std::max<LONG>(r.left, 0), r.top = std::max<LONG>(r.top, 0);
+            r.right = std::min<LONG>(r.right, m_last_w), r.bottom = std::min<LONG>(r.bottom, m_last_h);
+            size_t d = 0, n = 0;
+            if (a.size() != b.size()) return d;
+            for (int y = r.top; y < r.bottom; y += 2)
+                for (int x = r.left; x < r.right; x += 2, n++) {
+                    const size_t i = ((size_t)y * m_last_w + x) * 4;
+                    d += std::abs(a[i] - b[i]) + std::abs(a[i + 1] - b[i + 1]) + std::abs(a[i + 2] - b[i + 2]) > 24;
+                }
+            *all = n;
+            return d;
+        };
+        // The game's screen under the open menu, pictured twice a second apart until the two differ.
+        auto keeps_moving = [&](HWND w, const RECT& screen, const std::string& name) {
+            for (int round = 1; round <= 6; round++) {
+                require(capture(w, name + "-" + std::to_string(round) + "a"), "the picture is empty");
+                const std::vector<uint8_t> a = m_last;
+                Sleep(1000);
+                require(capture(w, name + "-" + std::to_string(round) + "b"), "the picture is empty");
+                size_t all = 0;
+                const size_t d = differ_in(a, m_last, screen, &all);
+                say("  %s, pictures a second apart (%d): %zu of %zu pixels of the game's screen differ", name.c_str(), round, d, all);
+                if (all && d * 200 >= all) return true;
+            }
+            return false;
+        };
+        // The game window's place inside the app's window.
+        auto inside = [&](HWND w, const RECT& r) {
+            POINT o2{0, 0};
+            ClientToScreen(w, &o2);
+            return RECT{r.left - o2.x, r.top - o2.y, r.right - o2.x, r.bottom - o2.y};
+        };
+        // The CPU time the app and its games used, in ms.
+        auto cpu_ms = [&](double* app_ms) {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acc = {};
+            QueryInformationJobObject(m_job, JobObjectBasicAccountingInformation, &acc, sizeof acc, NULL);
+            FILETIME c, e, k, u;
+            *app_ms = 0;
+            if (m_process && GetProcessTimes(m_process, &c, &e, &k, &u))
+                *app_ms = (double)((ULARGE_INTEGER{k.dwLowDateTime, k.dwHighDateTime}.QuadPart +
+                                    ULARGE_INTEGER{u.dwLowDateTime, u.dwHighDateTime}.QuadPart) / 10000);
+            return (double)(acc.TotalUserTime.QuadPart + acc.TotalKernelTime.QuadPart) / 10000.0;
+        };
+
+        // --- 1. The shelf without Dolphin.
+        if (!with_dolphin) {
+            say("  NOT RUN shelf: --runtime-from (a runtime with Dolphin, to identify the discs once) not given");
+        } else {
+            scene("shelf", [&] {
+                fresh_profile(true);
+                m_runtime_override = o.runtime_from;
+                HWND w = start(L" --mute");
+                wait_new("RetroAchievements hash", 60);
+                std::string log = wait_new("ROMs folder ", 60);
+                for (const auto at = Clock::now(); last_line("shelves: ").find(" gc") == std::string::npos; Sleep(200))
+                    require(seconds_since(at) < 30, "with Dolphin the GameCube shelf does not show: " + last_line("shelves: "));
+                say("  with Dolphin: %s", last_line("shelves: ").c_str());
+                close_normally(w, 30);
+                m_runtime_override.clear(); // the runtime without Dolphin, the same data folder
+                w = start(L" --mute --open not-recognised");
+                resize_client(w, 1280, 720);
+                log = wait_new("not recognised: ", 30);
+                Sleep(1500);
+                const std::string shelves = last_line("shelves: ");
+                say("  without Dolphin: %s", shelves.c_str());
+                require(!shelves.empty() && shelves.find(" gc") == std::string::npos, "the GameCube shelf shows without Dolphin");
+                int discs = 0;
+                for (const char* d : {"Colosseum", "XD", "Box"}) {
+                    for (size_t at = log.find("not recognised: "); at != std::string::npos; at = log.find("not recognised: ", at + 1)) {
+                        const std::string line = log.substr(at, log.find('\n', at) - at);
+                        if (line.find(d) == std::string::npos) continue;
+                        say("  %s", line.c_str());
+                        discs++;
+                        break;
+                    }
+                }
+                require(discs == 3, "Colosseum, XD and Box are not all under Not recognised");
+                require(capture(w, "fixes-shelf-no-dolphin"), "the picture is empty");
+                close_normally(w, 30);
+                say("  ok   shelf: the discs identified with Dolphin wait under Not recognised without it; no GameCube shelf");
+            });
+        }
+
+        // --- 2. The Game Boy Advance BIOS row, its note on its own line.
+        scene("bios", [&] {
+            fresh_profile(true);
+            HWND w = start(L" --mute --open settings");
+            resize_client(w, 1280, 720);
+            wait_new("settings: Game Boy Advance BIOS note '", 20);
+            Sleep(800);
+            const std::string line = last_line("settings: Game Boy Advance BIOS note '");
+            say("  %s", line.c_str());
+            require(line.find(" under its name") != std::string::npos, "the note is not under the row's name");
+            require(capture(w, "fixes-bios-row"), "the picture is empty");
+            close_normally(w, 30);
+            say("  ok   bios: the note on its own line under the name, whole (fixes-bios-row.png)");
+        });
+
+        // --- 3. The cable item without the firewall rule: greyed with its reason; and the mark.
+        if (!with_dolphin) {
+            say("  NOT RUN cable-off: --runtime-from (the runtime copy without the firewall rule) not given");
+        } else {
+            scene("cable-off", [&] {
+                profile_with_save_a();
+                m_runtime_override = o.runtime_from;
+                HWND w = start(L" --play pokered --mute --then-open ra-mark-refused,wait-20,menu-1,wait-6@6");
+                resize_client(w, 1280, 720);
+                wait_live_games(w, 1, 40);
+                wait_new("no verified block rule; starting without commands", 10);
+                wait_new("RetroAchievements mark: sign-in refused at ", 20);
+                say("  %s", last_line("RetroAchievements mark: ").c_str());
+                wait_new("menu item 'Connect link cable' turned off: ", 30);
+                say("  %s", last_line("menu item 'Connect link cable' turned off: ").c_str());
+                Sleep(500);
+                require(capture(w, "fixes-cable-off-menu"), "the picture is empty");
+                close_normally(w, 40);
+                say("  ok   cable-off: without the rule Red's menu shows Connect link cable greyed with its reason; the "
+                    "RetroAchievements mark warns of the refused sign-in");
+            });
+        }
+
+        // --- 4. Red as a Super Game Boy, border hidden; the cable item as before; the picture live under its menu.
+        scene("red-live", [&] {
+            profile_with_save_a();
+            {
+                std::string err;
+                app::Json j = app::Json::parse(text_of(paths.config()), &err);
+                j.set("sgbBorder", "hide");
+                std::ofstream(paths.config(), std::ios::binary) << j.dump();
+            }
+            HWND w = start(L" --play pokered,pokeblue --mute --then-open ra-mark-signed,wait-20,menu-1,wait-12,close-menu,wait-3@4");
+            resize_client(w, 1280, 720);
+            wait_live_games(w, 2, 40);
+            wait_new("[pokered-1] core mgba (Super Game Boy, border hidden)", 20);
+            const std::string opts = text_of(paths.sessions() / "pokered-1" / "config" / "core-options.cfg");
+            require(opts.find("mgba_sgb_borders = \"OFF\"") != std::string::npos, "core-options.cfg does not turn the border off");
+            say("  core-options.cfg: mgba_sgb_borders = \"OFF\"");
+            Sleep(1500);
+            auto games = live_games(w);
+            require(games.size() == 2, "Red's and Blue's windows are not shown");
+            // Red is handheld 1, on the left.
+            const RECT screen = inside(w, games[0].r.left < games[1].r.left ? games[0].r : games[1].r);
+            const int gw = screen.right - screen.left, gh = screen.bottom - screen.top;
+            say("  Red's window: %dx%d at %ld,%ld", gw, gh, screen.left, screen.top);
+            require(std::abs(gw * 144 - gh * 160) <= 160 * 2, "Red's window is not a 160x144 picture");
+            require(capture(w, "fixes-red-border-hidden"), "the picture is empty");
+            say("  %s", last_line("RetroAchievements mark: ").c_str());
+            require(last_line("RetroAchievements mark: ").find("signed in at") != std::string::npos, "the mark does not show signed in");
+            wait_new("--then-open menu-1: menu of handheld 1 open", 30);
+            wait_new("menu label 'Connect link cable'", 10);
+            require(log_since_start().find("turned off: ") == std::string::npos, "the cable item is turned off with the firewall rule");
+            say("  with the firewall rule and Blue beside it: Connect link cable as before");
+            for (const auto at = Clock::now(); live_games(w).size() > 1; Sleep(50)) require(seconds_since(at) < 5, "Red's window stays under the menu");
+            wait_new("[pokered-1] live picture under the host's layer: on", 5);
+            Sleep(400);
+            require(keeps_moving(w, screen, "fixes-red-menu"), "Red's picture under the menu did not move in 6 tries");
+            wait_new("[pokered-1] live picture under the host's layer: off after", 30);
+            say("  %s", last_line("[pokered-1] live picture under the host's layer: off").c_str());
+            close_normally(w, 40);
+            say("  ok   red-live: border hidden (160x144), mark signed in, the picture live under the menu");
+        });
+
+        // --- 5. Colosseum's TV live under its menu.
+        if (!with_dolphin || o.roms.empty()) {
+            say("  NOT RUN colosseum-live: --runtime-from with Dolphin and --roms needed");
+        } else {
+            scene("colosseum-live", [&] {
+                fresh_profile(true);
+                m_runtime_override = o.runtime_from;
+                HWND w = start(L" --play pokecolosseum --mute --then-open wait-40,menu-1,wait-10,close-menu,wait-3");
+                resize_client(w, 1280, 720);
+                wait_log("TV picture shown", 120);
+                const DWORD dp = dolphin_pid(10);
+                require(dp != 0, "no Dolphin is running");
+                RECT tv{};
+                for (const auto at = Clock::now();; Sleep(200)) {
+                    const GcWindows gw = gamecube_windows(w, dp);
+                    if (gw.tv && GetWindowRect(gw.tv, &tv)) break;
+                    require(seconds_since(at) < 10, "Colosseum's TV window is not shown");
+                }
+                const RECT screen = inside(w, tv);
+                wait_new("--then-open menu-1: menu of handheld 1 open", 60);
+                wait_new("[pokecolosseum-1] live picture under the host's layer: on", 5);
+                Sleep(500);
+                require(keeps_moving(w, screen, "fixes-colosseum-menu"), "Colosseum's picture under the menu did not move in 6 tries");
+                wait_new("[pokecolosseum-1] live picture under the host's layer: off after", 30);
+                say("  %s", last_line("[pokecolosseum-1] live picture under the host's layer: off").c_str());
+                close_normally(w, 60);
+                say("  ok   colosseum-live: the TV window beyond every screen under the menu, its picture live");
+            });
+        }
+
+        // --- 6. The CPU four games take, the menu closed and open.
+        scene("cpu", [&] {
+            profile_with_save_a();
+            HWND w = start(L" --play pokered,pokeblue,pokeyellow,pokegold --mute --then-open wait-30,menu-1,wait-9,close-menu,wait-12@4");
+            resize_client(w, 1280, 720);
+            wait_live_games(w, 4, 40);
+            auto measure = [&](const char* what) {
+                double app0 = 0, app1 = 0;
+                const double all0 = cpu_ms(&app0);
+                const auto t0 = Clock::now();
+                Sleep(5000);
+                const double all1 = cpu_ms(&app1), secs = seconds_since(t0);
+                SYSTEM_INFO si;
+                GetSystemInfo(&si);
+                say("  CPU over %.1f s, %s: the app %.1f%% of one core, the app and its four games %.1f%% of one core (%lu cores)", secs, what,
+                    (app1 - app0) / secs / 10.0, (all1 - all0) / secs / 10.0, si.dwNumberOfProcessors);
+                return (all1 - all0) / secs / 10.0;
+            };
+            wait_new("--then-open menu-1: menu of handheld 1 open", 50);
+            Sleep(500);
+            const double open = measure("menu open (one live picture)");
+            wait_new("[pokered-1] live picture under the host's layer: off after", 20); // the menu closed
+            Sleep(1000);
+            const double closed = measure("menu closed");
+            say("  the live picture's cost: %+.1f%% of one core", open - closed);
+            say("  %s", last_line("[pokered-1] live picture under the host's layer: off").c_str());
+            close_normally(w, 60);
+        });
+
+        if (!failed.empty()) {
+            std::string all;
+            for (const std::string& f : failed) all += "\n  " + f;
+            throw Failure(std::to_string(failed.size()) + " scene(s) failed:" + all);
+        }
+        say("PASS window fixes: the shelf without Dolphin, the BIOS row, the cable item without the rule and with it, the "
+            "RetroAchievements mark, Red's border hidden, the live picture under the menu (Red and Colosseum), the CPU with four games");
     }
 
     // One game fullscreen from its handheld's menu: the window fills the monitor with no title strip,
@@ -6998,7 +7280,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "fixes")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -7083,6 +7365,10 @@ int window_main(int argc, char** argv) {
     if (o.what == "gamecube-gba" && o.save_b.empty()) return usage_window("gamecube-gba needs --save-b (a Ruby save to copy)");
     if (o.what == "controls" && (o.save_a.empty() || o.save_b.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("controls needs --save-a (Red's save, for Stadium's Transfer Pak), --save-b (a Ruby save to copy), --runtime-dir (with Dolphin) and --roms");
+    if (o.what == "fixes" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+        return usage_window("fixes needs --save-a (Red's save), --runtime-dir (a game runtime with the firewall rule and no "
+                            "Dolphin), --roms, and --runtime-from (a copy with Dolphin and no firewall rule) for its Dolphin scenes; "
+                            "--mode shelf,bios,cable-off,red-live,colosseum-live,cpu runs only those");
     if (o.what == "shelves" && (o.runtime.empty() || o.roms.empty()))
         return usage_window("shelves needs --runtime-dir (with Dolphin, so the GameCube discs are on the shelf) and --roms");
     if (o.what == "looks" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))

@@ -53,8 +53,8 @@ void HostApp::init_roms() {
     m_roms = std::make_unique<app::RomScanner>(
         m_catalog, [library](const std::string& f, const std::vector<app::RomEntry>& files) { library->set_rom_scan(f, files); });
     m_roms->set_gba_bios(m_gba_bios);
+    update_disc_probe(); // before the start: discs known from before show only when Dolphin can read them
     m_roms->start(folder, std::move(cached), scanned);
-    update_disc_probe();
     m_rv = m_roms->view();
     m_rv_rev = m_rv.revision;
     m_arrived_seen = m_rv.arrived_seq;

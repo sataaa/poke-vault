@@ -51,6 +51,11 @@ struct RomEntry {
 // be read or a disc still waiting for DolphinTool, nor a disc whose RetroAchievements hash could not
 // be computed (it is computed again).
 bool rom_entry_cacheable(const RomEntry& e);
+// What the shelf shows of a file. Without DolphinTool (a game runtime with no Dolphin) a GameCube disc
+// told apart earlier waits under Not recognised, as a disc never looked at does ("pending"), and no
+// GameCube cartridge shows; what was found stays in the scan's memory for when Dolphin is back.
+RomEntry entry_shown(const RomEntry& e, bool discs_readable);
+std::vector<RomEntry> entries_shown(const std::vector<RomEntry>& files, bool discs_readable);
 
 // The Game Boy Advance BIOS's size: any .bin of this size is looked at, whatever its name.
 constexpr uint64_t kGbaBiosSize = 16384;

@@ -645,6 +645,15 @@ enum class Str : int {
     SetFullscreenPictureNote,
     FullscreenFit,
     FullscreenWhole,
+    CableNeedsRule,
+    RaBadgeSignedIn,
+    RaBadgeRefused,
+    SetSgbBorder,
+    SetSgbBorderNote,
+    SgbBorderShow,
+    SgbBorderHide,
+    CableOffRuleShort,
+    CableOffCoreShort,
     Count
 };
 

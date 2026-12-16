@@ -147,6 +147,7 @@ private:
         // Red and Blue: on mGBA as a Super Game Boy (8:7 picture with its border), or on Gambatte.
         bool sgb = false;
         bool from_sgb = false; // on Gambatte for a cable after starting as a Super Game Boy: an unplug offers the way back
+        bool sgb_border = true; // as a Super Game Boy: its border shown (as Settings said when it started): else a Game Boy's picture
         // ToLink: a Game Boy Advance game to the link core (gpSP); FromLink: back to mGBA.
         enum class Restart { None, ToGambatte, ToSgb, ToLink, FromLink };
         Restart restart = Restart::None; // turning off to start again on the other core
@@ -287,6 +288,8 @@ private:
     void update_solo();                       // the view follows the focus, or ends (app::solo_after)
     void draw_solo(Handheld& h);
     void set_fullscreen_whole(bool whole, const char* why); // Settings' Fullscreen picture: Whole-number or Fit
+    void set_sgb_border(bool shown, const char* why);       // Settings' Super Game Boy border: Show or Hide
+    std::string m_bios_note_logged;                         // what host.log last said of the BIOS row's note (checks)
     // Pokémon Stadium (HostStadium.cpp)
     bool is_n64(int game) const;
     bool game_is_gba(int game) const; // a Game Boy Advance cartridge on the shelf (false out of range)
@@ -484,6 +487,7 @@ private:
     void draw_cable_menu();
     DrawnCable* cable_under(const Vec2& pos);
     std::vector<app::LinkGame> link_games() const;
+    String cable_off_reason(uint64 off) const; // a turned-off cable item's reason (its target: app::CableOff)
     String handheld_name(uint64 serial) const; // "Red"
     String cart_name(int index) const;          // the cart's short name, "Ruby"
     void show_link_toast(const String& message, const String& games);
@@ -539,6 +543,10 @@ private:
     bool frame_blocked() const; // something open has the keys: not the strip's buttons
     void toggle_ui_sounds();
     RectF draw_quick_mute(double right, double cy); // returns its rectangle
+    app::cheevos::SignInMark sign_in_mark() const;
+    void open_sign_in_mark();
+    double draw_sign_in_mark(double right, double cy); // returns its left edge (`right` when not shown)
+    std::string m_mark_logged;                         // what host.log last said of the mark (checks)
     void draw_hint_bar();
     void draw_tooltips();
     // What a save says about itself, read again only when the library changes.

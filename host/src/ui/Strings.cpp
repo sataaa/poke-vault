@@ -667,6 +667,19 @@ constexpr const char32_t* kEnglish[] = {
     U"Whole-number keeps every pixel the same size",
     U"Fit",
     U"Whole-number",
+    // The link cable item of a game that runs without the firewall rule
+    U"The link cable needs the firewall rule. Set it in Settings → Game runtime.",
+    // The RetroAchievements mark in the top row
+    U"RetroAchievements: signed in as {}. The sign-in is checked when a game starts.",
+    U"RetroAchievements didn't accept the saved sign-in. Sign in again in Settings → Game runtime.",
+    // Settings: the Super Game Boy border
+    U"Super Game Boy border",
+    U"Hide keeps the colours. Games started from now on use it.",
+    U"Show",
+    U"Hide",
+    // The handheld menu: the cable item turned off, its reason under it (the tooltip says the rest)
+    U"Needs the firewall rule",
+    U"Needs the link core",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

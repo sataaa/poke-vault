@@ -181,4 +181,15 @@ int next_game(const std::vector<bool>& live, int focus, int dir) {
     return -1;
 }
 
+int tab_stop(int focus, int dir, bool mark) {
+    std::vector<int> order{0, 1, 2};
+    if (mark) order.push_back(kTabStopMark);
+    order.push_back(3);
+    int at = 0;
+    for (int i = 0; i < (int)order.size(); i++)
+        if (order[i] == focus) at = i;
+    if (focus == kTabStopMark && !mark) at = 3; // the mark went: where it stood, before the dock (Left: Settings)
+    return order[std::clamp(at + (dir < 0 ? -1 : dir > 0 ? 1 : 0), 0, (int)order.size() - 1)];
+}
+
 } // namespace pv::app::nav

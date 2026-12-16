@@ -95,6 +95,24 @@ bool read_plain_disc_header(const std::vector<uint8_t>& first, DiscHeader* out) 
 
 bool rom_entry_cacheable(const RomEntry& e) { return e.problem.empty() && (e.disc_id.empty() || e.game_id.empty() || !e.ra_hash.empty()); }
 
+RomEntry entry_shown(const RomEntry& e, bool discs_readable) {
+    if (discs_readable || e.bios || !e.problem.empty() || !disc_file(path_utf8(path_from_utf8(e.path).filename()))) return e;
+    RomEntry w = e;
+    w.game_id.clear();
+    w.sha1.clear();
+    w.like.clear();
+    w.like_detail.clear();
+    w.problem = "pending";
+    return w;
+}
+
+std::vector<RomEntry> entries_shown(const std::vector<RomEntry>& files, bool discs_readable) {
+    std::vector<RomEntry> out;
+    out.reserve(files.size());
+    for (const RomEntry& e : files) out.push_back(entry_shown(e, discs_readable));
+    return out;
+}
+
 bool disc_file(const std::string& name) {
     const std::string ext = extension(name);
     return ext == ".iso" || ext == ".gcm" || ext == ".rvz" || ext == ".gcz" || ext == ".ciso";
@@ -494,16 +512,17 @@ void RomScanner::start(const std::string& folder, std::vector<RomEntry> cached, 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_view.folder = folder;
-        m_view.files = std::move(cached);
         m_listing.clear();
-        for (const RomEntry& e : m_view.files) {
+        for (const RomEntry& e : cached) {
             m_listing.push_back(RomFileStamp{e.path, e.size, e.mtime});
             if (rom_entry_cacheable(e)) m_cache[folder + "|" + e.path + "|" + std::to_string(e.size) + "|" + e.mtime] = e;
         }
         std::sort(m_listing.begin(), m_listing.end(), [](const RomFileStamp& a, const RomFileStamp& b) { return a.path < b.path; });
         // Files the last run could not settle (a disc without its hash, one waiting for DolphinTool,
         // an unreadable file) are looked at again.
-        m_retry = std::any_of(m_view.files.begin(), m_view.files.end(), [](const RomEntry& e) { return !rom_entry_cacheable(e); });
+        m_retry = std::any_of(cached.begin(), cached.end(), [](const RomEntry& e) { return !rom_entry_cacheable(e); });
+        // Discs known from before wait while there is no DolphinTool (they come back with it).
+        m_view.files = entries_shown(cached, (bool)m_probe);
         m_known = scanned;
         m_kick = true;
         changed();
@@ -676,7 +695,7 @@ bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<
         std::lock_guard<std::mutex> lock(m_mutex);
         m_view.seen = (int)i + 1;
         m_view.total = (int)files.size();
-        if (chosen && e.recognised()) m_view.found.push_back(e);
+        if (const RomEntry shown = entry_shown(e, (bool)m_probe); chosen && shown.recognised()) m_view.found.push_back(shown);
         changed();
     }
     std::set<std::string> before, after;
@@ -685,12 +704,14 @@ bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_stop || m_cancel) return false;
         const bool same = m_view.folder == folder && m_known; // the first look at a folder brings nothing "new"
+        // What was found is kept and stored as it is; the shelf shows discs only while DolphinTool can read them.
+        std::vector<RomEntry> shown = entries_shown(out, (bool)m_probe);
         for (const RomEntry& e : m_view.files)
             if (e.recognised()) before.insert(e.game_id);
-        for (const RomEntry& e : out)
+        for (const RomEntry& e : shown)
             if (e.recognised() && after.insert(e.game_id).second && same && !before.count(e.game_id)) arrived.push_back(e.game_id);
         m_view.folder = folder;
-        m_view.files = out;
+        m_view.files = std::move(shown);
         m_view.missing = false;
         m_listing = files;
         // A probe that came while this scan ran is not lost: discs left waiting are looked at again.

@@ -127,6 +127,7 @@ struct SessionSettings {
     // Red or Blue on mGBA as a Super Game Boy: no link port (mGBA has no cable); a cable plugged
     // in starts it again on Gambatte.
     bool super_game_boy = false;
+    bool sgb_border = true; // as a Super Game Boy: with its border (Settings)
     // A Game Boy Advance game on the link core (game.core is gpSP): the netplay host listens on a
     // free port of its own choosing (only under a verified block rule), the client connects to
     // 127.0.0.1 on `netplay_port`, the host's. Achievements are always off.
@@ -160,7 +161,8 @@ public:
     void set_volume(int percent, bool muted);
     // Where the game's window goes (the drawn screen in the host window's client area, physical
     // pixels, for that client size) and whether it may be seen now.
-    void place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible);
+    // `live`: hidden under the host's own layer while its screen is drawn: its still follows the game.
+    void place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible, bool live = false);
     bool window_shown() const;
     void* game_window() const;
     // A GameCube game's Game Boy Advance screen (port 2): where it goes, whether it shows, its window.
@@ -199,6 +201,8 @@ public:
     // Advance game that could link once started again on the link core: it runs with the command
     // interface, so a port would be allowed (a verified block rule).
     bool cable_possible() const { return m_cable_possible.load(); }
+    // It runs without a verified block rule (no command interface): no cable can work for it.
+    bool runs_without_rule() const { return m_no_rule.load(); }
     const std::string& save_id() const { return m_settings.save_id; }
     const std::vector<PakCart>& paks() const { return m_settings.paks; }
     // The player's keys the game started with (A, B, Select, Start, Right, Left, Up, Down; 0: none):
@@ -247,6 +251,7 @@ private:
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
     std::atomic<bool> m_cable_possible{false};
+    std::atomic<bool> m_no_rule{false};
     std::atomic<uint16_t> m_netplay_port{0};
     std::atomic<NetplayState> m_netplay_state{NetplayState::Waiting};
     std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};

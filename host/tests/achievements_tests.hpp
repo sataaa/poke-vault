@@ -200,6 +200,12 @@ inline void test_session_config() {
     CHECK(cv::session_gets_account(true, false));
     CHECK(!cv::session_gets_account(true, true)); // muted runs never play with the account
     CHECK(!cv::session_gets_account(false, false));
+    // The top row's mark: shown only while signed in; a refused token shows the warning.
+    CHECK(cv::sign_in_mark(true, false, false) == cv::SignInMark::SignedIn);
+    CHECK(cv::sign_in_mark(true, true, false) == cv::SignInMark::Refused);
+    CHECK(cv::sign_in_mark(false, false, false) == cv::SignInMark::None);
+    CHECK(cv::sign_in_mark(false, true, false) == cv::SignInMark::None);
+    CHECK(cv::sign_in_mark(true, false, true) == cv::SignInMark::None && cv::sign_in_mark(true, true, true) == cv::SignInMark::None);
 }
 
 inline void test_scrub_and_tools() {

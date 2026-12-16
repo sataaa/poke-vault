@@ -853,6 +853,15 @@ void HostApp::run_then_open(bool setup) {
     } else if (test && (tab == "picture-fit" || tab == "picture-whole")) {
         // Settings' Fullscreen picture, as its chips set it.
         set_fullscreen_whole(tab == "picture-whole", "--then-open");
+    } else if (test && (tab == "sgb-border-hide" || tab == "sgb-border-show")) {
+        set_sgb_border(tab == "sgb-border-show", "--then-open"); // as Settings' Super Game Boy border does
+    } else if (test && (tab == "ra-mark-signed" || tab == "ra-mark-refused")) {
+        // The top row's RetroAchievements mark with a made-up account held in memory only (never stored,
+        // never given to a game: muted runs play without the account), signed in or refused.
+        if (!m_ra) m_ra = app::cheevos::Account{"Tester", "made-up"};
+        m_ra_live = std::make_shared<std::atomic<bool>>(true);
+        m_ra_refused = tab == "ra-mark-refused";
+        PV_LOG("--then-open %s: a made-up account in memory, %s", tab.c_str(), m_ra_refused ? "its sign-in refused" : "signed in");
     } else if (test && tab == "pick-fullscreen") {
         // The open handheld menu's Fullscreen (or Back to the stage) item, moved to and picked as Down and Enter do.
         Handheld* mh = m_menu_open ? handheld_by_serial(m_menu_serial) : nullptr;
@@ -1449,10 +1458,12 @@ void HostApp::handle_global_keys() {
             g_ui.play(Sfx::Tick);
             return;
         }
-        if (nav_left()) m_tab_focus = std::max(0, m_tab_focus - 1);
-        if (nav_right()) m_tab_focus = std::min(3, m_tab_focus + 1);
+        const bool mark = sign_in_mark() != app::cheevos::SignInMark::None;
+        if (nav_left()) m_tab_focus = app::nav::tab_stop(m_tab_focus, -1, mark);
+        if (nav_right()) m_tab_focus = app::nav::tab_stop(m_tab_focus, 1, mark);
         if (nav_enter() || key_space()) {
             if (m_tab_focus == 3) open_dex();
+            else if (m_tab_focus == app::nav::kTabStopMark) open_sign_in_mark();
             else switch_tab((Tab)m_tab_focus);
         }
         if (nav_down()) m_zone = Zone::Content;
@@ -1749,7 +1760,8 @@ void HostApp::draw_top_bar() {
     draw_tabs(Vec2{x, bar.center().y}, false);
     const RectF profile = draw_profile(Vec2{bar.w - px(24), bar.center().y});
     const RectF mute = draw_quick_mute(profile.x - px(12), bar.center().y);
-    draw_runtime_top_pill(mute.x - px(16));
+    const double mark = draw_sign_in_mark(mute.x - px(10), bar.center().y);
+    draw_runtime_top_pill(mark < mute.x - px(10) ? mark - px(16) : mute.x - px(16));
 }
 
 void HostApp::draw_top_row(double reveal) {
@@ -1773,7 +1785,9 @@ void HostApp::draw_top_row(double reveal) {
     double tabs_w = 0;
     for (Str s : {Str::TabLibrary, Str::TabSaves, Str::TabSettings}) tabs_w += pill_width(tr(s), 20, 22) + px(8);
     const double prof_w = px(6 + 40 + 12 + 20) + text_width(name, 20);
-    const double pill_w = px(8) + tabs_w + px(10) + px(44 + 10) + prof_w + px(10);
+    // The RetroAchievements mark beside the sound button while an account is signed in.
+    const double mark_w = sign_in_mark() != app::cheevos::SignInMark::None ? px(44 + 10) : 0.0;
+    const double pill_w = px(8) + tabs_w + px(10) + px(44 + 10) + mark_w + prof_w + px(10);
     const RectF pill{row.w - px(24) - pill_w, y0 + px(26), pill_w, pill_h};
 
     // The carts of the shown shelf between the label and the pill: the shared scroller when they do not fit.
@@ -1841,7 +1855,8 @@ void HostApp::draw_top_row(double reveal) {
     pill.rounded(pill_h / 2).draw(t.band);
     draw_tabs(Vec2{pill.x + px(8), pill.center().y}, true);
     const RectF prof = draw_profile(Vec2{pill.x + pill.w - px(10), pill.center().y});
-    draw_quick_mute(prof.x - px(10), pill.center().y);
+    const RectF mute = draw_quick_mute(prof.x - px(10), pill.center().y);
+    draw_sign_in_mark(mute.x - px(10), pill.center().y);
 }
 
 // ---------------------------------------------------------------------------

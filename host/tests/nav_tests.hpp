@@ -322,6 +322,19 @@ inline void test_nav_gate() {
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Game);
 }
 
+inline void test_tab_stops() {
+    using app::nav::kTabStopMark;
+    using app::nav::tab_stop;
+    // Without the mark: the tabs, then the dock.
+    CHECK(tab_stop(0, 1, false) == 1 && tab_stop(2, 1, false) == 3 && tab_stop(3, 1, false) == 3 && tab_stop(0, -1, false) == 0);
+    CHECK(tab_stop(3, -1, false) == 2);
+    // With it: right of Settings, before the dock.
+    CHECK(tab_stop(2, 1, true) == kTabStopMark && tab_stop(kTabStopMark, 1, true) == 3);
+    CHECK(tab_stop(3, -1, true) == kTabStopMark && tab_stop(kTabStopMark, -1, true) == 2);
+    // The mark gone while focused: Left goes to Settings, Right to the dock.
+    CHECK(tab_stop(kTabStopMark, -1, false) == 2 && tab_stop(kTabStopMark, 1, false) == 3);
+}
+
 // Ctrl+Tab and Ctrl+Shift+Tab go round the running games.
 inline void test_next_game() {
     using app::nav::next_game;

@@ -123,4 +123,9 @@ Use pad_use(const Gate& g, ControllerKind kind, int index, int key);
 // stage; `live`: per handheld, it is booting or running. -1: no other game to go to.
 int next_game(const std::vector<bool>& live, int focus, int dir);
 
+// The top bar's stops for Left (dir -1) and Right (+1): the three tabs (0-2), then the RetroAchievements
+// mark (kTabStopMark, only while it shows), then the Pokédex dock (3). The ends stay where they are.
+constexpr int kTabStopMark = 4;
+int tab_stop(int focus, int dir, bool mark);
+
 } // namespace pv::app::nav

@@ -18,6 +18,11 @@ constexpr int kShortWindowHeight = 960; // below this every handheld is drawn at
 // The three handhelds the stage draws: the Game Boy (160x144), the same upright handheld showing a
 // Super Game Boy's 256x224 picture with its border, and the Game Boy Advance (240x160), wide.
 enum class ScreenShape { GameBoy, GameBoyAdvance, SuperGameBoy };
+// A Game Boy game's screen: the Super Game Boy's 256x224 only with its border shown (Settings can
+// hide it: the colours stay and the picture is the Game Boy's 160x144, by its rules everywhere).
+inline ScreenShape game_boy_shape(bool super_game_boy, bool border) {
+    return super_game_boy && border ? ScreenShape::SuperGameBoy : ScreenShape::GameBoy;
+}
 struct ScreenRect {
     double x = 0, y = 0, w = 0, h = 0;
 };

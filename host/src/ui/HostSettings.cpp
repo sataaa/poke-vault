@@ -19,7 +19,7 @@ String fill_first(const String& pattern, const String& arg) {
 }
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowAppVolume = 4,
-              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowShowControls = 11, kRowFullscreen = 12, kRowMapFirst = 13,
+              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowShowControls = 11, kRowFullscreen = 12, kRowSgbBorder = 13, kRowMapFirst = 14,
               kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
 static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
 static_assert(kRowAchievements == HostApp::kSettingsAchievementsRow);
@@ -449,24 +449,45 @@ void HostApp::draw_settings() {
     }
     // Game Boy Advance BIOS: the player's own, for a GameCube game's Game Boy Advance; found in the
     // ROMs folder, or chosen here once
+    // The state on its own line under the name, wrapped so that all of it shows (a long path too).
     {
-        const RectF r = row(y, tr(Str::SetGbaBios), kRowBios);
-        const String choose = tr(Str::SetGbaBiosChoose);
-        const double bw = pill_width(choose, 20, 26);
-        const RectF cb{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)};
-        const double tx = r.x + px(320), tw = cb.x - px(16) - tx;
         using S = BiosLook::State;
         const BiosLook& look = gba_bios_look();
-        const Vec2 at{tx, r.center().y};
+        String note;
+        ColorF ink = t.ink;
         switch (look.state) {
-        case S::Chosen: text_fit(fill_first(tr(Str::SetGbaBiosChosen), u8(m_cfg.gba_bios)), 20, 13, at, tw, t.ink); break;
-        case S::ChosenMissing: text_fit(fill_first(tr(Str::SetGbaBiosMissing), u8(m_cfg.gba_bios)), 20, 13, at, tw, t.danger); break;
-        case S::ChosenWrong: text_fit(fill_first(tr(Str::SetGbaBiosNotBios), u8(m_cfg.gba_bios)), 20, 13, at, tw, t.danger); break;
-        case S::Found: text_fit(fill_first(tr(Str::SetGbaBiosFound), u8(look.found_path)), 20, 13, at, tw, t.ink); break;
-        case S::None: text_fit(tr(Str::SetGbaBiosNone), 20, 13, at, tw, t.ink_muted); break;
+        case S::Chosen: note = fill_first(tr(Str::SetGbaBiosChosen), u8(m_cfg.gba_bios)); break;
+        case S::ChosenMissing: note = fill_first(tr(Str::SetGbaBiosMissing), u8(m_cfg.gba_bios)), ink = t.danger; break;
+        case S::ChosenWrong: note = fill_first(tr(Str::SetGbaBiosNotBios), u8(m_cfg.gba_bios)), ink = t.danger; break;
+        case S::Found: note = fill_first(tr(Str::SetGbaBiosFound), u8(look.found_path)); break;
+        case S::None: note = tr(Str::SetGbaBiosNone), ink = t.ink_muted; break;
         }
+        const String choose = tr(Str::SetGbaBiosChoose);
+        const double bw = pill_width(choose, 20, 26);
+        const double nx = x0 + px(24), nw = col_w - px(24) - bw - px(24 + 16);
+        const double note_h = text_box_height(note, 18, nw);
+        const double h = std::max(row_h, px(20) + px(32) + px(6) + note_h + px(18));
+        const RectF r{x0, y, col_w, h};
+        mark(kRowBios, r);
+        if (m_opts.settings_walk && !m_set_named[(size_t)kRowBios]) {
+            m_set_named[(size_t)kRowBios] = true;
+            PV_LOG("settings row %d: %s", kRowBios, tr(Str::SetGbaBios).toUTF8().c_str());
+        }
+        RoundRect rr = r.rounded(px(18));
+        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+        rr.draw(t.surface);
+        text_left_center(tr(Str::SetGbaBios), 24, Vec2{nx, r.y + px(20 + 16)}, t.ink);
+        const RectF nb{nx, r.y + px(20 + 32 + 6), nw, note_h + px(2)};
+        text_box(note, 18, nb, ink);
+        if (m_opts.data_dir) { // for the checks: the whole note, and in how many lines
+            const int lines = (int)std::lround(note_h / g_ui.font().height(px(18)));
+            const std::string said = "settings: Game Boy Advance BIOS note '" + note.toUTF8() + "' in " + std::to_string(lines) +
+                                     (lines == 1 ? " line" : " lines") + " under its name, " + std::to_string((int)nb.w) + " px wide";
+            if (said != m_bios_note_logged) PV_LOG("%s", (m_bios_note_logged = said).c_str());
+        }
+        const RectF cb{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)};
         if (pill_button(cb, choose, ButtonKind::Secondary, focus(kRowBios), true, 20) || activate == kRowBios) choose_gba_bios();
-        y += row_h + gap;
+        y += h + gap;
     }
     // Game runtime: its status, and the page that manages it
     {
@@ -496,11 +517,12 @@ void HostApp::draw_settings() {
         const String open = tr(Str::SetOpen);
         const RectF ob{r.x + r.w - px(24) - pill_width(open, 20, 26), r.center().y - px(26), pill_width(open, 20, 26), px(52)};
         const bool on = m_ra.has_value();
-        const String state = on ? U"✓ " + u8(m_ra->user) : tr(Str::RaPillOff);
+        const bool refused = on && m_ra_refused; // the saved sign-in was not accepted: signed in again from the page
+        const String state = refused ? tr(Str::RaSignInAgain) : on ? U"✓ " + u8(m_ra->user) : tr(Str::RaPillOff);
         const double sw = pill_width(state, 18, 18);
         const RectF sp{ob.x - px(16) - sw, r.center().y - px(20), sw, px(40)};
-        sp.rounded(sp.h / 2).draw(on ? with_alpha(t.success, 0.14) : with_alpha(t.ink_muted, 0.12));
-        text_center(state, 18, sp.center(), on ? t.success_text : t.ink_muted);
+        sp.rounded(sp.h / 2).draw(refused ? with_alpha(t.warning, 0.16) : on ? with_alpha(t.success, 0.14) : with_alpha(t.ink_muted, 0.12));
+        text_center(state, 18, sp.center(), refused ? t.warning_text : on ? t.success_text : t.ink_muted);
         if (pill_button(ob, open, ButtonKind::Secondary, focus(kRowAchievements), true, 20) || activate == kRowAchievements) {
             g_ui.play(Sfx::Tick);
             m_rt_at_ra = true;
@@ -628,6 +650,42 @@ void HostApp::draw_settings() {
         }
         y += row_h + gap;
         text(tr(Str::SetFullscreenPictureNote), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
+        y += px(24);
+    }
+    // Super Game Boy border: Red and Blue on mGBA with the border, or the colours alone (the Game
+    // Boy's 160x144 picture); games started from now on
+    {
+        y += gap;
+        const RectF r{cx, y, col_w, row_h};
+        mark(kRowSgbBorder, r);
+        if (m_opts.settings_walk && !m_set_named[(size_t)kRowSgbBorder]) { // for the window check
+            m_set_named[(size_t)kRowSgbBorder] = true;
+            PV_LOG("settings row %d: %s", kRowSgbBorder, tr(Str::SetSgbBorder).toUTF8().c_str());
+        }
+        RoundRect rr = r.rounded(px(18));
+        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+        rr.draw(t.surface);
+        text_left_center(tr(Str::SetSgbBorder), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
+        const double ch = px(48);
+        const double hw = std::max(px(96), text_width(tr(Str::SgbBorderHide), 20) + px(36));
+        const double sw = std::max(px(96), text_width(tr(Str::SgbBorderShow), 20) + px(36));
+        const RectF hide{r.x + r.w - px(24) - hw, r.center().y - ch / 2, hw, ch};
+        const RectF show{hide.x - px(12) - sw, hide.y, sw, ch};
+        const bool shown = m_cfg.sgb_border;
+        bool pick_show = chip(show, tr(Str::SgbBorderShow), shown, focus(kRowSgbBorder) && shown);
+        bool pick_hide = chip(hide, tr(Str::SgbBorderHide), !shown, focus(kRowSgbBorder) && !shown);
+        // Left: Show, Right: Hide (as the chips stand); Enter or Space switches.
+        if (focus(kRowSgbBorder)) {
+            if (adjust < 0) pick_show = true;
+            if (adjust > 0) pick_hide = true;
+            if (activate == kRowSgbBorder) (shown ? pick_hide : pick_show) = true;
+        }
+        if ((pick_show && !shown) || (pick_hide && shown)) {
+            set_sgb_border(pick_show, "Settings");
+            g_ui.play(Sfx::Tick);
+        }
+        y += row_h + gap;
+        text(tr(Str::SetSgbBorderNote), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
         y += px(24);
     }
     // Mapping table

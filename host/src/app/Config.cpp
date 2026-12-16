@@ -104,6 +104,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->shell_tips = std::clamp(j["shellTips"].as_int(0), 0, 3);
     out->show_controls = j["showControls"].as_bool(true);
     out->fullscreen_whole = j["fullscreenPicture"].as_string("whole") != "fit"; // missing or unknown: whole-number
+    out->sgb_border = j["sgbBorder"].as_string("show") != "hide"; // missing or unknown: shown
     out->center_reminder_off = j["centerReminderOff"].as_bool(false);
     out->shelf = shelf_id(shelf_from_id(j["shelf"].as_string("all"))); // an unknown shelf: All
     // A config without a valid profile name sends the player through onboarding again.
@@ -140,6 +141,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("shellTips", c.shell_tips);
     j.set("showControls", c.show_controls);
     j.set("fullscreenPicture", c.fullscreen_whole ? "whole" : "fit");
+    j.set("sgbBorder", c.sgb_border ? "show" : "hide");
     j.set("centerReminderOff", c.center_reminder_off);
     j.set("shelf", c.shelf);
     return platform::write_text_atomic(file, j.dump(), err);
