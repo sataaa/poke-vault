@@ -59,6 +59,43 @@ ScreenRect fit_picture(double pic_w, double pic_h, double page_w, double page_h)
     return {std::floor((page_w - w) / 2), std::floor((page_h - h) / 2), w, h};
 }
 
+ScreenRect whole_picture(double pic_w, double pic_h, double page_w, double page_h, int step, int* multiple) {
+    if (multiple) *multiple = 0;
+    if (pic_w <= 0 || pic_h <= 0 || page_w <= 0 || page_h <= 0) return {};
+    int n = (int)std::floor(std::min(std::floor(page_w) / pic_w, std::floor(page_h) / pic_h));
+    if (n < 1) return fit_picture(pic_w, pic_h, page_w, page_h);
+    if (step > 1 && n >= step) n -= n % step;
+    if (multiple) *multiple = n;
+    const double w = pic_w * n, h = pic_h * n;
+    return {std::floor((page_w - w) / 2), std::floor((page_h - h) / 2), w, h};
+}
+
+SoloPicture solo_picture(SoloSystem system, bool whole_number, double page_w, double page_h) {
+    SoloPicture p;
+    int step = 1;
+    switch (system) {
+    case SoloSystem::GameBoy: p.pic_w = 160, p.pic_h = 144; break;
+    case SoloSystem::SuperGameBoy: p.pic_w = 256, p.pic_h = 224; break;
+    case SoloSystem::GameBoyAdvance: p.pic_w = 240, p.pic_h = 160; break;
+    case SoloSystem::Nintendo64: p.pic_w = 320, p.pic_h = 240, step = 2; break;
+    case SoloSystem::GameCube: p.pic_w = 640, p.pic_h = 480, whole_number = false; break;
+    }
+    p.rect = whole_number ? whole_picture(p.pic_w, p.pic_h, page_w, page_h, step, &p.multiple)
+                          : fit_picture(p.pic_w, p.pic_h, page_w, page_h);
+    return p;
+}
+
+const char* solo_system_name(SoloSystem system) {
+    switch (system) {
+    case SoloSystem::GameBoy: return "Game Boy";
+    case SoloSystem::SuperGameBoy: return "Super Game Boy";
+    case SoloSystem::GameBoyAdvance: return "Game Boy Advance";
+    case SoloSystem::Nintendo64: return "Nintendo 64";
+    case SoloSystem::GameCube: return "GameCube";
+    }
+    return "?";
+}
+
 bool solo_can_show(bool live, bool restarting, bool restart_pending, bool turn_off_asked) {
     return live && !restarting && !restart_pending && !turn_off_asked;
 }

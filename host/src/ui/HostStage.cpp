@@ -1171,6 +1171,7 @@ void HostApp::enter_solo(Handheld& h) {
     m_solo_t = 0;
     m_solo_press = false;
     m_solo_logged = false;
+    m_solo_picture_logged = false;
     m_zone = Zone::Content;
     close_volume();
     m_cable_menu = 0;
@@ -1215,6 +1216,7 @@ void HostApp::update_solo() {
     if (m_hh[next]->serial != m_solo_serial) {
         m_solo_serial = m_hh[next]->serial;
         m_solo_logged = false;
+        m_solo_picture_logged = false;
         close_handheld_menu(); // a menu of the game shown before, by mouse or by its controller
         PV_LOG("game fullscreen: follows the focus to handheld %d", next + 1);
     } else if (m_focus != next) {
@@ -1228,11 +1230,18 @@ void HostApp::update_solo() {
 void HostApp::draw_solo(Handheld& h) {
     const RectF page = page_rect();
     page.draw(ColorF{0, 0, 0});
-    // The picture's own shape: the Game Boy's 10:9, the Super Game Boy's 8:7 with its border, the
-    // Game Boy Advance's 3:2 and the Nintendo 64's 4:3.
+    // The picture's own size (the Game Boy's 160x144, the Super Game Boy's 256x224 with its border,
+    // the Game Boy Advance's 240x160, the Nintendo 64's 320x240, the GameCube's 4:3), at a whole
+    // multiple or as large as fits (Settings' Fullscreen picture).
     const bool n64 = is_n64(h.game), gba = game_is_gba(h.game);
-    const double pw = n64 ? 320 : gba ? 240 : h.sgb ? 256 : 160, ph = n64 ? 240 : gba ? 160 : h.sgb ? 224 : 144;
-    const app::ScreenRect f = app::fit_picture(pw, ph, page.w, page.h);
+    const bool gc = h.game >= 0 && m_games[h.game].game.gamecube();
+    const app::SoloSystem system = gc    ? app::SoloSystem::GameCube
+                                   : n64 ? app::SoloSystem::Nintendo64
+                                   : gba ? app::SoloSystem::GameBoyAdvance
+                                   : h.sgb ? app::SoloSystem::SuperGameBoy
+                                           : app::SoloSystem::GameBoy;
+    const app::SoloPicture pic = app::solo_picture(system, m_cfg.fullscreen_whole, page.w, page.h);
+    const app::ScreenRect f = pic.rect;
     const RectF scr{f.x, f.y, f.w, f.h};
     // Its window goes there; the others show nowhere (their screens stay empty this frame).
     h.screen = scr;
@@ -1246,7 +1255,7 @@ void HostApp::draw_solo(Handheld& h) {
     // A GameCube game's Game Boy Advance in port 2: its screen in a corner of the page, where its
     // own window shows (above the TV's; a click on it gives it the keys).
     RectF gba_scr{0, 0, 0, 0};
-    if (h.game >= 0 && m_games[h.game].game.gamecube() && h.session && !h.session->paks().empty()) {
+    if (gc && h.session && !h.session->paks().empty()) {
         const app::StageRect g = app::gba_in_solo(app::StageRect{scr.x, scr.y, scr.w, scr.h}, page.w, page.h, px(16));
         gba_scr = RectF{g.x, g.y, g.w, g.h};
         gba_scr.stretched(px(3)).rounded(px(4)).draw(with_alpha(T().gba_shell, 0.9));
@@ -1254,10 +1263,16 @@ void HostApp::draw_solo(Handheld& h) {
         h.gba_screen = gba_scr;
     }
     const bool first = !m_solo_logged;
-    if (first && m_opts.data_dir) {
-        m_solo_logged = true;
-        PV_LOG("game fullscreen: %s picture at %.0f,%.0f,%.0fx%.0f on a %dx%d page, black around it",
-               h.session ? h.session->instance_id().c_str() : "?", scr.x, scr.y, scr.w, scr.h, page_w(), page_h());
+    if (first && m_opts.data_dir) m_solo_logged = true; // the way-back hint below logs once per view
+    if (!m_solo_picture_logged && m_opts.data_dir) {
+        m_solo_picture_logged = true;
+        const std::string how = pic.multiple > 0 ? "whole-number " + std::to_string(pic.multiple) + "x"
+                                : !m_cfg.fullscreen_whole ? std::string("fit")
+                                : gc ? std::string("fit, a GameCube picture has no whole multiple")
+                                     : std::string("fit, the page is smaller than the picture");
+        PV_LOG("game fullscreen: %s picture at %.0f,%.0f,%.0fx%.0f on a %dx%d page, black around it (%s %.0fx%.0f, %s)",
+               h.session ? h.session->instance_id().c_str() : "?", scr.x, scr.y, scr.w, scr.h, page_w(), page_h(),
+               app::solo_system_name(system), pic.pic_w, pic.pic_h, how.c_str());
         if (gba_scr.w > 0)
             PV_LOG("game fullscreen: Game Boy Advance screen at %.0f,%.0f,%.0fx%.0f", gba_scr.x, gba_scr.y, gba_scr.w, gba_scr.h);
     }
@@ -1307,6 +1322,15 @@ void HostApp::draw_solo(Handheld& h) {
             PV_LOG("game fullscreen: the way back (%s %s) %s", glyph.toUTF8().c_str(), hint.label.toUTF8().c_str(),
                    room ? "shown beside the picture" : "not shown: no room beside the picture");
     }
+}
+
+void HostApp::set_fullscreen_whole(bool whole, const char* why) {
+    if (m_cfg.fullscreen_whole != whole) {
+        m_cfg.fullscreen_whole = whole;
+        save_config();
+    }
+    m_solo_picture_logged = false; // a game shown alone is placed again and its picture line logged again
+    PV_LOG("fullscreen picture: %s (%s)", whole ? "whole-number" : "fit", why);
 }
 
 std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h) const {

@@ -850,6 +850,9 @@ void HostApp::run_then_open(bool setup) {
         apply_theme_and_sound_prefs();
         save_config();
         PV_LOG("--then-open %s: theme %s", tab.c_str(), m_cfg.theme.c_str());
+    } else if (test && (tab == "picture-fit" || tab == "picture-whole")) {
+        // Settings' Fullscreen picture, as its chips set it.
+        set_fullscreen_whole(tab == "picture-whole", "--then-open");
     } else if (test && tab == "pick-fullscreen") {
         // The open handheld menu's Fullscreen (or Back to the stage) item, moved to and picked as Down and Enter do.
         Handheld* mh = m_menu_open ? handheld_by_serial(m_menu_serial) : nullptr;
