@@ -14,6 +14,10 @@ namespace fs = std::filesystem;
 
 std::string read_text(const fs::path& p);
 std::vector<uint8_t> read_bytes(const fs::path& p, bool* ok = nullptr);
+// The last `max` bytes of a file (all of it when it is smaller).
+bool read_tail(const fs::path& p, uint64_t max, std::vector<uint8_t>* out);
+// The first `n` bytes of a file (fewer when it is smaller).
+bool read_head(const fs::path& p, size_t n, std::vector<uint8_t>* out);
 
 // Writes `data` to `<target>.tmp`, flushes it to disk, then renames it over
 // `target` in one step, so readers see either the old or the new file.

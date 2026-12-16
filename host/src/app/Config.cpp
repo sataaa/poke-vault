@@ -97,6 +97,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     sanitize(out->bindings);
     out->saves_dir = j["savesDir"].as_string("");
     out->roms_folder = j["romsFolder"].as_string("");
+    out->gba_bios = j["gbaBios"].as_string("");
     out->old_games_folder = j["installRoot"].as_string("");
     out->setup_done = j["setupDone"].as_bool(false);
     out->shell_tips = std::clamp(j["shellTips"].as_int(0), 0, 3);
@@ -129,6 +130,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("bindings", b);
     j.set("savesDir", c.saves_dir);
     j.set("romsFolder", c.roms_folder);
+    if (!c.gba_bios.empty()) j.set("gbaBios", c.gba_bios);
     j.set("setupDone", c.setup_done);
     j.set("shellTips", c.shell_tips);
     return platform::write_text_atomic(file, j.dump(), err);

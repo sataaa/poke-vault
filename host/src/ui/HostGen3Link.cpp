@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "../app/Catalogue.hpp"
+#include "../app/DolphinSession.hpp"
 #include "../app/Gen3Save.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
@@ -629,18 +630,50 @@ bool HostApp::ask_catch_warning(uint64 a, uint64 b, int start_index) {
     return true;
 }
 
+void HostApp::clear_box_warning() {
+    m_box_start = -1;
+    m_box_carts.clear();
+    m_box_lines.clear();
+}
+
+bool HostApp::ask_box_warning(int game, const std::vector<app::PakCart>& carts) {
+    if (game < 0 || game >= (int)m_games.size() || carts.empty() || !m_library) return false;
+    const bool signed_in = catch_signed_in(); // never in muted runs: the checks' account is inert
+    const app::PakCart& c = carts[0];
+    int national = -1;
+    {
+        bool ok = false;
+        std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(c.save_id), &ok), flash, footer;
+        if (ok && app::gen3::split(bytes, &flash, &footer)) national = app::gen3::national_dex(flash);
+    }
+    if (!app::dolphin::box_dex_warning(m_games[game].game.id, c.game_id, national, signed_in)) return false;
+    String name = Unicode::FromUTF8(c.game_id);
+    for (const auto& g : m_games)
+        if (g.game.id == c.game_id) name = Unicode::FromUTF8(app::cart_label(g.game.title).name);
+    m_box_lines = {format_str(tr(Str::BoxWarnDex), {name}), tr(Str::BoxWarnRewards)};
+    m_box_start = game;
+    m_box_carts = carts;
+    m_modal = Modal::BoxWarn;
+    m_modal_t = 0;
+    m_modal_focus = 0; // Cancel
+    g_ui.play(Sfx::Prompt);
+    PV_LOG("Pokémon Box warning: save %s (%s) has no National Pokédex (Cancel focused)", c.save_id.c_str(), c.game_id.c_str());
+    return true;
+}
+
 void HostApp::draw_catch_warn_modal(double scale) {
     const Theme& t = T();
     const double W = page_w(), H = page_h();
     std::vector<DialogLine> lines;
-    for (const String& l : m_catch_ask.lines) lines.push_back({l, 24, t.ink, lines.empty() ? 0.0 : 12.0});
+    const bool box = m_modal == Modal::BoxWarn;
+    for (const String& l : box ? m_box_lines : m_catch_ask.lines) lines.push_back({l, 24, t.ink, lines.empty() ? 0.0 : 12.0});
     const RectF card = dialog_card(920, lines, W, H);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::CatchWarnTitle), t.accent);
+    const RectF body = card_with_header(card, tr(box ? Str::BoxWarnKicker : Str::RelinkKicker), tr(box ? Str::BoxWarnTitle : Str::CatchWarnTitle), t.accent);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
-    const String cancel = tr(Str::Cancel), go = tr(Str::CatchWarnGo);
+    const String cancel = tr(Str::Cancel), go = tr(box ? Str::BoxWarnGo : Str::CatchWarnGo);
     const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
     const double by = card.y + card.h - px(32 + 68);
     const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
@@ -654,12 +687,21 @@ void HostApp::draw_catch_warn_modal(double scale) {
     if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
     if (pressed(app::GbButton::B)) cancel_hit = true;
     if (cancel_hit) {
-        PV_LOG("catch warning answered: Cancel");
+        PV_LOG("%s answered: Cancel", box ? "Pokémon Box warning" : "catch warning");
         m_modal = Modal::None;
+        clear_box_warning();
         return;
     }
     if (!go_hit) return;
     m_modal = Modal::None;
+    if (box) {
+        const int game = std::exchange(m_box_start, -1);
+        std::vector<app::PakCart> carts = std::exchange(m_box_carts, {});
+        clear_box_warning();
+        PV_LOG("Pokémon Box warning answered: Put it in anyway");
+        start_session(game, std::move(carts));
+        return;
+    }
     PV_LOG("catch warning answered: Link anyway");
     for (const std::string& s : m_catch_ask.saves) m_catch_told.insert(s);
     const CatchAsk q = m_catch_ask;

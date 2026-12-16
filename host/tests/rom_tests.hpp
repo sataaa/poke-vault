@@ -448,16 +448,23 @@ inline void test_real_roms_folder() {
     const fs::path dir = platform::path_from_utf8(roms_dir);
     const std::string before = listing(dir);
     const auto catalog = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+    const app::GbaBios bios = app::parse_gba_bios(platform::read_text(games_json_path));
     std::vector<app::RomFileStamp> files;
     CHECK(app::list_rom_files(dir, &files));
+    size_t cartridges = 0;
+    for (const auto& g : catalog) cartridges += g.gamecube() ? 0 : 1;
+    int discs = 0, bioses = 0;
     std::vector<app::RomEntry> entries;
     std::set<std::string> games;
     int not_recognised = 0;
     const auto start = std::chrono::steady_clock::now();
     for (const auto& f : files) {
-        entries.push_back(app::identify_rom(dir / platform::path_from_utf8(f.path), f.path, catalog));
+        // No DolphinTool here: the discs wait for it.
+        entries.push_back(app::identify_rom(dir / platform::path_from_utf8(f.path), f.path, catalog, nullptr, nullptr, &bios));
         const auto& e = entries.back();
         if (e.recognised()) games.insert(e.game_id);
+        else if (e.bios) bioses++;
+        else if (e.problem == "pending") discs++;
         else not_recognised++;
         printf("  %s: %s%s%s%s\n", f.path.c_str(), e.recognised() ? e.game_id.c_str() : "not recognised",
                e.like.empty() ? "" : (", like " + e.like).c_str(), e.like_detail.empty() ? "" : (" (" + e.like_detail + ")").c_str(),
@@ -465,9 +472,11 @@ inline void test_real_roms_folder() {
     }
     printf("  %zu files, %zu games, %d not recognised, %.1f s\n", files.size(), games.size(), not_recognised,
            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
-    CHECK(games.size() == catalog.size()); // the user's folder holds every supported game
+    printf("  %d GameCube disc(s) waiting for DolphinTool, %d Game Boy Advance BIOS\n", discs, bioses);
+    CHECK(discs == 3 && bioses == 1); // Colosseum, XD, Box and the player's BIOS (in a .zip)
+    CHECK(games.size() == cartridges); // the user's folder holds every supported cartridge game
     const auto carts = app::carts_from(dir, entries, catalog, false);
-    CHECK(carts.size() == catalog.size());
+    CHECK(carts.size() == cartridges);
     // Every cartridge's ROM can be read back into memory, and the Pokédex pictures come from it.
     for (const auto& c : carts) {
         std::vector<uint8_t> bytes;

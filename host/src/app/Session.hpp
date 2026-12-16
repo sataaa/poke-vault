@@ -43,6 +43,7 @@ enum class SessionProblem {
     NoHeartbeat,
     NoPicture,
     ExitFailed,          // turned off, but the game did not exit cleanly
+    NoBios,              // a Game Boy Advance in port 2 without the player's BIOS; technical: why
 };
 
 struct SessionOutcome {
@@ -86,6 +87,11 @@ struct RuntimeGame {
     std::optional<SessionAccount> account;
     // Still signed in? Looked at again just before the config is written and before the start.
     std::shared_ptr<const std::atomic<bool>> account_live;
+    // A GameCube game: Dolphin.exe in the runtime (`exe` and `core` are not used), and where its TV
+    // picture and its Game Boy Advance screen are on the screen when it starts (its windows open there).
+    fs::path dolphin;
+    int tv_x = 0, tv_y = 0;
+    int gba_x = 0, gba_y = 0, gba_width = 0, gba_height = 0;
 };
 
 // What a session with the account has to tell the player.
@@ -95,6 +101,8 @@ enum class AchievementsNote {
     SignedOut,     // signed out while it started: it started without achievements
     Refused,       // RetroArch's log says the service refused the token: sign in again
     Ended,         // the account could not be taken out of its config: the game was turned off
+    OffForDisc,    // a GameCube disc RetroAchievements does not accept: it plays without achievements
+    OffNoHash,     // a GameCube disc whose hash could not be computed: it plays without achievements
 };
 
 // A Game Boy cartridge in the Transfer Pak of one controller.
@@ -108,6 +116,9 @@ struct SessionSettings {
     InstalledGame game; // game.core: the core it starts on (see core_for_start)
     std::string save_id;
     std::vector<PakCart> paks; // their saves are stored together with save_id, all or none
+    // A GameCube game: paks holds at most the cartridge in its Game Boy Advance (port 2), and this
+    // is the player's Game Boy Advance BIOS (checked by its SHA-1, copied into the session).
+    RomSource gba_bios;
     int volume = 80;
     bool muted = false;
     uint64_t link_id = 0;           // this game's number in `relay`
@@ -131,6 +142,10 @@ public:
     // A memory read the app asks for waits this long at most (a reply takes about 7 ms), so the
     // heartbeat (every 500 ms, a crash after 10 s of silence) is never held up for long.
     static constexpr int kReadTimeoutMs = 150;
+    // A GameCube game: Dolphin's title says the game runs within this long (about 4 s here), and it
+    // stops, writes its memory card and the Game Boy Advance save and exits within this long.
+    static constexpr int kDolphinBootTimeoutMs = 60000;
+    static constexpr int kDolphinCloseMs = 10000;
 
     Session(SaveLibrary& library, SessionSettings settings);
     ~Session(); // kills the game if still running and joins the worker
@@ -148,6 +163,14 @@ public:
     void place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible);
     bool window_shown() const;
     void* game_window() const;
+    // A GameCube game's Game Boy Advance screen (port 2): where it goes, whether it shows, its window.
+    void place_gba_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible);
+    bool gba_window_shown() const;
+    void* gba_window() const;
+    // Whether `window` is one of this game's windows (a GameCube game has up to three).
+    bool owns_window(void* window) const;
+    // Right-clicks kept from the Game Boy Advance window's menu (for the checks).
+    int gba_menus_blocked() const;
 
     SessionPhase phase() const { return m_phase.load(); }
     AchievementsNote achievements_note() const { return m_ra_note.load(); }
@@ -204,6 +227,7 @@ private:
     struct Impl;
     void worker();
     void runtime_worker();
+    void dolphin_worker();
 
     SaveLibrary& m_library;
     SessionSettings m_settings;

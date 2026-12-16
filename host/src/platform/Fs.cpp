@@ -35,6 +35,34 @@ std::vector<uint8_t> read_bytes(const fs::path& p, bool* ok) {
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+bool read_tail(const fs::path& p, uint64_t max, std::vector<uint8_t>* out) {
+    out->clear();
+    std::ifstream f(p, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    const std::streamoff size = f.tellg();
+    if (size < 0) return false;
+    const std::streamoff n = (std::streamoff)std::min<uint64_t>((uint64_t)size, max);
+    f.seekg(size - n);
+    out->resize((size_t)n);
+    if (n > 0 && !f.read((char*)out->data(), n)) {
+        out->clear();
+        return false;
+    }
+    return true;
+}
+
+bool read_head(const fs::path& p, size_t n, std::vector<uint8_t>* out) {
+    out->assign(n, 0);
+    std::ifstream f(p, std::ios::binary);
+    if (!f) {
+        out->clear();
+        return false;
+    }
+    f.read((char*)out->data(), (std::streamsize)n);
+    out->resize((size_t)f.gcount());
+    return true;
+}
+
 namespace {
 fs::path temporary_of(const fs::path& target) {
     fs::path tmp = target;

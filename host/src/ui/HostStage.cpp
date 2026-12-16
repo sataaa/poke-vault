@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "../app/Catalogue.hpp"
+#include "../app/DolphinSession.hpp"
 #include "../app/Stage.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -252,9 +253,37 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
         rt.exe = rt.install / platform::path_from_utf8(pins.executable);
         for (const auto& [core, rel] : pins.cores)
             if (core == choice.core) rt.core = rt.install / platform::path_from_utf8(rel);
-        // A core this version pins that the installed runtime does not have: an install from before
-        // it was pinned waits for the runtime's update; any other is damaged (Check files, Repair).
-        if (std::error_code ec; rt.core.empty() || !std::filesystem::is_regular_file(rt.core, ec)) {
+        // A GameCube game plays in Dolphin, part of the same runtime.
+        if (g.game.gamecube()) {
+            rt.core.clear();
+            if (!g.source.inner.empty()) { // Dolphin reads a disc only from a file of its own
+                show_toast(tr(Str::RomsZippedDisc));
+                g_ui.play(Sfx::Error);
+                PV_LOG("Play: %s refused, its disc is inside a .zip", g.game.id.c_str());
+                return nullptr;
+            }
+            if (pins.dolphin.present()) rt.dolphin = (rt.install / platform::path_from_utf8(pins.dolphin.executable)).make_preferred();
+            if (std::error_code ec; rt.dolphin.empty() || !std::filesystem::is_regular_file(rt.dolphin, ec)) {
+                show_toast(tr(m_rt.installed_set < pins.set_version ? Str::PlayNeedsRuntimeUpdate : Str::PlayRuntimeDamaged));
+                g_ui.play(Sfx::Error);
+                PV_LOG("Play: %s refused, the game runtime has no Dolphin (installed set %d)", g.game.id.c_str(), m_rt.installed_set);
+                return nullptr;
+            }
+            // The Game Boy Advance in port 2 needs the player's BIOS.
+            if (!s.paks.empty()) {
+                const std::optional<app::RomSource> bios = gba_bios_source();
+                if (!bios) {
+                    show_toast(tr(Str::GbaPortNoBios));
+                    g_ui.play(Sfx::Error);
+                    PV_LOG("Play: %s refused, a Game Boy Advance in port 2 without a BIOS", g.game.id.c_str());
+                    return nullptr;
+                }
+                s.gba_bios = *bios;
+                for (app::PakCart& p : s.paks) p.port = app::dolphin::kGbaPort;
+            }
+        } else if (std::error_code ec; rt.core.empty() || !std::filesystem::is_regular_file(rt.core, ec)) {
+            // A core this version pins that the installed runtime does not have: an install from before
+            // it was pinned waits for the runtime's update; any other is damaged (Check files, Repair).
             show_toast(tr(m_rt.installed_set < pins.set_version ? Str::PlayNeedsRuntimeUpdate : Str::PlayRuntimeDamaged));
             g_ui.play(Sfx::Error);
             PV_LOG("Play: %s refused, the game runtime has no %s core (installed set %d)", g.game.id.c_str(),
@@ -262,10 +291,20 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
             return nullptr;
         }
         rt.owner = s3d::Platform::Windows::Window::GetHWND();
-        if (is_n64(index)) { // the TV's screen; Stadium runs alone
+        if (is_n64(index)) { // the TV's screen; Stadium and the GameCube games run alone
             const app::TvLayout l = app::tv_layout(page_w(), (int)page_h(), px(124));
             rt.width = (int)l.screen.w;
             rt.height = (int)l.screen.h;
+            // Where Dolphin's windows are on the screen when they first open (they open minimised and
+            // are then put exactly over the TV and the Game Boy Advance screen).
+            const Point origin = client_on_screen(Point{0, g_ui.page_top});
+            rt.tv_x = origin.x + (int)l.screen.x;
+            rt.tv_y = origin.y + (int)l.screen.y;
+            const app::StageRect gba = app::gba_beside_tv(l, page_w(), (int)page_h(), px(24));
+            rt.gba_x = origin.x + (int)gba.x;
+            rt.gba_y = origin.y + (int)gba.y;
+            rt.gba_width = (int)gba.w;
+            rt.gba_height = (int)gba.h;
         } else {
             // The whole multiple of the place it will stand in, for the core it starts on.
             const app::ScreenShape shape = g.game.gba() ? app::ScreenShape::GameBoyAdvance
@@ -793,7 +832,11 @@ void HostApp::place_game_windows() {
         if (was_shown && !visible && m_opts.mute && m_opts.data_dir)
             PV_LOG("game screen showing still: %s", h.session->instance_id().c_str());
         h.session->place_window((int)r.x, (int)r.y + top, (int)r.w, (int)r.h, client.x, client.y, visible);
+        const RectF& g = h.gba_screen;
+        if (g.w > 0 || h.session->gba_window_shown())
+            h.session->place_gba_window((int)g.x, (int)g.y + top, (int)g.w, (int)g.h, client.x, client.y, visible && g.w > 0);
         h.screen = RectF{0, 0, 0, 0};
+        h.gba_screen = RectF{0, 0, 0, 0};
     }
 }
 
@@ -1186,11 +1229,23 @@ void HostApp::draw_solo(Handheld& h) {
         const ScopedRenderStates2D rs{n64 ? SamplerState::ClampLinear : SamplerState::ClampNearest};
         h.tex.resized(scr.w, scr.h).draw(scr.pos);
     }
+    // A GameCube game's Game Boy Advance in port 2: its screen in a corner of the page, where its
+    // own window shows (above the TV's; a click on it gives it the keys).
+    RectF gba_scr{0, 0, 0, 0};
+    if (h.game >= 0 && m_games[h.game].game.gamecube() && h.session && !h.session->paks().empty()) {
+        const app::StageRect g = app::gba_in_solo(app::StageRect{scr.x, scr.y, scr.w, scr.h}, page.w, page.h, px(16));
+        gba_scr = RectF{g.x, g.y, g.w, g.h};
+        gba_scr.stretched(px(3)).rounded(px(4)).draw(with_alpha(T().gba_shell, 0.9));
+        gba_scr.draw(T().tv_screen);
+        h.gba_screen = gba_scr;
+    }
     const bool first = !m_solo_logged;
     if (first && m_opts.data_dir) {
         m_solo_logged = true;
         PV_LOG("game fullscreen: %s picture at %.0f,%.0f,%.0fx%.0f on a %dx%d page, black around it",
                h.session ? h.session->instance_id().c_str() : "?", scr.x, scr.y, scr.w, scr.h, page_w(), page_h());
+        if (gba_scr.w > 0)
+            PV_LOG("game fullscreen: Game Boy Advance screen at %.0f,%.0f,%.0fx%.0f", gba_scr.x, gba_scr.y, gba_scr.w, gba_scr.h);
     }
 
     // Its menu beside the picture (it may overlap it: the still shows while the menu is open).
@@ -1207,7 +1262,7 @@ void HostApp::draw_solo(Handheld& h) {
         }
     }
     // A click on the black around the picture opens the game's menu, as a click on its handheld does.
-    const bool over_black = page.mouseOver() && !scr.mouseOver();
+    const bool over_black = page.mouseOver() && !scr.mouseOver() && !gba_scr.mouseOver();
     if (mouse_down()) m_solo_press = !was_open && !g_ui.mouse_consumed && over_black;
     if (m_solo_press && !m_menu_open && over_black) Cursor::RequestStyle(CursorStyle::Hand);
     if (mouse_up()) {
@@ -2027,7 +2082,7 @@ void HostApp::update_cart_drag() {
             const RectF r{Math::Lerp(m_drag_back_from.x, to.x, k), Math::Lerp(m_drag_back_from.y, to.y, k), to.w, to.h};
             const auto& g = m_games[m_drag_back];
             const auto label = app::cart_label(g.game.title);
-            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.n64(), g.game.gba()}, true);
+            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.tv(), g.game.gba()}, true);
         }
     }
     if (m_drag_cart < 0) return;
@@ -2082,7 +2137,7 @@ void HostApp::update_cart_drag() {
         const Transformer2D lift{Mat3x2::Scale(1.08, r.center())};
         s3d::RoundRect{r, px(6)}.drawShadow(Vec2{0, px(12)}, px(24), 0, t.shadow);
         const auto label = app::cart_label(g.game.title);
-        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.n64(), g.game.gba()}, true);
+        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.tv(), g.game.gba()}, true);
     }
     if (!can_start || !refused.isEmpty()) { // the cap, or why it cannot join that handheld, said on the cart
         const String note = !can_start ? (m_pending.waiting() ? tr(Str::StartWaiting) : tr(Str::CapReached)) : refused;

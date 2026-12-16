@@ -2,6 +2,7 @@
 // card, the setup step, a scan's rising count and Cancel, the quiet "Not recognised (n)" list,
 // a folder that goes away, new cartridges dropping onto the shelf, and a folder dropped onto
 // the window.
+#include "../platform/DolphinTool.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -51,7 +52,9 @@ void HostApp::init_roms() {
     app::SaveLibrary* library = m_library.get();
     m_roms = std::make_unique<app::RomScanner>(
         m_catalog, [library](const std::string& f, const std::vector<app::RomEntry>& files) { library->set_rom_scan(f, files); });
+    m_roms->set_gba_bios(m_gba_bios);
     m_roms->start(folder, std::move(cached), scanned);
+    update_disc_probe();
     m_rv = m_roms->view();
     m_rv_rev = m_rv.revision;
     m_arrived_seen = m_rv.arrived_seq;
@@ -64,6 +67,7 @@ void HostApp::init_roms() {
 
 void HostApp::poll_roms() {
     if (!m_roms) return;
+    update_disc_probe();
     m_scan_shown_t = m_rv.scanning ? m_scan_shown_t + g_ui.dt : 0;
     if (m_roms->revision() != m_rv_rev) {
         const std::string before = m_rv.folder;
@@ -120,7 +124,7 @@ void HostApp::rebuild_games() {
     }
     // Another set of carts changes every index: wait until nothing on the stage or in the
     // Transfer Pak picker refers to one.
-    if (running() || m_modal == Modal::TransferPak || m_pak_game >= 0) {
+    if (running() || m_modal == Modal::TransferPak || m_modal == Modal::BoxWarn || m_pak_game >= 0) {
         m_games_stale = true;
         return;
     }
@@ -153,6 +157,116 @@ void HostApp::rebuild_games() {
 void HostApp::choose_roms_folder(const std::string& folder) {
     PV_LOG("ROMs folder chosen: %s (looking through it)", folder.c_str());
     m_roms->choose(folder);
+    g_ui.play(Sfx::Tick);
+}
+
+// DolphinTool from the installed runtime reads a disc's header (no user folder: it reads only the
+// disc), then its RetroAchievements hash with a user folder of the app's own, never the player's.
+void HostApp::update_disc_probe() {
+    if (m_disc_probe_set || !m_roms || !m_runtime) return;
+    // The tool is looked for only when the runtime's state changes (installed, repaired, updated).
+    const std::string state = std::to_string(m_rt.installed_set) + "|" + std::to_string(m_rt.bad_files.size()) + "|" +
+                              std::to_string((int)m_rt.state) + "|" + std::to_string((int)m_rt.job);
+    if (state == m_disc_probe_state) return;
+    m_disc_probe_state = state;
+    if (!runtime_ready() || !m_runtime->pins().dolphin.present()) return;
+    const std::filesystem::path tool = m_runtime->paths().install / path_from_utf8(m_runtime->pins().dolphin.tool);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(tool, ec)) return;
+    m_disc_probe_set = true;
+    const std::filesystem::path work = m_paths.root / "dolphin-tool";
+    PV_LOG("GameCube discs are looked at with %s", path_utf8(std::filesystem::path(tool).make_preferred()).c_str());
+    m_roms->set_disc_probe([tool, work](const std::filesystem::path& disc, app::DiscHeader* out, std::string* err,
+                                        const std::atomic<bool>* cancel) {
+        std::error_code e;
+        std::filesystem::create_directories(work / "User", e);
+        const std::string d = path_utf8(disc);
+        const auto cancelled = [cancel] { return cancel && cancel->load(); };
+        // An .iso or .gcm comes with its game ID; the others (.rvz, .gcz, .ciso) are read by "header".
+        if (out->disc_id.empty()) {
+            const platform::ToolRun header = platform::run_dolphin_tool(tool, {"header", "-i", d}, work, 30000, cancelled);
+            if (!header.ok || !app::parse_disc_header(header.output, out)) {
+                *err = header.ok ? "no game ID in its header" : header.error;
+                return false;
+            }
+        }
+        const platform::ToolRun hash =
+            platform::run_dolphin_tool(tool, {"verify", "-u", path_utf8(work / "User"), "-i", d, "-a", "rchash"}, work, 120000, cancelled);
+        if (cancelled()) {
+            *err = "cancelled";
+            return false;
+        }
+        out->ra_hash = hash.ok ? app::parse_ra_hash(hash.output) : std::string();
+        PV_LOG("disc %s: %s rev %d, RetroAchievements hash %s", path_utf8(disc.filename()).c_str(), out->disc_id.c_str(), out->revision,
+               out->ra_hash.empty() ? ("not computed (" + hash.error + "), tried again at the next start").c_str() : out->ra_hash.c_str());
+        return true;
+    });
+}
+
+// The player's Game Boy Advance BIOS: the one chosen in Settings while it is still there and the
+// same file, else the first one the ROMs folder scan found.
+const HostApp::BiosLook& HostApp::gba_bios_look() const {
+    std::error_code ec;
+    const std::filesystem::path f = path_from_utf8(m_cfg.gba_bios);
+    std::string key = m_cfg.gba_bios + "|" + std::to_string(m_rv.revision) + "|" + (m_rv.missing ? "1" : "0");
+    if (!m_cfg.gba_bios.empty()) {
+        const uint64_t size = std::filesystem::file_size(f, ec);
+        const auto when = std::filesystem::last_write_time(f, ec);
+        key += "|" + std::to_string(ec ? 0 : size) + "|" + std::to_string(ec ? 0 : (long long)when.time_since_epoch().count());
+    }
+    if (key == m_bios_look.key) return m_bios_look;
+    BiosLook look;
+    look.key = key;
+    if (!m_rv.folder.empty() && !m_rv.missing)
+        for (const app::RomEntry& e : m_rv.files)
+            if (e.bios) {
+                look.found_path = e.path;
+                look.source = app::RomSource{path_from_utf8(m_rv.folder) / path_from_utf8(e.path), e.inner, m_gba_bios.sha1};
+                break;
+            }
+    look.state = look.source ? BiosLook::State::Found : BiosLook::State::None;
+    if (!m_cfg.gba_bios.empty() && !m_gba_bios.sha1.empty()) {
+        if (!std::filesystem::is_regular_file(f, ec)) {
+            look.state = BiosLook::State::ChosenMissing;
+        } else {
+            const app::RomEntry e = app::identify_rom(f, path_utf8(f.filename()), {}, nullptr, nullptr, &m_gba_bios);
+            if (e.bios) {
+                look.state = BiosLook::State::Chosen;
+                look.source = app::RomSource{f, e.inner, m_gba_bios.sha1};
+            } else {
+                look.state = BiosLook::State::ChosenWrong;
+            }
+        }
+        if (look.state != BiosLook::State::Chosen)
+            PV_LOG("Game Boy Advance BIOS: the chosen %s is %s%s", m_cfg.gba_bios.c_str(),
+                   look.state == BiosLook::State::ChosenMissing ? "not there" : "not a Game Boy Advance BIOS",
+                   look.source ? ", the ROMs folder's is used" : "");
+    }
+    m_bios_look = std::move(look);
+    return m_bios_look;
+}
+
+std::optional<app::RomSource> HostApp::gba_bios_source() const { return gba_bios_look().source; }
+
+void HostApp::choose_gba_bios() {
+    std::filesystem::path f;
+    if (!test_folder_answer("gba-bios", f)) {
+        const Optional<FilePath> file = Dialog::OpenFile({FileFilter{tr(Str::GbaBiosFilter), {U"bin", U"gba", U"rom", U"zip"}}, FileFilter{tr(Str::SvAllFiles), {}}});
+        if (!file) return;
+        f = path_from_utf8(file->toUTF8());
+    }
+    if (f.empty()) return;
+    f = f.make_preferred().lexically_normal();
+    const app::RomEntry e = app::identify_rom(f, path_utf8(f.filename()), {}, nullptr, nullptr, &m_gba_bios);
+    if (!e.bios) {
+        PV_LOG("Settings: %s is not a Game Boy Advance BIOS", path_utf8(f).c_str());
+        show_toast(tr(Str::SetGbaBiosWrong));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    m_cfg.gba_bios = path_utf8(f);
+    save_config();
+    PV_LOG("Settings: Game Boy Advance BIOS chosen: %s", m_cfg.gba_bios.c_str());
     g_ui.play(Sfx::Tick);
 }
 
@@ -193,13 +307,16 @@ void HostApp::handle_dropped_files() {
 
 int HostApp::not_recognised_count() const {
     int n = 0;
-    for (const app::RomEntry& e : m_rv.files) n += !e.recognised();
+    for (const app::RomEntry& e : m_rv.files) n += e.not_recognised();
     return n;
 }
 
 String HostApp::rom_note(const app::RomEntry& e) const {
     if (e.problem == "damaged") return tr(Str::RomsDamaged);
+    if (e.problem == "zipped disc") return tr(Str::RomsZippedDisc);
+    if (e.problem == "pending") return tr(Str::RomsDiscPending);
     if (e.problem == "too big") return tr(Str::RomsTooBig);
+    if (!e.disc_id.empty() && e.problem.empty() && e.like.empty()) return fill(tr(Str::RomsDiscOther), u8(e.disc_id));
     if (!e.problem.empty()) return tr(Str::RomsUnreadable);
     if (e.like.empty()) return tr(Str::RomsNotSupported);
     const app::CatalogGame* g = catalog_game(m_catalog, e.like);
@@ -217,7 +334,7 @@ void HostApp::open_not_recognised() {
     m_modal_focus = 0;
     m_nr_sc.s.jump(0);
     for (const app::RomEntry& e : m_rv.files)
-        if (!e.recognised()) PV_LOG("not recognised: %s: %s", e.path.c_str(), rom_note(e).toUTF8().c_str());
+        if (e.not_recognised()) PV_LOG("not recognised: %s: %s", e.path.c_str(), rom_note(e).toUTF8().c_str());
 }
 
 bool HostApp::draw_text_link(const String& label, const Vec2& lc, double size) {
@@ -334,7 +451,7 @@ void HostApp::draw_not_recognised_modal(double scale) {
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     std::vector<const app::RomEntry*> rows;
     for (const app::RomEntry& e : m_rv.files)
-        if (!e.recognised()) rows.push_back(&e);
+        if (e.not_recognised()) rows.push_back(&e);
     const RectF body = card_with_header(card, tr(Str::RomsKicker), fill(tr(Str::RomsNotRecognised), Format(rows.size())), t.accent);
     const double x = body.x + px(40), w = body.w - px(80);
     text_fit(fill(tr(Str::RomsNotRecLead), u8(m_rv.folder)), 20, 14, Vec2{x, body.y + px(30)}, w, t.ink_muted);

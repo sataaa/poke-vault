@@ -81,6 +81,10 @@ struct RuntimeStatus {
     uint64_t revision = 0;        // changes whenever anything above does
 };
 
+// Copies one Visual C++ runtime file to a temporary file beside `to`, checks its SHA-256 against
+// `sha` (the manifest's) and only then moves it into place. False with the reason.
+bool copy_vc_file(const fs::path& from, const fs::path& to, const std::string& sha, std::string* err);
+
 class RuntimeInstall {
 public:
     // Seams for tests; empty members use the real thing.
@@ -95,6 +99,10 @@ public:
                                               const std::function<void()>& tick)>
             unpack;
         std::function<uint64_t(const fs::path&)> free_space;
+        // The app's own copy of the Visual C++ runtime files Dolphin needs (vc_runtime_files()) and
+        // its manifest, copied beside Dolphin when it is installed. Empty, or a file or the manifest
+        // missing: Dolphin uses the runtime installed on the PC.
+        fs::path vc_runtime;
     };
 
     RuntimeInstall(RuntimePins pins, RuntimePaths paths, Hooks hooks = {});
@@ -141,6 +149,13 @@ private:
     bool obtain(const PinnedArchive& a, Source source, const fs::path& folder, Obtained* out);
     bool download_archive(const PinnedArchive& a, const fs::path& final_path);
     bool unpack_into(const std::vector<Obtained>& parts, const fs::path& dest, const std::vector<std::string>* only);
+    // Copies the Visual C++ runtime beside Dolphin in `root`; adds what it copied to `files`.
+    bool add_vc_runtime(const fs::path& root, std::vector<std::pair<std::string, std::string>>* files,
+                        const std::vector<std::string>* only = nullptr);
+    // The app ships a runtime other than the one beside Dolphin (its manifest's hashes differ from
+    // the marker's): the app's copy replaces it and the marker records it. With the lock held.
+    void refresh_vc_runtime_locked();
+    void update_marker_locked(const std::vector<std::pair<std::string, std::string>>& changed);
     bool verify_tree(const fs::path& root, const std::vector<std::pair<std::string, std::string>>& files, const std::string& part_hint);
     bool enough_space(uint64_t need_bytes);
     void probe_locked();

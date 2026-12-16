@@ -21,11 +21,24 @@ struct AcceptedRom {
     std::string rom_md5;    // lower case, empty if unknown: the ROM's hash at RetroAchievements
 };
 
+// One GameCube disc of a game, known by the game ID and revision in its header (read by
+// DolphinTool). `ra_hash` is the hash RetroAchievements accepts for it; empty when it accepts
+// none of this disc's dumps (the game then plays with achievements off).
+struct AcceptedDisc {
+    std::string label;   // "Pokemon Colosseum (USA)"
+    std::string disc_id; // "GC6E01"
+    int revision = -1;   // -1: any
+    std::string ra_hash; // lower case, 32 hex digits, or empty
+    int ra_game = 0;
+};
+
 struct CatalogGame {
     std::string id, title;
-    std::string platform;   // the system: "gb", "gba" or "n64"
-    std::string core;       // "gambatte", "mgba", "mupen64plus_next"
+    std::string platform;   // the system: "gb", "gba", "n64" or "gc"
+    std::string core;       // "gambatte", "mgba", "mupen64plus_next", "dolphin"
     std::vector<AcceptedRom> accepted;
+    std::vector<AcceptedDisc> discs;             // a GameCube game's discs
+    std::vector<std::string> gba_port_games;     // games whose cartridge its GBA port (port 2) takes
     std::vector<std::string> transfer_pak_games; // games whose cartridge its Transfer Pak takes
     uint64_t own_save_size = 0;                  // its own save (Nintendo 64), 0: none
     // A Super Game Boy enhanced cartridge that starts on mGBA in Super Game Boy mode when no
@@ -35,7 +48,29 @@ struct CatalogGame {
     bool handheld() const { return platform == "gb" || platform == "gba"; }
     bool gba() const { return platform == "gba"; }
     bool n64() const { return platform == "n64"; }
+    bool gamecube() const { return platform == "gc"; }
+    // A game on a TV (Nintendo 64 or GameCube): it runs alone on the stage.
+    bool tv() const { return n64() || gamecube(); }
 };
+
+// The genuine Game Boy Advance BIOS (the player's own dump; never shipped). Dolphin's built-in
+// Game Boy Advance needs it to answer a GameCube game's link.
+struct GbaBios {
+    uint64_t size = 0;
+    std::string sha1; // lower case
+};
+GbaBios parse_gba_bios(const std::string& games_json);
+
+// The game whose disc has this game ID in its header (the entry with the same revision when
+// there is one), or null.
+const CatalogGame* game_by_disc(const std::vector<CatalogGame>& catalog, const std::string& disc_id, int revision,
+                                const AcceptedDisc** disc = nullptr);
+// Whether RetroAchievements accepts this disc hash for the game.
+bool disc_ra_accepted(const CatalogGame& game, const std::string& ra_hash);
+// A disc's standing with RetroAchievements: its hash computed and accepted, computed and not
+// accepted, or not computed (DolphinTool failed: it is computed again at the next start).
+enum class DiscRa { Accepted, NotAccepted, Unknown };
+DiscRa disc_ra_state(const CatalogGame& game, const std::string& ra_hash);
 
 // Parses protocol/games.json. Entries without an id or an accepted dump are dropped; keys it
 // does not know are ignored.
@@ -51,7 +86,11 @@ struct RomSource {
 // A cartridge on the shelf.
 struct InstalledGame {
     CatalogGame game;
-    RomSource source;            // in the ROMs folder (empty in some tests)
+    RomSource source;            // in the ROMs folder (empty in some tests); a GameCube disc: the disc file
+    std::string disc_id;         // a GameCube disc: its game ID ("GC6E01")
+    std::string ra_hash;         // a GameCube disc: its RetroAchievements hash, empty when unknown
+    bool ra_accepted() const { return !ra_hash.empty() && disc_ra_accepted(game, ra_hash); }
+    DiscRa ra_state() const { return disc_ra_state(game, ra_hash); }
     bool folder_missing = false; // the ROMs folder is not there now: shown greyed, not playable
 };
 

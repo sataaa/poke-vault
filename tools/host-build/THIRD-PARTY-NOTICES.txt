@@ -38,3 +38,15 @@ Kosugi Maru (assets\fonts\KosugiMaru-Regular.ttf)
 Interface Sounds by Kenney (assets\sounds\*.ogg)
   CC0 1.0, see assets\sounds\LICENSE-KenneyInterfaceSounds.txt
   https://kenney.nl
+
+Microsoft Visual C++ Redistributable (vc-runtime\msvcp140.dll, msvcp140_1.dll,
+msvcp140_2.dll, msvcp140_atomic_wait.dll, vcruntime140.dll, vcruntime140_1.dll)
+  Copied unmodified from Visual Studio's VC\Redist\MSVC\<version>\x64\
+  Microsoft.VC14x.CRT folder (version 14.51 or newer) and distributed under the
+  redistribution terms of the Microsoft Visual Studio licence. Poke Vault copies
+  them beside Dolphin.exe when it installs Dolphin.
+  Copyright (c) Microsoft Corporation.
+
+Downloaded at setup, not shipped: RetroArch (GPL-3.0) and its cores, and
+Dolphin 2609b (GPL-2.0-or-later, https://github.com/dolphin-emu/dolphin), each
+exactly as its project releases it.

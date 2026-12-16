@@ -130,6 +130,8 @@ void HostApp::poll_achievements() {
         h->ra_note = note;
         switch (note) {
         case app::AchievementsNote::OffForSetting: show_toast(tr(Str::RaOffForSetting)); break;
+        case app::AchievementsNote::OffForDisc: show_toast(tr(Str::RaOffForDisc)); break;
+        case app::AchievementsNote::OffNoHash: show_toast(tr(Str::RaOffNoHash)); break;
         case app::AchievementsNote::SignedOut: show_toast(tr(Str::RaOffSignedOut)); break;
         case app::AchievementsNote::Ended: show_toast(tr(Str::RaEndedNoScrub)); break;
         case app::AchievementsNote::Refused:

@@ -153,6 +153,15 @@ int owned_count(const std::vector<uint8_t>& flash) {
     return n;
 }
 
+int national_dex(const std::vector<uint8_t>& flash) {
+    const Slot c = newest_copy(flash);
+    if (!c.trainer) return -1;
+    // The Pokédex's third byte (0x1A): 0xDA once the National Pokédex is had.
+    constexpr size_t kNationalAt = 0x1A;
+    constexpr uint8_t kNational = 0xDA;
+    return c.trainer[kNationalAt] == kNational ? 1 : 0;
+}
+
 bool never_saved(const std::vector<uint8_t>& flash) {
     return flash.empty() || std::all_of(flash.begin(), flash.end(), [&](uint8_t b) { return b == flash[0]; });
 }

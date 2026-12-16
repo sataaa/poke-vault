@@ -12,12 +12,15 @@
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "../platform/RetroArchCommands.hpp"
+#include "../platform/DolphinProcess.hpp"
 #include "../platform/RetroArchProcess.hpp"
 #include "../platform/Win32Util.hpp"
 #include "FirewallSetup.hpp"
 #include "Gen3Link.hpp"
 #include "LoopbackPort.hpp"
+#include "DolphinSession.hpp"
 #include "N64Stage.hpp"
+#include "RomScan.hpp"
 #include "RetroArchConfig.hpp"
 #include "TransferPak.hpp"
 
@@ -69,6 +72,7 @@ struct Session::Impl {
     std::mutex proc_mutex;        // guards commands and ra
     std::shared_ptr<platform::RetroArchCommands> commands;
     std::unique_ptr<platform::RetroArchProcess> ra;
+    std::unique_ptr<platform::DolphinProcess> dolphin; // a GameCube game instead of `ra`
 };
 
 Session::Session(SaveLibrary& library, SessionSettings settings)
@@ -116,6 +120,7 @@ void Session::set_volume(int percent, bool muted) {
     {
         std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
         if (m_impl->ra) m_impl->ra->set_audio(percent, muted);
+        if (m_impl->dolphin) m_impl->dolphin->set_audio(percent, muted);
     }
     SetEvent(m_impl->wake_event);
 }
@@ -124,30 +129,67 @@ double Session::seconds_since_start() const { return (double)(steady_ms() - m_st
 
 void Session::place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible) {
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
-    if (!m_impl->ra) return;
     platform::GamePlacement p;
     p.client = RECT{x, y, x + width, y + height};
     p.layout_size = SIZE{layout_width, layout_height};
     p.visible = visible;
-    m_impl->ra->place(p);
+    if (m_impl->ra) m_impl->ra->place(p);
+    if (m_impl->dolphin) m_impl->dolphin->place(p);
+}
+
+void Session::place_gba_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible) {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    if (!m_impl->dolphin) return;
+    platform::GamePlacement p;
+    p.client = RECT{x, y, x + width, y + height};
+    p.layout_size = SIZE{layout_width, layout_height};
+    p.visible = visible;
+    m_impl->dolphin->place_gba(p);
+}
+
+bool Session::gba_window_shown() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->dolphin && m_impl->dolphin->gba_shown();
+}
+
+void* Session::gba_window() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->dolphin ? m_impl->dolphin->gba_window() : nullptr;
+}
+
+bool Session::owns_window(void* window) const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    if (!window) return false;
+    if (m_impl->ra) return m_impl->ra->window() == (HWND)window;
+    return m_impl->dolphin && m_impl->dolphin->owns((HWND)window);
+}
+
+int Session::gba_menus_blocked() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->dolphin ? m_impl->dolphin->menus_blocked() : 0;
 }
 
 void* Session::game_window() const {
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    if (m_impl->dolphin) return m_impl->dolphin->window();
     return m_impl->ra ? m_impl->ra->window() : nullptr;
 }
 
 bool Session::window_shown() const {
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    if (m_impl->dolphin) return m_impl->dolphin->window_shown();
     return m_impl->ra && m_impl->ra->window_shown();
 }
 
 bool Session::take_frame(Frame& out, uint64_t after_sequence) {
     // Stills of the game window: drawn under it, and in its place while it is hidden.
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
-    if (!m_impl->ra) return false;
     platform::GameStill st;
-    if (!m_impl->ra->take_still(st, after_sequence)) return false;
+    if (m_impl->dolphin) {
+        if (!m_impl->dolphin->take_still(st, after_sequence)) return false;
+    } else if (!m_impl->ra || !m_impl->ra->take_still(st, after_sequence)) {
+        return false;
+    }
     out.width = st.width;
     out.height = st.height;
     out.sequence = st.sequence;
@@ -195,6 +237,7 @@ Session::MemoryRead Session::last_read() const {
 }
 
 int Session::closing_budget_ms() const {
+    if (m_settings.game.game.gamecube()) return kDolphinCloseMs + platform::DolphinProcess::kStartCloseWaitMs + 500;
     return app::closing_budget_ms(has_own_save(game_id()), (int)m_settings.paks.size());
 }
 
@@ -210,6 +253,7 @@ bool Session::shutdown(int budget_ms) {
 }
 
 void Session::worker() {
+    if (m_settings.runtime && m_settings.game.game.gamecube()) return dolphin_worker();
     if (m_settings.runtime) return runtime_worker();
     // Every game runs in the game runtime: a session without one cannot start.
     SessionOutcome out;
@@ -765,6 +809,324 @@ void Session::runtime_worker() {
     if (!exited && account && account->achievements())
         PV_LOG("[%s] RetroArch killed with achievements on: an unlock not yet sent may need a manual unlock request",
                instance.c_str());
+    if (exited) {
+        out.has_exit_code = true;
+        out.exit_code = code;
+    }
+    return finish(turn_off_end(false, false), SessionProblem::ExitFailed, "");
+}
+
+// A GameCube game in the official Dolphin: the session's user folder (-u) with every config,
+// the game's memory card file and, in port 2, a Game Boy Advance with a copy of a Gen 3 save and
+// the player's BIOS; Dolphin started minimised with the disc read in place; its windows over the TV
+// and the Game Boy Advance screen once the game runs; at the end WM_CLOSE (Dolphin writes the memory
+// card and the Game Boy Advance save as it stops), then both saves are stored together, or set
+// aside. The account goes only into the session's RetroAchievements.ini and leaves it after Dolphin
+// has ended (Dolphin rewrites that file itself while it runs).
+void Session::dolphin_worker() {
+    const InstalledGame& g = m_settings.game;
+    const RuntimeGame& rt = *m_settings.runtime;
+    std::optional<SessionAccount> account = rt.account;
+    if (account && (rt.force_mute || account->inert)) account.reset(); // checks never sign in
+    const std::string token = account ? account->token : std::string();
+    auto still_signed_in = [&] { return !rt.account_live || rt.account_live->load(); };
+    const std::string& save_id = m_settings.save_id;
+    SessionOutcome out;
+    out.paks = (int)m_settings.paks.size();
+    fs::path session_dir;
+    std::unique_ptr<SessionSaves> saves;
+    std::string err;
+    const std::string instance = claim_instance_id(g.game.id);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_instance_id = instance;
+    }
+    std::string disc_id = g.disc_id;
+    if (disc_id.size() != 6 && !g.game.discs.empty()) disc_id = g.game.discs[0].disc_id;
+    fs::path memcard, working;
+    std::vector<uint8_t> gci_before; // the working copy as the session began (empty: none)
+    bool gci_taken = false, keep_dir = false, ran = false;
+
+    // However Dolphin ended, the memory card file it wrote becomes the working copy before anything
+    // is stored, set aside or removed. A copy that fails keeps the session folder (it holds the file).
+    auto take_gci = [&](std::string* why) {
+        if (gci_taken || !saves || !saves->is_open() || memcard.empty()) return true;
+        gci_taken = true;
+        const dolphin::GciAdoption a = dolphin::adopt_gci(memcard, disc_id, working, gci_before);
+        using R = dolphin::GciAdoption::Result;
+        if (a.result == R::Adopted) PV_LOG("[%s] memory card file %s taken", instance.c_str(), path_utf8(a.from.filename()).c_str());
+        if (a.result != R::Failed) return true;
+        PV_LOG("[%s] %s", instance.c_str(), a.error.c_str());
+        keep_dir = true;
+        if (why) *why = a.error;
+        return false;
+    };
+
+    auto finish = [&](SessionEnd end, SessionProblem problem, const std::string& technical) {
+        out.end = end;
+        out.problem = problem;
+        out.technical = technical;
+        std::unique_ptr<platform::DolphinProcess> dead;
+        {
+            std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+            dead = std::move(m_impl->dolphin);
+        }
+        if (dead) {
+            if (!dead->process_exited()) dead->kill();
+            if (!out.has_exit_code && dead->process_exited()) {
+                out.has_exit_code = true;
+                out.exit_code = dead->exit_code();
+            }
+            dead->close();
+            dead.reset();
+        }
+        std::string gci_err;
+        if (!take_gci(&gci_err) && out.commit_error.empty()) out.commit_error = gci_err;
+        if (saves && saves->is_open() && (keep_dir || dolphin_set_aside(end, ran, saves->changed()))) {
+            out.set_aside = saves->set_aside();
+            out.quarantine_error = saves->error();
+        }
+        if (saves) saves->close();
+        std::error_code ec;
+        if (!session_dir.empty()) {
+            // Dolphin has ended: the account leaves its RetroAchievements.ini (and any log) now.
+            std::string scrub_err;
+            const bool scrubbed = cheevos::scrub_session_dir(session_dir, token, true, &scrub_err);
+            if (!scrubbed) PV_LOG("[%s] session folder not scrubbed: %s", instance.c_str(), scrub_err.c_str());
+            const bool keep = keep_dir || !out.quarantine_error.empty();
+            bool removed = true;
+            if (dolphin_remove_folder(scrubbed, keep)) {
+                fs::remove_all(session_dir, ec);
+                removed = !ec;
+                if (ec) PV_LOG("[%s] session folder not removed: %s", instance.c_str(), ec.message().c_str());
+            } else if (keep) {
+                fs::path kept = session_dir;
+                kept += "-" + platform::timestamp_compact();
+                fs::rename(session_dir, kept, ec);
+                if (!ec && !out.quarantine_error.empty()) out.quarantine_error += "; kept in " + path_utf8(kept);
+                if (!ec) PV_LOG("[%s] session folder kept in %s", instance.c_str(), path_utf8(kept).c_str());
+            } else {
+                PV_LOG("[%s] session folder kept for the scrub at the next start", instance.c_str());
+            }
+            if (dolphin_achievements_ended(!token.empty(), scrubbed, removed)) m_ra_note = AchievementsNote::Ended;
+        }
+        for (const SetAside& s : out.set_aside)
+            PV_LOG("[%s] save '%s' set aside at %s", instance.c_str(), s.save_id.c_str(), path_utf8(s.file).c_str());
+        PV_LOG("[%s] session ended (%d, problem %d), committed=%d%s%s%s", instance.c_str(), (int)end, (int)problem,
+               out.committed ? 1 : 0, technical.empty() ? "" : (": " + technical).c_str(),
+               out.commit_error.empty() ? "" : ("; commit: " + out.commit_error).c_str(),
+               out.quarantine_error.empty() ? "" : ("; " + out.quarantine_error).c_str());
+        release_instance_id(instance);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_outcome = out;
+        }
+        m_phase = SessionPhase::Ended;
+    };
+
+    // 1. The disc, read in place, and Dolphin.
+    std::error_code ec;
+    if (g.source.file.empty() || !fs::is_regular_file(g.source.file, ec)) {
+        out.rom_problem = true;
+        return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, path_utf8(g.source.file));
+    }
+    if (rt.dolphin.empty() || !fs::is_regular_file(rt.dolphin, ec))
+        return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, "the game runtime has no Dolphin: " + path_utf8(rt.dolphin));
+    // Dolphin reads a disc only as a file of its own (a zipped Game Boy Advance ROM is fine: Dolphin
+    // opens .zip ROMs through minizip).
+    if (!g.source.inner.empty()) {
+        out.rom_problem = true;
+        return finish(SessionEnd::BootFailed, SessionProblem::RomMissing,
+                      "a GameCube disc inside a .zip (" + path_utf8(g.source.file.filename()) + "): unzip it to play it");
+    }
+    if (m_settings.paks.size() > 1 || (!m_settings.paks.empty() && m_settings.paks[0].port != dolphin::kGbaPort))
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, "a GameCube game takes one Game Boy Advance, in port 2");
+    const PakCart* cart = m_settings.paks.empty() ? nullptr : &m_settings.paks[0];
+    if (cart && (cart->source.file.empty() || !fs::is_regular_file(cart->source.file, ec))) {
+        out.rom_problem = true;
+        return finish(SessionEnd::BootFailed, SessionProblem::RomMissing, path_utf8(cart->source.file));
+    }
+
+    // 2. The session folder: Dolphin's user folder with its configs, the memory card file, the
+    // Game Boy Advance save and BIOS.
+    if (!clear_session_slot(m_library, g.game.id, instance, &err))
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, err);
+    session_dir = m_library.paths().sessions() / platform::path_from_utf8(instance);
+    fs::create_directories(session_dir, ec);
+    if (ec) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, path_utf8(session_dir) + ": " + ec.message());
+    dolphin::SessionConfig cfg;
+    cfg.user = session_dir / "User";
+    // The memory card file keeps the name Dolphin gives it, so Dolphin writes the same file back.
+    memcard = dolphin::memcard_dir(cfg.user);
+    std::string card_name = g.game.id + ".gci";
+    {
+        bool read = false;
+        const std::vector<uint8_t> have = platform::read_bytes(m_library.canonical_path(save_id), &read);
+        if (read && !dolphin::gci_file_name(have).empty()) card_name = dolphin::gci_file_name(have);
+    }
+    working = memcard / platform::path_from_utf8(card_name);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_working = working;
+    }
+    std::vector<SaveUse> uses{SaveUse{save_id, working, 0}};
+    fs::path gba_working;
+    if (cart) {
+        gba_working = dolphin::gba_saves_dir(cfg.user) / platform::path_from_utf8(dolphin::gba_save_name(cart->source.file));
+        uses.push_back(SaveUse{cart->save_id, gba_working, 0});
+    }
+    fs::create_directories(memcard, ec);
+    fs::create_directories(dolphin::gba_saves_dir(cfg.user), ec);
+    saves = std::make_unique<SessionSaves>(m_library, instance, uses);
+    const SessionSaves::Open opened = saves->open();
+    out.backup_error = saves->backup_error();
+    out.failed_save = saves->problem_save();
+    if (opened == SessionSaves::Open::InUse) return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
+    if (opened != SessionSaves::Open::Ok) return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
+    if (fs::exists(working, ec)) {
+        bool read = false;
+        gci_before = platform::read_bytes(working, &read);
+        if (!read) return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, "cannot read " + path_utf8(working));
+    }
+    if (cart && !fs::is_regular_file(gba_working, ec))
+        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed,
+                      "the copy of save '" + cart->save_id + "' is not in " + path_utf8(gba_working.parent_path()));
+    PV_LOG("[%s] memory card file %s%s", instance.c_str(), card_name.c_str(), fs::exists(working, ec) ? "" : " (none yet)");
+    if (cart) {
+        // The player's BIOS, checked by its hash, into the session (Dolphin reads it from there).
+        std::vector<uint8_t> bios;
+        if (m_settings.gba_bios.file.empty() || !read_rom(m_settings.gba_bios, &bios, &err))
+            return finish(SessionEnd::BootFailed, SessionProblem::NoBios, m_settings.gba_bios.file.empty() ? "no Game Boy Advance BIOS" : err);
+        if (!platform::write_file_atomic(dolphin::gba_bios_file(cfg.user), bios.data(), bios.size(), &err))
+            return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+        cfg.gba = dolphin::GbaSlot{cart->source.file, dolphin::Rect{rt.gba_x, rt.gba_y, rt.gba_width, rt.gba_height}};
+        PV_LOG("[%s] port 2: Game Boy Advance with %s (save %s as %s)", instance.c_str(), path_utf8(cart->source.file.filename()).c_str(),
+               cart->save_id.c_str(), path_utf8(gba_working.filename()).c_str());
+    }
+    cfg.tv = dolphin::Rect{rt.tv_x, rt.tv_y, rt.width, rt.height};
+    // Dolphin's own level stays full: Windows' mixer follows the app's volume for its process.
+    cfg.volume = rt.force_mute ? 0 : 100;
+    cfg.muted = rt.force_mute;
+    for (size_t i = 0; i < cfg.keys.size(); i++) cfg.keys[i] = rt.keys[i];
+    cfg.controller_index = rt.controller_index;
+    if (account && !still_signed_in()) {
+        account.reset();
+        m_ra_note = AchievementsNote::SignedOut;
+    }
+    // Only a disc RetroAchievements accepts gets the account: any other plays with achievements off.
+    if (account && g.ra_state() != DiscRa::Accepted) {
+        const bool unknown = g.ra_state() == DiscRa::Unknown;
+        PV_LOG("[%s] achievements off: %s", instance.c_str(),
+               unknown ? "this disc's hash could not be computed" : ("RetroAchievements does not accept this disc (" + g.ra_hash + ")").c_str());
+        account.reset();
+        m_ra_note = unknown ? AchievementsNote::OffNoHash : AchievementsNote::OffForDisc;
+    }
+    cfg.account = account;
+    PV_LOG("[%s] %s", instance.c_str(),
+           account ? (account->hardcore ? "achievements on (hardcore)" : "achievements on (casual)") : "achievements off");
+    if (!dolphin::write_session(cfg, &err)) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+    if (rt.force_mute && cheevos::config_holds_account(platform::read_text(dolphin::achievements_file(cfg.user))))
+        return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, "a muted run with the account");
+
+    // 3. Dolphin, started minimised; its windows are the host's once the game runs.
+    platform::DolphinLaunch launch;
+    launch.instance_id = instance;
+    launch.exe = rt.dolphin;
+    launch.user = cfg.user;
+    launch.disc = g.source.file;
+    launch.session_dir = session_dir;
+    launch.gba = cart != nullptr;
+    launch.owner = (HWND)rt.owner;
+    platform::DolphinProcess* dp = nullptr;
+    {
+        auto proc = std::make_unique<platform::DolphinProcess>(launch);
+        dp = proc.get();
+        std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+        m_impl->dolphin = std::move(proc);
+    }
+    if (m_turn_off) return finish(SessionEnd::TurnedOff, SessionProblem::None, "");
+    dp->set_audio(m_volume.load(), rt.force_mute || m_muted.load());
+    if (!dp->spawn(&err)) return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
+    for (;;) {
+        HANDLE hs[2] = {m_impl->turn_off_event, dp->process()};
+        const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 20);
+        if (r == WAIT_OBJECT_0 || m_turn_off) {
+            PV_LOG("[%s] turned off while starting", instance.c_str());
+            break; // Dolphin is asked to stop below, like a running game: the memory card may be open
+        }
+        if (r == WAIT_OBJECT_0 + 1 || dp->process_exited()) return finish(SessionEnd::BootFailed, SessionProblem::Exited, "");
+        if (dp->window_ready()) break;
+        if (seconds_since_start() * 1000.0 > kDolphinBootTimeoutMs) return finish(SessionEnd::BootFailed, SessionProblem::NoPicture, "");
+    }
+    bool closed_by_player = false;
+    DWORD code = 0;
+    if (!m_turn_off) {
+        m_has_frame = true;
+        ran = true;
+        m_phase = SessionPhase::Running;
+        PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
+        // 4. Running: Dolphin ending by itself is the player closing it (exit code 0) or a crash.
+        for (;;) {
+            HANDLE hs[2] = {m_impl->turn_off_event, dp->process()};
+            const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 100);
+            if (r == WAIT_OBJECT_0 || m_turn_off) break;
+            if (r == WAIT_OBJECT_0 + 1 || dp->process_exited()) {
+                code = dp->exit_code();
+                PV_LOG("[%s] Dolphin ended by itself (exit code %lu)", instance.c_str(), code);
+                if (!dolphin_closed_by_player(code)) {
+                    out.has_exit_code = true;
+                    out.exit_code = code;
+                    return finish(SessionEnd::Crashed, SessionProblem::Exited, "");
+                }
+                closed_by_player = true;
+                break;
+            }
+        }
+    }
+
+    // 5. Turn off: Dolphin stops (writing the memory card and the Game Boy Advance save) and exits;
+    // then both saves are stored together. Killed only after the limit.
+    m_phase = SessionPhase::Saving;
+    const int64_t t0 = steady_ms();
+    bool exited = closed_by_player;
+    if (!closed_by_player && !m_kill && dp->request_close()) {
+        const int64_t t1 = steady_ms(); // the wait for a render window that was not there yet is not counted
+        for (;;) {
+            if (dp->wait_exit(10, &code, m_impl->kill_event)) {
+                exited = dp->process_exited();
+                break;
+            }
+            if (m_kill || steady_ms() - t1 >= kDolphinCloseMs) break;
+        }
+    }
+    if (exited && exit_allows_commit(true, code)) {
+        // The game's memory card file, under the name Dolphin gave it, becomes the working copy;
+        // it is stored only when it is a whole file of this disc.
+        std::string why;
+        bool ok = take_gci(&why);
+        if (ok && saves->changed() && fs::exists(working, ec)) {
+            bool read = false;
+            const std::vector<uint8_t> data = platform::read_bytes(working, &read);
+            if (!read || !dolphin::gci_fits_disc(data, disc_id)) {
+                ok = false;
+                why = path_utf8(working.filename()) + " is not a whole memory card file of " + disc_id;
+            }
+        }
+        if (!ok) {
+            out.commit_error = why;
+            PV_LOG("[%s] saves not stored: %s", instance.c_str(), why.c_str());
+            return finish(turn_off_end(true, true), SessionProblem::None, "");
+        }
+        const CommitResult c = saves->commit();
+        out.committed = c.ok;
+        out.commit_error = c.error;
+        out.failed_save = c.failed_save;
+        out.not_restored = c.not_restored;
+        if (closed_by_player) PV_LOG("[%s] Dolphin closed by the player", instance.c_str());
+        else PV_LOG("[%s] Dolphin quit cleanly %lld ms after turn off", instance.c_str(), (long long)(steady_ms() - t0));
+        return finish(turn_off_end(true, !c.ok), SessionProblem::None, "");
+    }
+    PV_LOG("[%s] %s", instance.c_str(), exited ? "Dolphin quit with an error" : m_kill ? "ended without waiting" : "Dolphin did not quit in time");
     if (exited) {
         out.has_exit_code = true;
         out.exit_code = code;

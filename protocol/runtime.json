@@ -1,5 +1,5 @@
 {
-  "setVersion": 3,
+  "setVersion": 4,
   "name": "RetroArch 1.22.2",
   "version": "1.22.2",
   "executable": "retroarch.exe",
@@ -8,6 +8,11 @@
     "mupen64plus_next": "cores/mupen64plus_next_libretro.dll",
     "mgba": "cores/mgba_libretro.dll",
     "gpsp": "cores/gpsp_libretro.dll"
+  },
+  "dolphin": {
+    "version": "2609b",
+    "executable": "dolphin/Dolphin.exe",
+    "tool": "dolphin/DolphinTool.exe"
   },
   "archives": [
     {
@@ -142,6 +147,30 @@
         "cores/mgba_libretro.dll": "0209adf404a8e0525f66a5dbc9cbc62be2733ce48d0a113a25b94df91118e8eb",
         "cores/gpsp_libretro.dll": "c84f619c1077a7fbae84c385df752fbeb867d301880400add7cce6a380dbd516"
       }
+    },
+    {
+      "name": "dolphin-2609b-x64.7z",
+      "url": "https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b-x64.7z",
+      "size": 20028240,
+      "sha256": "926eb7594d885b4fba8fd9807058d90618efab4b3d75d1ef297022ba14925133",
+      "root": "Dolphin-x64",
+      "dest": "dolphin",
+      "unpack": "all",
+      "unpackedSize": 74536737,
+      "unpackedFiles": 2689,
+      "files": {
+        "dolphin/Dolphin.exe": "7d686bbe88539a0373ec2f0c29d6a810263ecd23a06ace89df9ed02101f3a2a2",
+        "dolphin/DolphinTool.exe": "e8df1901e6202a724bdfe71d95c7eed18c9e5f5c7e9e7861a8e8998a93a2cecd",
+        "dolphin/Qt6Core.dll": "8dafb18d38db038b1d9c24be0b569da88681f96e926ae61786874689a087a6fe",
+        "dolphin/Qt6Gui.dll": "48733569b97533e24921f2f0229c6670426b0454684cca2dc14e1a768b43e6d5",
+        "dolphin/Qt6Svg.dll": "4be504cbe3e91728166acebf851ba4ec6a0c06f7e3e36522bde34d61e82ca3ed",
+        "dolphin/Qt6Widgets.dll": "e3cf0ecbd0c84ae7390a1f7fd473e7272c98ce53113b529bdf63d06101f74633",
+        "dolphin/Updater.exe": "d18f49dde2a8d9a9460479921b61dbb739de46353e77004ccb8f29af7b63294c",
+        "dolphin/QtPlugins/iconengines/qsvgicon.dll": "1f1dca73fc7204656ab8303e8fa64a457ed9207b66a14420df91114b42b610c2",
+        "dolphin/QtPlugins/imageformats/qsvg.dll": "10d6618334f76679c41de58d9513442f8b04a4df65996a601bff574ee6e94c0a",
+        "dolphin/QtPlugins/platforms/qwindows.dll": "fbacca608d53c2769a2f894f78cc59a834ce963a5d13ad97892f24fa01f1a1a3",
+        "dolphin/QtPlugins/styles/qmodernwindowsstyle.dll": "eccf04c8495379a7b099633a17cc585e9e667b788f5edbcbefc1a9e57cbc891b"
+      }
     }
   ],
   "credits": [
@@ -169,6 +198,11 @@
       "name": "gpSP",
       "licence": "GPL-2.0",
       "source": "https://github.com/libretro/gpsp/tree/74db5e5"
+    },
+    {
+      "name": "Dolphin 2609b",
+      "licence": "GPL-2.0-or-later",
+      "source": "https://github.com/dolphin-emu/dolphin/tree/2609b"
     }
   ]
 }

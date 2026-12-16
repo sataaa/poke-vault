@@ -33,6 +33,57 @@ bool is_program(const fs::path& p) {
     return ext == ".exe" || ext == ".dll";
 }
 
+// The app's copy of the Visual C++ runtime: every file and its manifest. False (with why) when
+// there is no full copy; a file that does not match the manifest is `damaged`.
+bool app_vc_copy(const fs::path& dir, std::vector<std::pair<std::string, std::string>>* want, std::string* why) {
+    std::error_code ec;
+    if (dir.empty() || !fs::is_directory(dir, ec)) {
+        *why = "the app has no vc-runtime folder";
+        return false;
+    }
+    for (const std::string& name : vc_runtime_files())
+        if (!fs::is_regular_file(dir / name, ec)) {
+            *why = "the app has no " + name;
+            return false;
+        }
+    if (!parse_vc_manifest(platform::read_text(dir / kVcManifest), want)) {
+        *why = std::string("the app's ") + kVcManifest + " is missing or incomplete";
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool copy_vc_file(const fs::path& from, const fs::path& to, const std::string& sha, std::string* err) {
+    std::error_code ec;
+    fs::create_directories(to.parent_path(), ec);
+    fs::path tmp = to;
+    tmp += ".new";
+    fs::remove(tmp, ec);
+    fs::copy_file(from, tmp, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        *err = "cannot copy " + path_utf8(from) + ": " + ec.message();
+        fs::remove(tmp, ec);
+        return false;
+    }
+    const std::string got = platform::sha256_file(tmp);
+    if (got != sha) {
+        *err = path_utf8(from) + (got.empty() ? ": its copy cannot be read" : ": its SHA-256 " + got + " is not the manifest's " + sha);
+        fs::remove(tmp, ec);
+        return false;
+    }
+    fs::rename(tmp, to, ec);
+    if (ec) {
+        *err = "cannot put " + path_utf8(to) + " in place: " + ec.message();
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
 uint64_t count_files(const fs::path& root) {
     std::error_code ec;
     uint64_t n = 0;
@@ -159,6 +210,7 @@ void RuntimeInstall::probe_locked() {
         s.installed_name = j["name"].as_string("");
         for (const auto& [rel, sha] : j["files"].members())
             if (is_safe_relative_path(rel)) m_marker_files.push_back({rel, sha.as_string("")});
+        if (!m_running) refresh_vc_runtime_locked();
         for (const auto& [rel, sha] : m_marker_files)
             if (!fs::is_regular_file(rel_path(m_paths.install, rel), ec)) s.bad_files.push_back(rel);
     }
@@ -477,7 +529,7 @@ bool RuntimeInstall::obtain(const PinnedArchive& a, Source source, const fs::pat
             for (const fs::path& t : {folder, folder / platform::path_from_utf8(a.root)}) {
                 bool all = true;
                 for (const auto& f : a.files)
-                    if (!fs::is_regular_file(rel_path(t, f.first), ec)) {
+                    if (!fs::is_regular_file(rel_path(t, a.inner(f.first)), ec)) {
                         all = false;
                         break;
                     }
@@ -560,7 +612,9 @@ bool RuntimeInstall::unpack_into(const std::vector<Obtained>& parts, const fs::p
         if (!o.archive.empty()) {
             std::vector<std::string> members;
             for (const std::string& rel : rels) members.push_back(a.member(rel));
-            const platform::UnpackOutcome u = m_hooks.unpack(o.archive, dest, a.root.empty() ? 0 : 1, members, m_cancel, tick);
+            const fs::path into = a.dest.empty() ? dest : rel_path(dest, a.dest);
+            fs::create_directories(into, ec);
+            const platform::UnpackOutcome u = m_hooks.unpack(o.archive, into, a.root.empty() ? 0 : 1, members, m_cancel, tick);
             if (m_cancel) return false;
             if (!u.ok) {
                 fail(RuntimeError::Unpack, a.name, u.detail);
@@ -580,7 +634,7 @@ bool RuntimeInstall::unpack_into(const std::vector<Obtained>& parts, const fs::p
             };
             if (!rels.empty()) {
                 for (const std::string& rel : rels) {
-                    if (m_cancel || !copy_one(rel_path(o.tree, rel), rel)) return false;
+                    if (m_cancel || !copy_one(rel_path(o.tree, a.inner(rel)), rel)) return false;
                     tick();
                 }
             } else {
@@ -590,6 +644,7 @@ bool RuntimeInstall::unpack_into(const std::vector<Obtained>& parts, const fs::p
                     std::string generic = path_utf8(it->path().lexically_relative(o.tree));
                     std::replace(generic.begin(), generic.end(), '\\', '/');
                     if (generic == RuntimePaths::kMarker) continue;
+                    if (!a.dest.empty()) generic = a.dest + "/" + generic;
                     if (is_program(it->path()) && !a.holds(generic)) continue; // only pinned programs
                     if (!copy_one(it->path(), generic)) return false;
                     tick();
@@ -605,7 +660,68 @@ bool RuntimeInstall::unpack_into(const std::vector<Obtained>& parts, const fs::p
     return true;
 }
 
-// Every pinned program under `root` has its pinned SHA-256.
+bool RuntimeInstall::add_vc_runtime(const fs::path& root, std::vector<std::pair<std::string, std::string>>* files,
+                                    const std::vector<std::string>* only) {
+    if (!m_pins.dolphin.present() || m_hooks.vc_runtime.empty()) return true;
+    std::vector<std::pair<std::string, std::string>> want;
+    std::string why;
+    if (!app_vc_copy(m_hooks.vc_runtime, &want, &why)) {
+        PV_LOG("runtime: %s: Dolphin uses the PC's Visual C++ runtime", why.c_str());
+        return true;
+    }
+    for (const auto& [name, sha] : want) {
+        const std::string rel = m_pins.dolphin.folder() + "/" + name;
+        if (only && std::find(only->begin(), only->end(), rel) == only->end()) continue;
+        std::string err;
+        if (!copy_vc_file(m_hooks.vc_runtime / name, rel_path(root, rel), sha, &err)) {
+            fail(err.find("SHA-256") != std::string::npos ? RuntimeError::Mismatch : RuntimeError::Write, name, err);
+            return false;
+        }
+        if (m_cancel) return false;
+        files->push_back({rel, sha});
+    }
+    return true;
+}
+
+void RuntimeInstall::refresh_vc_runtime_locked() {
+    if (!m_pins.dolphin.present() || m_hooks.vc_runtime.empty() || m_status.installed_set == 0) return;
+    std::vector<std::pair<std::string, std::string>> want;
+    std::string why;
+    if (!app_vc_copy(m_hooks.vc_runtime, &want, &why)) return;
+    std::vector<std::pair<std::string, std::string>> replaced;
+    for (const auto& [name, sha] : want) {
+        const std::string rel = m_pins.dolphin.folder() + "/" + name;
+        for (auto& [mrel, msha] : m_marker_files) {
+            if (mrel != rel || msha == sha) continue;
+            // The app ships another (newer) runtime than the one beside Dolphin: it takes its place.
+            std::string err;
+            if (!copy_vc_file(m_hooks.vc_runtime / name, rel_path(m_paths.install, rel), sha, &err)) {
+                PV_LOG("runtime: %s not replaced by the app's newer copy: %s", rel.c_str(), err.c_str());
+                continue;
+            }
+            msha = sha;
+            replaced.push_back({rel, sha});
+            PV_LOG("runtime: %s replaced by the app's newer copy", rel.c_str());
+        }
+    }
+    update_marker_locked(replaced);
+}
+
+void RuntimeInstall::update_marker_locked(const std::vector<std::pair<std::string, std::string>>& changed) {
+    if (changed.empty()) return;
+    for (const auto& [rel, sha] : changed)
+        for (auto& [mrel, msha] : m_marker_files)
+            if (mrel == rel) msha = sha;
+    std::string perr;
+    Json j = Json::parse(platform::read_text(m_paths.marker()), &perr);
+    if (!perr.empty() || !j["files"].is_object()) return;
+    Json files = j["files"];
+    for (const auto& [rel, sha] : changed) files.set(rel, sha);
+    j.set("files", files);
+    std::string err;
+    if (!platform::write_text_atomic(m_paths.marker(), j.dump(), &err)) PV_LOG("runtime: the marker was not updated: %s", err.c_str());
+}
+
 bool RuntimeInstall::verify_tree(const fs::path& root, const std::vector<std::pair<std::string, std::string>>& files,
                                  const std::string& part_hint) {
     for (const auto& [rel, pin] : files) {
@@ -670,6 +786,7 @@ bool RuntimeInstall::run_install(Source source, const fs::path& folder, bool upd
     std::vector<std::pair<std::string, std::string>> all;
     for (const auto& a : m_pins.archives) all.insert(all.end(), a.files.begin(), a.files.end());
     if (!verify_tree(m_paths.staging(), all, "")) return false;
+    if (!add_vc_runtime(m_paths.staging(), &all)) return false;
     Json marker = Json::object();
     marker.set("setVersion", m_pins.set_version);
     marker.set("name", m_pins.name);
@@ -749,6 +866,32 @@ bool RuntimeInstall::run_repair() {
         if (bad.empty()) return true;
     }
     std::error_code ec;
+    // The Visual C++ runtime beside Dolphin comes from the app's own copy again.
+    std::vector<std::string> vc_bad;
+    for (const std::string& rel : bad)
+        if (!m_pins.archive_of(rel)) vc_bad.push_back(rel);
+    if (!vc_bad.empty()) {
+        std::vector<std::pair<std::string, std::string>> copied;
+        if (!add_vc_runtime(m_paths.install, &copied, &vc_bad)) return false;
+        {
+            // The app's copy is the one Dolphin gets, also when it is newer than the one installed.
+            std::lock_guard lock(m_mutex);
+            update_marker_locked(copied);
+        }
+        for (const auto& [rel, sha] : copied) {
+            bad.erase(std::remove(bad.begin(), bad.end(), rel), bad.end());
+            PV_LOG("runtime: repaired %s", rel.c_str());
+        }
+        if (copied.size() != vc_bad.size()) {
+            fail(RuntimeError::FolderIncomplete, "vc-runtime", "the app has no copy of the Visual C++ runtime to repair it from");
+            return false;
+        }
+        if (bad.empty()) {
+            std::lock_guard lock(m_mutex);
+            m_status.bad_files.clear();
+            return true;
+        }
+    }
     fs::create_directories(m_paths.downloads(), ec);
     std::vector<const PinnedArchive*> needed;
     for (const std::string& rel : bad) {

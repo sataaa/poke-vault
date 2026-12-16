@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "../app/Catalogue.hpp"
+#include "../app/DolphinSession.hpp"
 #include "../app/InputMap.hpp"
 #include "../app/Stage.hpp"
 #include "../platform/Log.hpp"
@@ -28,9 +29,8 @@ ColorF times_alpha(const ColorF& c, double k) { return ColorF{c.r, c.g, c.b, c.a
 
 } // namespace
 
-bool HostApp::is_n64(int game) const {
-    return game >= 0 && game < (int)m_games.size() && m_games[game].game.platform == "n64";
-}
+// A game on the TV: Pokémon Stadium and the GameCube games. Each runs alone, on the TV and its console.
+bool HostApp::is_n64(int game) const { return game >= 0 && game < (int)m_games.size() && m_games[game].game.tv(); }
 
 bool HostApp::game_is_gba(int game) const { return game >= 0 && game < (int)m_games.size() && m_games[game].game.gba(); }
 
@@ -101,6 +101,23 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     }
     draw_console(h, l, console_off, powered);
     draw_tv(h, l, tv_off, open);
+    // A GameCube game's Game Boy Advance (port 2): its screen beside the TV, where its own window shows.
+    if (h.game >= 0 && m_games[h.game].game.gamecube() && h.session && !h.session->paks().empty()) {
+        const app::StageRect g = app::gba_beside_tv(l, W, (int)H, px(24));
+        const RectF scr{g.x + tv_off.x, g.y, g.w, g.h};
+        const Theme& t = T();
+        const double k = scr.w / 240;
+        // Wide bands above and below, thin at the sides; inside the page, never over the TV.
+        const app::GbaShellPlace place = app::gba_shell_place(g, l, W, H);
+        const RectF body{place.body.x + tv_off.x, place.body.y, place.body.w, place.body.h};
+        body.rounded(10 * k).drawShadow(Vec2{0, 8 * k}, 24 * k, 0, t.shadow);
+        body.rounded(10 * k).draw(t.gba_shell);
+        body.rounded(10 * k).drawFrame(2 * k, 0, ColorF{0, 0.12});
+        scr.stretched(4 * k).rounded(6 * k).draw(ColorF{0, 0.45});
+        scr.draw(t.tv_screen);
+        if (place.label) text_center(tr(Str::GbaPortName), std::max(12.0, 11 * k / g_ui.u), Vec2{place.label_x + tv_off.x, place.label_y}, ColorF{0, 0.55});
+        h.gba_screen = scr;
+    }
     // In the game runtime the game's own window covers the TV's screen once it stands still and is on.
     h.screen = RectF{l.screen.x + tv_off.x, l.screen.y + tv_off.y, l.screen.w, l.screen.h};
     h.screen_open = powered && open >= 1.0;
@@ -222,7 +239,9 @@ void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2
     const app::PortPads ports = stadium_ports();
     for (int port = 0; port < (int)ports.size(); port++) {
         const Vec2 c = at(82 + port * 78.7, 98);
-        const bool plugged = port == 0 || ports[port] >= 0;
+        const bool gba = port == app::dolphin::kGbaPort - 1 && h.game >= 0 && m_games[h.game].game.gamecube() && h.session &&
+                         !h.session->paks().empty();
+        const bool plugged = port == 0 || ports[port] >= 0 || gba;
         Circle{c, 23 * k}.draw(ColorF{0, 0.45});
         Circle{c, 23 * k}.drawFrame(2.5 * k, 0, plugged ? t.power_led : ColorF{1, 0.22});
         text_center(Format(port + 1), 17 * k / g_ui.u, c, plugged ? ColorF{1} : ColorF{1, 0.45});

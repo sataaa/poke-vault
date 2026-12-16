@@ -47,9 +47,46 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
+  # The Visual C++ runtime Dolphin needs (14.51 or newer) comes with a newer Visual Studio than the
+  # build's pinned toolset: this job takes it from that runner's redistributable folder, logs each
+  # file's version and SHA-256, and hands the six files to the build.
+  vc-runtime:
+    name: Visual C++ runtime for Dolphin
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Collect the runtime files
+        env:
+          OUT: ${{ runner.temp }}/vc-runtime
+        run: |
+          # shellcheck source=/dev/null
+          source tools/host-build/steps.sh
+          collect_vc_redist "$(cygpath -u "$OUT")"
+
+      - name: Upload the runtime files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vc-runtime
+          path: ${{ runner.temp }}/vc-runtime
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Windows x64
-    needs: changed
+    needs: [changed, vc-runtime]
     if: needs.changed.outputs.run == 'true'
     # Visual Studio 2022 17.14, whose default toolset is the MSVC 14.44 that pins.env pins.
     runs-on: windows-2022
@@ -100,10 +137,17 @@ jobs:
           path: ${{ runner.temp }}/pv-build/downloads
           key: host-downloads-${{ hashFiles('tools/host-build/pins.env') }}
 
+      - name: Download the Visual C++ runtime files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vc-runtime
+          path: ${{ runner.temp }}/vc-runtime
+
       - name: Build and test
         env:
           PV_BUILD_DIR: ${{ runner.temp }}/pv-build
           PV_APP_DIR: ${{ runner.temp }}/app
+          PV_VC_REDIST_DIR: ${{ runner.temp }}/vc-runtime
         run: bash tools/host-build/ci-build.sh
 
       - name: Zip the app folder

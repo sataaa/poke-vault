@@ -173,6 +173,26 @@ struct TvLayout {
 // bottom of the window. The screen is 2.5 times the console's 320 x 240 in a 1080 px
 // high window, more in a higher one, and twice below kShortWindowHeight.
 TvLayout tv_layout(double window_w, int window_h, double top);
+// Where a GameCube game's Game Boy Advance screen (240 x 160) goes on that stage: beside the TV
+// at the largest whole multiple that fits there, else below it beside the console, else over the
+// TV's lower right corner at a quarter of its width. `margin` keeps it off the TV and the edges.
+StageRect gba_beside_tv(const TvLayout& l, double window_w, int window_h, double margin);
+// The Game Boy Advance drawn around that screen: its shell (wide bands above and below the screen,
+// thin at the sides) and its label above, kept inside the area the screen is in: the page beside
+// or below the TV, never over the TV, or the TV's screen in the last case. Bands shrink where
+// there is no room; the label is left out when it does not fit above the shell.
+struct GbaShellPlace {
+    StageRect body;
+    bool label = false;
+    double label_x = 0, label_y = 0; // the label's center
+};
+GbaShellPlace gba_shell_place(const StageRect& screen, const TvLayout& l, double page_w, double page_h);
+// The Game Boy Advance screen of a GameCube game shown alone on the page (its TV picture `tv`):
+// in the lower right corner of the black beside the picture at the largest whole multiple of
+// 240 x 160 that fits there (at most half the page's height), else as large as fits there when
+// that is at least half size, else over the picture's lower right corner at a quarter of its
+// width. `margin` keeps it off the edges.
+StageRect gba_in_solo(const StageRect& tv, double page_w, double page_h, double margin);
 
 // Which controller (its pad_key) plays which port of Stadium's console; -1: nobody.
 using PortPads = std::array<int, 4>;

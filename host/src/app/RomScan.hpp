@@ -36,12 +36,50 @@ struct RomEntry {
     std::string sha1;    // of the ROM (recognised only)
     std::string like;    // not recognised: the game it resembles, empty when none
     std::string like_detail; // "USA, Rev A", "Japan", "byte-swapped": how it differs, may be empty
-    std::string problem; // "damaged", "too big", "unreadable": why it could not be looked at, else empty
+    std::string problem; // "damaged", "too big", "unreadable", "zipped disc", "pending": why it could not be looked at, else empty
+    // A GameCube disc (told by DolphinTool): its game ID, revision and RetroAchievements hash.
+    std::string disc_id;
+    int disc_revision = -1;
+    std::string ra_hash;
+    // The player's Game Boy Advance BIOS (loose, or `inner` in a .zip): not a game, never "not recognised".
+    bool bios = false;
     bool recognised() const { return !game_id.empty(); }
+    bool not_recognised() const { return game_id.empty() && !bios; }
 };
 
-// Files worth looking into: .gb .gbc .gba .z64 .n64 .v64 .zip (any case).
-bool rom_candidate(const fs::path& file);
+// Whether what was found is kept for the next look (and the next start): not a file that could not
+// be read or a disc still waiting for DolphinTool, nor a disc whose RetroAchievements hash could not
+// be computed (it is computed again).
+bool rom_entry_cacheable(const RomEntry& e);
+
+// The Game Boy Advance BIOS's size: any .bin of this size is looked at, whatever its name.
+constexpr uint64_t kGbaBiosSize = 16384;
+// Files worth looking into: .gb .gbc .gba .z64 .n64 .v64 .zip, GameCube discs (.iso .gcm .rvz
+// .gcz .ciso) and a .bin with "bios" in its name (any case) or of the BIOS's size.
+bool rom_candidate(const fs::path& file, uint64_t size = 0);
+// A GameCube disc image Dolphin reads: .iso .gcm .rvz .gcz .ciso.
+bool disc_file(const std::string& name);
+
+// What DolphinTool reads from a disc: the game ID and revision in its header, and the hash
+// RetroAchievements identifies it by (one read of the whole disc).
+struct DiscHeader {
+    std::string disc_id;
+    int revision = -1;
+    std::string ra_hash; // lower case, empty when it could not be computed
+};
+// Fills in what `out` does not have yet (an .iso or .gcm comes with its game ID and revision, read
+// from its first bytes); gives up as soon as `cancel` is set.
+using DiscProbe = std::function<bool(const fs::path& disc, DiscHeader* out, std::string* err, const std::atomic<bool>* cancel)>;
+// A plain disc image (.iso, .gcm): the game ID in its first six bytes, the revision in its eighth.
+bool plain_disc(const std::string& name);
+bool read_plain_disc_header(const std::vector<uint8_t>& first, DiscHeader* out);
+// The lines DolphinTool's "header" prints ("Game ID: GC6E01", "Revision: 0").
+bool parse_disc_header(const std::string& text, DiscHeader* out);
+// The RetroAchievements hash DolphinTool's "verify -a rchash" prints: 32 hex digits on a line.
+std::string parse_ra_hash(const std::string& text);
+// The names of the files a .zip holds, from its last bytes (its central directory), without
+// reading the whole file: enough to tell a zipped disc. Empty when there is no directory there.
+std::vector<std::string> zip_names_from_tail(const std::vector<uint8_t>& tail);
 
 // The game a ROM's header names (Game Boy title, Game Boy Advance game code, Nintendo 64 image name), with its region and
 // revision; empty game when it names none of the catalogue's.
@@ -52,8 +90,10 @@ Resemblance resemble(const uint8_t* rom, size_t size);
 
 // Looks at one file. `rel` is its path relative to the ROMs folder. Reads it whole (at most
 // kMaxRomFile), so this runs on a worker.
+// A disc goes to `probe` (DolphinTool): without one it is "pending" (looked at again once there
+// is one). A file of `bios`'s size and hash is the Game Boy Advance BIOS.
 RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::vector<CatalogGame>& catalog,
-                      const std::atomic<bool>* cancel = nullptr);
+                      const std::atomic<bool>* cancel = nullptr, const DiscProbe* probe = nullptr, const GbaBios* bios = nullptr);
 
 // The shelf from a scan: one cartridge per game, in catalogue order, from the first file (by
 // path) that is an accepted dump of it. `duplicates` gets the paths of other accepted dumps.
@@ -109,6 +149,12 @@ public:
     void choose(const std::string& folder);
     // Stops the scan of a chosen folder: the folder in use stays.
     void cancel();
+    // Discs are told by DolphinTool once the game runtime has it: discs waiting for it are looked
+    // at again then. Any thread.
+    void set_disc_probe(DiscProbe probe);
+    void set_gba_bios(GbaBios bios);
+    // For the tests: runs on the worker after each file a scan reads, before the next one.
+    void set_file_hook(std::function<void(const RomEntry&)> hook);
     RomFolderView view() const;
     uint64_t revision() const { return m_revision.load(); }
 
@@ -119,6 +165,9 @@ private:
 
     const std::vector<CatalogGame> m_catalog;
     const Commit m_commit;
+    DiscProbe m_probe;  // guarded by m_mutex
+    GbaBios m_bios;     // guarded by m_mutex
+    std::function<void(const RomEntry&)> m_file_hook; // guarded by m_mutex
     const double m_watch;
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
@@ -127,6 +176,7 @@ private:
     std::map<std::string, RomEntry> m_cache; // "<full path>|size|mtime" -> what it was
     std::vector<RomFileStamp> m_listing;     // the folder in use, as last scanned
     bool m_retry = false;                    // a file could not be read: look again
+    uint64_t m_probe_gen = 0;                // changes with each set_disc_probe
     bool m_known = false;                    // the folder in use was looked through before
     std::string m_pending;                   // a chosen folder waiting for the worker
     bool m_have_pending = false;
