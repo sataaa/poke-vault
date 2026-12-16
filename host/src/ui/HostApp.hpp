@@ -263,6 +263,9 @@ private:
     void cancel_cart_drag(); // Esc: the dragged cart flies back
     void ask_turn_off_for(int index); // the confirm before Stadium turns the running games off
     String link_refusal_note(int game, const Handheld* target) const; // why it cannot start joined to `target`
+    bool cart_menu_connect(int game, bool* link, String* note) const;  // the cart menu's Start connected
+    String drop_refusal(int game, int over) const;                      // why a drop on handheld `over` cannot start connected
+    bool m_cart_test_connect = false;                                   // --then-open cart-connect: pressed on the next frame
     double stage_reveal() const;
     void draw_saves();
     void draw_backups_modal(double scale);
@@ -332,18 +335,19 @@ private:
     void draw_toast();
 
     // --- actions
-    // `cable`: it starts for a link cable (Red and Blue then on Gambatte, not as a Super Game Boy).
-    bool start_game(int index, bool cable = false);
-    bool start_session(int index, std::vector<app::PakCart> paks, bool cable = false);
-    // A session for cart `index` in the game runtime, at the handheld scale `k` with that controller
-    // slot, numbered `link_id` on the cable relay; nullptr (and a toast) when it cannot start.
-    // `chosen`: the core it starts on.
     // `link`: a Game Boy Advance game on the link core, as that part of the link (the client gets
     // the host's port).
     struct LinkStart {
         app::NetplayRole role = app::NetplayRole::None;
         uint16 port = 0;
     };
+    // `cable`: it starts for a link cable (Red and Blue then on Gambatte, not as a Super Game Boy).
+    // `link`: a Game Boy Advance cart started connected: it boots on the link core at once.
+    bool start_game(int index, bool cable = false, const LinkStart* link = nullptr);
+    bool start_session(int index, std::vector<app::PakCart> paks, bool cable = false, const LinkStart* link = nullptr);
+    // A session for cart `index` in the game runtime, at the handheld scale `k` with that controller
+    // slot, numbered `link_id` on the cable relay; nullptr (and a toast) when it cannot start.
+    // `chosen`: the core it starts on.
     std::unique_ptr<app::Session> make_session(int index, std::vector<app::PakCart> paks, bool cable, double k,
                                                int controller_index, uint64 link_id, app::CoreChoice* chosen,
                                                const LinkStart* link = nullptr);
@@ -363,6 +367,11 @@ private:
     // The Game Boy Advance link (HostGen3Link.cpp): both games restart on the link core after the
     // player's yes, and back on mGBA when it ends.
     void ask_gen3_link(uint64 a, uint64 b);
+    // A Game Boy Advance cart started connected to the running `partner`: the cart boots on the link
+    // core and hosts, the partner restarts and joins (after the player's yes; nothing on Cancel).
+    void ask_gen3_start(uint64 partner, int index);
+    void confirm_gen3_start(); // the yes to m_link_ask
+    app::Gen3Side gen3_side(uint64 serial) const;
     void ask_gen3_unplug(uint64 link);
     void end_gen3_link(uint64 link, const char* why, const String& toast);
     void update_gen3_links();
@@ -393,6 +402,7 @@ private:
     DrawnCable* cable_under(const Vec2& pos);
     std::vector<app::LinkGame> link_games() const;
     String handheld_name(uint64 serial) const; // "Red"
+    String cart_name(int index) const;          // the cart's short name, "Ruby"
     void show_link_toast(const String& message, const String& games);
     void request_turn_off(Handheld& h);
     void set_focus(int index);
@@ -542,6 +552,8 @@ private:
         double t = -1;               // when it was confirmed (Scene::Time)
         double host_run_t = -1;      // when the host ran on the link core (the wait for the link counts from it)
         bool host_marked = false, client_marked = false; // the saves' linked mark is written
+        int start_game = -1;         // the dialog's question only: a cart to start connected to `client` (it hosts)
+        bool cart_hosted = false;    // the host is a cart started connected (its partner restarts first)
     };
     std::vector<Gen3Link> m_links;
     uint64 m_next_link_id = 1ull << 40; // never a relay cable's id
@@ -562,8 +574,8 @@ private:
     mutable const void* m_link_core_key = nullptr; // have_link_core()'s cache: the runtime it looked at,
     mutable double m_link_core_at = -1;            // when,
     mutable bool m_link_core = false;              // and what it found
-    std::pair<uint64, uint64> m_autolink_gen3{0, 0}; // --link of two Game Boy Advance games, once both run
-    std::set<std::string> m_casual_told; // linked saves told once this run that they earn achievements in casual only
+    // --link of two Game Boy Advance games: the second cart starts connected to the first once it runs.
+    std::pair<uint64, int> m_autolink_gen3{0, -1};
     std::vector<uint64> m_sgb_offer; // after an unplug: games offered the way back to the Super Game Boy
     double m_sgb_offer_at = -1;      // when the offer opens (after the unplug's animation)
     double m_relink_t = -1;          // when the relink was confirmed (Scene::Time): it gives up after 90 s

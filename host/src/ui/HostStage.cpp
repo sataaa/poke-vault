@@ -96,7 +96,7 @@ void HostApp::ask_turn_off_for(int index) {
     g_ui.play(Sfx::Prompt);
 }
 
-bool HostApp::start_game(int index, bool cable) {
+bool HostApp::start_game(int index, bool cable, const LinkStart* link) {
     if (index < 0 || index >= (int)m_games.size()) return false;
     // A cart whose folder is gone, or that this version cannot play yet.
     const app::PlayRoute way = route(index);
@@ -153,10 +153,10 @@ bool HostApp::start_game(int index, bool cable) {
         open_transfer_pak(index); // it starts the game
         return false;
     }
-    return start_session(index, {}, cable);
+    return start_session(index, {}, cable, link);
 }
 
-bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cable) {
+bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cable, const LinkStart* link) {
     const app::InstalledGame& g = m_games[index];
     if (!runtime_ready()) { // before any handheld is made
         show_toast(play_block_reason());
@@ -173,12 +173,13 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
     for (const auto& h : m_hh) taken.push_back(h->controller_index);
     const int slot = app::free_controller_slot(taken);
     app::CoreChoice chosen;
-    auto session = make_session(index, std::move(paks), cable, k, slot, m_next_serial, &chosen);
+    auto session = make_session(index, std::move(paks), cable, k, slot, m_next_serial, &chosen, link);
     if (!session) return false;
     auto h = std::make_unique<Handheld>();
     h->serial = m_next_serial++;
     h->game = index;
     h->sgb = h->drawn_sgb = chosen.super_game_boy;
+    h->link_core = app::is_link_core(chosen.core); // a cart started connected: on gpSP from its first frame
     if (m_runtime) h->controller_index = slot;
     h->session = std::move(session);
     h->session->start();
@@ -271,19 +272,9 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
         rt.test_channel = m_opts.test_pads && m_opts.mute;
         rt.account = session_account(); // none in muted runs (an inert one for the checks)
         rt.account_live = m_ra_live;
-        // A save that was played linked earns achievements in casual only (the safe reading until
-        // RetroAchievements answers; see hardcore_allowed). The player is told once a run.
-        if (rt.account && rt.account->achievements()) {
-            const auto rec = m_library->record(save_id);
-            const bool save_linked = rec && rec->linked;
-            const bool wanted = rt.account->hardcore;
-            rt.account->hardcore = app::session_hardcore(wanted, save_linked, linked);
-            if (wanted && !rt.account->hardcore && !linked) {
-                PV_LOG("Play: %s: save %s was played linked, so achievements are in casual", g.game.id.c_str(), save_id.c_str());
-                if (m_casual_told.insert(save_id).second)
-                    show_toast(fill(tr(Str::Gen3CasualOnly), u8(app::cart_label(g.game.title).name)));
-            }
-        }
+        // Never hardcore on the link core (achievements are off there); a save that was played
+        // linked plays in hardcore on mGBA again, as the player chose.
+        if (rt.account && rt.account->achievements()) rt.account->hardcore = app::session_hardcore(rt.account->hardcore, linked);
         s.runtime = rt;
         const app::GameGain gain = app::game_gain(1.0, m_cfg.app_volume, m_opts.mute); // a new game takes focus
         s.volume = m_cfg.app_volume;
@@ -1170,9 +1161,12 @@ String HostApp::handheld_name(uint64 serial) const {
 }
 
 // The new cart boots on Gambatte (no dialog of its own). A partner on mGBA has to start again:
-// the player is asked first, and nothing starts on Cancel.
+// the player is asked first, and nothing starts on Cancel. A Game Boy Advance cart always asks
+// first: its partner restarts on gpSP for the link.
 void HostApp::start_connected(int index) {
     const uint64 partner = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
+    if (index >= 0 && index < (int)m_games.size() && app::gen3_link_game(m_games[index].game.id))
+        return ask_gen3_start(partner, index);
     if (partner && ask_catch_warning(partner, 0, index)) return; // Blue or Silver, signed in: told first
     if (const Handheld* p = handheld_by_serial(partner); p && app::start_connected_asks_first(cable_side(*p)))
         return ask_relink(partner, 0, index);
@@ -1499,25 +1493,11 @@ void HostApp::draw_cart_menu() {
     // Stadium runs alone, and one start waits at a time.
     const bool replace = gb && stadium() != nullptr;
     const bool can_start = !m_pending.waiting() && (!gb || replace || !at_cap());
-    // The Game Boy games can also start joined to the focused game.
-    // A Game Boy Advance game shows the cable start turned off, with why below it.
-    const bool no_cable = g.game.gba();
-    const bool link = (app::runtime_link_game(g.game.id) || no_cable) && !replace;
     const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
-    app::LinkGame focused;
-    for (const app::LinkGame& lg : link_games())
-        if (fh && lg.game == fh->serial) focused = lg;
-    const app::LinkRefusal refusal =
-        app::start_connected_refusal(g.game.id, fh ? &focused : nullptr, all_cables(), at_cap());
-    const bool can_connect = link && !no_cable && refusal == app::LinkRefusal::None;
     const String focus_name = fh ? handheld_name(fh->serial) : String();
+    bool link = false;
     String note;
-    if (m_pending.waiting()) note = tr(Str::StartWaiting);
-    else if (!gb) note = tr(Str::StadiumRunsAlone);
-    else if (replace) note.clear();
-    else if (at_cap()) note = tr(Str::CapReached);
-    else if (no_cable) note = tr(Str::GbaNoCable);
-    else note = link_refusal_note(m_cart_menu, fh);
+    const bool can_connect = cart_menu_connect(m_cart_menu, &link, &note);
     const RectF from = m_row_carts[m_cart_menu];
     const double open = g_ui.animations ? ease_out(m_cart_menu_t / 0.12) : 1.0;
 
@@ -1555,6 +1535,8 @@ void HostApp::draw_cart_menu() {
     else if (nav_down()) m_cart_item = 1;
     else if (nav_up()) m_cart_item = 0;
     bool hit = pill_button(sr, start, ButtonKind::Primary, can_start && m_cart_item == 0, can_start, 22);
+    // A check's press of Start connected (--then-open cart-connect), through the same gate.
+    const bool test_connect = std::exchange(m_cart_test_connect, false);
     const bool enter = (nav_enter() || key_space()) && Scene::FrameCount() != m_keys_used_frame;
     if (can_start && enter && m_cart_item == 0) hit = true;
     y += px(60);
@@ -1565,6 +1547,11 @@ void HostApp::draw_cart_menu() {
         connect_hit = pill_button(lr, fill(tr(Str::StartConnectedTo), focus_name), ButtonKind::Secondary,
                                   m_cart_item == 1, can_connect, 22);
         if (can_connect && enter && m_cart_item == 1) connect_hit = true;
+        if (test_connect) {
+            PV_LOG("--then-open cart-connect: %s is %s", fill(tr(Str::StartConnectedTo), focus_name).toUTF8().c_str(),
+                   can_connect ? "enabled; pressed" : (U"turned off: " + note).toUTF8().c_str());
+            connect_hit = connect_hit || can_connect;
+        }
         y += px(60);
     }
     if (!note.isEmpty()) text_box(note, 17, RectF{menu.x + pad, y + px(10), menu.w - pad * 2, px(52)}, t.ink_muted);
@@ -1582,6 +1569,36 @@ void HostApp::draw_cart_menu() {
     if (mouse_down() && !menu.mouseOver() && m_cart_menu_t > 0 && !from.mouseOver()) m_cart_menu = -1;
 }
 
+// The cart menu's second item: whether it is shown (`link`), and the line below the items (`note`,
+// why a start is not possible now). True when Start connected to the focused game can be pressed.
+bool HostApp::cart_menu_connect(int game, bool* link, String* note) const {
+    const auto& g = m_games[game];
+    const bool gb = g.game.handheld();
+    const bool replace = gb && stadium() != nullptr;
+    // The Game Boy games, and the Game Boy Advance games, can also start joined to the focused game
+    // (one of their own family).
+    *link = (app::runtime_link_game(g.game.id) || app::gen3_link_game(g.game.id)) && !replace;
+    const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
+    note->clear();
+    if (m_pending.waiting()) *note = tr(Str::StartWaiting);
+    else if (!gb) *note = tr(Str::StadiumRunsAlone);
+    else if (replace) note->clear();
+    else if (at_cap()) *note = tr(Str::CapReached);
+    else *note = link_refusal_note(game, fh);
+    return *link && !m_pending.waiting() && !at_cap() && fh && note->isEmpty();
+}
+
+// What dropping cart `game` on handheld `over` does not allow: empty when it starts connected there.
+String HostApp::drop_refusal(int game, int over) const {
+    const auto& g = m_games[game];
+    const bool gb = g.game.handheld();
+    const bool replace = gb && stadium() != nullptr;
+    const bool cable = (app::runtime_link_game(g.game.id) || app::gen3_link_game(g.game.id)) && !replace;
+    if (!gb) return tr(Str::StadiumRunsAlone);
+    if (cable) return link_refusal_note(game, m_hh[over].get());
+    return fill(tr(Str::FocusNoCable), u8(app::cart_label(g.game.title).name));
+}
+
 // Why cart `game` cannot start joined to `target` by a cable, as the cart menu says it; empty when
 // it can, or when the reason is not about `target` (the cap, a cart with no cable).
 String HostApp::link_refusal_note(int game, const Handheld* target) const {
@@ -1593,6 +1610,25 @@ String HostApp::link_refusal_note(int game, const Handheld* target) const {
     const String name = target ? handheld_name(target->serial) : String();
     if (refusal == app::LinkRefusal::FocusHasCable) return fill(tr(Str::FocusHasCable), name);
     if (refusal == app::LinkRefusal::OtherFamily) return tr(Str::Gen3OnlyGen3);
+    // A Game Boy Advance cart beside a Game Boy Advance game: the link's own rules say why not
+    // (gpSP missing, no block rule, a link already made or under way).
+    if (target && app::gen3_link_game(g.game.id) &&
+        (refusal == app::LinkRefusal::None || refusal == app::LinkRefusal::FocusNotLinkable)) {
+        // Still starting, or turning off: that first (its block rule is not known before it runs).
+        if (!target->session || target->session->phase() != app::SessionPhase::Running || target->session->turn_off_requested())
+            return fill(tr(target->session && target->session->turn_off_requested() ? Str::FocusTurningOff : Str::FocusNoCable), name);
+        const app::Gen3StartPlan plan = app::plan_gen3_start(g.game.id, gen3_side(target->serial), have_link_core());
+        switch (plan.refusal) {
+        case app::Gen3Refusal::None: break;
+        case app::Gen3Refusal::HasCable: return fill(tr(Str::FocusHasCable), name);
+        case app::Gen3Refusal::NoCore: return tr(Str::Gen3NeedsRuntime);
+        case app::Gen3Refusal::NoBlockRule: return tr(Str::Gen3NoBlockRule);
+        case app::Gen3Refusal::NotGen3: return tr(Str::Gen3OnlyGen3);
+        case app::Gen3Refusal::NotLive:
+        case app::Gen3Refusal::Same:
+            return fill(tr(target->session && target->session->turn_off_requested() ? Str::FocusTurningOff : Str::FocusNoCable), name);
+        }
+    }
     // Turning off only when it is (a game that is still booting, or has no block rule, has no link
     // port yet and is not turning off).
     if (refusal == app::LinkRefusal::FocusNotLinkable && app::linkable(lg) && target &&
@@ -1667,12 +1703,8 @@ void HostApp::update_cart_drag() {
     bool can_connect = false;
     String refused; // why it cannot start joined to the handheld it is over
     if (over >= 0 && can_start) {
-        const bool cable = app::runtime_link_game(g.game.id) && !replace;
-        if (!gb) refused = tr(Str::StadiumRunsAlone);
-        else if (g.game.gba()) refused = fill(tr(Str::GbaNoCableFor), u8(app::cart_label(g.game.title).name));
-        else if (cable) refused = link_refusal_note(game, m_hh[over].get());
-        else refused = fill(tr(Str::FocusNoCable), u8(app::cart_label(g.game.title).name));
-        can_connect = cable && refused.isEmpty();
+        refused = drop_refusal(game, over);
+        can_connect = refused.isEmpty();
     }
     const app::CartDrop drop = app::cart_drop(on_stage, over, can_start, can_connect);
     if (drop == app::CartDrop::StartConnected) {

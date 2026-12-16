@@ -32,11 +32,11 @@ bool linkable(const LinkGame& g);
 // Whether two games may be joined: both Game Boy games, or both Game Boy Advance games.
 bool same_link_family(const std::string& a, const std::string& b);
 
-// OtherFamily: a Game Boy game and a Game Boy Advance game. A Game Boy Advance cart never starts
-// connected (it links from its handheld's menu once it runs).
+// OtherFamily: a Game Boy game and a Game Boy Advance game, either way round.
 enum class LinkRefusal { None, Cap, NotLinkable, FocusNotLinkable, FocusHasCable, OtherFamily };
 // Whether cart `new_id` may be started connected to the focused game
-// (nullptr: no game has focus).
+// (nullptr: no game has focus). A Game Boy cart starts connected to a Game Boy game, a Game Boy
+// Advance cart to a Game Boy Advance game (its plan: plan_gen3_start in Gen3Link).
 LinkRefusal start_connected_refusal(const std::string& new_id, const LinkGame* focused,
                                     const std::vector<Cable>& cables, bool at_cap);
 // The running games that can be joined to `game`, in stage order.

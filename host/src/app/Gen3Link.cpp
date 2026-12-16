@@ -64,11 +64,7 @@ std::string save_file_in_log(const std::string& log) {
     return log.substr(from, to - from);
 }
 
-bool hardcore_allowed(bool save_was_linked) { return !(kLinkedSaveCasualOnly && save_was_linked); }
-
-bool session_hardcore(bool wants_hardcore, bool save_linked, bool on_link_core) {
-    return wants_hardcore && !on_link_core && hardcore_allowed(save_linked);
-}
+bool session_hardcore(bool wants_hardcore, bool on_link_core) { return wants_hardcore && !on_link_core; }
 
 LinkStep gen3_link_step(const LinkView& l, const LinkSideView& host, const LinkSideView& client) {
     if (host.gone || client.gone) return l.joined ? LinkStep::PartnerLeft : LinkStep::Failed;
@@ -92,6 +88,10 @@ LinkStep gen3_link_step(const LinkView& l, const LinkSideView& host, const LinkS
     return LinkStep::Keep;
 }
 
+bool link_wait_starts(bool host_on_link, bool client_started_on_link, bool cart_hosted) {
+    return host_on_link && (!cart_hosted || client_started_on_link);
+}
+
 Gen3Refusal gen3_link_refusal(const Gen3Side& a, const Gen3Side& b, bool have_link_core) {
     if (!gen3_link_game(a.id) || !gen3_link_game(b.id)) return Gen3Refusal::NotGen3;
     if (a.game == b.game) return Gen3Refusal::Same;
@@ -100,6 +100,28 @@ Gen3Refusal gen3_link_refusal(const Gen3Side& a, const Gen3Side& b, bool have_li
     if (!have_link_core) return Gen3Refusal::NoCore;
     if (!a.commands || !b.commands) return Gen3Refusal::NoBlockRule;
     return Gen3Refusal::None;
+}
+
+Gen3StartPlan plan_gen3_start(const std::string& cart_id, const Gen3Side& partner, bool have_link_core) {
+    Gen3StartPlan p;
+    if (!gen3_link_game(cart_id) || !gen3_link_game(partner.id)) p.refusal = Gen3Refusal::NotGen3;
+    else if (partner.game == 0 || !partner.live) p.refusal = Gen3Refusal::NotLive;
+    else if (partner.has_cable) p.refusal = Gen3Refusal::HasCable;
+    else if (!have_link_core) p.refusal = Gen3Refusal::NoCore;
+    else if (!partner.commands) p.refusal = Gen3Refusal::NoBlockRule;
+    if (p.refusal == Gen3Refusal::None) {
+        p.cart = NetplayRole::Host;
+        p.partner = NetplayRole::Client;
+    }
+    return p;
+}
+
+Gen3Pair gen3_start_pair(const Gen3StartPlan& plan, uint64_t cart, uint64_t partner) {
+    if (plan.refusal != Gen3Refusal::None || cart == 0 || partner == 0 || cart == partner) return {};
+    Gen3Pair p;
+    (plan.cart == NetplayRole::Host ? p.host : p.client) = cart;
+    (plan.partner == NetplayRole::Host ? p.host : p.client) = partner;
+    return p;
 }
 
 bool partner_returns(bool partner_live, bool partner_on_link_core, bool partner_turning_off, bool closing) {

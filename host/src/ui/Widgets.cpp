@@ -54,21 +54,22 @@ RectF text_fit(const String& s, double size, double min_size, const Vec2& lc, do
 
 // Wraps at spaces (English text must not break inside a word); a word wider
 // than the box, such as a long path, is broken between characters.
-void text_box(const String& s, double size, const RectF& area, const ColorF& color) {
-    const double line_h = g_ui.font().height(px(size));
+namespace {
+
+Array<String> wrap_lines(const String& s, double size, double width) {
     Array<String> lines;
     for (const String& para : s.split(U'\n')) {
         String line;
         for (const String& word : para.split(U' ')) {
             const String trial = line.isEmpty() ? word : line + U" " + word;
-            if (text_width(trial, size) <= area.w) {
+            if (text_width(trial, size) <= width) {
                 line = trial;
                 continue;
             }
             if (!line.isEmpty()) lines << line;
             line.clear();
             for (char32 ch : word) {
-                if (!line.isEmpty() && text_width(line + ch, size) > area.w) {
+                if (!line.isEmpty() && text_width(line + ch, size) > width) {
                     lines << line;
                     line.clear();
                 }
@@ -77,6 +78,18 @@ void text_box(const String& s, double size, const RectF& area, const ColorF& col
         }
         lines << line;
     }
+    return lines;
+}
+
+} // namespace
+
+double text_box_height(const String& s, double size, double width) {
+    return g_ui.font().height(px(size)) * (double)std::max<size_t>(1, wrap_lines(s, size, width).size());
+}
+
+void text_box(const String& s, double size, const RectF& area, const ColorF& color) {
+    const double line_h = g_ui.font().height(px(size));
+    const Array<String> lines = wrap_lines(s, size, area.w);
     const size_t max_lines = std::max<size_t>(1, (size_t)(area.h / line_h));
     for (size_t i = 0; i < lines.size() && i < max_lines; i++) {
         String l = lines[i];

@@ -542,8 +542,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Scroll",
     // Game Boy Advance
     U"Link cable",
-    U"A Game Boy Advance game starts on its own, then links from its handheld's menu.",
-    U"{} starts on its own first: a Game Boy Advance game links from its handheld's menu.",
     U"This game needs the newer game runtime. Update it in Settings → Game runtime.",
     // Super Game Boy colours and the link cable
     U"Link cable",
@@ -564,12 +562,12 @@ constexpr const char32_t* kEnglish[] = {
     // The Game Boy Advance link (gpSP)
     U"Restart both to link?",
     U"{0} and {1} restart to connect: the link cable needs another core. Achievements are off while they are linked.",
-    U"Nothing earned while linked counts toward achievements, and afterwards these saves earn them in casual mode only.",
     U"Nothing earned while linked counts toward achievements.",
     U"Restart and link",
+    U"Restart to link?",
+    U"{0} restarts and {1} starts linked to it: the link cable needs another core. Achievements are off while they are linked.",
     U"Unplug and restart both?",
     U"{0} and {1} restart on mGBA, unlinked.",
-    U"Their saves were linked, so they earn achievements in casual mode only.",
     U"Keep linked",
     U"Unplug and restart",
     U"{0} turned off, so {1} restarts without the link.",
@@ -579,7 +577,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Linking Game Boy Advance games needs the newer game runtime. Update it in Settings → Game runtime.",
     U"The link needs the firewall rule from setup. Set it up in Settings → Game runtime.",
     U"Achievements off",
-    U"{}'s save was linked, so it earns achievements in casual mode only.",
     U"{0}: trading Pokémon in can stop this save's catch-'em-all achievement from ever unlocking.",
     U"{0}: Pokémon received while linked do not count toward the catch-'em-all achievement, and can stop it from unlocking.",
     U"Link anyway?",
@@ -606,7 +603,7 @@ static_assert(names_one(Str::SgbOfferLeadOne) && names_two(Str::SgbOfferLeadTwo)
 static_assert(names_one(Str::RelinkFailed) && names_two(Str::RelinkFailedTwo), "restart failure names");
 static_assert(names_one(Str::RestartSetAside), "set-aside name");
 static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
-static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");
+static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3StartLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");
 
 const std::array<String, (size_t)Str::Count>& english() {
     static const std::array<String, (size_t)Str::Count> s = [] {

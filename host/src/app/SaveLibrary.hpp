@@ -33,7 +33,7 @@ struct SaveRecord {
     bool deleted = false;      // deleted: no file, only its backups remain
     std::string deleted_at;    // "YYYY-MM-DD HH:MM"
     // It was played linked (a Game Boy Advance game on the link core, achievements off). Only the
-    // fact is kept; what it means for achievements is decided elsewhere (hardcore_allowed). A save
+    // fact is kept, for the record: it changes nothing for achievements afterwards. A save
     // restored from its backups, recovered from a set-aside copy or brought back keeps it.
     bool linked = false;
 };

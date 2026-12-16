@@ -36,9 +36,74 @@ inline void test_gen3_link_rules() {
     CHECK((link_partners({fr, lg, red, em}, none, 1) == Ids{2, 4}));
     CHECK((link_partners({fr, lg, red, em}, none, 3).empty()));
     CHECK(linkable(fr) && linkable(red));
-    // A Game Boy cart never starts connected to a Game Boy Advance game; a GBA cart never starts connected.
+    // A Game Boy cart never starts connected to a Game Boy Advance game, nor the reverse; a Game Boy
+    // Advance cart starts connected to another Game Boy Advance game.
     CHECK(start_connected_refusal("pokeblue", &em, none, false) == LinkRefusal::OtherFamily);
-    CHECK(start_connected_refusal("pokeleafgreen", &fr, none, false) == LinkRefusal::NotLinkable);
+    CHECK(start_connected_refusal("pokeruby", &red, none, false) == LinkRefusal::OtherFamily);
+    CHECK(start_connected_refusal("pokesapphire", &red, none, false) == LinkRefusal::OtherFamily);
+    CHECK(start_connected_refusal("pokeleafgreen", &fr, none, false) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokeruby", &em, none, false) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokesapphire", &em, none, false) == LinkRefusal::None);
+    CHECK(start_connected_refusal("pokeruby", &em, none, true) == LinkRefusal::Cap);
+    CHECK(start_connected_refusal("pokeruby", nullptr, none, false) == LinkRefusal::FocusNotLinkable);
+    const LinkGame em_off{4, "pokeemerald", false}, stadium{5, "pokestadium", true};
+    CHECK(start_connected_refusal("pokeruby", &em_off, none, false) == LinkRefusal::FocusNotLinkable);
+    CHECK(start_connected_refusal("pokeruby", &stadium, none, false) == LinkRefusal::FocusNotLinkable);
+    const std::vector<Cable> em_linked{Cable{9, 4, 2, true, true}};
+    CHECK(start_connected_refusal("pokeruby", &em, em_linked, false) == LinkRefusal::FocusHasCable);
+    CHECK(start_connected_refusal("pokestadium", &em, none, false) == LinkRefusal::NotLinkable);
+
+    // plan_gen3_start: the cart hosts at once on gpSP, the running game restarts and joins it.
+    {
+        const Gen3Side emerald{4, "pokeemerald", true, false, true};
+        Gen3StartPlan p = plan_gen3_start("pokeruby", emerald, true);
+        CHECK(p.refusal == Gen3Refusal::None && p.cart == NetplayRole::Host && p.partner == NetplayRole::Client);
+        CHECK(plan_gen3_start("pokesapphire", emerald, true).refusal == Gen3Refusal::None);
+        CHECK(plan_gen3_start("pokered", emerald, true).refusal == Gen3Refusal::NotGen3);
+        CHECK(plan_gen3_start("pokeruby", Gen3Side{3, "pokered", true, false, true}, true).refusal == Gen3Refusal::NotGen3);
+        Gen3Side z = emerald;
+        z.live = false;
+        CHECK(plan_gen3_start("pokeruby", z, true).refusal == Gen3Refusal::NotLive);
+        CHECK(plan_gen3_start("pokeruby", Gen3Side{0, "pokeemerald", true, false, true}, true).refusal == Gen3Refusal::NotLive);
+        z = emerald;
+        z.has_cable = true;
+        CHECK(plan_gen3_start("pokeruby", z, true).refusal == Gen3Refusal::HasCable);
+        CHECK(plan_gen3_start("pokeruby", emerald, false).refusal == Gen3Refusal::NoCore);
+        z = emerald;
+        z.commands = false;
+        CHECK(plan_gen3_start("pokeruby", z, true).refusal == Gen3Refusal::NoBlockRule);
+        // Refused: nobody hosts, nobody restarts.
+        p = plan_gen3_start("pokeruby", emerald, false);
+        CHECK(p.cart == NetplayRole::None && p.partner == NetplayRole::None);
+        // The arguments of the two roles the plan gives: -H for the host, -C 127.0.0.1 for the client.
+        p = plan_gen3_start("pokeruby", emerald, true);
+        CHECK((netplay_arguments(p.cart, 51234) == std::vector<std::string>{"-H", "--port", "51234", "--nick", "host"}));
+        CHECK((netplay_arguments(p.partner, 51234) ==
+               std::vector<std::string>{"-C", "127.0.0.1", "--port", "51234", "--nick", "client"}));
+        // The link entry once the cart (handheld 7) has started beside Emerald (handheld 4).
+        const Gen3Pair pair = gen3_start_pair(p, 7, 4);
+        CHECK(pair.host == 7 && pair.client == 4);
+        const Gen3Pair none_pair = gen3_start_pair(plan_gen3_start("pokeruby", emerald, false), 7, 4);
+        CHECK(none_pair.host == 0 && none_pair.client == 0);
+        CHECK(gen3_start_pair(p, 0, 4).host == 0 && gen3_start_pair(p, 4, 4).host == 0);
+
+        // The wait for the link: from the host on gpSP, or, when a cart hosts, from the partner
+        // started again on gpSP (its save, quit and new start do not count against it).
+        CHECK(link_wait_starts(true, false, false) && !link_wait_starts(false, true, false));
+        CHECK(!link_wait_starts(true, false, true) && link_wait_starts(true, true, true) && !link_wait_starts(false, true, true));
+        LinkView lv;
+        LinkSideView host_on, client_restarting;
+        host_on.on_link = true;
+        host_on.state = NetplayState::Listening;
+        lv.since_yes = kLinkTalkTimeout + 30; // the cart has listened that long; the partner still restarts
+        lv.since_host_run = -1;               // not started: the partner is not back yet
+        CHECK(gen3_link_step(lv, host_on, client_restarting) == LinkStep::Keep);
+        lv.since_yes = kLinkOuterTimeout + 1; // the outer bound still ends it
+        CHECK(gen3_link_step(lv, host_on, client_restarting) == LinkStep::Failed);
+        lv.since_yes = 20;
+        lv.since_host_run = kLinkTalkTimeout + 1; // once started, the usual wait
+        CHECK(gen3_link_step(lv, host_on, client_restarting) == LinkStep::Failed);
+    }
 
     // can_take_cable: a GBA game links when its link is possible (gpSP there, block rule verified).
     CableSide a;
@@ -134,14 +199,11 @@ inline void test_gen3_netplay() {
     CHECK(netplay_state_in_log(NetplayRole::Host, "[INFO] something has disconnected\n", NetplayState::Joined) == NetplayState::Joined);
     CHECK(netplay_state_in_log(NetplayRole::None, host_join, NetplayState::Waiting) == NetplayState::Waiting);
 
-    // The safe reading: a linked save plays in casual only; an unlinked one may play in hardcore.
-    CHECK(kLinkedSaveCasualOnly);
-    CHECK(!hardcore_allowed(true) && hardcore_allowed(false));
-    // session_hardcore(wants, linked save, on the link core): the whole table.
-    struct Row { bool wants, linked, link_core, hardcore; };
-    for (const Row r : {Row{true, false, false, true}, Row{true, true, false, false}, Row{true, false, true, false}, Row{true, true, true, false},
-                        Row{false, false, false, false}, Row{false, true, false, false}, Row{false, false, true, false}, Row{false, true, true, false}})
-        CHECK(session_hardcore(r.wants, r.linked, r.link_core) == r.hardcore);
+    // session_hardcore(wants, on the link core): the player's wish, never on gpSP. A save that was
+    // linked is not asked about: it goes back to hardcore on mGBA like any other.
+    struct Row { bool wants, link_core, hardcore; };
+    for (const Row r : {Row{true, false, true}, Row{true, true, false}, Row{false, false, false}, Row{false, true, false}})
+        CHECK(session_hardcore(r.wants, r.link_core) == r.hardcore);
 
     // The file RetroArch keeps the save in: the last redirect its log names.
     const std::string client_log =
@@ -176,14 +238,14 @@ inline void test_gen3_link_config() {
     CHECK(value(c, "netplay_mitm_server") == "" && value(c, "netplay_nat_traversal") == "false");
     CHECK(value(c, "netplay_allow_slaves") == "false" && value(c, "pause_nonactive") == "false");
     CHECK(value(c, "network_cmd_enable") == "true" && value(c, "network_remote_enable") == "false");
-    // A linked save on mGBA plays in casual (the hardcore flag the app passes), an unmarked one in hardcore.
+    // On mGBA a save plays in hardcore when the player wants it (linked before or not); on gpSP never.
     {
         app::RetroArchSession m = s;
         m.core = "mgba";
-        m.account->hardcore = app::session_hardcore(true, true, false);
-        CHECK(value(app::retroarch_settings(m), "cheevos_hardcore_mode_enable") == "false");
-        m.account->hardcore = app::session_hardcore(true, false, false);
+        m.account->hardcore = app::session_hardcore(true, false);
         CHECK(value(app::retroarch_settings(m), "cheevos_hardcore_mode_enable") == "true");
+        m.account->hardcore = app::session_hardcore(true, true);
+        CHECK(value(app::retroarch_settings(m), "cheevos_hardcore_mode_enable") == "false");
     }
     // A Game Boy Advance's L and R, as on mGBA.
     CHECK(value(c, "input_player1_l") == "a" && value(c, "input_player1_r") == "s");
@@ -227,6 +289,53 @@ inline void test_gen3_linked_mark() {
         CHECK(lib.mark_linked(fr, &err) && lib.record(fr)->linked);
         CHECK(lib.mark_linked(fr, &err)); // again: nothing changes
         CHECK(!lib.mark_linked("nosuchsave", &err));
+        // A cart never played (a new save, no file yet) started connected: marked, and its first
+        // stored save keeps the mark.
+        {
+            const app::DataPaths other_paths{fresh_dir("lib-gen3-linked-new")};
+            app::SaveLibrary other(other_paths);
+            other.load(&err);
+            other.set_installed({fake_game("pokeleafgreen")});
+            const std::string fresh = other.cartridge_save("pokeleafgreen");
+            CHECK(!fresh.empty() && other.record(fresh) && !other.record(fresh)->linked);
+            CHECK(other.mark_linked(fresh, &err) && other.record(fresh)->linked);
+            const fs::path w = other_paths.sessions() / "pokeleafgreen-1" / "saves" / "lg.srm";
+            CHECK(other.prepare_working_copy(fresh, w, &err));
+            write_bytes(w, make_flash(Layout::FireRedLeafGreen, "LEAF", 1, 0, 0, 1));
+            CHECK(other.commit(fresh, w, &err));
+            CHECK(other.record(fresh)->linked);
+        }
+        // Each Game Boy Advance cart never played: its first save is written on gpSP, the bare
+        // 128 KiB flash (131,072 bytes, one whole copy, the rest erased). The library takes it.
+        {
+            const app::DataPaths p5{fresh_dir("lib-gen3-gpsp-first")};
+            app::SaveLibrary five(p5);
+            five.load(&err);
+            const std::pair<const char*, Layout> games[] = {{"pokeruby", Layout::RubySapphire},
+                                                            {"pokesapphire", Layout::RubySapphire},
+                                                            {"pokeemerald", Layout::Emerald},
+                                                            {"pokefirered", Layout::FireRedLeafGreen},
+                                                            {"pokeleafgreen", Layout::FireRedLeafGreen}};
+            std::vector<app::InstalledGame> installed;
+            for (const auto& [game, layout] : games) installed.push_back(fake_game(game));
+            five.set_installed(installed);
+            for (const auto& [game, layout] : games) {
+                const std::string sid = five.cartridge_save(game);
+                const fs::path w = p5.sessions() / (std::string(game) + "-1") / "saves" / "first.srm";
+                CHECK(five.prepare_working_copy(sid, w, &err));
+                const std::vector<uint8_t> flash = make_flash(layout, "NEW", 0, 5, 0, 1);
+                CHECK(flash.size() == 131072u);
+                write_bytes(w, flash);
+                CHECK(five.mark_linked(sid, &err));
+                const bool stored = five.commit(sid, w, &err);
+                CHECK(stored);
+                if (!stored) std::printf("  %s: %s\n", game, err.c_str());
+                std::vector<uint8_t> back, footer;
+                CHECK(app::gen3::split(platform::read_bytes(five.canonical_path(sid)), &back, &footer) && back == flash);
+                CHECK(app::gen3::detect(back) == layout);
+                CHECK(five.record(sid)->linked && !five.record(sid)->last_played.empty());
+            }
+        }
         // The other cartridge is untouched; a new save starts clean.
         CHECK(!lib.record(lib.cartridge_save("pokeleafgreen"))->linked);
         CHECK(lib.create_save("pokefirered", &id, &err) == SaveEdit::Ok && !lib.record(id)->linked);

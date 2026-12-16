@@ -59,16 +59,10 @@ bool host_listening(NetplayState s);
 // interface (RetroArch 1.22.2); the commit reads whichever file the log names last.
 std::string save_file_in_log(const std::string& log);
 
-// RetroAchievements has not said whether a save that was in a link session (gpSP, achievements
-// off) may go back to hardcore. Until it does, the safe reading: such a save earns achievements
-// only in casual from then on. This one switch is all that changes when an answer allows more.
-// The save library only records the fact (the save was linked); this decides what it means.
-inline constexpr bool kLinkedSaveCasualOnly = true;
-// Whether a session of this save may play in hardcore.
-bool hardcore_allowed(bool save_was_linked);
 // The hardcore setting a session gets: the player's wish, never on the link core (no achievements
-// there at all), and never for a linked save while kLinkedSaveCasualOnly holds.
-bool session_hardcore(bool wants_hardcore, bool save_linked, bool on_link_core);
+// there at all). A save that was played linked goes back to hardcore on mGBA like any other save
+// (the library still records that it was linked; nothing reads that for achievements).
+bool session_hardcore(bool wants_hardcore, bool on_link_core);
 
 // The life of one link, as the app checks it every frame (pure, so it can be tested).
 struct LinkSideView {
@@ -94,6 +88,11 @@ enum class LinkStep {
 inline constexpr double kLinkTalkTimeout = 60.0;   // from the host running on gpSP to both linked
 inline constexpr double kLinkOuterTimeout = 180.0; // from the yes, whatever happens (a restart never stays pending)
 LinkStep gen3_link_step(const LinkView& link, const LinkSideView& host, const LinkSideView& client);
+// When the wait for the link (kLinkTalkTimeout, LinkView::since_host_run) starts: once the host runs
+// on the link core. When the host is a cart started connected, its partner still has to save,
+// quit and start again first: the wait starts once the partner has started again on the link core
+// (until then only kLinkOuterTimeout bounds it).
+bool link_wait_starts(bool host_on_link, bool client_started_on_link, bool cart_hosted);
 
 // The plan for a cable between two running Game Boy Advance games.
 struct Gen3Side {
@@ -113,6 +112,24 @@ enum class Gen3Refusal {
     NoCore,      // the installed runtime has no gpSP
 };
 Gen3Refusal gen3_link_refusal(const Gen3Side& a, const Gen3Side& b, bool have_link_core);
+
+// A Game Boy Advance cart started connected to a running Game Boy Advance game (`partner`): the
+// cart starts at once on the link core and hosts the link (it is the one that leads in the Cable
+// Club); the running game restarts on the link core and joins it as the client once the host
+// listens. Nothing starts or restarts when it is refused (the same rules as a cable between two
+// running games; the cart has no cable yet and runs under the same block rule as its partner).
+struct Gen3StartPlan {
+    Gen3Refusal refusal = Gen3Refusal::None;
+    NetplayRole cart = NetplayRole::None;    // Host, unless refused
+    NetplayRole partner = NetplayRole::None; // Client, unless refused (it restarts for the link)
+};
+Gen3StartPlan plan_gen3_start(const std::string& cart_id, const Gen3Side& partner, bool have_link_core);
+// The link that start makes, once the cart has started: the cart's handheld hosts, the partner is
+// the client ({0, 0} when the plan was refused).
+struct Gen3Pair {
+    uint64_t host = 0, client = 0;
+};
+Gen3Pair gen3_start_pair(const Gen3StartPlan& plan, uint64_t cart, uint64_t partner);
 
 // What happens to a linked pair when one of its games is gone (turned off, crashed, failed to
 // restart) or the link was not made in time: every game of the pair still running on the link
