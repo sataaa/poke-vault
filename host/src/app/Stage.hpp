@@ -194,6 +194,21 @@ GbaShellPlace gba_shell_place(const StageRect& screen, const TvLayout& l, double
 // width. `margin` keeps it off the edges.
 StageRect gba_in_solo(const StageRect& tv, double page_w, double page_h, double margin);
 
+// The controller drawn with its key caps beside a TV: a `w` x `h` drawing at scale 1, left of the
+// TV (the Game Boy Advance and the menus take its right), as large as fits up to `most`, centred
+// on the TV's height and kept above `bottom` (the hint bar). Its scale is the rectangle's width
+// over `w`; empty when that would be below `least`.
+StageRect pad_beside_tv(const TvLayout& l, double w, double h, double margin, double bottom, double least, double most);
+// The room of a `w` x `h` page a card may take: under the top bar (`top`), above the hint bar's band
+// at the bottom (`hint_band` high), `margin` from the sides.
+StageRect card_page(double w, double h, double top, double margin, double hint_band);
+// A `w` x `h` card beside `body`, `gap` apart, inside `page` and meeting none of `avoid` (game
+// pictures, the Pokédex dock): on its right, its left, under it or over it (`under_first`: under it,
+// over it, then the sides), aligned with it and slid along its side when that keeps it on the
+// page. A place clear of `rather_not` (other handhelds) wins over one in that order. Empty when none fits.
+StageRect card_beside(const StageRect& body, double w, double h, const StageRect& page, double gap,
+                      const std::vector<StageRect>& avoid, const std::vector<StageRect>& rather_not = {}, bool under_first = false);
+
 // Which controller (its pad_key) plays which port of Stadium's console; -1: nobody.
 using PortPads = std::array<int, 4>;
 // The game runtime gives Stadium one player: port 1 is the XInput slot it was started with

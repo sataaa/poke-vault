@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <tuple>
 #include <vector>
 
 #include "../platform/Fs.hpp"
@@ -45,6 +46,22 @@ const char* const kN64PadButtons[] = {"b", "y", "l2", "start", "right", "left", 
 bool is_n64_core(const std::string& core) { return core == "mupen64plus_next"; }
 bool is_gba_core(const std::string& core) { return core == "mgba" || is_link_core(core); }
 bool gba_session(const RetroArchSession& s) { return is_gba_core(s.core) && !s.super_game_boy; }
+
+std::pair<int, int> gba_shoulder_keys(const std::array<int, 8>& keys) {
+    std::vector<int> used(keys.begin(), keys.end());
+    int out[2] = {0, 0};
+    const char* lists[2] = {"AQWZ1", "SEDC2"};
+    for (int i = 0; i < 2; i++) {
+        for (const char* k = lists[i]; *k && !out[i]; k++)
+            if (std::find(used.begin(), used.end(), (int)*k) == used.end()) out[i] = *k;
+        if (out[i]) used.push_back(out[i]);
+    }
+    return {out[0], out[1]};
+}
+
+int n64_fixed_key(const std::array<int, 8>& keys, int vk) {
+    return std::find(keys.begin(), keys.end(), vk) != keys.end() ? 0 : vk;
+}
 
 std::vector<std::string> session_subfolders() {
     return {"saves", "states", "system", "screenshots", "logs", "cache", "config", "remaps", "playlists",
@@ -349,14 +366,10 @@ Settings retroarch_settings(const RetroArchSession& s) {
         // to another button keeps that meaning, and the shoulder takes the next free key of its
         // list. (On a controller they are its shoulder buttons, through RetroArch's profile for it.)
         if (gba_session(s)) {
-            std::vector<int> used(s.keys.begin(), s.keys.end());
-            for (const auto& [name, keys] : {std::pair<const char*, const char*>{"l", "AQWZ1"}, {"r", "SEDC2"}}) {
-                int vk = 0;
-                for (const char* k = keys; *k && !vk; k++)
-                    if (std::find(used.begin(), used.end(), (int)*k) == used.end()) vk = *k;
-                if (vk) used.push_back(vk);
-                if (vk != keys[0])
-                    PV_LOG("game runtime: %s is another button's, so the %s button is on %s", std::string(1, keys[0]).c_str(),
+            const auto [l, r] = gba_shoulder_keys(s.keys);
+            for (const auto& [name, first, vk] : {std::tuple<const char*, int, int>{"l", 'A', l}, {"r", 'S', r}}) {
+                if (vk != first)
+                    PV_LOG("game runtime: %s is another button's, so the %s button is on %s", std::string(1, (char)first).c_str(),
                            name[0] == 'l' ? "L" : "R", vk ? std::string(1, (char)vk).c_str() : "no key");
                 o.push_back({std::string("input_player1_") + name, vk ? retroarch_key_name(vk) : "nul"});
             }
@@ -374,8 +387,8 @@ Settings retroarch_settings(const RetroArchSession& s) {
     for (size_t i = 0; i < s.keys.size(); i++)
         o.push_back({std::string("input_player1_") + kN64PadButtons[i], s.keys[i] ? retroarch_key_name(s.keys[i]) : "nul"});
     auto fixed = [&](const char* name, int vk) {
-        const bool taken = std::find(s.keys.begin(), s.keys.end(), vk) != s.keys.end();
-        o.push_back({std::string("input_player1_") + name, taken ? "nul" : retroarch_key_name(vk)});
+        const int key = n64_fixed_key(s.keys, vk);
+        o.push_back({std::string("input_player1_") + name, key ? retroarch_key_name(key) : "nul"});
     };
     fixed("l_y_minus", 'W');
     fixed("l_x_minus", 'A');

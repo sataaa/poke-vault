@@ -105,6 +105,11 @@
 //   gamecube-gba Box with a copy of --save-b (a Ruby save) in port 2 (the ROMs folder holding Ruby and the BIOS): the
 //                built-in Game Boy Advance on port 2, Ruby's ROM in place, the BIOS and the -2.sav copy in the session;
 //                its window owned beside the TV under the app's layer; a right-click opens no menu; the save back unchanged
+//   controls     the key caps on the running games' controls, each scene at 1280x720 and maximised with the games'
+//                windows put in: Gold (and its caps for a controller, and the setting off taking them away), FireRed,
+//                Yellow with A on K (from the config), Stadium with --save-a's Transfer Pak cart (the Nintendo 64
+//                controller left of the TV), Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
+//                controller and the Game Boy Advance's keys); host.log names every cap, clear of every game picture
 //   (motion --games reads the games from --roms)
 //
 // link-check journey (the same program, below): one library from a fresh install through every leg,
@@ -199,7 +204,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -242,6 +247,7 @@ public:
             else if (o.what == "embed") embed();
             else if (o.what == "gba") gba();
             else if (o.what == "looks") looks();
+            else if (o.what == "controls") controls();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "sgb") sgb();
@@ -3277,6 +3283,182 @@ private:
         say("PASS window looks");
     }
 
+    // --- controls: the key caps on each system's controls, pictured for approval at 1280x720 and maximised
+
+    // The page with the games' own windows put in where they are (RetroArch's, Dolphin's TV and Game Boy
+    // Advance): every visible window of another process the app's window owns.
+    void picture_with_games(HWND w, const std::string& name) {
+        const bool host_ok = capture(w, name + "-host");
+        std::vector<uint8_t> comp = m_last;
+        POINT origin{0, 0};
+        ClientToScreen(w, &origin);
+        struct All {
+            HWND owner;
+            DWORD pid;
+            std::vector<WinState> v;
+        } all{w, m_pid, {}};
+        EnumDesktopWindows(
+            m_desk,
+            [](HWND h, LPARAM p) -> BOOL {
+                auto& a = *(All*)p;
+                const WinState s = state_of(h);
+                if (s.owner == a.owner && s.visible && s.alpha > 0 && s.pid != a.pid) a.v.push_back(s);
+                return TRUE;
+            },
+            (LPARAM)&all);
+        for (const WinState& g : all.v) {
+            std::vector<uint8_t> gpx;
+            int pw = 0, ph = 0;
+            if (!window_picture(g.w, &gpx, &pw, &ph)) continue;
+            const int left = g.r.left - origin.x, top = g.r.top - origin.y;
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++) {
+                    const int cx = left + x, cy = top + y;
+                    if (cx < 0 || cy < 0 || cx >= m_last_w || cy >= m_last_h) continue;
+                    memcpy(&comp[((size_t)cy * m_last_w + cx) * 4], &gpx[((size_t)y * pw + x) * 4], 4);
+                }
+        }
+        pictures::write_png_bgra(o.out / (name + ".png"), comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
+        require(host_ok, "the picture " + name + " is empty");
+    }
+
+    void controls() {
+        m_own_appdata = true;
+        int failures = 0;
+        auto scene = [&](const std::string& what, const std::function<void()>& run) {
+            try {
+                run();
+            } catch (const std::exception& e) {
+                say("  FAIL %s: %s", what.c_str(), e.what());
+                failures++;
+                end_app();
+            }
+        };
+        // What host.log last said of an instance's caps: drawn (caps > 0), the words wanted in it, and
+        // clear of every game picture.
+        auto expect = [&](const std::string& page, const std::string& inst, const std::vector<std::string>& wanted) {
+            std::string line;
+            for (const auto until = Clock::now() + std::chrono::seconds(8);;) {
+                line = last_line(log_since_start(), inst + ": controls ");
+                bool all = !line.empty();
+                for (const std::string& want : wanted) all = all && line.find(want) != std::string::npos;
+                if (all || Clock::now() > until) break;
+                Sleep(200);
+            }
+            say("  %s: %s", page.c_str(), line.c_str());
+            bool ok = !line.empty() && line.find("caps 0 ") == std::string::npos && line.find("clear of every game picture") != std::string::npos &&
+                      line.find("OVER A GAME PICTURE") == std::string::npos;
+            for (const std::string& want : wanted) ok = ok && line.find(want) != std::string::npos;
+            if (!ok) {
+                say("  FAIL %s: %s's caps are not as wanted", page.c_str(), inst.c_str());
+                failures++;
+            }
+        };
+        // A scene at 1280x720 and maximised.
+        auto both = [&](HWND w, const std::string& name, const std::string& inst, const std::vector<std::string>& wanted) {
+            resize_client(w, 1280, 720);
+            Sleep(1500);
+            picture_with_games(w, name + "-1280x720");
+            expect(name + "-1280x720", inst, wanted);
+            PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+            Sleep(1500);
+            picture_with_games(w, name + "-maximised");
+            expect(name + "-maximised", inst, wanted);
+            PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+            Sleep(600);
+        };
+        // A Game Boy (Gold): the keys at both sizes, then a controller's buttons, then the setting off and on.
+        scene("gameboy", [&] {
+            fresh_profile(true);
+            // After the two sizes: the caps of a controller, the keys again, the setting off, and on.
+            const HWND w = start(L" --play pokegold --mute --then-open wait-45,controls-pad,wait-4,controls-keys,wait-4,controls-off,wait-4,controls-on");
+            wait_live_games(w, 1, 40);
+            Sleep(1500);
+            both(w, "gameboy", "pokegold-1", {"keys, on the shell", "A=X B=Z Start=Enter Select=Backspace Up=↑"});
+            resize_client(w, 1280, 720);
+            wait_log("--then-open controls-pad", 60);
+            Sleep(1200);
+            picture_with_games(w, "gameboy-controller-1280x720");
+            expect("gameboy-controller-1280x720", "pokegold-1", {"controller, on the shell", "A=B B=A Start=Menu Select=View Up=D-pad"});
+            wait_log("--then-open controls-keys", 20);
+            Sleep(1200);
+            capture(w, "gameboy-keys-host");
+            const std::vector<uint8_t> with = m_last;
+            wait_log("show controls on screen: off", 20);
+            Sleep(1200);
+            capture(w, "gameboy-off-1280x720");
+            size_t differ = 0;
+            for (size_t i = 0; i + 3 < m_last.size() && i + 3 < with.size(); i += 4) differ += memcmp(&m_last[i], &with[i], 3) != 0;
+            say("  setting off: %zu pixels differ from the picture with the caps", differ);
+            if (differ < 200) {
+                say("  FAIL the setting off does not take the caps away");
+                failures++;
+            }
+            wait_log("show controls on screen: on", 20);
+            close_normally(w, 40);
+        });
+        // A Game Boy Advance (FireRed): L and R on its shoulders.
+        scene("gba", [&] {
+            fresh_profile(true);
+            const HWND w = start(L" --play pokefirered --mute");
+            wait_live_games(w, 1, 40);
+            Sleep(1500);
+            both(w, "gba", "pokefirered-1", {"keys, on the shell", "L=A R=S"});
+            close_normally(w, 40);
+        });
+        // A key remapped in Settings (A on K): Yellow's A cap names K.
+        scene("remap", [&] {
+            fresh_profile(true);
+            {
+                std::string cfg = text_of(paths.config());
+                cfg.insert(cfg.rfind('}'), ",\"bindings\":{\"keyboard\":{\"a\":75}}");
+                std::ofstream(paths.config(), std::ios::binary) << cfg;
+            }
+            const HWND w = start(L" --play pokeyellow --mute");
+            wait_live_games(w, 1, 40);
+            resize_client(w, 1280, 720);
+            Sleep(1500);
+            picture_with_games(w, "remap-1280x720");
+            expect("remap-1280x720", "pokeyellow-1", {"keys, on the shell", "A=K B=Z"});
+            close_normally(w, 40);
+        });
+        // Pokémon Stadium: the Nintendo 64 controller left of the TV.
+        scene("n64", [&] {
+            profile_with_save_a();
+            const HWND w = start(L" --play pokestadium --pak " + wide(m_red) + L" --mute");
+            wait_log("game window shown", 60);
+            Sleep(2500);
+            both(w, "n64", "pokestadium-1", {"Nintendo 64 controller at", "keys", "Stick=W A S D", "C-up=I"});
+            close_normally(w, 60);
+        });
+        // Colosseum with Ruby in port 2: the GameCube controller, and the Game Boy Advance's keys beside its screen.
+        scene("gamecube", [&] {
+            fresh_profile(true);
+            std::string err, ruby_save;
+            {
+                const auto text = read_file(o.app / "games.json");
+                const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+                app::InstalledGame ruby;
+                for (const auto& g : catalog)
+                    if (g.id == "pokeruby") ruby.game = g;
+                app::SaveLibrary library(paths);
+                library.load(&err);
+                library.set_installed({ruby});
+                require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
+                if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
+            }
+            const HWND w = start(L" --play pokecolosseum --pak " + wide(ruby_save) + L" --mute");
+            wait_log("Game Boy Advance screen shown", 120);
+            wait_log("TV picture shown", 60);
+            Sleep(2500);
+            both(w, "gamecube", "pokecolosseum-1", {"GameCube controller at", "keys", "C-stick=I J K L", "Game Boy Advance keys at"});
+            close_normally(w, 60);
+        });
+        if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
+        say("PASS window controls");
+    }
+
     void gba() {
         m_own_appdata = true;
         static const char* kGames[] = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
@@ -6189,7 +6371,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -6271,6 +6453,8 @@ int window_main(int argc, char** argv) {
     if ((o.what == "gamecube" || o.what == "gamecube-gba") && (o.runtime.empty() || o.roms.empty()))
         return usage_window("gamecube and gamecube-gba need --runtime-dir (a game runtime with Dolphin in its dolphin folder) and --roms");
     if (o.what == "gamecube-gba" && o.save_b.empty()) return usage_window("gamecube-gba needs --save-b (a Ruby save to copy)");
+    if (o.what == "controls" && (o.save_a.empty() || o.save_b.empty() || o.runtime.empty() || o.roms.empty()))
+        return usage_window("controls needs --save-a (Red's save, for Stadium's Transfer Pak), --save-b (a Ruby save to copy), --runtime-dir (with Dolphin) and --roms");
     if (o.what == "looks" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("looks needs --save-a (Red's save, Blue's beside it unless --save-b), --runtime-dir (with mGBA and gpSP under the firewall's block rule) and --roms");
     if ((o.what == "gen3" || o.what == "gen3-start") && (o.gen3_saves.empty() || o.runtime.empty() || o.roms.empty()))

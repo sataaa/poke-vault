@@ -621,6 +621,20 @@ void HostApp::draw_stage() {
         }
     }
 
+    // Key caps on their controls, once every shell and picture of this frame is placed (the one under
+    // the pointer last, as its card may lie over a neighbour's shell).
+    {
+        std::vector<RectF> screens;
+        for (const auto& hh : m_hh)
+            if (hh->screen.w > 0) screens.push_back(hh->screen);
+        int over = -1;
+        for (auto it = order.rbegin(); it != order.rend() && over < 0; ++it)
+            if (shells[*it].mouseOver()) over = *it;
+        for (int i : order)
+            if (i != over) draw_handheld_caps(*m_hh[i], shells[i], false, screens, shells);
+        if (over >= 0) draw_handheld_caps(*m_hh[over], shells[over], true, screens, shells);
+    }
+
     m_shells = shells;
     // Cables lie above the shells and their ports, but behind the handhelds in between.
     layout_cables(shells);

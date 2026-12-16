@@ -101,6 +101,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->old_games_folder = j["installRoot"].as_string("");
     out->setup_done = j["setupDone"].as_bool(false);
     out->shell_tips = std::clamp(j["shellTips"].as_int(0), 0, 3);
+    out->show_controls = j["showControls"].as_bool(true);
     // A config without a valid profile name sends the player through onboarding again.
     std::string name;
     if (check_profile_name(out->profile_name, &name) != NameCheck::Ok) return false;
@@ -133,6 +134,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     if (!c.gba_bios.empty()) j.set("gbaBios", c.gba_bios);
     j.set("setupDone", c.setup_done);
     j.set("shellTips", c.shell_tips);
+    j.set("showControls", c.show_controls);
     return platform::write_text_atomic(file, j.dump(), err);
 }
 

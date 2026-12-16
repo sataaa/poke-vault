@@ -32,38 +32,44 @@ struct PadLine {
     const char* control; // "Buttons/A"
     std::string key;     // Dolphin's key name, empty: none
     const char* pad;     // the controller's control, null: none
+    int vk = 0;          // the key's virtual-key code, 0: none
 };
+
+PadLine pad_line(const char* control, int vk, const char* pad) {
+    const std::string name = vk ? key_name(vk) : std::string();
+    return {control, name, pad, name.empty() ? 0 : vk};
+}
 
 // The GameCube pad: the player's keys for A, B, Start and the stick (Select as Z), Dolphin's own
 // keyboard layout for the other buttons where no key of the player's is taken.
 std::vector<PadLine> gc_lines(const SessionConfig& c) {
-    auto player = [&](GbButton b) { return key_name(c.keys[(size_t)b]); };
+    auto player = [&](GbButton b) { return c.keys[(size_t)b]; };
     std::set<std::string> taken;
     for (int b = 0; b < kGbButtonCount; b++)
         if (!key_name(c.keys[(size_t)b]).empty()) taken.insert(key_name(c.keys[(size_t)b]));
-    auto extra = [&](const char* k) { return taken.count(k) ? std::string() : std::string(k); };
-    const std::string z = player(GbButton::Select);
+    auto extra = [&](char k) { return taken.count(std::string(1, k)) ? 0 : (int)k; };
+    const int z = key_name(player(GbButton::Select)).empty() ? extra('D') : player(GbButton::Select);
     return {
-        {"Buttons/A", player(GbButton::A), "Button A"},
-        {"Buttons/B", player(GbButton::B), "Button B"},
-        {"Buttons/X", extra("C"), "Button X"},
-        {"Buttons/Y", extra("S"), "Button Y"},
-        {"Buttons/Z", z.empty() ? extra("D") : z, "Shoulder R"},
-        {"Buttons/Start", player(GbButton::Start), "Start"},
-        {"Main Stick/Up", player(GbButton::Up), "Left Y+"},
-        {"Main Stick/Down", player(GbButton::Down), "Left Y-"},
-        {"Main Stick/Left", player(GbButton::Left), "Left X-"},
-        {"Main Stick/Right", player(GbButton::Right), "Left X+"},
-        {"C-Stick/Up", extra("I"), "Right Y+"},
-        {"C-Stick/Down", extra("K"), "Right Y-"},
-        {"C-Stick/Left", extra("J"), "Right X-"},
-        {"C-Stick/Right", extra("L"), "Right X+"},
-        {"Triggers/L", extra("Q"), "Trigger L"},
-        {"Triggers/R", extra("W"), "Trigger R"},
-        {"D-Pad/Up", extra("T"), "Pad N"},
-        {"D-Pad/Down", extra("G"), "Pad S"},
-        {"D-Pad/Left", extra("F"), "Pad W"},
-        {"D-Pad/Right", extra("H"), "Pad E"},
+        pad_line("Buttons/A", player(GbButton::A), "Button A"),
+        pad_line("Buttons/B", player(GbButton::B), "Button B"),
+        pad_line("Buttons/X", extra('C'), "Button X"),
+        pad_line("Buttons/Y", extra('S'), "Button Y"),
+        pad_line("Buttons/Z", z, "Shoulder R"),
+        pad_line("Buttons/Start", player(GbButton::Start), "Start"),
+        pad_line("Main Stick/Up", player(GbButton::Up), "Left Y+"),
+        pad_line("Main Stick/Down", player(GbButton::Down), "Left Y-"),
+        pad_line("Main Stick/Left", player(GbButton::Left), "Left X-"),
+        pad_line("Main Stick/Right", player(GbButton::Right), "Left X+"),
+        pad_line("C-Stick/Up", extra('I'), "Right Y+"),
+        pad_line("C-Stick/Down", extra('K'), "Right Y-"),
+        pad_line("C-Stick/Left", extra('J'), "Right X-"),
+        pad_line("C-Stick/Right", extra('L'), "Right X+"),
+        pad_line("Triggers/L", extra('Q'), "Trigger L"),
+        pad_line("Triggers/R", extra('W'), "Trigger R"),
+        pad_line("D-Pad/Up", extra('T'), "Pad N"),
+        pad_line("D-Pad/Down", extra('G'), "Pad S"),
+        pad_line("D-Pad/Left", extra('F'), "Pad W"),
+        pad_line("D-Pad/Right", extra('H'), "Pad E"),
     };
 }
 
@@ -72,13 +78,13 @@ std::vector<PadLine> gba_lines(const SessionConfig& c) {
     std::set<std::string> taken;
     for (const PadLine& l : gc_lines(c))
         if (!l.key.empty()) taken.insert(l.key);
-    auto own = [&](const char* k) { return taken.count(k) ? std::string() : std::string(k); };
+    auto own = [&](int vk) { return taken.count(key_name(vk)) ? 0 : vk; };
     return {
-        {"Buttons/A", own("M"), nullptr},       {"Buttons/B", own("N"), nullptr},
-        {"Buttons/L", own("Y"), nullptr},       {"Buttons/R", own("U"), nullptr},
-        {"Buttons/SELECT", own("O"), nullptr},  {"Buttons/START", own("P"), nullptr},
-        {"D-Pad/Up", own("NUMPAD8"), nullptr},  {"D-Pad/Down", own("NUMPAD5"), nullptr},
-        {"D-Pad/Left", own("NUMPAD4"), nullptr}, {"D-Pad/Right", own("NUMPAD6"), nullptr},
+        pad_line("Buttons/A", own('M'), nullptr),       pad_line("Buttons/B", own('N'), nullptr),
+        pad_line("Buttons/L", own('Y'), nullptr),       pad_line("Buttons/R", own('U'), nullptr),
+        pad_line("Buttons/SELECT", own('O'), nullptr),  pad_line("Buttons/START", own('P'), nullptr),
+        pad_line("D-Pad/Up", own(0x68), nullptr),       pad_line("D-Pad/Down", own(0x65), nullptr),
+        pad_line("D-Pad/Left", own(0x64), nullptr),     pad_line("D-Pad/Right", own(0x66), nullptr),
     };
 }
 
@@ -148,6 +154,18 @@ std::vector<std::string> gc_pad_keys(const SessionConfig& c) {
     std::vector<std::string> out;
     for (const PadLine& l : gc_lines(c))
         if (!l.key.empty()) out.push_back(l.key);
+    return out;
+}
+
+std::vector<PadBinding> gc_pad_bindings(const SessionConfig& c) {
+    std::vector<PadBinding> out;
+    for (const PadLine& l : gc_lines(c)) out.push_back({l.control, l.vk, l.pad ? l.pad : ""});
+    return out;
+}
+
+std::vector<PadBinding> gba_pad_bindings(const SessionConfig& c) {
+    std::vector<PadBinding> out;
+    for (const PadLine& l : gba_lines(c)) out.push_back({l.control, l.vk, ""});
     return out;
 }
 

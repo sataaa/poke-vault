@@ -19,6 +19,7 @@
 #include "../app/AchievementProgress.hpp"
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
+#include "../app/ControlLabels.hpp"
 #include "../app/DexPictures.hpp"
 #include "../app/Gen3Link.hpp"
 #include "../app/LinkRules.hpp"
@@ -83,6 +84,8 @@ struct DetectedController {
 
 // What a controller button is called: "A", "Menu", "Button 3".
 String pad_label(app::ControllerKind kind, int code);
+// What a key is called: "X", "Enter", "←".
+String key_label(int vk);
 
 class HostApp {
 public:
@@ -281,6 +284,16 @@ private:
     void draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& offset, double open);
     void draw_console(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered);
     void draw_stadium_modal(double scale);
+    // The key caps on the running games' controls (HostControls.cpp): on a handheld's buttons, on a
+    // controller drawn beside the TV, and the keys of a GameCube's Game Boy Advance beside its
+    // screen. They follow the device used last (the keys, or a controller, for the host or a game),
+    // never take input and never cover a game picture.
+    bool controls_shown() const;
+    void update_controls_device();
+    std::vector<app::ControlCap> controls_of(const Handheld& h, app::ControlSet set) const;
+    void draw_handheld_caps(const Handheld& h, const RectF& shell, bool hovered, const std::vector<RectF>& screens,
+                            const std::vector<RectF>& shells);
+    void draw_tv_controls(const Handheld& h, const app::TvLayout& l, double offset_x, const RectF& gba_body);
     // The Transfer Pak picker (HostTransferPak.cpp)
     enum class PakPhase { Choose, Leaving, Loading };
     void open_transfer_pak(int game);
@@ -756,6 +769,12 @@ private:
     uint32 m_pad_injected = 0;                    // --then-open pad-...: this frame's simulated presses
     bool m_pad_state_log = false;
     bool m_shell_tip_showing = false;             // the tip beside a handheld shows now (counted when it goes)
+    // On-screen controls: whose names the caps show (the keys, or a controller), and what was
+    // held last frame (a press, in the host or in a game, switches it).
+    bool m_controls_pad = false;
+    bool m_controls_key_held = false;
+    std::vector<std::pair<int, bool>> m_controls_pads; // each controller's input last frame (app::pad_pressed_now)
+    std::map<uint64, std::string> m_controls_logged; // per handheld serial: what host.log last said (checks only)
     bool m_save_config_later = false;             // the config changed while drawing: stored at the frame's end
 
     // toast

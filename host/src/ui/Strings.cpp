@@ -612,6 +612,16 @@ constexpr const char32_t* kEnglish[] = {
     U"This disc couldn't be checked with RetroAchievements, so achievements are off for now. It is checked again the next time the app starts.",
     U"The chosen file is gone: {}",
     U"The chosen file is not a Game Boy Advance BIOS: {}",
+    // On-screen controls
+    U"Show controls on screen",
+    U"Keyboard",
+    U"Controller",
+    U"Bksp",
+    U"Enter",
+    U"Space",
+    U"Num{}",
+    U"LT",
+    U"RT",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

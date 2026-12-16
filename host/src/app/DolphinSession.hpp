@@ -83,6 +83,15 @@ std::string key_name(int vk);
 // Never one key in both.
 std::vector<std::string> gc_pad_keys(const SessionConfig& c);
 std::vector<std::string> gba_pad_keys(const SessionConfig& c);
+// The same with each control's virtual-key code (0: no key) and its controller control (Dolphin's
+// XInput name, "Button A"; empty for the Game Boy Advance, which only has keys).
+struct PadBinding {
+    std::string control; // "Buttons/A"
+    int vk = 0;
+    std::string pad;
+};
+std::vector<PadBinding> gc_pad_bindings(const SessionConfig& c);
+std::vector<PadBinding> gba_pad_bindings(const SessionConfig& c);
 
 // A memory card file (.gci): its game code ("GC6E"), maker ("01") and the name Dolphin keeps it
 // under in a memory card folder ("01-GC6E-pokemon_colosseum.gci"). Empty for a file too short.

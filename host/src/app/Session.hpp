@@ -197,6 +197,10 @@ public:
     bool cable_possible() const { return m_cable_possible.load(); }
     const std::string& save_id() const { return m_settings.save_id; }
     const std::vector<PakCart>& paks() const { return m_settings.paks; }
+    // The player's keys the game started with (A, B, Select, Start, Right, Left, Up, Down; 0: none):
+    // a change in Settings reaches the next start.
+    // The player's keys the game started with (copied at construction: the worker owns m_settings).
+    const std::array<int, 8>& keys() const { return m_keys; }
     std::string instance_id() const;
     // The save's working copy in the session folder (empty before the session made it).
     fs::path working_copy() const;
@@ -231,6 +235,7 @@ private:
 
     SaveLibrary& m_library;
     SessionSettings m_settings;
+    std::array<int, 8> m_keys{}; // runtime->keys at construction, never changed: read by the UI
     std::unique_ptr<Impl> m_impl;
     std::thread m_thread;
     std::atomic<SessionPhase> m_phase{SessionPhase::Booting};

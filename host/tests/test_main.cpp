@@ -4686,6 +4686,8 @@ static void test_n64_interrupted_store() {
 #include "gen3_tests.hpp"
 #include "gen3link_tests.hpp"
 #include "dolphin_tests.hpp"
+#include "controls_tests.hpp"
+#include "controls_golden.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -4859,6 +4861,14 @@ int main(int argc, char** argv) {
         {"sha1_crc_inflate", rom_tests::test_sha1_crc_inflate},
         {"zip_reading", rom_tests::test_zip_reading},
         {"rom_identify_and_resemble", rom_tests::test_identify_and_resemble},
+        {"control_caps_handhelds", controls_tests::test_control_caps_handhelds},
+        {"control_caps_n64", controls_tests::test_control_caps_n64},
+        {"control_caps_gamecube", controls_tests::test_control_caps_gamecube},
+        {"caps_fit_and_places", controls_tests::test_caps_fit_and_places},
+        {"show_controls_config", controls_tests::test_show_controls_config},
+        {"input_config_golden", controls_golden::test_input_config_golden},
+        {"cap_short_names", controls_tests::test_cap_short_names},
+        {"pad_input_edges", controls_tests::test_pad_input_edges},
         {"gen3_saves", gen3_tests::test_gen3_saves},
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},
