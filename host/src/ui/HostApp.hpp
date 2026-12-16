@@ -121,7 +121,8 @@ private:
         bool ra_end_seen = false; // its end made the achievements view ask again
         std::optional<app::SessionOutcome> ended;
         std::optional<app::ControllerChoice> pad; // its own controller ("Use another controller")
-        double x = 0, k = 0; // animated shell left edge and Game Boy scale
+        double x = 0, y = 0; // animated shell top left
+        double p = 0;        // animated whole multiple of its picture (app::StageSlot::picture)
         bool placed = false;
         double audio = 0, glow = 0; // fade levels 0..1
         uint64 log_seq = 0;         // frame-rate log baseline
@@ -147,6 +148,7 @@ private:
         bool off_wanted = false;         // turned off by the player while a restart was under way: it ends
         bool link_core = false;          // a Game Boy Advance game on the link core: linked, achievements off
         mutable bool badge_logged = false; // host.log has said where its achievements-off badge is
+        std::string screen_logged;         // where host.log last said its settled screen is (checks only)
     };
 
     // One drawn link cable. The relay says which cables exist; this follows it
@@ -162,6 +164,7 @@ private:
         bool logged = false;         // host.log has the plug ends and the screens
         String names;                // "Red ⇄ Blue"
         Vec2 from{0, 0}, to{0, 0};   // its ports, as last seen
+        app::CableRoute route;       // the way it runs, as last laid out
         double scale = 1;            // line width relative to 3x at 1080p
         bool placed = false;
         std::vector<Vec2> points;    // the line as last drawn
@@ -223,7 +226,21 @@ private:
     void draw_shelf(double alpha, double offset_y);
     void draw_empty_state();
     void draw_stage();
-    void draw_handheld(const Handheld& h, const RectF& shell, double scale, bool powered, double open, bool audible);
+    void draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
+    void draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
+    void draw_handheld_screen(const Handheld& h, const RectF& scr, double hs, bool powered, double open);
+    void draw_speaker_badge(const Circle& spk, double hs, bool audible);
+    void draw_pad_badge(const Handheld& h, Vec2 at, double hs);
+    // Its shape on the stage (`drawn`: the one drawn while it restarts on another core) and its shell.
+    app::ScreenShape shape_of(const Handheld& h, bool drawn = false) const;
+    app::ShellGeometry geometry_of(const Handheld& h) const;
+    app::StageRect stage_keep_clear() const; // the Pokédex dock, which no handheld may cover
+    // app::stage_layout for this page, the dock kept clear; kept until its inputs change. `what_if`:
+    // a stage about to be (a start, a restart, the port a dropped cart would plug into), kept apart
+    // so the drawn stage is not laid out again.
+    std::vector<app::StageSlot> stage_slots(const std::vector<app::ScreenShape>& shapes, int focus, bool what_if = false);
+    // Its shape once a restart asked for is done (Gambatte: the Game Boy's; back to mGBA: the Super Game Boy's).
+    app::ScreenShape target_shape(const Handheld& h) const;
     void place_game_windows(); // where the game runtime's windows go this frame, and whether they show
     bool game_windows_covered() const; // something is drawn where the game windows are
     void draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_left);
@@ -354,10 +371,10 @@ private:
     // `link`: a Game Boy Advance cart started connected: it boots on the link core at once.
     bool start_game(int index, bool cable = false, const LinkStart* link = nullptr);
     bool start_session(int index, std::vector<app::PakCart> paks, bool cable = false, const LinkStart* link = nullptr);
-    // A session for cart `index` in the game runtime, at the handheld scale `k` with that controller
+    // A session for cart `index` in the game runtime, its window sized for that stage slot, with that controller
     // slot, numbered `link_id` on the cable relay; nullptr (and a toast) when it cannot start.
     // `chosen`: the core it starts on.
-    std::unique_ptr<app::Session> make_session(int index, std::vector<app::PakCart> paks, bool cable, double k,
+    std::unique_ptr<app::Session> make_session(int index, std::vector<app::PakCart> paks, bool cable, app::StageSlot slot,
                                                int controller_index, uint64 link_id, app::CoreChoice* chosen,
                                                const LinkStart* link = nullptr);
     // Super Game Boy and the cable (HostRelink.cpp): a cable into a game on mGBA starts it again on
@@ -388,7 +405,10 @@ private:
     bool have_link_core() const;                   // the installed runtime has gpSP
     void draw_gen3_link_modal(double scale);
     void draw_gen3_unplug_modal(double scale);
-    void draw_gen3_badge(const Handheld& h, const RectF& shell, double hs);
+    void draw_gen3_badge(const Handheld& h, Vec2 right_top, double hs); // its right edge and top
+    // host.log says once what a dialog's lines are and how many rows each takes (the card fits them all).
+    void log_dialog_lines(const char* which, const std::vector<DialogLine>& lines, const RectF& card);
+    std::string m_dialog_logged;
     // Catch-'em-all warnings before a link (signed-in players only): one line per game it concerns.
     std::vector<String> catch_warnings(const std::vector<std::pair<std::string, std::string>>& games) const; // (game id, save id)
     std::pair<std::string, std::string> running_save(uint64 serial) const;
@@ -670,6 +690,12 @@ private:
     RectF m_drag_back_from;
     double m_drag_back_t = 0;
     std::vector<RectF> m_shells;   // each handheld's shell as last drawn
+    struct StageLayoutCache {
+        std::vector<app::ScreenShape> shapes;
+        int focus = -2;
+        double w = 0, h = 0, top = 0, cx = 0, cy = 0, cw = 0, ch = 0;
+        std::vector<app::StageSlot> slots;
+    } m_stage_cache[2]; // the drawn stage, a stage about to be
     RectF m_row_band;              // the top row as last drawn (a drag leaves it downward onto the stage)
 
     // modal

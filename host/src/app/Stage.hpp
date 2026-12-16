@@ -15,15 +15,29 @@ namespace pv::app {
 constexpr int kMaxHandhelds = 4;
 constexpr int kShortWindowHeight = 960; // below this every handheld is drawn at 2x
 
-// Where a handheld's game picture is, for a shell whose top left is (sx, sy) drawn at `hs` of the 3x
-// reference: the Game Boy's 160x144 at 3x (480x432); a Game Boy Advance's 240x160 at 2x (480x320);
-// a Super Game Boy's 256x224 with its border (8:7, 480x420); as wide and centred in the same place,
-// so every handheld keeps the same footprint. Rounded to whole pixels.
+// The three handhelds the stage draws: the Game Boy (160x144), the same upright handheld showing a
+// Super Game Boy's 256x224 picture with its border, and the Game Boy Advance (240x160), wide.
 enum class ScreenShape { GameBoy, GameBoyAdvance, SuperGameBoy };
 struct ScreenRect {
     double x = 0, y = 0, w = 0, h = 0;
 };
-ScreenRect handheld_screen_rect(double sx, double sy, double hs, ScreenShape shape);
+// The picture of a handheld drawn at whole multiple `p` (a fraction while it slides to a new size).
+ScreenRect picture_size(ScreenShape shape, double p);
+// A handheld hugging its picture: a thin lens around it and compact controls, all sized by `unit`
+// (1 at a picture 432 px high upright, or 320 px high wide). Upright: the controls under the lens;
+// wide: the D-pad and Start/Select on the left wing, A and B on the right one. Pixels, from the
+// shell's top left; `above`: room kept over it for the cart standing out of its slot and its
+// speaker badge. The link ports are on both sides.
+struct ShellGeometry {
+    double unit = 1;
+    double w = 0, h = 0, above = 0;
+    ScreenRect lens, screen;
+    double port_left = 0, port_right = 0, port_y = 0;
+    double speaker_x = 0, speaker_y = 0, speaker_r = 0;
+};
+ShellGeometry shell_geometry(ScreenShape shape, double p);
+// Where its picture is for a shell whose top left is (sx, sy), in whole pixels.
+ScreenRect handheld_screen_rect(double sx, double sy, double p, ScreenShape shape);
 
 // Whether another game may start while `running` handhelds are on the stage.
 bool can_start_another(int running);
@@ -67,25 +81,39 @@ FkeyAction fkey_action(int key, int count, int focus, bool at_games);
 
 // --- layout (window pixels)
 
-// Integer Game Boy scale for one handheld: 3x for one or two games; with three
-// or four, the focused one at 3x and the others at 2x; everything at 2x below
-// kShortWindowHeight. Windows taller than 1080 px multiply it (2160 px: 6x / 4x).
-// Never below 2x.
+struct StageRect {
+    double x = 0, y = 0, w = 0, h = 0;
+};
+
+// The Game Boy's scale before handhelds hugged their pictures: 3x for one or two games; with three
+// or four, the focused one at 3x and the others at 2x; everything at 2x below kShortWindowHeight;
+// windows taller than 1080 px multiply it. The stage keeps a Game Boy at least this large when it can.
 int handheld_scale(int count, int index, int focus, int window_h);
-// Shell size of a handheld drawn at `scale` (the 3x shell is 580 x 712).
-double shell_width(int scale);
-double shell_height(int scale);
 
 struct StageSlot {
-    int scale = 2;
-    double x = 0; // left edge of the shell
-    double w = 0; // shell width
+    int picture = 2; // the whole multiple its picture is drawn at
+    double x = 0;    // left edge of the shell
+    double y = 0;    // top edge of the shell
+    double w = 0, h = 0;
+    int row = 0;
 };
-// Places `count` handhelds left to right, centred, at most 200 px apart (per
-// 1080 px of height). When the 3x focused handheld does not fit beside the
-// others, it drops to 2x too; if even that does not fit, they overlap rather
-// than leave the window.
-std::vector<StageSlot> stage_layout(int count, int focus, double window_w, int window_h);
+// Places the handhelds (start order, left to right) in the stage under the top row (`top`, window
+// pixels): one row, or two when they do not fit in one (2+1 or 1+2, 2+2 in start order or 1 and 3
+// over 2 and 4), each row centred, at most 200 px apart per 1080 px of height, rows at least 16 px apart. Every handheld gets its
+// own whole multiple; no shell, nor the room over it, ever overlaps another's (16 px apart, 16 px from
+// the window's sides). The multiples chosen, in order: as few Game Boys as can be below
+// handheld_scale (their size before); the smallest picture as large as it can be, then the next smallest and so on (two:
+// as even as can be); the focused picture as large as it can be; the larger ones nearest it; one row
+// rather than two; start order.
+// `keep_clear`: a part of the window no handheld may cover (the Pokédex dock); a row whose height meets
+// it is laid out in the width left of it.
+std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int focus, double window_w, double window_h,
+                                    double top, StageRect keep_clear = {});
+
+// A dialog card `width` wide that wants `wanted` px of height, centred on a page_w x page_h page:
+// never taller than the page less `margin` above and below, nor shorter than `least` (its header and
+// buttons), so its buttons stay on the page.
+StageRect dialog_card_rect(double width, double wanted, double page_w, double page_h, double margin, double least);
 
 // --- Pokémon Stadium: the Nintendo 64 runs alone
 
@@ -130,13 +158,11 @@ private:
     int m_game = -1; // index of the installed game
 };
 
-struct StageRect {
-    double x = 0, y = 0, w = 0, h = 0;
-};
 // Places a vertical volume control beside the shell or beneath its screen.
 // An empty rectangle means there is no room clear of every game picture.
-StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, int selected,
-                       double width, double height, double ui_scale);
+// It never meets another handheld's shell (`shells`, start order) nor `keep_clear` (the Pokédex dock).
+StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, int selected, double width, double height,
+                       double ui_scale, const std::vector<StageRect>& shells = {}, StageRect keep_clear = {});
 
 struct TvLayout {
     double scale = 1;         // of everything belonging to the TV: 1 = the 800 x 600 screen
@@ -188,13 +214,25 @@ int menu_button(const Bindings& b, ControllerKind kind);
 struct StagePoint {
     double x = 0, y = 0;
 };
-struct CableEnds {
-    StagePoint a, b;      // centres of the two ports it is plugged into
-    bool a_is_left = true; // `a` is the handheld further left
+// A handheld as the cable sees it: its shell (window pixels), the room kept over it, its ports' height.
+struct StageShell {
+    double x = 0, y = 0, w = 0, h = 0, above = 0, port_y = 0;
 };
-// The facing ports of two handhelds whose shells start at (ax, ay) and (bx, by),
-// drawn at Game Boy scales ka and kb (animated scales are fractions).
-CableEnds cable_ends(double ax, double ay, double ka, double bx, double by, double kb);
+StageShell stage_shell(double x, double y, const ShellGeometry& g);
+// The way a cable runs between handhelds `a` and `b` of `shells`. Side by side (one row): it hangs
+// between the ports facing each other. In two rows it never crosses a shell: out of the side of each
+// that has no handheld further out in its row, down a lane beside them all, and when those sides
+// differ, across the gap between the rows.
+struct CableRoute {
+    StagePoint a, b;                // the ports it is plugged into
+    bool a_right = true, b_right = false; // which side's port of each
+    bool hangs = true;              // hangs between a and b (cable_point); else along `path`
+    std::vector<StagePoint> path;   // from a to b, corners rounded
+};
+CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, double window_w);
+// The cable's points from `a`, `run` (0..1) of the way while it is plugged in: the hanging curve
+// (`sag`) in `parts` pieces, or the path.
+std::vector<StagePoint> cable_points(const CableRoute& r, double sag, double run, int parts);
 // Point of the hanging cable between `from` and `to`, t = 0..1. `sag`: how far its middle hangs down.
 StagePoint cable_point(StagePoint from, StagePoint to, double sag, double t);
 double distance_to_segment(StagePoint p, StagePoint a, StagePoint b);

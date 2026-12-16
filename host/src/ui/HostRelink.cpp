@@ -129,12 +129,21 @@ bool HostApp::relaunch(Handheld& h) {
         show_toast(tr(Str::BackupFailedToast));
     }
     const Handheld::Restart to = h.restart;
-    // Its window is sized for where it stands once the stage settles, not for the slide under way.
-    double k = h.k > 0 ? h.k : 3.0;
+    // Its window is sized for where it stands once the stage settles with its new shape (Gambatte:
+    // the Game Boy's; back to mGBA: the Super Game Boy's).
+    app::StageSlot place;
+    place.picture = h.p > 0 ? (int)std::lround(h.p) : 2;
     {
-        const auto slots = app::stage_layout((int)m_hh.size(), m_focus, page_w(), (int)page_h());
+        std::vector<app::ScreenShape> shapes;
+        for (const auto& o : m_hh) {
+            app::ScreenShape shape = target_shape(*o);
+            if (o.get() == &h && to == Handheld::Restart::ToGambatte) shape = app::ScreenShape::GameBoy;
+            if (o.get() == &h && to == Handheld::Restart::ToSgb) shape = app::ScreenShape::SuperGameBoy;
+            shapes.push_back(shape);
+        }
+        const auto slots = stage_slots(shapes, m_focus, true);
         for (size_t i = 0; i < m_hh.size() && i < slots.size(); i++)
-            if (m_hh[i].get() == &h) k = slots[i].scale;
+            if (m_hh[i].get() == &h) place = slots[i];
     }
     // To the link core: its part in the link (a client gets the host's port, gen3_link_waits held it
     // back until there is one).
@@ -156,7 +165,7 @@ bool HostApp::relaunch(Handheld& h) {
         }
     }
     app::CoreChoice chosen;
-    auto next = make_session(h.game, {}, to == Handheld::Restart::ToGambatte, k, h.controller_index, h.serial, &chosen,
+    auto next = make_session(h.game, {}, to == Handheld::Restart::ToGambatte, place, h.controller_index, h.serial, &chosen,
                              link ? &*link : nullptr);
     if (!next) {
         PV_LOG("restart: %s could not start again", old.c_str());
@@ -281,13 +290,15 @@ void HostApp::draw_relink_modal(double scale) {
         }
     const Theme& t = T();
     const double W = page_w(), H = page_h();
-    const RectF card{W / 2 - px(460), H / 2 - px(200), px(920), px(400)};
+    // The card grows so that every line shows whole.
+    const std::vector<DialogLine> lines{{handheld_names(m_relink_ask.restart, Str::RelinkLeadOne, Str::RelinkLeadTwo), 26, t.ink, 0},
+                                        {tr(Str::RestartLose), 22, t.ink_muted, 12}};
+    const RectF card = dialog_card(920, lines, W, H);
+    log_dialog_lines("restart", lines, card);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::RelinkTitle), t.accent);
-    text_box(handheld_names(m_relink_ask.restart, Str::RelinkLeadOne, Str::RelinkLeadTwo), 26,
-             RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(76)}, t.ink);
-    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(112), body.w - px(80), px(64)}, t.ink_muted);
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
     const String cancel = tr(Str::Cancel), go = tr(Str::RelinkGo);
     const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
@@ -366,16 +377,17 @@ void HostApp::draw_sgb_offer_modal(double scale) {
     }
     const Theme& t = T();
     const double W = page_w(), H = page_h();
-    const RectF card{W / 2 - px(460), H / 2 - px(200), px(920), px(400)};
+    const std::vector<DialogLine> lines{{handheld_names(m_sgb_offer, Str::SgbOfferLeadOne, Str::SgbOfferLeadTwo), 26, t.ink, 0},
+                                        {tr(Str::RestartLose), 22, t.ink_muted, 12}};
+    const RectF card = dialog_card(920, lines, W, H);
+    log_dialog_lines("offer", lines, card);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const Handheld* first = handheld_by_serial(m_sgb_offer[0]);
     const bool known = first && first->game >= 0 && first->game < (int)m_games.size();
     const RectF body = card_with_header(card, known ? u8(m_games[first->game].game.title) : tr(Str::RelinkKicker),
                                         tr(Str::SgbOfferTitle), known ? game_color(m_games[first->game].game.id) : t.accent);
-    text_box(handheld_names(m_sgb_offer, Str::SgbOfferLeadOne, Str::SgbOfferLeadTwo), 26,
-             RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(76)}, t.ink);
-    text_box(tr(Str::RestartLose), 22, RectF{body.x + px(40), body.y + px(112), body.w - px(80), px(64)}, t.ink_muted);
+    draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
     const String keep = tr(Str::KeepPlaying), go = tr(Str::SgbOfferGo);
     const double kw = std::max(pill_width(keep, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
@@ -411,6 +423,18 @@ void HostApp::decline_sgb_offer(const char* how) {
     for (uint64 s : std::exchange(m_sgb_offer, {}))
         if (Handheld* h = handheld_by_serial(s)) h->from_sgb = false;
     m_modal = Modal::None;
+}
+
+void HostApp::log_dialog_lines(const char* which, const std::vector<DialogLine>& lines, const RectF& card) {
+    std::string said = std::string("dialog lines: ") + which + " on a " + std::to_string((int)card.w) + "x" + std::to_string((int)card.h) + " card:";
+    const double w = card.w - px(80);
+    for (const DialogLine& l : lines) {
+        const int rows = (int)std::lround(text_box_height(l.text, l.size, w) / g_ui.font().height(px(l.size)));
+        said += " '" + l.text.toUTF8() + "' in " + std::to_string(rows) + (rows == 1 ? " row;" : " rows;");
+    }
+    if (said == m_dialog_logged) return;
+    m_dialog_logged = said;
+    PV_LOG("%s", said.c_str());
 }
 
 int HostApp::take_restart_answer() {

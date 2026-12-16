@@ -1,14 +1,55 @@
 #include "Stage.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace pv::app {
 
-ScreenRect handheld_screen_rect(double sx, double sy, double hs, ScreenShape shape) {
-    const double h = shape == ScreenShape::GameBoyAdvance ? 320 : shape == ScreenShape::SuperGameBoy ? 420 : 432;
-    const double y = 50 + (432 - h) / 2;
-    return {std::round(sx + 50 * hs), std::round(sy + y * hs), std::round(480 * hs), std::round(h * hs)};
+ScreenRect picture_size(ScreenShape shape, double p) {
+    switch (shape) {
+    case ScreenShape::GameBoyAdvance: return {0, 0, std::round(240 * p), std::round(160 * p)};
+    case ScreenShape::SuperGameBoy: return {0, 0, std::round(256 * p), std::round(224 * p)};
+    default: return {0, 0, std::round(160 * p), std::round(144 * p)};
+    }
+}
+
+ShellGeometry shell_geometry(ScreenShape shape, double p) {
+    const ScreenRect pic = picture_size(shape, std::max(1.0, p)); // never a collapsed shell (no picture yet)
+    ShellGeometry g;
+    double left = 0, top = 0; // the picture's place in the shell
+    if (shape == ScreenShape::GameBoyAdvance) {
+        // Wide: 12 units of lens around the picture and of body over and under it, 96-unit wings.
+        const double u = g.unit = pic.h / 320;
+        left = std::round(108 * u);
+        top = std::round(24 * u);
+        g.w = 2 * left + pic.w;
+        g.h = std::round(pic.h + 48 * u);
+    } else {
+        // Upright: 12 units of lens, 10 of body at the sides, 8 over it, the controls in 104 under it.
+        const double u = g.unit = pic.h / 432;
+        left = std::round(22 * u);
+        top = std::round(20 * u);
+        g.w = 2 * left + pic.w;
+        g.h = std::round(pic.h + 136 * u);
+    }
+    const double u = g.unit;
+    g.screen = {left, top, pic.w, pic.h};
+    const double m = std::round(12 * u);
+    g.lens = {left - m, top - m, pic.w + 2 * m, pic.h + 2 * m};
+    g.above = std::round(40 * u);
+    g.port_left = 0; // on the shell's edges
+    g.port_right = g.w;
+    g.port_y = 60 * u;
+    g.speaker_r = 22 * u;
+    g.speaker_x = g.w - 24 * u;
+    g.speaker_y = -18 * u;
+    return g;
+}
+
+ScreenRect handheld_screen_rect(double sx, double sy, double p, ScreenShape shape) {
+    const ShellGeometry g = shell_geometry(shape, p);
+    return {std::round(sx + g.screen.x), std::round(sy + g.screen.y), g.screen.w, g.screen.h};
 }
 
 ScreenRect fit_picture(double pic_w, double pic_h, double page_w, double page_h) {
@@ -35,46 +76,10 @@ int solo_after(int shown, int focus, bool page_free, const std::vector<bool>& sh
 
 namespace {
 
-constexpr double kShellW3 = 580, kShellH3 = 712; // shell at 3x
-constexpr double kGap = 200;                      // between handhelds, per 1080 px of height
-constexpr double kMinGap = 16;                    // below this the focused handheld drops to 2x
-constexpr double kEdge = 16;                      // kept free at the window edges when tight
+constexpr double kShellGap = 200; // most between handhelds, per 1080 px of height
+constexpr double kMinGap = 16; // least between handhelds, and from the window's sides
 
-int unit(int window_h) { return std::max(1, window_h / 1080); }
-
-std::vector<StageSlot> place(const std::vector<int>& scales, double window_w, int window_h) {
-    const int n = (int)scales.size();
-    std::vector<StageSlot> out(n);
-    double total = 0;
-    for (int i = 0; i < n; i++) {
-        out[i].scale = scales[i];
-        out[i].w = shell_width(scales[i]);
-        total += out[i].w;
-    }
-    // Equal spaces between the handhelds and at both edges, at most kGap between them.
-    double gap = std::min(kGap * unit(window_h), (window_w - total) / (n + 1));
-    if (gap < kMinGap && n > 1) gap = (window_w - 2 * kEdge - total) / (n - 1); // may be negative: overlap
-    // At the minimum width four 2x pictures fit edge-to-edge. The shell
-    // margins may overlap or hang off the edge to keep the pictures intact.
-    double pictures = 0;
-    for (int scale : scales) pictures += 160 * scale;
-    if (n > 1 && pictures <= window_w && gap < -(total - pictures) / n) {
-        const double picture_gap = (window_w - pictures) / (n - 1);
-        double left = 0;
-        for (int i = 0; i < n; ++i) {
-            out[i].x = std::round(left) - std::round(50.0 * scales[i] / 3);
-            left += 160 * scales[i] + picture_gap;
-        }
-        return out;
-    }
-    const double span = total + gap * (n - 1);
-    double x = std::round((window_w - span) / 2);
-    for (int i = 0; i < n; i++) {
-        out[i].x = std::round(x);
-        x += out[i].w + gap;
-    }
-    return out;
-}
+int unit(double window_h) { return std::max(1, (int)window_h / 1080); }
 
 } // namespace
 
@@ -119,21 +124,181 @@ int handheld_scale(int count, int index, int focus, int window_h) {
     return index == focus ? 3 * u : 2 * u;
 }
 
-double shell_width(int scale) { return std::round(kShellW3 * scale / 3.0); }
-double shell_height(int scale) { return std::round(kShellH3 * scale / 3.0); }
+namespace {
 
-std::vector<StageSlot> stage_layout(int count, int focus, double window_w, int window_h) {
-    if (count <= 0) return {};
-    std::vector<int> scales(count);
-    for (int i = 0; i < count; i++) scales[i] = handheld_scale(count, i, focus, window_h);
-    auto slots = place(scales, window_w, window_h);
-    const int smallest = *std::min_element(scales.begin(), scales.end());
-    const int largest = *std::max_element(scales.begin(), scales.end());
-    if (largest > smallest && slots[1].x - (slots[0].x + slots[0].w) < kMinGap) {
-        std::fill(scales.begin(), scales.end(), smallest); // the focused one drops to 2x too
-        slots = place(scales, window_w, window_h);
+// One way of placing them: which handhelds share a row (two rows at most, two per row then).
+struct Arrangement {
+    int rows = 1;
+    std::array<std::array<int, kMaxHandhelds>, 2> row{}; // handheld indices
+    std::array<int, 2> count{};
+};
+
+// Lexicographic score, larger is better.
+using Score = std::array<double, 2 + kMaxHandhelds + 4>;
+
+} // namespace
+
+std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int focus, double window_w, double window_h,
+                                    double top, StageRect keep_clear) {
+    const int n = std::min((int)shapes.size(), kMaxHandhelds);
+    if (n <= 0) return {};
+    const double stage_h = window_h - top;
+    std::vector<Arrangement> arrangements;
+    {
+        Arrangement one;
+        for (int i = 0; i < n; i++) one.row[0][one.count[0]++] = i;
+        arrangements.push_back(one);
+        // Two rows in start order (2+1, 2+2); then, with three or four, the other way of pairing them
+        // (1 over 2+3; 1 and 3 over 2 and 4), for when a large picture only fits beside small ones.
+        auto two = [&](std::initializer_list<int> upper, std::initializer_list<int> lower) {
+            Arrangement a;
+            a.rows = 2;
+            for (int i : upper) a.row[0][a.count[0]++] = i;
+            for (int i : lower) a.row[1][a.count[1]++] = i;
+            arrangements.push_back(a);
+        };
+        if (n == 2) two({0}, {1});
+        if (n == 3) two({0, 1}, {2}), two({0}, {1, 2});
+        if (n == 4) two({0, 1}, {2, 3}), two({0, 2}, {1, 3});
     }
-    return slots;
+    // Every shell each one could have, up to the largest that fits alone.
+    constexpr int kMost = 16;
+    std::array<std::array<ShellGeometry, kMost + 1>, kMaxHandhelds> table;
+    std::array<int, kMaxHandhelds> most{}, floors{};
+    std::array<std::array<double, kMost + 1>, kMaxHandhelds> size{}; // the picture's size: sqrt(area)
+    for (int i = 0; i < n; i++) {
+        most[i] = 1;
+        for (int p = 1; p <= kMost; p++) {
+            table[i][p] = shell_geometry(shapes[i], p);
+            size[i][p] = std::sqrt(table[i][p].screen.w * table[i][p].screen.h);
+            if (p > 1 && (table[i][p].w + 2 * kMinGap <= window_w && table[i][p].h + table[i][p].above <= stage_h)) most[i] = p;
+        }
+        floors[i] = shapes[i] == ScreenShape::GameBoy ? handheld_scale(n, i, focus, (int)window_h) : 1; // its size on main
+    }
+
+    // Places them; false when they do not fit. A row beside `keep_clear` (its height band meets it)
+    // has only the width left of it. Handhelds and rows 16 px apart.
+    std::array<int, kMaxHandhelds> pictures{};
+    auto place = [&](const Arrangement& a, std::vector<StageSlot>* out) {
+        std::array<double, 2> tall{};
+        double height = kMinGap * (a.rows - 1);
+        for (int r = 0; r < a.rows; r++) {
+            for (int k = 0; k < a.count[r]; k++) {
+                const ShellGeometry& g = table[a.row[r][k]][pictures[a.row[r][k]]];
+                tall[r] = std::max(tall[r], g.h + g.above);
+            }
+            height += tall[r];
+        }
+        if (height > stage_h) return false;
+        double y = top + (stage_h - height) / 2;
+        for (int r = 0; r < a.rows; r++) {
+            const bool beside = keep_clear.w > 0 && y < keep_clear.y + keep_clear.h && keep_clear.y < y + tall[r];
+            const double room = beside ? keep_clear.x : window_w;
+            double width = 0;
+            for (int k = 0; k < a.count[r]; k++) width += table[a.row[r][k]][pictures[a.row[r][k]]].w;
+            if (width + kMinGap * (a.count[r] + 1) > room) return false;
+            if (out) {
+                const double gap = std::max(kMinGap, std::min(kShellGap * unit(window_h), (room - width) / (a.count[r] + 1)));
+                double x = std::round((room - width - gap * (a.count[r] - 1)) / 2);
+                for (int k = 0; k < a.count[r]; k++) {
+                    const int i = a.row[r][k];
+                    const ShellGeometry& g = table[i][pictures[i]];
+                    StageSlot& s = (*out)[i];
+                    s.picture = pictures[i];
+                    s.w = g.w;
+                    s.h = g.h;
+                    s.x = std::round(x);
+                    s.y = std::round(y + (tall[r] - g.h - g.above) / 2 + g.above);
+                    s.row = r;
+                    x += g.w + gap;
+                }
+            }
+            y += tall[r] + kMinGap;
+        }
+        return true;
+    };
+
+    // The score: as few Game Boys below their size on main as can be; the smallest picture as large
+    // as can be, then the next smallest and so on (two: as even as can be, then the larger one); the
+    // focused one as large as can be; the larger pictures nearest it; one row rather than two; the
+    // first arrangement of equals.
+    auto score_of = [&](const std::array<int, kMaxHandhelds>& pics, int arrangement) {
+        Score sc{};
+        std::array<double, kMaxHandhelds> sizes{}, sizes_unsorted{};
+        double below = 0;
+        for (int i = 0; i < n; i++) {
+            if (pics[i] < floors[i]) below++;
+            sizes[i] = sizes_unsorted[i] = size[i][pics[i]];
+        }
+        std::sort(sizes.begin(), sizes.begin() + n);
+        int k = 0;
+        sc[k++] = -below;
+        if (n == 2) {
+            sc[k++] = sizes[0];
+            sc[k++] = -(sizes[1] - sizes[0]);
+            sc[k++] = sizes[1];
+        } else {
+            for (int i = 0; i < n; i++) sc[k++] = sizes[i];
+        }
+        sc[k++] = focus >= 0 && focus < n ? size[focus][pics[focus]] : 0;
+        double far = 0; // the larger pictures beside the focused one
+        for (int i = 0; i < n; i++) far += std::abs(i - (focus >= 0 ? focus : n - 1)) * sizes_unsorted[i];
+        sc[k++] = -far;
+        sc[k++] = arrangement >= 0 ? -(double)arrangements[arrangement].rows : 0;
+        sc[k++] = -(double)arrangement;
+        for (; k < (int)sc.size(); k++) sc[k] = -1e9;
+        return sc;
+    };
+    // Whether the best one could still be beaten with the first `fixed` chosen and the rest at their
+    // largest (the leading parts of the score only grow with the sizes).
+    auto could_beat = [&](const Score& best, int fixed) {
+        std::array<int, kMaxHandhelds> hope = pictures;
+        for (int i = fixed; i < n; i++) hope[i] = most[i];
+        const Score h = score_of(hope, -1);
+        // n == 2: only the floor and the smallest size grow surely with the sizes.
+        const int parts = 1 + (n == 2 ? 1 : n);
+        for (int k = 0; k < parts; k++) {
+            if (h[k] != best[k]) return h[k] > best[k];
+        }
+        return true;
+    };
+    Score best{};
+    std::array<int, kMaxHandhelds> best_pictures{};
+    int best_arrangement = -1;
+    auto walk = [&](auto&& self, int i) -> void {
+        if (best_arrangement >= 0 && !could_beat(best, i)) return;
+        if (i == n) {
+            for (int a = 0; a < (int)arrangements.size(); a++) {
+                if (!place(arrangements[a], nullptr)) continue;
+                const Score sc = score_of(pictures, a);
+                if (best_arrangement < 0 || sc > best) best = sc, best_pictures = pictures, best_arrangement = a;
+            }
+            return;
+        }
+        for (int p = most[i]; p >= 1; p--) { // largest first: the best is found early, the rest cut off
+            pictures[i] = p;
+            self(self, i + 1);
+        }
+    };
+    walk(walk, 0);
+
+    std::vector<StageSlot> out(n);
+    if (best_arrangement < 0) { // nothing fits (a tiny window): the smallest, in one row, as it may
+        keep_clear = {};
+        pictures.fill(1);
+        if (!place(arrangements[0], &out)) {
+            double x = kMinGap;
+            for (int i = 0; i < n; i++) {
+                const ShellGeometry& g = table[i][1];
+                out[i] = {1, x, top + g.above, g.w, g.h, 0};
+                x += g.w + kMinGap;
+            }
+        }
+        return out;
+    }
+    pictures = best_pictures;
+    place(arrangements[best_arrangement], &out);
+    return out;
 }
 
 StartAction start_action(bool is_n64, const RunningGames& r) {
@@ -145,20 +310,25 @@ StartAction start_action(bool is_n64, const RunningGames& r) {
     return is_n64 || can_start_another(r.handhelds) ? StartAction::Start : StartAction::Full;
 }
 
-StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, int selected,
-                       double width, double height, double ui_scale) {
+StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, int selected, double width, double height,
+                       double ui_scale, const std::vector<StageRect>& shells, StageRect keep_clear) {
     if (selected < 0 || selected >= (int)screens.size()) return {};
     const auto& picture = screens[selected];
     const double w = 144 * ui_scale, h = 225 * ui_scale, margin = 8 * ui_scale;
     const double top = 124 * ui_scale, y_limit = height - h - margin;
     if (y_limit < top || width < w + 2 * margin) return {};
     const double y = std::clamp(shell.y, top, y_limit);
+    const auto meet = [](const StageRect& r, const StageRect& o) {
+        return o.w > 0 && r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h;
+    };
+    // Clear of every game picture, of the Pokédex dock and of every other handheld (its own shell may
+    // hold it, under its picture).
     const auto fits = [&](const StageRect& r) {
         if (r.x < margin || r.x + r.w > width - margin || r.y < top || r.y + r.h > height - margin) return false;
-        return std::none_of(screens.begin(), screens.end(), [&](const StageRect& other) {
-            return r.x < other.x + other.w && other.x < r.x + r.w &&
-                   r.y < other.y + other.h && other.y < r.y + r.h;
-        });
+        if (meet(r, keep_clear)) return false;
+        for (size_t i = 0; i < shells.size(); i++)
+            if ((int)i != selected && meet(r, shells[i])) return false;
+        return std::none_of(screens.begin(), screens.end(), [&](const StageRect& o) { return meet(r, o); });
     };
     const double below = picture.y + picture.h + margin;
     const double inset = std::clamp(shell.x + (shell.w - w) / 2, margin, width - w - margin);
@@ -166,7 +336,34 @@ StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, i
                           StageRect{inset, below, w, std::min(h, height - below - margin)}}) {
         if (r.h >= 118 * ui_scale && fits(r)) return r;
     }
-    return {};
+    // A crowded stage: the free place nearest the speaker badge (the shell's top-right corner), beside
+    // or between the handhelds, as short as 118 px per 1080 when it must.
+    std::vector<double> xs{shell.x + shell.w + margin, shell.x - margin - w, inset, margin, width - margin - w};
+    std::vector<double> ys{y, below, top};
+    for (const auto& list : {&screens, &shells})
+        for (const auto& o : *list) {
+            xs.push_back(o.x + o.w + margin);
+            xs.push_back(o.x - margin - w);
+            ys.push_back(o.y + o.h + margin);
+            ys.push_back(o.y - margin - h);
+        }
+    const double bx = shell.x + shell.w, by = shell.y;
+    StageRect best{};
+    double nearest = 0;
+    for (double cx : xs)
+        for (double cy : ys) {
+            if (cy < top) continue;
+            const StageRect r{cx, cy, w, std::min(h, height - margin - cy)};
+            if (r.h < 118 * ui_scale || !fits(r)) continue;
+            const double d = std::hypot(r.x + r.w / 2 - bx, r.y - by);
+            if (!best.w || d < nearest) best = r, nearest = d;
+        }
+    return best;
+}
+
+StageRect dialog_card_rect(double width, double wanted, double page_w, double page_h, double margin, double least) {
+    const double h = std::max(least, std::min(wanted, page_h - 2 * margin));
+    return {page_w / 2 - width / 2, std::max(0.0, page_h / 2 - h / 2), width, h};
 }
 
 TvLayout tv_layout(double window_w, int window_h, double top) {
@@ -228,14 +425,108 @@ int menu_button(const Bindings& b, ControllerKind kind) {
     return std::find(bound.begin(), bound.end(), code) == bound.end() ? code : -1;
 }
 
-CableEnds cable_ends(double ax, double ay, double ka, double bx, double by, double kb) {
-    // Port centres on the 3x shell: 579 (right side) and 1 (left side), 130 from the top.
-    constexpr double kRight = 579, kLeft = 1, kPortY = 130;
-    CableEnds e;
-    e.a_is_left = ax <= bx;
-    e.a = {ax + (e.a_is_left ? kRight : kLeft) * ka / 3.0, ay + kPortY * ka / 3.0};
-    e.b = {bx + (e.a_is_left ? kLeft : kRight) * kb / 3.0, by + kPortY * kb / 3.0};
-    return e;
+StageShell stage_shell(double x, double y, const ShellGeometry& g) {
+    return {x, y, g.w, g.h, g.above, g.port_y};
+}
+
+CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, double window_w) {
+    CableRoute r;
+    if (a < 0 || b < 0 || a >= (int)shells.size() || b >= (int)shells.size() || a == b) return r;
+    const StageShell &A = shells[a], &B = shells[b];
+    auto port = [](const StageShell& s, bool right) { return StagePoint{right ? s.x + s.w : s.x, s.y + s.port_y}; };
+    auto same_row = [](const StageShell& p, const StageShell& q) { return p.y < q.y + q.h && q.y < p.y + p.h; };
+    if (same_row(A, B)) { // side by side: the ports facing each other, the cable hanging between
+        r.a_right = A.x <= B.x;
+        r.b_right = !r.a_right;
+        r.a = port(A, r.a_right);
+        r.b = port(B, r.b_right);
+        return r;
+    }
+    // In two rows: out of their outer sides (no handheld further out in their row) and down a lane
+    // beside every handheld; when they have no outer side in common, across the gap between the rows.
+    r.hangs = false;
+    auto outer = [&](int i, bool right) {
+        for (int j = 0; j < (int)shells.size(); j++)
+            if (j != i && same_row(shells[i], shells[j]) && (right ? shells[j].x > shells[i].x : shells[j].x < shells[i].x))
+                return false;
+        return true;
+    };
+    double left = 1e9, right = -1e9;
+    for (const auto& s : shells) left = std::min(left, s.x), right = std::max(right, s.x + s.w);
+    const double lane_left = left - std::clamp(left / 2, 0.0, 10.0);
+    const double lane_right = right + std::clamp((window_w - right) / 2, 0.0, 10.0);
+    const bool both_left = outer(a, false) && outer(b, false), both_right = outer(a, true) && outer(b, true);
+    std::vector<StagePoint> line;
+    if (both_left || both_right) {
+        bool use_right = both_right;
+        if (both_left && both_right) // the shorter way
+            use_right = (lane_right - A.x - A.w) + (lane_right - B.x - B.w) < (A.x - lane_left) + (B.x - lane_left);
+        const double lane = use_right ? lane_right : lane_left;
+        r.a_right = r.b_right = use_right;
+        r.a = port(A, use_right);
+        r.b = port(B, use_right);
+        line = {r.a, {lane, r.a.y}, {lane, r.b.y}, r.b};
+    } else {
+        r.a_right = !outer(a, false);
+        r.b_right = !r.a_right;
+        r.a = port(A, r.a_right);
+        r.b = port(B, r.b_right);
+        // The gap between the rows: under the upper row's shells, over the lower row's (and the room over them).
+        const StageShell& upper = A.y < B.y ? A : B;
+        double upper_bottom = -1e9, lower_top = 1e9;
+        for (const auto& s : shells) {
+            if (same_row(s, upper)) upper_bottom = std::max(upper_bottom, s.y + s.h);
+            else lower_top = std::min(lower_top, s.y - s.above);
+        }
+        const double gap = (upper_bottom + lower_top) / 2;
+        const double la = r.a_right ? lane_right : lane_left, lb = r.b_right ? lane_right : lane_left;
+        line = {r.a, {la, r.a.y}, {la, gap}, {lb, gap}, {lb, r.b.y}, r.b};
+    }
+    // Round the corners (a short curve from a little before each corner to a little after it).
+    r.path.push_back(line.front());
+    for (size_t i = 1; i + 1 < line.size(); i++) {
+        const StagePoint p = line[i - 1], c = line[i], q = line[i + 1];
+        const double lp = std::hypot(c.x - p.x, c.y - p.y), lq = std::hypot(q.x - c.x, q.y - c.y);
+        const double rad = std::min({12.0, lp / 2, lq / 2});
+        const StagePoint from{c.x + (p.x - c.x) * (lp > 0 ? rad / lp : 0), c.y + (p.y - c.y) * (lp > 0 ? rad / lp : 0)};
+        const StagePoint to{c.x + (q.x - c.x) * (lq > 0 ? rad / lq : 0), c.y + (q.y - c.y) * (lq > 0 ? rad / lq : 0)};
+        for (int k = 0; k <= 6; k++) {
+            const double t = k / 6.0, s1 = 1 - t;
+            r.path.push_back({s1 * s1 * from.x + 2 * s1 * t * c.x + t * t * to.x, s1 * s1 * from.y + 2 * s1 * t * c.y + t * t * to.y});
+        }
+    }
+    r.path.push_back(line.back());
+    return r;
+}
+
+std::vector<StagePoint> cable_points(const CableRoute& r, double sag, double run, int parts) {
+    std::vector<StagePoint> out;
+    run = std::clamp(run, 0.0, 1.0);
+    if (r.hangs) {
+        const StagePoint end{r.a.x + (r.b.x - r.a.x) * run, r.a.y + (r.b.y - r.a.y) * run};
+        for (int i = 0; i <= parts; i++) out.push_back(cable_point(r.a, end, sag, (double)i / parts));
+        return out;
+    }
+    // Along the path, as far as `run` of its length (it is plugged in from `a`), in short steps.
+    double length = 0;
+    for (size_t i = 1; i < r.path.size(); i++) length += std::hypot(r.path[i].x - r.path[i - 1].x, r.path[i].y - r.path[i - 1].y);
+    const double want = length * run, step = std::max(1.0, length / std::max(1, parts));
+    double done = 0;
+    out.push_back(r.path.front());
+    for (size_t i = 1; i < r.path.size() && done < want; i++) {
+        const StagePoint p = r.path[i - 1], q = r.path[i];
+        const double len = std::hypot(q.x - p.x, q.y - p.y);
+        if (len <= 0) continue;
+        const double take = std::min(len, want - done);
+        const int pieces = std::max(1, (int)std::ceil(take / step));
+        for (int k = 1; k <= pieces; k++) {
+            const double t = take / len * k / pieces;
+            out.push_back({p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t});
+        }
+        done += take;
+    }
+    if (out.size() < 2) out.push_back(r.path.front());
+    return out;
 }
 
 StagePoint cable_point(StagePoint p, StagePoint q, double sag, double t) {

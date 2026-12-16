@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "../app/HostNav.hpp"
 #include "Interaction.hpp"
@@ -102,6 +103,21 @@ RectF text_fit(const String& s, double size, double min_size, const Vec2& left_c
 void text_box(const String& s, double size, const RectF& area, const ColorF& color);
 // The height text_box needs to show all of `s` at that width (one line at least).
 double text_box_height(const String& s, double size, double width);
+
+// Lines of a dialog's body, stacked from the top with the height each needs: the card grows so
+// that every line shows whole.
+struct DialogLine {
+    String text;
+    double size;
+    ColorF color;
+    double gap_before; // design pixels
+};
+double dialog_lines_height(const std::vector<DialogLine>& lines, double w);
+// `bottom`: nothing is drawn below it (a line that would reach under it ends in "…").
+void draw_dialog_lines(const std::vector<DialogLine>& lines, double x, double y, double w, double bottom = 1e9);
+// The card of a dialog whose body is `lines`, `width` design pixels wide, centred in a W x H page:
+// header 128, lines from 26 below it, then the buttons.
+RectF dialog_card(double width, const std::vector<DialogLine>& lines, double W, double H);
 
 void draw_texture_pattern(const RectF& area, const ColorF& stroke);
 void draw_background(const RectF& area);

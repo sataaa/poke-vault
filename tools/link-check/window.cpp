@@ -37,6 +37,13 @@
 //                the ROMs unchanged; a start held for 3.5 s shows Booting… and still hands over; Turn off
 //                while starting ends cleanly with nothing stored; a RetroArch that ends by itself is a crash
 //                (copy set aside, dialog). Every run is muted.
+//   looks        the handhelds as drawn (--save-a, Blue's save beside it, --runtime-dir with mGBA and gpSP, --roms),
+//                each scene at 1280x720 and maximised: Red alone and Red and Blue as Super Game Boys, FireRed alone,
+//                FireRed and Yellow, four games with two Game Boy Advance, FireRed and LeafGreen linked by the cable.
+//                Every game window sits exactly on the screen the app logged and drew, the lens all around it, a
+//                whole multiple of its picture (160x144, 256x224, 240x160); no shell over another game's picture
+//                or lens, no two shells or game windows overlapping. Red and Blue's restart dialog and Super Game Boy offer are pictured with
+//                the lines they hold. Every failing look is said and the rest still pictured
 //   stage        a profile, Red's cartridge holding --save-a, the installed game runtime: two games under the
 //                Pokédex (stills that are not blank, the live windows back within 250 ms of the uncovered stage),
 //                a third game sliding in, Red, Blue, Yellow and Gold together on controller slots 0-3, the
@@ -184,7 +191,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|stage|cable|sgb|menus|dex|pad|frame|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -226,6 +233,7 @@ public:
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
             else if (o.what == "gba") gba();
+            else if (o.what == "looks") looks();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "sgb") sgb();
@@ -331,9 +339,9 @@ private:
         std::wstring cmd = quoted((app / "PokeVault.exe").wstring()) + L" --runtime-dir " + quoted(runtime_dir().wstring()) + options;
         if (options.find(L"--mute") != std::wstring::npos)
             cmd += (m_confirm_close ? L" --confirm-close" : L"") + std::wstring(L" --data-dir ") + quoted(paths.root.wstring());
-        // Every check but sgb keeps Red and Blue on Gambatte, as they were tested before the Super Game
+        // Every check but sgb and looks keeps Red and Blue on Gambatte, as they were tested before the Super Game
         // Boy colours (only a muted run with its own data folder takes the option).
-        if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb") cmd += L" --no-sgb";
+        if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks") cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = L"pokevault-check";
@@ -2942,6 +2950,248 @@ private:
     // the drawn 3:2 screen with no RetroArch pixel elsewhere at any time, only the app's windows
     // and one taskbar button, its cable item turned off with why, and a clean end that stores no
     // save from a look at the title screen.
+    // --- looks: the handhelds as drawn, pictured for approval at 1280x720 and maximised
+
+    struct LoggedScreen {
+        std::string inst, shape;
+        RECT r{};      // in the page
+        RECT shell{};  // in the page
+        int multiple = 0;
+        int page_w = 0, page_h = 0;
+    };
+
+    // The settled screens host.log gave last for these instances on a page of that size (none missing).
+    bool logged_screens(const std::vector<std::string>& insts, int page_w, int page_h, std::vector<LoggedScreen>* out) {
+        out->clear();
+        const std::string log = text_of(paths.host_log()).substr(std::min(m_log_from, text_of(paths.host_log()).size()));
+        for (const std::string& inst : insts) {
+            const std::string key = inst + ": screen ";
+            const size_t at = log.rfind(key);
+            if (at == std::string::npos) return false;
+            const std::string line = log.substr(at + key.size(), log.find('\n', at) - at - key.size());
+            LoggedScreen l;
+            l.inst = inst;
+            double x = 0, y = 0, w = 0, h = 0, sx = 0, sy = 0, sw = 0, sh = 0;
+            char shape[40] = "";
+            if (sscanf(line.c_str(), "%lf,%lf,%lfx%lf x%d on a %dx%d page, shell %lf,%lf,%lfx%lf (%39[^)])", &x, &y, &w, &h, &l.multiple,
+                       &l.page_w, &l.page_h, &sx, &sy, &sw, &sh, shape) != 12)
+                return false;
+            if (l.page_w != page_w || l.page_h != page_h) return false;
+            l.r = RECT{(LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h)};
+            l.shell = RECT{(LONG)sx, (LONG)sy, (LONG)(sx + sw), (LONG)(sy + sh)};
+            l.shape = shape;
+            out->push_back(l);
+        }
+        return true;
+    }
+
+    // One scene: the game windows exactly on the screens the app logged for this page, each a whole
+    // multiple of its picture, the drawn lens all around it, no shell over another game's picture or
+    // lens and no two game windows overlapping; pictured with the game windows' own pictures put in.
+    void look_scene(HWND w, const std::string& name, const std::vector<std::string>& insts, int* failures) {
+        RECT c{};
+        GetClientRect(w, &c);
+        const int strip = strip_px();
+        const int page_w = c.right, page_h = c.bottom - strip;
+        std::vector<LoggedScreen> screens;
+        std::vector<WinState> games;
+        std::string why;
+        const auto until = Clock::now() + std::chrono::seconds(20);
+        for (;;) {
+            why.clear();
+            if (!logged_screens(insts, page_w, page_h, &screens)) why = "host.log has not given every settled screen on the " +
+                                                                        std::to_string(page_w) + "x" + std::to_string(page_h) + " page";
+            games = live_games(w);
+            if (why.empty() && games.size() != insts.size()) why = std::to_string(games.size()) + " game windows are shown";
+            POINT origin{0, 0};
+            ClientToScreen(w, &origin);
+            for (const LoggedScreen& l : screens) {
+                if (!why.empty()) break;
+                bool found = false;
+                for (const WinState& g : games)
+                    found = found || (g.r.left - origin.x == l.r.left && g.r.top - origin.y == l.r.top + strip &&
+                                      g.r.right - origin.x == l.r.right && g.r.bottom - origin.y == l.r.bottom + strip);
+                if (!found) why = l.inst + "'s window is not on its logged screen";
+            }
+            if (why.empty() || Clock::now() > until) break;
+            Sleep(100);
+        }
+        Sleep(400);
+        const bool host_ok = capture(w, name + "-host");
+        std::vector<uint8_t> comp = m_last;
+        POINT origin{0, 0};
+        ClientToScreen(w, &origin);
+        for (const WinState& g : live_games(w)) {
+            std::vector<uint8_t> gpx;
+            int pw = 0, ph = 0;
+            if (!window_picture(g.w, &gpx, &pw, &ph)) continue;
+            const RECT cr{g.r.left - origin.x, g.r.top - origin.y, g.r.right - origin.x, g.r.bottom - origin.y};
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++) {
+                    const int cx = cr.left + x, cy = cr.top + y;
+                    if (cx < 0 || cy < 0 || cx >= m_last_w || cy >= m_last_h) continue;
+                    memcpy(&comp[((size_t)cy * m_last_w + cx) * 4], &gpx[((size_t)y * pw + x) * 4], 4);
+                }
+        }
+        pictures::write_png_bgra(o.out / (name + ".png"), comp.data(), (uint32_t)m_last_w, (uint32_t)m_last_h, (uint32_t)m_last_w * 4);
+        auto fail = [&](const std::string& what) {
+            say("  FAIL %s: %s", name.c_str(), what.c_str());
+            ++*failures;
+        };
+        if (!host_ok) fail("the picture is empty");
+        if (!why.empty()) {
+            fail(why);
+            return;
+        }
+        for (const LoggedScreen& l : screens) {
+            const int gw = l.r.right - l.r.left, gh = l.r.bottom - l.r.top, m = l.multiple;
+            const int bw = l.shape == "Game Boy Advance" ? 240 : l.shape == "Super Game Boy" ? 256 : 160;
+            const int bh = l.shape == "Game Boy Advance" ? 160 : l.shape == "Super Game Boy" ? 224 : 144;
+            const bool whole = m >= 1 && gw == bw * m && gh == bh * m;
+            const RECT cr{l.r.left, l.r.top + strip, l.r.right, l.r.bottom + strip};
+            const bool lens = fits_drawn_screen(cr);
+            say("  %s: %s %dx%d at %ld,%ld = %dx%d x%d%s; the window exactly there; %s", name.c_str(), l.inst.c_str(), gw, gh, cr.left,
+                cr.top, bw, bh, m, whole ? "" : " NOT A WHOLE MULTIPLE", lens ? "the lens all around it" : "the lens is NOT all around it");
+            if (!whole) fail(l.inst + " is not drawn at a whole multiple of " + l.shape + "'s picture");
+            if (!lens) fail(l.inst + "'s window does not sit exactly on its drawn screen with the lens all around it");
+        }
+        // Nothing of one handheld over another's picture: no shell over another's screen (with a
+        // 12 px lens ring around it), no two shells overlapping, no two game windows overlapping.
+        auto meet = [](const RECT& a, const RECT& b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; };
+        for (size_t i = 0; i < screens.size(); i++)
+            for (size_t j = 0; j < screens.size(); j++) {
+                if (i == j) continue;
+                const RECT ring{screens[j].r.left - 12, screens[j].r.top - 12, screens[j].r.right + 12, screens[j].r.bottom + 12};
+                if (meet(screens[i].shell, ring)) fail(screens[i].inst + "'s shell is over " + screens[j].inst + "'s picture or lens");
+                if (i < j && meet(screens[i].shell, screens[j].shell)) fail(screens[i].inst + "'s and " + screens[j].inst + "'s shells overlap");
+                if (i < j && meet(screens[i].r, screens[j].r)) fail(screens[i].inst + "'s and " + screens[j].inst + "'s pictures overlap");
+            }
+        say("  %s: %zu handheld(s), no shell over another's picture or lens", name.c_str(), screens.size());
+    }
+
+    // A scene at 1280x720 and maximised.
+    void look_both(HWND w, const std::string& name, const std::vector<std::string>& insts, int* failures) {
+        resize_client(w, 1280, 720);
+        look_scene(w, name + "-1280x720", insts, failures);
+        PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+        for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+        Sleep(600);
+        RECT c{};
+        GetClientRect(w, &c);
+        say("  maximised: page %ldx%ld", c.right, c.bottom - strip_px());
+        look_scene(w, name + "-maximised", insts, failures);
+        PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+        Sleep(600);
+    }
+
+    void looks() {
+        m_own_appdata = true;
+        int failures = 0;
+        auto scene = [&](const std::string& what, const std::function<void()>& run) {
+            try {
+                run();
+            } catch (const std::exception& e) {
+                say("  FAIL %s: %s", what.c_str(), e.what());
+                failures++;
+                end_app();
+            }
+        };
+        // Red alone on mGBA as a Super Game Boy.
+        scene("sgb-red", [&] {
+            profile_with_save_a();
+            const HWND w = start(L" --play pokered --mute");
+            wait_live_games(w, 1, 40);
+            wait_log("[pokered-1] core mgba (Super Game Boy)", 10);
+            Sleep(3000); // its border
+            look_both(w, "sgb-red", {"pokered-1"}, &failures);
+            close_normally(w, 40);
+        });
+        // Red and Blue as Super Game Boys; then the two reworded dialogs: plugged (Restart and
+        // connect: both on Gambatte with the cable), unplugged (the offer, Keep playing).
+        scene("sgb-red-blue", [&] {
+            profile_with_save_a();
+            {
+                const auto text = read_file(o.app / "games.json");
+                std::string err;
+                const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+                app::InstalledGame red, blue;
+                for (const auto& g : catalog) {
+                    if (g.id == "pokered") red.game = g;
+                    if (g.id == "pokeblue") blue.game = g;
+                }
+                app::SaveLibrary library(paths);
+                library.load(&err);
+                library.set_installed({red, blue});
+                require(library.import_save("pokeblue", o.save_b, &m_blue, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string());
+                if (library.cartridge_save("pokeblue") != m_blue) library.swap("pokeblue", m_blue);
+            }
+            const HWND w = start(L" --play pokered,pokeblue --mute --then-open wait-40,plug-1-2,wait-14,unplug --answer-restart restart,keep");
+            wait_live_games(w, 2, 40);
+            wait_log("[pokeblue-1] core mgba (Super Game Boy)", 10);
+            Sleep(3000);
+            look_both(w, "sgb-red-blue", {"pokered-1", "pokeblue-1"}, &failures);
+            resize_client(w, 1280, 720);
+            std::string log = wait_log("restart dialog: ", 40);
+            Sleep(550);
+            capture(w, "sgb-dialog-restart");
+            log = wait_log("dialog lines: restart", 5);
+            say("  %s", last_line(log, "dialog lines: restart").c_str());
+            wait_log("restart: both games run on Gambatte; the cable plugs in", 40);
+            log = wait_log("Super Game Boy offer: ", 40);
+            Sleep(550);
+            capture(w, "sgb-dialog-offer");
+            log = wait_log("dialog lines: offer", 5);
+            say("  %s", last_line(log, "dialog lines: offer").c_str());
+            wait_log("Super Game Boy offer answered: Keep playing", 10);
+            for (const char* line : {"dialog lines: restart", "dialog lines: offer"})
+                if (last_line(log, line).find("mGBA") == std::string::npos && last_line(log, line).find("Gambatte") == std::string::npos) {
+                    say("  FAIL %s does not name the emulators", line);
+                    failures++;
+                }
+            close_normally(w, 40);
+        });
+        // FireRed alone.
+        scene("gba-alone", [&] {
+            fresh_profile(true);
+            const HWND w = start(L" --play pokefirered --mute");
+            wait_live_games(w, 1, 40);
+            Sleep(1500);
+            look_both(w, "gba-alone", {"pokefirered-1"}, &failures);
+            close_normally(w, 40);
+        });
+        // FireRed and Yellow.
+        scene("gba-and-gb", [&] {
+            fresh_profile(true);
+            const HWND w = start(L" --play pokefirered,pokeyellow --mute");
+            wait_live_games(w, 2, 40);
+            Sleep(1500);
+            look_both(w, "gba-and-gb", {"pokefirered-1", "pokeyellow-1"}, &failures);
+            close_normally(w, 40);
+        });
+        // Four: FireRed, Red (Super Game Boy), LeafGreen and Gold.
+        scene("four", [&] {
+            profile_with_save_a();
+            const HWND w = start(L" --play pokefirered,pokered,pokeleafgreen,pokegold --mute");
+            wait_live_games(w, 4, 60);
+            Sleep(2500);
+            look_both(w, "four", {"pokefirered-1", "pokered-1", "pokeleafgreen-1", "pokegold-1"}, &failures);
+            close_normally(w, 40);
+        });
+        // FireRed and LeafGreen linked by the cable (both on gpSP).
+        scene("gba-linked", [&] {
+            fresh_profile(true);
+            const HWND w = start(L" --play pokefirered,pokeleafgreen --mute --then-open wait-15,plug-1-2 --answer-restart restart");
+            wait_live_games(w, 2, 40);
+            wait_log("both games run on gpsp; the cable plugs in", 60);
+            wait_live_games(w, 2, 30);
+            Sleep(2500);
+            look_both(w, "gba-linked", {"pokefirered-1", "pokeleafgreen-1"}, &failures);
+            close_normally(w, 40);
+        });
+        if (failures) throw Failure(std::to_string(failures) + " look(s) failed (see above)");
+        say("PASS window looks");
+    }
+
     void gba() {
         m_own_appdata = true;
         static const char* kGames[] = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
@@ -5564,7 +5814,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -5643,6 +5893,8 @@ int window_main(int argc, char** argv) {
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if (o.what == "gba" && o.runtime.empty()) return usage_window("gba needs --runtime-dir (an installed game runtime with mGBA)");
+    if (o.what == "looks" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+        return usage_window("looks needs --save-a (Red's save, Blue's beside it unless --save-b), --runtime-dir (with mGBA and gpSP under the firewall's block rule) and --roms");
     if ((o.what == "gen3" || o.what == "gen3-start") && (o.gen3_saves.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("gen3 and gen3-start need --gen3-saves, --runtime-dir (an installed game runtime with mGBA and gpSP, under the firewall's block rule) and --roms");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "sgb" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
@@ -5665,7 +5917,7 @@ int window_main(int argc, char** argv) {
         if (o.silver.empty()) o.silver = saves / "silver_cable.sav";
     }
     // The cable check: Blue's save beside Red's unless given.
-    if ((o.what == "cable" || o.what == "sgb" || o.what == "n64-interrupt") && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
+    if ((o.what == "cable" || o.what == "sgb" || o.what == "looks" || o.what == "n64-interrupt") && o.save_b.empty()) o.save_b = fs::path(o.save_a).parent_path() / "blue_viridian_pc_pokedex.sav";
     // Stadium 2's Gold save (with its clock block) beside Red's unless given.
     if (o.what == "n64-2" && o.gold.empty()) o.gold = fs::path(o.save_a).parent_path() / "gen2" / "gold_party_clock.sav";
     o.data = fs::absolute(o.data);
@@ -5678,7 +5930,7 @@ int window_main(int argc, char** argv) {
     if (const std::string running = running_user_programs(); !running.empty()) {
         // The link check only ever touches the programs it starts (they are in its job): another
         // RetroArch may run beside it.
-        if ((o.what != "gen3" && o.what != "gen3-start") || running.find("PokeVault.exe") != std::string::npos) {
+        if ((o.what != "gen3" && o.what != "gen3-start" && o.what != "looks") || running.find("PokeVault.exe") != std::string::npos) {
             fprintf(stderr, "running:%s. Close it and start this again; nothing was closed.\n", running.c_str());
             return 2;
         }
