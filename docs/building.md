@@ -39,11 +39,11 @@ After `git pull`, run the command of step 5 again. The steps, options and pinned
 
 ## Release build
 
-Every pull request and every push to `main` builds the app on GitHub Actions ([`.github/workflows/build.yml`](../.github/workflows/build.yml)). On a Windows runner with Visual Studio 2022 and the pinned MSVC 14.44, [`tools/host-build/ci-build.sh`](../tools/host-build/ci-build.sh) does in Git Bash what `build.sh` does in WSL: the same pinned downloads, each checked against its SHA-256 in `pins.env`; the same generated projects and `build.bat`; the unit tests, without reference saves, ROMs or game runtime. It then checks that the app folder holds the app's own files and nothing else, and the run keeps a zip of it for 30 days.
+At most once a day, GitHub Actions builds the app: a nightly run of `main` (skipped when `main` has no commit from the last 24 hours), a run started by hand, or a pushed version tag ([`.github/workflows/build.yml`](../.github/workflows/build.yml)); pull requests are not built. On a Windows runner with Visual Studio 2022 and the pinned MSVC 14.44, [`tools/host-build/ci-build.sh`](../tools/host-build/ci-build.sh) does in Git Bash what `build.sh` does in WSL: the same pinned downloads, each checked against its SHA-256 in `pins.env`; the same generated projects and `build.bat`; the unit tests, without reference saves, ROMs or game runtime. It then checks that the app folder holds the app's own files and nothing else, and the run keeps a zip of it for 30 days.
 
 The zip holds `PokeVault.exe`, `pv-firewall.exe`, `games.json`, `runtime.json`, `assets\` and `THIRD-PARTY-NOTICES.txt`: no game runtime, no BIOS and no game content.
 
-A pushed tag that starts with `v`, such as `v0.1.0-beta.1`, also publishes the zip and its SHA-256 as a pre-release on the Releases page. So does **Run workflow** with such a tag; a tag that does not exist yet is created on the commit that was built.
+A pushed tag that starts with `v`, such as `v0.1.0-beta.1`, also publishes the zip and its SHA-256 as a pre-release on the Releases page. So does **Run workflow** with such a tag; a tag that does not exist yet is created on the commit that was built. **Run workflow** with the tag left empty only builds.
 
 ## Testing
 
