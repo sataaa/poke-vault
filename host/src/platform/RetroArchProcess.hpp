@@ -49,23 +49,57 @@ struct RetroArchLaunch {
     HWND owner = NULL; // the host window
 };
 
+// A picture of the game window, RGBA.
+struct GameStill {
+    uint32_t width = 0, height = 0;
+    uint64_t sequence = 0;
+    std::vector<uint8_t> rgba;
+};
+
 // Where the UI wants the game window: the drawn screen in the host window's client area, in
 // physical pixels, for the client size it was laid out for.
 struct GamePlacement {
     RECT client{0, 0, 0, 0};
     SIZE layout_size{0, 0};
     bool visible = false;
+    // Hidden under the host's own layer (a menu, a dialog, the Pokédex) while its screen is drawn: the
+    // still is taken again at the game's frame rate, so the picture under the layer stays live.
+    bool live = false;
     bool operator==(const GamePlacement& o) const {
         return EqualRect(&client, &o.client) && layout_size.cx == o.layout_size.cx && layout_size.cy == o.layout_size.cy &&
-               visible == o.visible;
+               visible == o.visible && live == o.live;
     }
 };
 
-// A picture of the game window, RGBA.
-struct GameStill {
-    uint32_t width = 0, height = 0;
-    uint64_t sequence = 0;
-    std::vector<uint8_t> rgba;
+// How often a hidden game's still is taken again while the host's layer is over it: the games'
+// frame rate (about 60 a second).
+constexpr int kLiveStillMs = 16;
+
+// A picture of a game window (PrintWindow, as the window last presented it; it works while the
+// window is transparent or beyond every screen) into one bitmap kept between pictures.
+class WindowGrabber {
+public:
+    WindowGrabber() = default;
+    ~WindowGrabber();
+    WindowGrabber(const WindowGrabber&) = delete;
+    WindowGrabber& operator=(const WindowGrabber&) = delete;
+    // RGBA into `out` (its buffer reused); `first_frame` (may be null): whether it is a real picture.
+    bool grab(HWND w, GameStill* out, bool* first_frame);
+
+private:
+    HDC m_dc = NULL;
+    HBITMAP m_bmp = NULL;
+    HGDIOBJ m_old = NULL;
+    void* m_bits = nullptr;
+    int m_w = 0, m_h = 0;
+};
+
+// The live picture's account for host.log: how many stills were taken and how long they took.
+struct LiveStills {
+    bool on = false;
+    int64_t since_ms = 0;
+    int count = 0;
+    double grab_ms = 0;
 };
 
 class RetroArchProcess {
@@ -113,6 +147,7 @@ private:
     void tick();
     void apply(bool from_move);
     bool capture(GameStill* out, bool* first_frame);
+    void store_still(GameStill& s); // the newest still for the UI (its old buffer kept for the next)
     void set_alpha(bool on);
     const char* id() const { return m_launch.instance_id.c_str(); }
 
@@ -135,6 +170,9 @@ private:
     SIZE m_owner_size{0, 0};
     int64_t m_owner_size_ms = 0;
     int64_t m_still_ms = 0;
+    WindowGrabber m_grabber;
+    std::vector<uint8_t> m_spare; // the buffer of the still before, filled again by the next
+    LiveStills m_live;
     std::atomic<int> m_audio{-1}; // gain percent, or -1 when muted
 };
 

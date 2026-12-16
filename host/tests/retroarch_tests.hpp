@@ -300,6 +300,15 @@ inline void run(const fs::path& golden_dir) {
         const app::Settings so = app::core_option_settings(sgb);
         CHECK(value_of(so, "mgba_gb_model") == "Super Game Boy");
         CHECK(value_of(so, "mgba_sgb_borders") == "ON");
+        // The border hidden in Settings: the same colours, no border (the 160x144 picture).
+        app::RetroArchSession bare = sgb;
+        bare.sgb_border = false;
+        const app::Settings bo = app::core_option_settings(bare);
+        CHECK(value_of(bo, "mgba_sgb_borders") == "OFF" && value_of(bo, "mgba_gb_model") == "Super Game Boy");
+        // Gambatte (Red and Blue on the cable) has no border of its own: nothing changes there.
+        app::RetroArchSession gb_bare = s;
+        gb_bare.sgb_border = false;
+        CHECK(app::core_option_settings(gb_bare) == app::core_option_settings(s));
         CHECK(value_of(so, "mgba_use_bios") == "OFF" && value_of(so, "mgba_skip_bios") == "OFF");
         CHECK(value_of(so, "mgba_force_gbp") == "<missing>");
         for (const auto& [k, v] : so) CHECK(k.rfind("gambatte_", 0) != 0);
@@ -395,6 +404,16 @@ inline void run(const fs::path& golden_dir) {
             CHECK(app::core_for_start(g, false, true).core == "gambatte" && !app::core_for_start(g, false, true).super_game_boy);
         }
         CHECK(app::super_game_boy_game("pokered") && app::super_game_boy_game("pokeblue"));
+        // Started connected on Gambatte: only for the cable when it would otherwise be a Super Game Boy,
+        // so an unplug offers both games the way back.
+        CHECK(app::on_gambatte_for_cable(red, true, true) && app::on_gambatte_for_cable(blue, true, true));
+        CHECK(!app::on_gambatte_for_cable(red, false, true));  // started alone: a Super Game Boy already
+        CHECK(!app::on_gambatte_for_cable(red, true, false));  // no mGBA (or a check asked for Gambatte): Gambatte anyway
+        for (const char* id : {"pokeyellow", "pokegold", "pokesilver", "pokecrystal"}) {
+            app::CatalogGame g = red;
+            g.id = id;
+            CHECK(!app::on_gambatte_for_cable(g, true, true));
+        }
         app::CatalogGame plain = red; // the catalogue entry without the flag
         plain.super_game_boy = false;
         CHECK(app::core_for_start(plain, false, true).core == "gambatte");

@@ -48,6 +48,12 @@ bool can_take_cable(const CableSide& g) {
     return g.super_game_boy ? g.cable_possible : g.has_port;
 }
 
+CableOff cable_item_off(const CableSide& g, bool have_link_core) {
+    if (gen3_link_game(g.id) && !have_link_core) return CableOff::NeedsLinkCore;
+    if (!g.live || g.has_cable || !g.no_rule) return CableOff::None;
+    return runtime_link_game(g.id) || gen3_link_game(g.id) ? CableOff::NeedsFirewallRule : CableOff::None;
+}
+
 RelinkPlan plan_relink(const CableSide& a, const CableSide& b) {
     RelinkPlan p;
     if (a.game == b.game || !can_take_cable(a) || !can_take_cable(b) || !same_link_family(a.id, b.id) ||

@@ -301,6 +301,11 @@ bool forget_account(const fs::path& file, std::string* err) {
     return gone;
 }
 
+SignInMark sign_in_mark(bool signed_in, bool refused, bool signing_out) {
+    if (!signed_in || signing_out) return SignInMark::None;
+    return refused ? SignInMark::Refused : SignInMark::SignedIn;
+}
+
 bool session_gets_account(bool signed_in, bool muted) { return signed_in && !muted; }
 
 bool config_achievements_on(const std::string& cfg) {

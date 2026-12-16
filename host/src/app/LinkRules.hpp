@@ -60,7 +60,15 @@ struct CableSide {
     // A Game Boy Advance game: it links on the link core (both games restart for it), when the
     // runtime has that core and the game runs with a verified block rule.
     bool link_possible = false;
+    // It runs without a verified block rule for the game runtime: RetroArch started without its
+    // command interface, so it can never take a cable (set once it runs, never while booting).
+    bool no_rule = false;
 };
+// Why a game's menu shows its link cable item turned off, with a reason, instead of leaving it out:
+// a Game Boy Advance game on a game runtime without the link core, or a link game that runs without
+// the firewall rule (no cable can ever work for it). None: the item shows as the cable rules say.
+enum class CableOff { None, NeedsLinkCore, NeedsFirewallRule };
+CableOff cable_item_off(const CableSide& g, bool have_link_core);
 // Whether it may take a cable now (Connect in its menu, a partner in the list).
 bool can_take_cable(const CableSide& g);
 // A cable between a and b: refused (either cannot take one, or a Game Boy game with a Game Boy

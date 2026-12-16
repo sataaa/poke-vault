@@ -2518,6 +2518,20 @@ static void test_solo_whole_number() {
     write_file(d / "odd.json", "{\"version\":1,\"profileName\":\"Ash\",\"fullscreenPicture\":\"stretch\"}");
     back.fullscreen_whole = false;
     CHECK(load_config(d / "odd.json", &back, &err) && back.fullscreen_whole);
+    // The Super Game Boy border: shown unless it says hide.
+    CHECK(c.sgb_border);
+    back.sgb_border = false;
+    CHECK(load_config(d / "old.json", &back, &err) && back.sgb_border);
+    c.sgb_border = false;
+    CHECK(save_config(d / "config.json", c, &err));
+    CHECK(load_config(d / "config.json", &back, &err) && !back.sgb_border);
+    CHECK(platform::read_text(d / "config.json").find("\"sgbBorder\": \"hide\"") != std::string::npos);
+    c.sgb_border = true;
+    CHECK(save_config(d / "config.json", c, &err));
+    CHECK(load_config(d / "config.json", &back, &err) && back.sgb_border);
+    write_file(d / "odd.json", "{\"version\":1,\"profileName\":\"Ash\",\"sgbBorder\":\"maybe\"}");
+    back.sgb_border = false;
+    CHECK(load_config(d / "odd.json", &back, &err) && back.sgb_border);
 }
 
 static void test_stage_layout() {
@@ -2559,6 +2573,9 @@ static void test_handheld_shapes() {
             CHECK(r.x == 10 + g.screen.x && r.y == 20 + g.screen.y && r.w == pic.w && r.h == pic.h);
         }
     CHECK(picture_size(S::GameBoy, 3).w == 480 && picture_size(S::SuperGameBoy, 2).h == 448 && picture_size(S::GameBoyAdvance, 2).w == 480);
+    // The Super Game Boy without its border: the Game Boy's picture.
+    CHECK(game_boy_shape(true, true) == S::SuperGameBoy && game_boy_shape(true, false) == S::GameBoy);
+    CHECK(game_boy_shape(false, true) == S::GameBoy && game_boy_shape(false, false) == S::GameBoy);
     const ShellGeometry gb3 = shell_geometry(S::GameBoy, 3);
     CHECK(gb3.w == 524 && gb3.h == 568 && gb3.screen.x == 22 && gb3.screen.y == 20);
     const ShellGeometry gba2 = shell_geometry(S::GameBoyAdvance, 2);
@@ -3630,6 +3647,31 @@ static void test_link_rules() {
     CHECK(link_partners({red, stadium}, none, 7).empty());
     CHECK(link_partners({red}, none, 9).empty());
     CHECK(cable_of(red_blue, 2) == &red_blue[0] && cable_of(red_blue, 3) == nullptr);
+
+    // The cable item turned off with a reason: no firewall rule (Red as a Super Game Boy, Gold on
+    // Gambatte, FireRed), no link core (a Game Boy Advance game); left to the cable rules otherwise.
+    CableSide red_sgb;
+    red_sgb.game = 1, red_sgb.id = "pokered", red_sgb.live = true, red_sgb.super_game_boy = true, red_sgb.no_rule = true;
+    CHECK(cable_item_off(red_sgb, true) == CableOff::NeedsFirewallRule);
+    CableSide gold_gb = red_sgb;
+    gold_gb.id = "pokegold", gold_gb.super_game_boy = false;
+    CHECK(cable_item_off(gold_gb, true) == CableOff::NeedsFirewallRule);
+    CableSide firered = red_sgb;
+    firered.id = "pokefirered", firered.super_game_boy = false;
+    CHECK(cable_item_off(firered, true) == CableOff::NeedsFirewallRule);
+    CHECK(cable_item_off(firered, false) == CableOff::NeedsLinkCore);
+    CableSide booting = red_sgb;
+    booting.no_rule = false; // not known while it boots: no reason shown yet
+    CHECK(cable_item_off(booting, true) == CableOff::None);
+    CableSide with_rule = red_sgb;
+    with_rule.no_rule = false, with_rule.cable_possible = true;
+    CHECK(cable_item_off(with_rule, true) == CableOff::None && can_take_cable(with_rule));
+    CableSide stadium_side = red_sgb;
+    stadium_side.id = "pokestadium";
+    CHECK(cable_item_off(stadium_side, true) == CableOff::None);
+    CableSide gone = red_sgb;
+    gone.live = false;
+    CHECK(cable_item_off(gone, true) == CableOff::None);
 }
 
 static void test_stage_cable_input() {
@@ -5094,6 +5136,7 @@ int main(int argc, char** argv) {
         {"shell_tips_config", nav_tests::test_shell_tips_config},
         {"nav_gate", nav_tests::test_nav_gate},
         {"next_game", nav_tests::test_next_game},
+        {"tab_stops", nav_tests::test_tab_stops},
         {"host_shortcuts", nav_tests::test_host_shortcuts},
         {"tooltips", nav_tests::test_tooltips},
         {"undo_saves", nav_tests::test_undo_saves},
@@ -5136,6 +5179,7 @@ int main(int argc, char** argv) {
         {"disc_tool_output", dolphin_tests::test_disc_tool_output},
         {"disc_scan", dolphin_tests::test_disc_scan},
         {"disc_probe_race", dolphin_tests::test_disc_probe_race},
+        {"discs_without_dolphin", dolphin_tests::test_discs_without_dolphin},
         {"dolphin_session_files", dolphin_tests::test_dolphin_session_files},
         {"dolphin_keys", dolphin_tests::test_dolphin_keys},
         {"dolphin_account", dolphin_tests::test_dolphin_account},

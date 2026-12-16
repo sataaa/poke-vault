@@ -128,12 +128,13 @@ void Session::set_volume(int percent, bool muted) {
 
 double Session::seconds_since_start() const { return (double)(steady_ms() - m_start_ms.load()) / 1000.0; }
 
-void Session::place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible) {
+void Session::place_window(int x, int y, int width, int height, int layout_width, int layout_height, bool visible, bool live) {
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
     platform::GamePlacement p;
     p.client = RECT{x, y, x + width, y + height};
     p.layout_size = SIZE{layout_width, layout_height};
     p.visible = visible;
+    p.live = live && !visible;
     if (m_impl->ra) m_impl->ra->place(p);
     if (m_impl->dolphin) m_impl->dolphin->place(p);
 }
@@ -514,7 +515,9 @@ void Session::runtime_worker() {
     cfg.dir = session_dir;
     cfg.core = g.game.core;
     cfg.super_game_boy = m_settings.super_game_boy;
-    PV_LOG("[%s] core %s%s", instance.c_str(), g.game.core.c_str(), cfg.super_game_boy ? " (Super Game Boy)" : "");
+    cfg.sgb_border = m_settings.sgb_border;
+    PV_LOG("[%s] core %s%s", instance.c_str(), g.game.core.c_str(),
+           !cfg.super_game_boy ? "" : cfg.sgb_border ? " (Super Game Boy)" : " (Super Game Boy, border hidden)");
     cfg.transfer_pak = n64 && !m_settings.paks.empty();
     cfg.width = rt.width;
     cfg.height = rt.height;
@@ -702,6 +705,7 @@ void Session::runtime_worker() {
         m_impl->commands = commands;
     }
     m_has_frame = true;
+    m_no_rule = !commands;
     m_cable_possible = commands && ((m_settings.super_game_boy && runtime_link_game(g.game.id)) ||
                                     (gen3_link_game(g.game.id) && !is_link_core(g.game.core)));
     m_netplay_port = netplay_port.get();

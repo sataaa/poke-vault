@@ -26,6 +26,11 @@ int64_t now_ms() {
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+int64_t now_us() {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
 std::wstring in_quotes(const std::wstring& s) { return L"\"" + s + L"\""; }
 
 thread_local RetroArchProcess* t_self = nullptr;
@@ -199,47 +204,64 @@ bool RetroArchProcess::take_still(GameStill& out, uint64_t after_sequence) {
     return true;
 }
 
-// A picture of the window as RetroArch last presented it (it works while the window is transparent).
-bool RetroArchProcess::capture(GameStill* out, bool* first_frame) {
-    const HWND w = m_hwnd.load();
+WindowGrabber::~WindowGrabber() {
+    if (m_dc && m_old) SelectObject(m_dc, m_old);
+    if (m_bmp) DeleteObject(m_bmp);
+    if (m_dc) DeleteDC(m_dc);
+}
+
+bool WindowGrabber::grab(HWND w, GameStill* out, bool* first_frame) {
     RECT rc;
     if (!w || !GetClientRect(w, &rc) || rc.right <= 0 || rc.bottom <= 0) return false;
     if (IsHungAppWindow(w)) return false; // PrintWindow would wait on its message loop
     const int width = rc.right, height = rc.bottom;
-    HDC wdc = GetDC(w);
-    HDC mem = CreateCompatibleDC(wdc);
-    BITMAPINFO bi = {};
-    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    bool ok = false;
-    if (bmp && bits) {
-        HGDIOBJ old = SelectObject(mem, bmp);
-        ok = PrintWindow(w, mem, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */) != FALSE;
-        GdiFlush();
-        if (ok) {
-            const size_t n = (size_t)width * height;
-            const uint32_t* px = (const uint32_t*)bits;
-            if (first_frame) *first_frame = is_first_frame(px, n);
-            if (out) {
-                out->width = (uint32_t)width;
-                out->height = (uint32_t)height;
-                out->rgba.resize(n * 4);
-                for (size_t i = 0; i < n; i++) {
-                    const uint32_t c = px[i];
-                    out->rgba[i * 4 + 0] = (uint8_t)(c >> 16);
-                    out->rgba[i * 4 + 1] = (uint8_t)(c >> 8);
-                    out->rgba[i * 4 + 2] = (uint8_t)c;
-                    out->rgba[i * 4 + 3] = 255;
-                }
-            }
+    if (!m_dc) m_dc = CreateCompatibleDC(NULL);
+    if (!m_dc) return false;
+    if (width != m_w || height != m_h || !m_bmp) {
+        if (m_old) SelectObject(m_dc, m_old), m_old = NULL;
+        if (m_bmp) DeleteObject(m_bmp), m_bmp = NULL;
+        m_bits = nullptr;
+        BITMAPINFO bi = {};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+        m_bmp = CreateDIBSection(m_dc, &bi, DIB_RGB_COLORS, &m_bits, NULL, 0);
+        if (!m_bmp || !m_bits) {
+            if (m_bmp) DeleteObject(m_bmp), m_bmp = NULL;
+            m_w = m_h = 0;
+            return false;
         }
-        SelectObject(mem, old);
+        m_old = SelectObject(m_dc, m_bmp);
+        m_w = width, m_h = height;
     }
-    if (bmp) DeleteObject(bmp);
-    DeleteDC(mem);
-    ReleaseDC(w, wdc);
-    return ok;
+    const bool ok = PrintWindow(w, m_dc, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */) != FALSE;
+    GdiFlush();
+    if (!ok) return false;
+    const size_t n = (size_t)width * height;
+    const uint32_t* px = (const uint32_t*)m_bits;
+    if (first_frame) *first_frame = is_first_frame(px, n);
+    if (out) {
+        out->width = (uint32_t)width;
+        out->height = (uint32_t)height;
+        out->rgba.resize(n * 4);
+        uint8_t* d = out->rgba.data();
+        for (size_t i = 0; i < n; i++) {
+            const uint32_t c = px[i];
+            d[i * 4 + 0] = (uint8_t)(c >> 16);
+            d[i * 4 + 1] = (uint8_t)(c >> 8);
+            d[i * 4 + 2] = (uint8_t)c;
+            d[i * 4 + 3] = 255;
+        }
+    }
+    return true;
+}
+
+// A picture of the window as RetroArch last presented it (it works while the window is transparent).
+bool RetroArchProcess::capture(GameStill* out, bool* first_frame) { return m_grabber.grab(m_hwnd.load(), out, first_frame); }
+
+void RetroArchProcess::store_still(GameStill& s) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    s.sequence = m_still.sequence + 1;
+    std::swap(m_still, s);
+    m_spare = std::move(s.rgba); // the old picture's buffer, for the next
 }
 
 void RetroArchProcess::set_alpha(bool on) {
@@ -261,11 +283,7 @@ void RetroArchProcess::tick() {
         GameStill s;
         bool first = false;
         if (capture(&s, &first) && (first || (m_shown_ms && now - m_shown_ms >= kReadyFallbackMs))) {
-            {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                s.sequence = m_still.sequence + 1;
-                m_still = std::move(s);
-            }
+            store_still(s);
             m_still_ms = now;
             m_ready = true;
             PV_LOG("[%s] first frame of the game window after %.2f s%s", id(), (now - m_spawn_ms) / 1000.0,
@@ -273,12 +291,41 @@ void RetroArchProcess::tick() {
         }
     } else if (m_alpha_on.load() && now - m_still_ms >= 1000) {
         GameStill s;
+        s.rgba = std::move(m_spare);
+        if (capture(&s, nullptr)) store_still(s);
+        else m_spare = std::move(s.rgba);
+        m_still_ms = now;
+    }
+    // Hidden under the host's layer while its screen is drawn: the still follows the game.
+    bool live = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        live = m_want.live;
+    }
+    live = live && m_ready.load() && !m_alpha_on.load() && !m_close_requested.load() && !IsIconic(m_launch.owner);
+    if (live && now - m_still_ms >= kLiveStillMs) {
+        GameStill s;
+        s.rgba = std::move(m_spare);
+        const int64_t t0 = now_us();
         if (capture(&s, nullptr)) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            s.sequence = m_still.sequence + 1;
-            m_still = std::move(s);
+            store_still(s);
+            m_live.count++;
+            m_live.grab_ms += (now_us() - t0) / 1000.0;
+        } else {
+            m_spare = std::move(s.rgba);
         }
         m_still_ms = now;
+    }
+    if (live != m_live.on) {
+        if (live) {
+            m_live = LiveStills{true, now, 0, 0};
+            PV_LOG("[%s] live picture under the host's layer: on", id());
+        } else {
+            const double secs = (now - m_live.since_ms) / 1000.0;
+            PV_LOG("[%s] live picture under the host's layer: off after %.1f s, %d stills (%.1f a second, %.2f ms each)", id(), secs,
+                   m_live.count, secs > 0 ? m_live.count / secs : 0.0, m_live.count ? m_live.grab_ms / m_live.count : 0.0);
+            m_live.on = false;
+        }
     }
     apply(false);
 }
@@ -312,11 +359,9 @@ void RetroArchProcess::apply(bool from_move) {
     if ((!show || !EqualRect(&target, &m_applied)) && m_alpha_on.load()) {
         set_alpha(false);
         GameStill s;
-        if (capture(&s, nullptr)) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            s.sequence = m_still.sequence + 1;
-            m_still = std::move(s);
-        }
+        s.rgba = std::move(m_spare);
+        if (capture(&s, nullptr)) store_still(s);
+        else m_spare = std::move(s.rgba);
         m_still_ms = now;
     }
     if (width > 0 && height > 0 && laid_out && !EqualRect(&target, &m_applied)) {

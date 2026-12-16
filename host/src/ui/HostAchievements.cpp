@@ -7,6 +7,7 @@
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
+#include "TipKeys.hpp"
 
 namespace pv::ui {
 
@@ -70,6 +71,64 @@ void HostApp::open_sign_in() {
     m_ra_show = false;
     m_ra_line.clear();
     PV_LOG("RetroAchievements: sign-in card opened");
+}
+
+app::cheevos::SignInMark HostApp::sign_in_mark() const { return app::cheevos::sign_in_mark(m_ra.has_value(), m_ra_refused, m_ra_signing_out); }
+
+// The RetroAchievements block on the Game runtime page; a refused sign-in opens its card there.
+void HostApp::open_sign_in_mark() {
+    const app::cheevos::SignInMark mark = sign_in_mark();
+    if (mark == app::cheevos::SignInMark::None) return;
+    PV_LOG("RetroAchievements mark pressed (%s): the Game runtime page at its block", mark == app::cheevos::SignInMark::Refused ? "sign-in refused" : "signed in");
+    g_ui.play(Sfx::Tick);
+    m_rt_at_ra = true;
+    m_rt_return_row = kSettingsAchievementsRow;
+    open_runtime_page();
+    if (mark == app::cheevos::SignInMark::Refused) open_sign_in();
+}
+
+// The small mark in the top bar (and the running band pill) while an account is signed in: a star
+// with a green dot while the sign-in works, a warning dot when the service refused it. Nothing is
+// drawn, and nothing moves, while signed out. Returns its left edge (`right` when not drawn).
+double HostApp::draw_sign_in_mark(double right, double cy) {
+    const app::cheevos::SignInMark mark = sign_in_mark();
+    if (mark == app::cheevos::SignInMark::None) {
+        m_mark_logged.clear();
+        return right;
+    }
+    const Theme& t = T();
+    const bool refused = mark == app::cheevos::SignInMark::Refused;
+    const double d = px(44);
+    const RectF r{right - d, cy - d / 2, d, d};
+    note_clickable(r);
+    const Feel f = feel(tipkey::kSignInMark, r.mouseOver());
+    const RoundRect rr = r.rounded(d / 2);
+    rr.draw(ColorF{1, 0.08});
+    draw_feel(rr, f, true);
+    const Vec2 c = r.center();
+    Shape2D::Star(px(10.5), c, 0).draw(refused ? t.band_muted : t.band_ink);
+    // The state dot at the lower right, ringed in the band so it reads on the star.
+    const Vec2 dc = c + Vec2{px(10), px(10)};
+    Circle{dc, px(7)}.draw(t.band);
+    Circle{dc, px(5.5)}.draw(refused ? t.warning : t.success);
+    if (refused) {
+        RectF{dc.x - px(0.9), dc.y - px(3.6), px(1.8), px(4.4)}.draw(t.band);
+        Circle{dc.x, dc.y + px(2.6), px(0.95)}.draw(t.band);
+    }
+    const bool focused = m_zone == Zone::Tabs && m_tab_focus == app::nav::kTabStopMark && page_has_keys();
+    if (focused) focus_ring(rr);
+    const String tip = refused ? tr(Str::RaBadgeRefused) : tr(Str::RaBadgeSignedIn).replaced(U"{}", u8(m_ra->user));
+    if (f.over || focused) {
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        tooltip_offer(tipkey::kSignInMark, r, tip, focused && !f.over);
+    }
+    if (f.fired) open_sign_in_mark();
+    if (m_opts.data_dir) { // for the checks: where it is and what it says
+        char line[160];
+        snprintf(line, sizeof line, "RetroAchievements mark: %s at %.0f,%.0f,%.0fx%.0f", refused ? "sign-in refused" : "signed in", r.x, r.y, r.w, r.h);
+        if (m_mark_logged != line) PV_LOG("%s", (m_mark_logged = line).c_str());
+    }
+    return r.x;
 }
 
 void HostApp::sign_out() {

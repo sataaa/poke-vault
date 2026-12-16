@@ -49,6 +49,7 @@ struct RetroArchSession {
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
     bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak
     bool super_game_boy = false;      // a Game Boy game on mGBA as a Super Game Boy (Red, Blue): no L and R
+    bool sgb_border = true;           // as a Super Game Boy: its border (256x224), or the colours alone (160x144)
     // Achievements on: exactly the four cheevos_ settings change, and no test pad is ever written.
     // Never on the link core (gpSP): its config gets neither achievements nor the account.
     std::optional<SessionAccount> account;

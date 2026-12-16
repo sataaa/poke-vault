@@ -7,7 +7,9 @@
 // is never seen: it is made the host's (owned, a tool window, no caption or frame) while it is
 // still minimised, and restored over the TV's screen once its title says the game runs.
 //
-// Showing and hiding minimise and restore it (the game keeps running). The Game Boy Advance
+// Showing and hiding minimise and restore it (the game keeps running). Hidden under the host's own
+// layer (a menu, a dialog) while the TV is drawn, it is put beyond every screen instead, where it
+// keeps presenting, and its still follows the game. The Game Boy Advance
 // window gets a cover of ours that eats right-clicks (its menu could load a state into the
 // linked game) and gives it the focus on a left click.
 //
@@ -136,6 +138,13 @@ private:
     RECT m_applied{0, 0, 0, 0}, m_gba_applied{0, 0, 0, 0};
     SIZE m_owner_size{0, 0};
     int64_t m_owner_size_ms = 0, m_still_ms = 0;
+    // Hidden under the host's layer with its screen drawn: the TV window is not minimised but put
+    // beyond every screen, where it keeps drawing, and its still is taken at the game's frame rate.
+    bool m_parked = false;
+    WindowGrabber m_grabber;
+    std::vector<uint8_t> m_spare;
+    LiveStills m_live;
+    void store_still(GameStill& s);
 };
 
 } // namespace pv::platform

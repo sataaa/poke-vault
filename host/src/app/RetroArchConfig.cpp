@@ -445,9 +445,9 @@ Settings core_option_settings(const RetroArchSession& s) {
         o = {
             // Red and Blue as on a Super Game Boy: the colours the game sets for each scene, and
             // its border (both sent by the game itself; no Super Game Boy BIOS is shipped or
-            // looked for). With the border the picture is 256x224.
+            // looked for). With the border the picture is 256x224; without it (Settings) 160x144.
             {"mgba_gb_model", "Super Game Boy"},
-            {"mgba_sgb_borders", "ON"},
+            {"mgba_sgb_borders", s.sgb_border ? "ON" : "OFF"},
             {"mgba_use_bios", "OFF"},
             {"mgba_skip_bios", "OFF"},
         };

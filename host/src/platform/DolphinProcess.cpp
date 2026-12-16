@@ -19,6 +19,11 @@ int64_t now_ms() {
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+int64_t now_us() {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
 std::wstring in_quotes(const std::wstring& s) { return L"\"" + s + L"\""; }
 
 constexpr wchar_t kCoverClass[] = L"PokeVaultGbaCover";
@@ -292,41 +297,15 @@ bool DolphinProcess::take_still(GameStill& out, uint64_t after_sequence) {
 
 bool DolphinProcess::capture(GameStill* out) {
     const HWND w = m_hwnd.load();
-    RECT rc;
-    if (!w || IsIconic(w) || !GetClientRect(w, &rc) || rc.right <= 0 || rc.bottom <= 0) return false;
-    if (IsHungAppWindow(w)) return false;
-    const int width = rc.right, height = rc.bottom;
-    HDC wdc = GetDC(w);
-    HDC mem = CreateCompatibleDC(wdc);
-    BITMAPINFO bi = {};
-    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    bool ok = false;
-    if (bmp && bits) {
-        HGDIOBJ old = SelectObject(mem, bmp);
-        ok = PrintWindow(w, mem, PW_CLIENTONLY | 2 /* PW_RENDERFULLCONTENT */) != FALSE;
-        GdiFlush();
-        if (ok) {
-            const size_t n = (size_t)width * height;
-            const uint32_t* px = (const uint32_t*)bits;
-            out->width = (uint32_t)width;
-            out->height = (uint32_t)height;
-            out->rgba.resize(n * 4);
-            for (size_t i = 0; i < n; i++) {
-                const uint32_t c = px[i];
-                out->rgba[i * 4 + 0] = (uint8_t)(c >> 16);
-                out->rgba[i * 4 + 1] = (uint8_t)(c >> 8);
-                out->rgba[i * 4 + 2] = (uint8_t)c;
-                out->rgba[i * 4 + 3] = 255;
-            }
-        }
-        SelectObject(mem, old);
-    }
-    if (bmp) DeleteObject(bmp);
-    DeleteDC(mem);
-    ReleaseDC(w, wdc);
-    return ok;
+    if (!w || IsIconic(w)) return false;
+    return m_grabber.grab(w, out, nullptr);
+}
+
+void DolphinProcess::store_still(GameStill& s) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    s.sequence = m_still.sequence + 1;
+    std::swap(m_still, s);
+    m_spare = std::move(s.rgba);
 }
 
 void DolphinProcess::tick() {
@@ -353,12 +332,35 @@ void DolphinProcess::tick() {
     }
     if (m_shown.load() && now - m_still_ms >= 1000) {
         GameStill s;
+        s.rgba = std::move(m_spare);
+        if (capture(&s)) store_still(s);
+        else m_spare = std::move(s.rgba);
+        m_still_ms = now;
+    }
+    // Put beyond every screen under the host's layer: the still follows the game.
+    if (m_parked && now - m_still_ms >= kLiveStillMs) {
+        GameStill s;
+        s.rgba = std::move(m_spare);
+        const int64_t t0 = now_us();
         if (capture(&s)) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            s.sequence = m_still.sequence + 1;
-            m_still = std::move(s);
+            store_still(s);
+            m_live.count++;
+            m_live.grab_ms += (now_us() - t0) / 1000.0;
+        } else {
+            m_spare = std::move(s.rgba);
         }
         m_still_ms = now;
+    }
+    if (m_parked != m_live.on) {
+        if (m_parked) {
+            m_live = LiveStills{true, now, 0, 0};
+            PV_LOG("[%s] live picture under the host's layer: on (the TV window beyond every screen)", id());
+        } else {
+            const double secs = (now - m_live.since_ms) / 1000.0;
+            PV_LOG("[%s] live picture under the host's layer: off after %.1f s, %d stills (%.1f a second, %.2f ms each)", id(), secs,
+                   m_live.count, secs > 0 ? m_live.count / secs : 0.0, m_live.count ? m_live.grab_ms / m_live.count : 0.0);
+            m_live.on = false;
+        }
     }
     apply();
     apply_gba();
@@ -464,15 +466,29 @@ void DolphinProcess::apply() {
     if (!show) {
         if (m_shown.load()) {
             GameStill s;
-            if (capture(&s)) {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                s.sequence = m_still.sequence + 1;
-                m_still = std::move(s);
-            }
+            s.rgba = std::move(m_spare);
+            if (capture(&s)) store_still(s);
+            else m_spare = std::move(s.rgba);
             m_still_ms = now;
-            put_away(w);
             m_shown = false;
             m_applied = RECT{0, 0, 0, 0};
+            if (!want.live) put_away(w);
+        }
+        // Under the host's layer with the TV drawn: beyond every screen, at the TV's size, still drawing.
+        const bool park = want.live && m_ready.load() && !IsIconic(owner);
+        if (park) {
+            const int width = t.laid_out ? t.rect.right - t.rect.left : 0, height = t.laid_out ? t.rect.bottom - t.rect.top : 0;
+            RECT now_at{};
+            GetWindowRect(w, &now_at);
+            const int pw = width > 0 ? width : now_at.right - now_at.left, ph = height > 0 ? height : now_at.bottom - now_at.top;
+            const int x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
+            const int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            const RECT beyond{x, y, x + pw, y + ph};
+            if (pw > 0 && ph > 0 && (!m_parked || IsIconic(w) || !EqualRect(&now_at, &beyond))) show_at(w, beyond);
+            m_parked = pw > 0 && ph > 0;
+        } else if (m_parked) {
+            put_away(w);
+            m_parked = false;
         }
         return;
     }
@@ -481,6 +497,7 @@ void DolphinProcess::apply() {
         show_at(w, t.rect);
         m_applied = t.rect;
         m_shown = true;
+        m_parked = false;
         if (first)
             PV_LOG("[%s] TV picture shown at %ld,%ld %ldx%ld after %.2f s", id(), t.rect.left, t.rect.top, t.rect.right - t.rect.left,
                    t.rect.bottom - t.rect.top, (now - m_spawn_ms) / 1000.0);
@@ -543,7 +560,7 @@ bool DolphinProcess::request_close() {
     // threads: then they can be given back without showing anywhere.
     if (HWND c = m_cover.load()) ShowWindowAsync(c, SW_HIDE);
     if (HWND g = m_gba.load(); g && IsWindow(g)) put_away(g, true);
-    put_away(w, true);
+    put_away(w, true); // from the TV's place or from beyond every screen (the window thread no longer places it)
     for (int i = 0; i < 40 && (!IsIconic(w) || (m_gba.load() && !IsIconic(m_gba.load()))); i++) Sleep(5);
     m_shown = false;
     m_gba_shown = false;
