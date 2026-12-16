@@ -40,7 +40,7 @@ bool takes_game(const std::vector<std::string>& takes, const std::string& game);
 
 // What the picker shows for a Nintendo 64 game: its ports and, when nothing can be picked,
 // which text says so.
-enum class NothingText { Gen1, AnyGameBoy };
+enum class NothingText { Gen1, AnyGameBoy, GameBoyAdvance };
 struct PickerShape {
     int ports = kPorts;
     NothingText nothing = NothingText::Gen1;

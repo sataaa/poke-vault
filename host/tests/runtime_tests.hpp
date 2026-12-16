@@ -175,17 +175,32 @@ static void test_runtime_pins() {
     if (!err.empty()) printf("  %s\n", err.c_str());
     CHECK(p.set_version >= 1);
     CHECK(p.executable == "retroarch.exe");
-    CHECK(p.archives.size() == 2);
+    CHECK(p.archives.size() == 3);
     CHECK(p.archive_of("retroarch.exe") != nullptr);
     CHECK(p.archive_of("cores/gambatte_libretro.dll") != nullptr);
     CHECK(p.archive_of("cores/mupen64plus_next_libretro.dll") != nullptr);
     CHECK(p.archive_of("cores/mgba_libretro.dll") != nullptr);
     CHECK(p.archive_of("cores/gpsp_libretro.dll") != nullptr);
     CHECK(p.cores.size() == 4);
-    CHECK(p.set_version >= 3); // the Game Boy Advance core came with set 2, its link core (gpSP) with set 3
-    for (const auto& a : p.archives) CHECK(a.url.rfind("https://buildbot.libretro.com/stable/", 0) == 0);
+    CHECK(p.set_version >= 4); // the Game Boy Advance core came with set 2, its link core (gpSP) with set 3, Dolphin with 4
+    for (const auto& a : p.archives)
+        CHECK(a.url.rfind("https://buildbot.libretro.com/stable/", 0) == 0 || a.url.rfind("https://dl.dolphin-emu.org/releases/", 0) == 0);
     CHECK(p.download_size() > 400ull << 20 && p.download_size() < 500ull << 20);
-    CHECK(p.credits.size() == 5);
+    CHECK(p.credits.size() == 6);
+    // Dolphin, in its own folder of the install; never its updater as a program we run.
+    CHECK(p.dolphin.present() && p.dolphin.version == "2609b");
+    CHECK(p.dolphin.executable == "dolphin/Dolphin.exe" && p.dolphin.tool == "dolphin/DolphinTool.exe");
+    CHECK(p.dolphin.folder() == "dolphin");
+    const app::PinnedArchive* dol = p.archive_of(p.dolphin.executable);
+    CHECK(dol && dol->dest == "dolphin" && dol->root == "Dolphin-x64" && dol->unpack_all);
+    if (dol) {
+        CHECK(dol->sha256 == "926eb7594d885b4fba8fd9807058d90618efab4b3d75d1ef297022ba14925133");
+        CHECK(dol->member("dolphin/Dolphin.exe") == "Dolphin-x64/Dolphin.exe");
+        CHECK(dol->member("dolphin/QtPlugins/platforms/qwindows.dll") == "Dolphin-x64/QtPlugins/platforms/qwindows.dll");
+        CHECK(dol->inner("dolphin/Dolphin.exe") == "Dolphin.exe");
+    }
+    CHECK(p.archive_of("dolphin/Dolphin.exe") && p.archive_of("dolphin/DolphinTool.exe"));
+    CHECK(app::vc_runtime_files().size() == 6);
     // Odd files are refused.
     rt::Fixture fx("pins");
     auto refused = [&](const std::string& from, const std::string& to) {
@@ -200,7 +215,9 @@ static void test_runtime_pins() {
     CHECK(refused("https://buildbot.libretro.com/stable/1.22.2/windows/x86_64/RetroArch.7z", "http://buildbot.libretro.com/RetroArch.7z"));
     CHECK(refused("\"retroarch.exe\": \"81c11b6f", "\"../retroarch.exe\": \"81c11b6f"));
     CHECK(refused("81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a", "81C11B6F"));
-    CHECK(refused("\"setVersion\": 3", "\"setVersion\": 0"));
+    CHECK(refused("\"setVersion\": 4", "\"setVersion\": 0"));
+    CHECK(refused("\"dolphin/DolphinTool.exe\": \"", "\"DolphinTool.exe\": \"")); // outside its folder
+    CHECK(refused("\"tool\": \"dolphin/DolphinTool.exe\"", "\"tool\": \"dolphin/Missing.exe\""));
     CHECK(refused("\"size\": 202509078", "\"size\": -5"));
     CHECK(app::is_safe_relative_path("cores/a.dll"));
     CHECK(!app::is_safe_relative_path("cores/../../a.dll"));
@@ -425,6 +442,139 @@ static void test_runtime_damaged_repair() {
     again->wait_idle();
     CHECK(again->status().state == RuntimeState::Ready);
     CHECK(fx.installed("lib.dll") == "LIB");
+}
+
+// Dolphin unpacks into its own folder of the install, and the app's copy of the Visual C++
+// runtime goes beside it: pinned in the marker, checked by Check files and put back by Repair.
+static void test_runtime_dolphin_folder() {
+    const fs::path root = fresh_dir("rt-dolphin");
+    const app::RuntimePaths paths(root / "retroarch");
+    const std::string ra = rt::fake_archive({{"RA/retroarch.exe", "EXE"}, {"RA/cores/gambatte_libretro.dll", "GAMBATTE"}});
+    const std::string dol = rt::fake_archive({{"Dolphin-x64/Dolphin.exe", "DOLPHIN"}, {"Dolphin-x64/DolphinTool.exe", "TOOL"},
+                                              {"Dolphin-x64/Sys/GC/font_western.bin", "FONT"}, {"Dolphin-x64/Updater.exe", "UPD"}});
+    const std::string json = "{\"setVersion\":4,\"name\":\"R\",\"version\":\"1\",\"executable\":\"retroarch.exe\","
+                             "\"cores\":{\"gambatte\":\"cores/gambatte_libretro.dll\"},"
+                             "\"dolphin\":{\"version\":\"9z\",\"executable\":\"dolphin/Dolphin.exe\",\"tool\":\"dolphin/DolphinTool.exe\"},"
+                             "\"archives\":[{\"name\":\"RetroArch.7z\",\"url\":\"https://example.test/RetroArch.7z\",\"size\":" +
+                             std::to_string(ra.size()) + ",\"sha256\":\"" + rt::sha(ra) +
+                             "\",\"root\":\"RA\",\"unpack\":\"all\",\"unpackedFiles\":2,\"files\":{\"retroarch.exe\":\"" + rt::sha("EXE") +
+                             "\",\"cores/gambatte_libretro.dll\":\"" + rt::sha("GAMBATTE") + "\"}},"
+                             "{\"name\":\"dolphin.7z\",\"url\":\"https://example.test/dolphin.7z\",\"size\":" + std::to_string(dol.size()) +
+                             ",\"sha256\":\"" + rt::sha(dol) +
+                             "\",\"root\":\"Dolphin-x64\",\"dest\":\"dolphin\",\"unpack\":\"all\",\"unpackedFiles\":4,\"files\":{"
+                             "\"dolphin/Dolphin.exe\":\"" + rt::sha("DOLPHIN") + "\",\"dolphin/DolphinTool.exe\":\"" + rt::sha("TOOL") +
+                             "\",\"dolphin/Updater.exe\":\"" + rt::sha("UPD") + "\"}}],\"credits\":[]}";
+    app::RuntimePins pins;
+    std::string err;
+    CHECK(app::parse_runtime_pins(json, &pins, &err));
+    if (!err.empty()) printf("  pins: %s\n", err.c_str());
+    const fs::path vc = root / "app" / "vc-runtime";
+    // The app's copy, with the manifest the build writes.
+    auto ship_vc = [&](const std::string& prefix) {
+        std::string manifest;
+        for (const std::string& f : app::vc_runtime_files()) {
+            write_file(vc / f, prefix + f);
+            manifest += rt::sha(prefix + f) + " *" + f + "\n";
+        }
+        write_file(vc / app::kVcManifest, manifest);
+    };
+    ship_vc("VC-");
+    rt::Server server;
+    server.files["https://example.test/RetroArch.7z"] = ra;
+    server.files["https://example.test/dolphin.7z"] = dol;
+    auto make = [&](const fs::path& vc_dir) {
+        RuntimeInstall::Hooks h;
+        h.fetch = [&](const std::string& url, uint64_t offset, const std::function<bool(const platform::HttpHead&)>& on_head,
+                      const std::function<bool(const void*, size_t)>& on_data,
+                      const std::atomic<bool>& cancel) { return server.get(url, offset, on_head, on_data, cancel); };
+        h.unpack = rt::fake_unpack;
+        h.free_space = [](const fs::path&) { return 10ull << 30; };
+        h.vc_runtime = vc_dir;
+        auto r = std::make_unique<RuntimeInstall>(pins, paths, h);
+        r->probe();
+        return r;
+    };
+    auto r = make(vc);
+    r->download();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Ready);
+    CHECK(platform::read_text(paths.install / "retroarch.exe") == "EXE");
+    CHECK(platform::read_text(paths.install / "dolphin/Dolphin.exe") == "DOLPHIN");
+    CHECK(platform::read_text(paths.install / "dolphin/Sys/GC/font_western.bin") == "FONT");
+    CHECK(!fs::exists(paths.install / "Dolphin.exe"));
+    for (const std::string& f : app::vc_runtime_files()) CHECK(platform::read_text(paths.install / "dolphin" / f) == "VC-" + f);
+    const std::string marker = platform::read_text(paths.marker());
+    CHECK(marker.find("dolphin/vcruntime140.dll") != std::string::npos);
+    CHECK(marker.find(rt::sha("VC-vcruntime140.dll")) != std::string::npos);
+    // A changed runtime file is found and put back from the app's copy, without a download.
+    write_file(paths.install / "dolphin/msvcp140.dll", "BROKEN");
+    r->check_files();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Damaged);
+    CHECK(r->status().bad_files == std::vector<std::string>{"dolphin/msvcp140.dll"});
+    server.requests.clear();
+    r->repair();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Ready);
+    CHECK(platform::read_text(paths.install / "dolphin/msvcp140.dll") == "VC-msvcp140.dll");
+    CHECK(server.requests.empty());
+    // A Dolphin program goes back from its archive, into Dolphin's folder.
+    write_file(paths.install / "dolphin/DolphinTool.exe", "BAD");
+    r->check_files();
+    r->wait_idle();
+    r->repair();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Ready);
+    CHECK(platform::read_text(paths.install / "dolphin/DolphinTool.exe") == "TOOL");
+    // An app that ships a newer runtime: at its start the newer files replace the older ones beside
+    // Dolphin and the marker records them; Check files then finds nothing wrong.
+    r.reset();
+    ship_vc("VC2-");
+    r = make(vc);
+    CHECK(r->status().state == RuntimeState::Ready);
+    for (const std::string& f : app::vc_runtime_files()) CHECK(platform::read_text(paths.install / "dolphin" / f) == "VC2-" + f);
+    CHECK(platform::read_text(paths.marker()).find(rt::sha("VC2-vcruntime140.dll")) != std::string::npos);
+    CHECK(!fs::exists(paths.install / "dolphin/vcruntime140.dll.new"));
+    r->check_files();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Ready && r->status().bad_files.empty());
+    // A Repair copies the app's (newer) copy too, and records it.
+    write_file(paths.install / "dolphin/msvcp140.dll", "BROKEN");
+    r->check_files();
+    r->wait_idle();
+    r->repair();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Ready);
+    CHECK(platform::read_text(paths.install / "dolphin/msvcp140.dll") == "VC2-msvcp140.dll");
+    // A copy that does not match the manifest never takes the place of the file beside Dolphin.
+    {
+        std::string err;
+        write_file(root / "vc-bad" / "x.dll", "OTHER");
+        write_file(root / "vc-bad" / "target.dll", "KEEP");
+        CHECK(!app::copy_vc_file(root / "vc-bad" / "x.dll", root / "vc-bad" / "target.dll", rt::sha("EXPECTED"), &err));
+        CHECK(platform::read_text(root / "vc-bad" / "target.dll") == "KEEP" && !fs::exists(root / "vc-bad" / "target.dll.new"));
+        CHECK(app::copy_vc_file(root / "vc-bad" / "x.dll", root / "vc-bad" / "target.dll", rt::sha("OTHER"), &err));
+        CHECK(platform::read_text(root / "vc-bad" / "target.dll") == "OTHER");
+    }
+    // The manifest names exactly the six files.
+    {
+        std::vector<std::pair<std::string, std::string>> m;
+        std::string text;
+        for (const std::string& f : app::vc_runtime_files()) text += rt::sha(f) + " *" + f + "\r\n";
+        CHECK(app::parse_vc_manifest(text, &m) && m.size() == 6);
+        CHECK(!app::parse_vc_manifest(text + rt::sha("x") + " *other.dll\n", &m));
+        CHECK(!app::parse_vc_manifest(text.substr(0, text.find('\n') + 1), &m));
+        CHECK(!app::parse_vc_manifest(text + text.substr(0, text.find('\n') + 1), &m));
+    }
+    // Without the app's copy: Dolphin alone (it uses the PC's runtime).
+    std::error_code ec;
+    fs::remove_all(paths.install, ec);
+    auto bare = make(root / "no-such-folder");
+    bare->download();
+    bare->wait_idle();
+    CHECK(bare->status().state == RuntimeState::Ready);
+    CHECK(fs::exists(paths.install / "dolphin/Dolphin.exe"));
+    CHECK(!fs::exists(paths.install / "dolphin/vcruntime140.dll"));
 }
 
 static void test_runtime_disk_full() {

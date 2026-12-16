@@ -59,6 +59,7 @@ void HostApp::init_runtime() {
     }
     const std::filesystem::path dir = m_opts.runtime_dir ? *m_opts.runtime_dir : app::default_runtime_dir(platform::exe_dir());
     app::RuntimeInstall::Hooks hooks;
+    hooks.vc_runtime = platform::exe_dir() / "vc-runtime";
     if (test_offline()) {
         // A check that answers the folder dialogs works offline: a press that would download is refused.
         hooks.fetch = [](const std::string& url, uint64_t, const std::function<bool(const platform::HttpHead&)>&,

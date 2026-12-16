@@ -10,7 +10,10 @@ namespace pv::app::pak {
 
 namespace {
 
-bool game_boy_save(SaveFormat f) { return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal; }
+// A Game Boy save (a Transfer Pak's) or a Game Boy Advance one (a GameCube game's port 2).
+bool game_boy_save(SaveFormat f) {
+    return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || is_gen3_format(f);
+}
 
 // Ready only when the save is whole and of its own game's generation.
 CartState state_of(const SaveLibrary& library, const std::string& save_id, SaveFormat format) {
@@ -42,6 +45,8 @@ bool takes_game(const std::vector<std::string>& takes, const std::string& game) 
 }
 
 PickerShape picker_shape(const std::vector<std::string>& takes) {
+    const bool gba = std::any_of(takes.begin(), takes.end(), [](const std::string& g) { return is_gen3_format(format_for_game(g)); });
+    if (gba) return PickerShape{kPorts, NothingText::GameBoyAdvance};
     return PickerShape{kPorts, takes_gen2(takes) ? NothingText::AnyGameBoy : NothingText::Gen1};
 }
 

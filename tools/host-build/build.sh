@@ -64,6 +64,7 @@ fetch_inputs
 unpack_siv3d
 stage_project
 stage_assets
+stage_vc_runtime 0 | tee -a "$LOG"
 
 stage_done prepare
 

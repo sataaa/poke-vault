@@ -39,6 +39,10 @@ bool parse(const std::vector<uint8_t>& flash, gen1::Info* out);
 // 386 species, the same place in every Gen 3 game), or -1 when the save is not valid.
 int owned_count(const std::vector<uint8_t>& flash);
 
+// Whether the player has the National Pokédex (the Pokédex's National mark in the trainer section):
+// 1 yes, 0 no, -1 when the save is not valid.
+int national_dex(const std::vector<uint8_t>& flash);
+
 // True when the flash was never written: every byte the same (an erased chip is all 0xFF).
 bool never_saved(const std::vector<uint8_t>& flash);
 

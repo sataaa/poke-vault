@@ -7,7 +7,7 @@
 # build.sh, without WSL: no rsync (the build folder starts empty), cygpath instead of wslpath,
 # and Visual Studio found by vswhere. Runs host_tests.exe as build.sh does by default: no
 # reference saves, no ROMs folder, no game runtime. Then checks that the app folder holds the
-# app's own files and nothing else.
+# app's own files (and the Visual C++ runtime for Dolphin, from Visual Studio) and nothing else.
 #
 # Environment:
 #   PV_BUILD_DIR  downloads, unpacked SDK and template, generated project (required)
@@ -44,6 +44,8 @@ fetch_inputs
 unpack_siv3d
 stage_project
 stage_assets
+# The release ships the Visual C++ runtime for Dolphin: a build without it (14.51 or newer) fails.
+stage_vc_runtime 1
 
 # Build: what build.sh builds by default (the app, its firewall helper, the by-hand firewall
 # check and the unit tests), with the pinned MSVC toolset.
@@ -81,7 +83,14 @@ games.json
 PokeVault.exe
 pv-firewall.exe
 runtime.json
-THIRD-PARTY-NOTICES.txt"
+THIRD-PARTY-NOTICES.txt
+vc-runtime/manifest.sha256
+vc-runtime/msvcp140.dll
+vc-runtime/msvcp140_1.dll
+vc-runtime/msvcp140_2.dll
+vc-runtime/msvcp140_atomic_wait.dll
+vc-runtime/vcruntime140.dll
+vc-runtime/vcruntime140_1.dll"
 GOT="$(cd "$APP" && find . -type f | sed 's|^\./||' | LC_ALL=C sort -f)"
 if [[ "$GOT" != "$(LC_ALL=C sort -f <<< "$EXPECTED")" ]]; then
     echo "the app folder holds other files than the app's own:" >&2

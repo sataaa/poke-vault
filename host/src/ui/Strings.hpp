@@ -564,6 +564,33 @@ enum class Str : int {
     // One game fullscreen (handheld menu)
     Fullscreen,
     LeaveFullscreen,
+    // GameCube
+    RomsZippedDisc,
+    RomsDiscPending,
+    RomsDiscOther,
+    GbaPortKicker,
+    GbaPortTitle,
+    GbaPortLead,
+    GbaPortNothing,
+    GbaPortNoBios,
+    GbaPortName,
+    GbaPortPill,
+    BoxWarnKicker,
+    BoxWarnTitle,
+    BoxWarnGo,
+    BoxWarnDex,
+    BoxWarnRewards,
+    RaOffForDisc,
+    SetGbaBios,
+    SetGbaBiosFound,
+    SetGbaBiosChosen,
+    SetGbaBiosNone,
+    SetGbaBiosChoose,
+    SetGbaBiosWrong,
+    GbaBiosFilter,
+    RaOffNoHash,
+    SetGbaBiosMissing,
+    SetGbaBiosNotBios,
     Count
 };
 

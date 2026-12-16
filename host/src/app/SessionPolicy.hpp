@@ -67,6 +67,19 @@ SessionEnd turn_off_end(bool exited_cleanly, bool commit_failed);
 // copy identical to the canonical save, which holds nothing worth keeping.
 bool should_quarantine(SessionEnd end, bool copy_differs_from_canonical);
 
+// A GameCube game (Dolphin). Its saves are set aside as with should_quarantine, except when the
+// game never ran (turned off while Dolphin was starting): then only saves that changed are.
+bool dolphin_set_aside(SessionEnd end, bool ran, bool changed);
+// Dolphin ending by itself while the game runs: exit code 0 is the player closing it (its saves
+// are stored as on a turn off), anything else a crash.
+bool dolphin_closed_by_player(uint32_t exit_code);
+// Once Dolphin has ended, its session folder is removed only when the account was scrubbed from
+// it and nothing in it is kept; otherwise it stays for the scrub at the next start.
+bool dolphin_remove_folder(bool scrubbed, bool keep);
+// Achievements end (the note says so) when the account could not be scrubbed or the folder that
+// held it could not be removed.
+bool dolphin_achievements_ended(bool had_account, bool scrubbed, bool removed);
+
 // A game turned off to start again on the other core (for the cable, or back to the Super Game
 // Boy) starts again only after a clean turn off (its save stored, or turned off before it ran):
 // a failed store, a killed game or a crash ends it as any other turn off would, and nothing starts.

@@ -98,6 +98,13 @@
 //                token only in the request bodies) and shows Red's list at 1280x720; an unlock line written into
 //                the running game's log comes up as a toast clear of every screen and marks the list; Sign out
 //                removes the view's file
+//   gamecube     Colosseum in Dolphin (--runtime-dir with Dolphin in its dolphin folder, --roms with the discs):
+//                muted, achievements off, hotkeys unbound; the TV window owned, borderless, 4:3 on the TV, only ever
+//                seen there, hidden under the host menu; closing the app leaves no process or lock and stores the
+//                memory card file
+//   gamecube-gba Box with a copy of --save-b (a Ruby save) in port 2 (the ROMs folder holding Ruby and the BIOS): the
+//                built-in Game Boy Advance on port 2, Ruby's ROM in place, the BIOS and the -2.sav copy in the session;
+//                its window owned beside the TV under the app's layer; a right-click opens no menu; the save back unchanged
 //   (motion --games reads the games from --roms)
 //
 // link-check journey (the same program, below): one library from a fresh install through every leg,
@@ -154,6 +161,7 @@
 #include "Gen3Player.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
+#include "app/DolphinSession.hpp"
 #include "app/Gen3Save.hpp"
 #include "app/N64Stage.hpp"
 #include "app/Pokedex.hpp"
@@ -191,7 +199,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -250,6 +258,8 @@ public:
             else if (o.what == "gen2-link") gen2_link();
             else if (o.what == "gen3") gen3();
             else if (o.what == "gen3-start") gen3_start();
+            else if (o.what == "gamecube") gamecube();
+            else if (o.what == "gamecube-gba") gamecube_gba();
             else if (o.what == "onboarding") {
                 plain();
                 enter_on_name();
@@ -635,9 +645,9 @@ private:
         settings_walk(w, 1920, 720); // wide and low
         close_normally(w, 30);
         const std::string log = text_of(paths.host_log());
-        require(log.find("settings row 6: ROMs folder") != std::string::npos && log.find("settings row 7: Game runtime") != std::string::npos &&
-                    log.find("settings row 8: RetroAchievements") != std::string::npos,
-                "host.log does not name the ROMs folder, Game runtime and RetroAchievements rows");
+        require(log.find("settings row 6: ROMs folder") != std::string::npos && log.find("settings row 7: Game Boy Advance BIOS") != std::string::npos &&
+                    log.find("settings row 8: Game runtime") != std::string::npos && log.find("settings row 9: RetroAchievements") != std::string::npos,
+                "host.log does not name the ROMs folder, Game Boy Advance BIOS, Game runtime and RetroAchievements rows");
         say("PASS window settings: every Settings row (ROMs folder, Game runtime and RetroAchievements among them) reached by the keys and fully "
             "visible at 1280x720 and 1920x720");
     }
@@ -820,6 +830,58 @@ private:
         }
     }
 
+    // Everything under HKCU\Software\Dolphin Emulator (the player's own Dolphin), read only: each key,
+    // and each value with its type and bytes. Never written or removed here.
+    static void registry_listing(HKEY key, const std::wstring& path, std::string* out) {
+        auto narrow = [](const std::wstring& w) { return platform::path_utf8(fs::path(w)); };
+        *out += "key " + narrow(path) + "\n";
+        for (DWORD i = 0;; i++) {
+            wchar_t name[16384];
+            DWORD name_len = 16384, type = 0, size = 0;
+            if (RegEnumValueW(key, i, name, &name_len, NULL, &type, NULL, &size) != ERROR_SUCCESS) break;
+            std::vector<BYTE> data(size + 2);
+            DWORD sz = size;
+            name_len = 16384;
+            RegEnumValueW(key, i, name, &name_len, NULL, &type, data.data(), &sz);
+            std::string hex;
+            for (DWORD b = 0; b < sz; b++) {
+                char h[3];
+                snprintf(h, sizeof h, "%02x", data[b]);
+                hex += h;
+            }
+            *out += "value " + narrow(path) + "\\" + narrow(std::wstring(name, name_len)) + " " + std::to_string(type) + " " + hex + "\n";
+        }
+        for (DWORD i = 0;; i++) {
+            wchar_t name[256];
+            DWORD name_len = 256;
+            if (RegEnumKeyExW(key, i, name, &name_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
+            HKEY sub = NULL;
+            if (RegOpenKeyExW(key, name, 0, KEY_READ, &sub) != ERROR_SUCCESS) continue;
+            registry_listing(sub, path + L"\\" + std::wstring(name, name_len), out);
+            RegCloseKey(sub);
+        }
+    }
+    static std::string dolphin_registry() {
+        HKEY key = NULL;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Dolphin Emulator", 0, KEY_READ, &key) != ERROR_SUCCESS) return "";
+        std::string out;
+        registry_listing(key, L"Dolphin Emulator", &out);
+        RegCloseKey(key);
+        return out;
+    }
+    // Dolphin makes the empty key HKCU\Software\Dolphin Emulator\dolphin-emu even with its own user
+    // folder: that alone may be new; nothing else under the player's Dolphin key may change.
+    static bool dolphin_registry_kept(const std::string& before, const std::string& after) {
+        if (after == before) return true;
+        const std::string added = "key Dolphin Emulator\\dolphin-emu\n";
+        if (before.find(added) != std::string::npos || after.find("Dolphin Emulator\\dolphin-emu\\") != std::string::npos) return false;
+        std::string b = before.empty() ? "key Dolphin Emulator\n" : before, a = after;
+        const size_t at = a.find(added);
+        if (at == std::string::npos) return false;
+        a.erase(at, added.size());
+        return a == b;
+    }
+
     // Every file under `dir`: name, size and time, to see that nothing changed.
     static std::string listing(const fs::path& dir) {
         std::string s;
@@ -954,6 +1016,29 @@ private:
         const bool ok = QueryFullProcessImageNameW(h, 0, name, &n) != 0;
         CloseHandle(h);
         return ok && _wcsicmp(fs::path(name).filename().c_str(), L"retroarch.exe") == 0;
+    }
+
+    // A game's process: RetroArch, or Dolphin for a GameCube game.
+    static bool is_game_process(DWORD pid) {
+        if (is_retroarch(pid)) return true;
+        const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!h) return false;
+        wchar_t name[MAX_PATH] = {};
+        DWORD n = MAX_PATH;
+        const bool ok = QueryFullProcessImageNameW(h, 0, name, &n) != 0;
+        CloseHandle(h);
+        return ok && _wcsicmp(fs::path(name).filename().c_str(), L"dolphin.exe") == 0;
+    }
+
+    // The Dolphin the app started (in the app's job, so in this program's too).
+    DWORD dolphin_pid(int seconds) const {
+        const auto at = Clock::now();
+        for (;;) {
+            for (DWORD pid : job_pids())
+                if (pid != m_pid && is_game_process(pid) && !is_retroarch(pid)) return pid;
+            if (seconds_since(at) > seconds) return 0;
+            Sleep(20);
+        }
     }
 
     // The RetroArch the app started (it is in the app's job, so in this program's too).
@@ -1115,7 +1200,7 @@ private:
         bool retroarch(DWORD pid) {
             auto it = m_ra.find(pid);
             if (it != m_ra.end()) return it->second;
-            return m_ra[pid] = is_retroarch(pid);
+            return m_ra[pid] = is_game_process(pid);
         }
         void note(const WinState& s, bool from_event) {
             if (!can_be_seen(s)) return;
@@ -4011,6 +4096,296 @@ private:
             "a save without a block returns without one");
     }
 
+    // The windows that can be seen on the check's desktop: the app's, Dolphin's; one taskbar button.
+    struct GcWindows {
+        HWND tv = NULL, gba = NULL, cover = NULL;
+    };
+    GcWindows gamecube_windows(HWND app, DWORD dolphin) {
+        struct All {
+            std::vector<WinState> v;
+        } all;
+        EnumDesktopWindows(
+            m_desk,
+            [](HWND h, LPARAM p) -> BOOL {
+                const WinState s = state_of(h);
+                if (can_be_seen(s)) ((All*)p)->v.push_back(s);
+                return TRUE;
+            },
+            (LPARAM)&all);
+        GcWindows out;
+        int taskbar = 0;
+        for (const WinState& s : all.v) {
+            say("  visible window: pid %lu %s", s.pid, describe(s).c_str());
+            require(s.pid == m_pid || s.pid == dolphin, "a window of another program is visible: " + describe(s));
+            const bool button = (s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)));
+            if (button) {
+                taskbar++;
+                require(s.w == app, "a window other than Poke Vault's could have a taskbar button");
+            }
+            wchar_t cls[64] = {};
+            GetClassNameW(s.w, cls, 64);
+            if (s.pid == m_pid && wcscmp(cls, L"PokeVaultGbaCover") == 0) out.cover = s.w;
+            if (s.pid != dolphin) continue;
+            wchar_t t[128] = {};
+            GetWindowTextW(s.w, t, 128);
+            require(s.owner == app && (s.ex & WS_EX_TOOLWINDOW) && !(s.style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)),
+                    "a Dolphin window is not the app's own, borderless: " + describe(s));
+            if (wcsncmp(t, L"GBA2", 4) == 0) out.gba = s.w;
+            else {
+                require(!out.tv, "Dolphin shows more than one TV window");
+                out.tv = s.w;
+            }
+        }
+        require(taskbar == 1, std::to_string(taskbar) + " windows could have a taskbar button");
+        return out;
+    }
+
+    // A GameCube game in Dolphin (--runtime-dir with Dolphin, --roms with the discs): Colosseum alone,
+    // muted, achievements off. Its window opens minimised, is the app's own, borderless, and is only
+    // ever seen exactly over the TV; it gives way to a still under the host menu; Turn off by closing
+    // the app leaves no process, stores the memory card file Colosseum makes and leaves no lock.
+    void gamecube() {
+        m_own_appdata = true;
+        fresh_profile(true);
+        const std::string runtime_before = listing(runtime_dir()), roms_before = listing(o.roms);
+        FlashWatch watch(m_desk ? m_desk : (m_desk = CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL)));
+        watch.start();
+        const std::string registry_before = dolphin_registry();
+        HWND w = start(L" --play pokecolosseum --mute --then-open wait-45,menu-1");
+        const auto t0 = Clock::now();
+        std::string log = wait_log("TV picture shown", 120);
+        say("  the TV picture was shown %.1f s after the app started", seconds_since(t0));
+        const DWORD dp = dolphin_pid(1);
+        require(dp != 0, "no Dolphin is running");
+        // The disc by its game ID and hash, whatever its file is called.
+        bool told = false;
+        for (size_t at = log.find("disc "); at != std::string::npos && !told; at = log.find("disc ", at + 1)) {
+            const std::string line = log.substr(at, log.find('\n', at) - at);
+            told = line.find(": GC6E01 rev 0, RetroAchievements hash d38a3d49467f2271f8106ba340fc5b56") != std::string::npos;
+        }
+        require(told, "DolphinTool did not tell the Colosseum disc (GC6E01) and its hash");
+        const fs::path user = paths.sessions() / "pokecolosseum-1" / "User";
+        // Dolphin writes its config files again as it starts, with CRLF line ends.
+        auto ini_text = [](const fs::path& f) {
+            std::string t = text_of(f);
+            t.erase(std::remove(t.begin(), t.end(), '\r'), t.end());
+            return t;
+        };
+        const std::string ini = ini_text(user / "Config" / "Dolphin.ini"), ra = ini_text(user / "Config" / "RetroAchievements.ini");
+        for (const char* kv : {"SIDevice0 = 6\n", "SIDevice1 = 0\n", "CPUThread = False\n", "Muted = True\n", "UsePanicHandlers = False\n",
+                               "PermissionAsked = True\n", "SlotA = 8\n"})
+            require(ini.find(kv) != std::string::npos, std::string("Dolphin.ini lacks ") + kv);
+        require(ra.find("Enabled = False") != std::string::npos && ra.find("ApiToken") == std::string::npos, "achievements are not off");
+        require(ini_text(user / "Config" / "Hotkeys.ini") == "[Hotkeys]\nDevice = DInput/0/Keyboard Mouse\n", "Dolphin's hotkeys are bound");
+        Sleep(1500);
+        GcWindows gw = gamecube_windows(w, dp);
+        require(gw.tv != NULL && gw.gba == NULL, "not exactly one TV window");
+        const WinState ts = state_of(gw.tv);
+        const int tw = ts.r.right - ts.r.left, th = ts.r.bottom - ts.r.top;
+        require(std::abs(tw * 3 - th * 4) <= 4, "the TV window is not 4:3");
+        POINT origin{0, 0};
+        ClientToScreen(w, &origin);
+        RECT client{};
+        GetClientRect(w, &client);
+        require(std::abs(ts.r.left - origin.x + tw / 2 - client.right / 2) <= 2, "the TV window is not on the TV in the middle");
+        require(capture(w, "gamecube-live-host"), "the app's picture is empty");
+        game_picture(gw.tv, "gamecube-tv");
+        say("  the TV window: %dx%d (4:3) owned, borderless, on the TV (gamecube-tv.png)", tw, th);
+        // The host menu: the TV window gives way to its still.
+        log = wait_log("menu label '", 60);
+        Sleep(800);
+        require(!can_be_seen(state_of(gw.tv)), "the TV window can still be seen under the host menu");
+        require(capture(w, "gamecube-menu"), "the menu picture is empty");
+        say("  host menu open: the TV window is hidden, the still drawn in its place (gamecube-menu.png)");
+        // Closing the app turns the game off.
+        close_normally(w, 60);
+        watch.stop();
+        const auto seen = watch.seen();
+        require(!seen.empty(), "the watch never saw the TV window");
+        for (const auto& v : seen)
+            if (!EqualRect(&v.s.r, &ts.r) || v.s.owner != w || !(v.s.ex & WS_EX_TOOLWINDOW) || (v.s.style & (WS_CAPTION | WS_THICKFRAME)))
+                throw Failure("a Dolphin window could be seen at " + std::to_string(v.t) + " s outside the TV or not as the app's: " +
+                              describe(v.s));
+        say("  no flash: a Dolphin window could be seen %zu times, always exactly on the TV", seen.size());
+        log = text_of(paths.host_log());
+        require(log.find("[pokecolosseum-1] session ended (1, problem 0), committed=1") != std::string::npos,
+                "the session did not end clean (see host.log)");
+        app::SaveLibrary after(paths);
+        std::string err;
+        after.load(&err);
+        const std::string card = after.cartridge_save("pokecolosseum");
+        const auto bytes = read_file(after.canonical_path(card));
+        // Colosseum makes its save only when a player answers it: a stored file must be Colosseum's.
+        require(bytes.empty() || (app::gci_size_ok(bytes.size()) && app::dolphin::gci_game_code(bytes) == "GC6E"),
+                "the stored memory card file is not Colosseum's (" + after.canonical_path(card).string() + ")");
+        no_locks_left();
+        require(listing(runtime_dir()) == runtime_before, "something in the game runtime folder changed");
+        require(listing(o.roms) == roms_before, "something in the ROMs folder changed");
+        require(dolphin_registry_kept(registry_before, dolphin_registry()),
+                "something under HKCU\\Software\\Dolphin Emulator changed beyond Dolphin's empty dolphin-emu key");
+        say("  turned off by closing the app: no process left, memory card file in the library: %zu bytes, no lock", bytes.size());
+        say("  the registry: nothing under HKCU\\Software\\Dolphin Emulator changed but Dolphin's empty dolphin-emu key");
+        say("PASS window gamecube");
+    }
+
+    // Pokémon Box with a Game Boy Advance in port 2 (--runtime-dir with Dolphin, --roms with Box, Ruby
+    // and the player's BIOS, --save-b a Ruby save to copy): the session gets the built-in Game Boy
+    // Advance in port 2 with Ruby's ROM in place, the BIOS and a copy of the save named as Dolphin
+    // looks for it; the Game Boy Advance window is the app's own beside the TV with the app's layer
+    // over it, which keeps right-clicks from its menu; after the app closes the save is back unchanged
+    // and unlocked. Muted, achievements off; Box finding the Game Boy Advance is a check by hand.
+    void gamecube_gba() {
+        m_own_appdata = true;
+        require(!o.save_b.empty() && fs::is_regular_file(o.save_b), "--save-b: a Ruby save to copy");
+        fresh_profile(true);
+        std::string err;
+        std::string ruby_save;
+        {
+            const auto text = read_file(o.app / "games.json");
+            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+            app::InstalledGame ruby;
+            for (const auto& g : catalog)
+                if (g.id == "pokeruby") ruby.game = g;
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed({ruby});
+            require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
+            if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
+        }
+        const auto before = read_file(o.save_b);
+        const std::string runtime_before = listing(runtime_dir()), roms_before = listing(o.roms);
+        const std::string registry_before = dolphin_registry();
+        // Every point is checked and said; the run fails at the end when any failed (one run shows them all).
+        std::vector<std::string> failed;
+        auto check = [&](bool ok, const std::string& what) {
+            say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+            if (!ok) failed.push_back(what);
+            return ok;
+        };
+        auto ini_text = [](const fs::path& f) {
+            std::string t = text_of(f); // CRLF once Dolphin has written it again
+            t.erase(std::remove(t.begin(), t.end(), '\r'), t.end());
+            return t;
+        };
+        HWND w = start(L" --play pokeboxrs --pak " + wide(ruby_save) + L" --mute");
+        const auto t0 = Clock::now();
+        std::string log = wait_log("Game Boy Advance screen shown", 120);
+        say("  the Game Boy Advance screen was shown %.1f s after the app started", seconds_since(t0));
+        const DWORD dp = dolphin_pid(1);
+        require(dp != 0, "no Dolphin is running");
+        const fs::path user = paths.sessions() / "pokeboxrs-1" / "User";
+        const std::string ini = ini_text(user / "Config" / "Dolphin.ini");
+        check(ini.find("SIDevice1 = 13\n") != std::string::npos && ini.find("= 5\n") == std::string::npos,
+              "port 2 is the built-in Game Boy Advance (13), never the one that listens (5)");
+        check(ini.find("Rom2 = ") != std::string::npos && ini.find("Ruby Version") != std::string::npos, "Ruby's ROM is in port 2, in place");
+        check(read_file(user / "GBA" / "gba_bios.bin").size() == 16384, "the BIOS is in the session");
+        const fs::path sav = user / "GBA" / "Saves" / "Pokemon - Ruby Version (USA, Europe) (Rev 2)-2.sav";
+        check(fs::is_regular_file(sav) && fs::file_size(sav) == 131072, "the save copy is " + sav.filename().string() + " (128 KiB)");
+        check(ini_text(user / "Config" / "RetroAchievements.ini").find("Enabled = False") != std::string::npos, "achievements are off");
+        Sleep(2000);
+        // The windows that can be seen: the app's, Dolphin's TV and Game Boy Advance, the app's layer.
+        struct All {
+            std::vector<WinState> v;
+        } all;
+        EnumDesktopWindows(
+            m_desk,
+            [](HWND h, LPARAM p) -> BOOL {
+                const WinState s = state_of(h);
+                if (can_be_seen(s)) ((All*)p)->v.push_back(s);
+                return TRUE;
+            },
+            (LPARAM)&all);
+        HWND tv = NULL, gba = NULL, cover = NULL;
+        int taskbar = 0;
+        bool others = false;
+        for (const WinState& s : all.v) {
+            say("  visible window: pid %lu %s", s.pid, describe(s).c_str());
+            wchar_t t[128] = {}, cls[64] = {};
+            GetWindowTextW(s.w, t, 128);
+            GetClassNameW(s.w, cls, 64);
+            if (s.pid != m_pid && s.pid != dp) others = true;
+            if ((s.ex & WS_EX_APPWINDOW) || (!s.owner && !(s.ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)))) taskbar++;
+            if (s.pid == m_pid && wcscmp(cls, L"PokeVaultGbaCover") == 0) cover = s.w;
+            if (s.pid == dp) (wcsncmp(t, L"GBA2", 4) == 0 ? gba : tv) = s.w;
+        }
+        check(!others, "no window of another program is visible");
+        check(taskbar == 1, "one window could have a taskbar button (" + std::to_string(taskbar) + ")");
+        check(tv && gba && cover, "the TV, the Game Boy Advance and the app's layer over it are visible");
+        if (tv) {
+            const WinState ts = state_of(tv);
+            const int tw = ts.r.right - ts.r.left, th = ts.r.bottom - ts.r.top;
+            check(ts.owner == w && (ts.ex & WS_EX_TOOLWINDOW) && !(ts.style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)),
+                  "the TV window is the app's own, borderless");
+            check(std::abs(tw * 3 - th * 4) <= 4, "the TV window is 4:3 (" + std::to_string(tw) + "x" + std::to_string(th) + ")");
+            POINT origin{0, 0};
+            ClientToScreen(w, &origin);
+            RECT client{};
+            GetClientRect(w, &client);
+            check(std::abs(ts.r.left - origin.x + tw / 2 - client.right / 2) <= 2, "the TV window is on the TV in the middle");
+            game_picture(tv, "gamecube-gba-tv");
+        }
+        if (gba) {
+            const WinState gs = state_of(gba);
+            const int gwid = gs.r.right - gs.r.left, ghgt = gs.r.bottom - gs.r.top;
+            check(gs.owner == w && (gs.ex & WS_EX_TOOLWINDOW) && !(gs.style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU)),
+                  "the Game Boy Advance window is the app's own, borderless");
+            check(gwid * 2 == ghgt * 3, "the Game Boy Advance window is 3:2 (" + std::to_string(gwid) + "x" + std::to_string(ghgt) + ")");
+            if (tv) {
+                RECT tvr = state_of(tv).r, both{};
+                check(!IntersectRect(&both, &tvr, &gs.r), "the Game Boy Advance screen is beside the TV, not over it");
+            }
+            game_picture(gba, "gamecube-gba-screen");
+            if (cover) {
+                const WinState cs = state_of(cover);
+                check(EqualRect(&gs.r, &cs.r) && cs.owner == gba && (cs.ex & WS_EX_NOACTIVATE), "the app's layer covers the Game Boy Advance exactly");
+                // A right-click on it: the layer takes it, no menu of Dolphin's opens.
+                const LPARAM at = MAKELPARAM(gwid / 2, ghgt / 2);
+                SendMessageW(cover, WM_RBUTTONDOWN, MK_RBUTTON, at);
+                SendMessageW(cover, WM_RBUTTONUP, 0, at);
+                Sleep(800);
+                int menus = 0;
+                EnumDesktopWindows(
+                    m_desk,
+                    [](HWND h, LPARAM p) -> BOOL {
+                        wchar_t c[32] = {};
+                        GetClassNameW(h, c, 32);
+                        if (IsWindowVisible(h) && wcscmp(c, L"#32768") == 0) ++*(int*)p;
+                        return TRUE;
+                    },
+                    (LPARAM)&menus);
+                check(text_of(paths.host_log()).find("kept from its menu") != std::string::npos && menus == 0,
+                      "a right-click on the Game Boy Advance screen is kept from Dolphin's menu");
+            }
+        }
+        require(capture(w, "gamecube-gba-host"), "the app's picture is empty");
+        close_normally(w, 60);
+        log = text_of(paths.host_log());
+        check(log.find("[pokeboxrs-1] session ended (1, problem 0), committed=1") != std::string::npos, "the session ended clean and stored");
+        app::SaveLibrary after(paths);
+        after.load(&err);
+        const auto back = read_file(after.canonical_path(ruby_save));
+        std::vector<uint8_t> a, b, fa, fb;
+        check(app::gen3::split(back, &a, &fa) && app::gen3::split(before, &b, &fb) && a == b, "Ruby's save is back unchanged");
+        const std::string card = after.cartridge_save("pokeboxrs");
+        const auto bytes = read_file(after.canonical_path(card));
+        say("  Box's memory card file in the library: %s", bytes.empty() ? "none (Box made no save without a player)" :
+            (std::to_string(bytes.size()) + " bytes, game code " + app::dolphin::gci_game_code(bytes)).c_str());
+        if (!bytes.empty()) check(app::gci_size_ok(bytes.size()) && app::dolphin::gci_game_code(bytes) == "GPXP", "the stored memory card file is Box's");
+        try {
+            no_locks_left();
+            check(true, "no lock and no session folder left");
+        } catch (const Failure& f) {
+            check(false, std::string("locks or session folders: ") + f.what());
+        }
+        check(!fs::exists(o.data / "appdata" / "Dolphin Emulator"), "nothing was written to APPDATA's Dolphin Emulator");
+        check(dolphin_registry_kept(registry_before, dolphin_registry()),
+              "nothing under HKCU\\Software\\Dolphin Emulator changed but Dolphin's empty dolphin-emu key");
+        check(listing(runtime_dir()) == runtime_before, "nothing in the game runtime folder changed");
+        check(listing(o.roms) == roms_before, "nothing in the ROMs folder changed");
+        require(failed.empty(), std::to_string(failed.size()) + " point(s) failed, see above");
+        say("PASS window gamecube-gba");
+    }
+
     // Stadium in the game runtime (Mupen64Plus-Next on Vulkan) with Red's save in the Transfer Pak:
     // the gate (an owned window with the game's picture, following the app, a still under the menu),
     // the stage (hard links into the ROM cache, the cartridge's copy), what is stored, No thanks,
@@ -5814,7 +6189,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -5893,6 +6268,9 @@ int window_main(int argc, char** argv) {
         o.roms.empty())
         return usage_window("--roms is needed: the games are read from the ROMs folder");
     if (o.what == "gba" && o.runtime.empty()) return usage_window("gba needs --runtime-dir (an installed game runtime with mGBA)");
+    if ((o.what == "gamecube" || o.what == "gamecube-gba") && (o.runtime.empty() || o.roms.empty()))
+        return usage_window("gamecube and gamecube-gba need --runtime-dir (a game runtime with Dolphin in its dolphin folder) and --roms");
+    if (o.what == "gamecube-gba" && o.save_b.empty()) return usage_window("gamecube-gba needs --save-b (a Ruby save to copy)");
     if (o.what == "looks" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("looks needs --save-a (Red's save, Blue's beside it unless --save-b), --runtime-dir (with mGBA and gpSP under the firewall's block rule) and --roms");
     if ((o.what == "gen3" || o.what == "gen3-start") && (o.gen3_saves.empty() || o.runtime.empty() || o.roms.empty()))

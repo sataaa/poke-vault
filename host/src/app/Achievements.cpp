@@ -50,7 +50,10 @@ std::string value_of_line(const std::string& line) {
     return v;
 }
 
-bool secret_key(const std::string& k) { return k == "cheevos_username" || k == "cheevos_token" || k == "cheevos_password"; }
+// RetroArch's keys, and Dolphin's (RetroAchievements.ini: Username, ApiToken).
+bool secret_key(const std::string& k) {
+    return k == "cheevos_username" || k == "cheevos_token" || k == "cheevos_password" || k == "ApiToken" || k == "Username";
+}
 
 // Appends `s` form-encoded; `out` must have room (no reallocation).
 void append_encoded(std::string& out, const std::string& s) {
@@ -89,7 +92,7 @@ bool has_ext(const fs::path& p, std::initializer_list<const char*> exts) {
 }
 
 // A file that may be a config or a copy of one, and one that may be a log.
-bool config_like(const fs::path& p) { return has_ext(p, {".cfg", ".cfg.tmp", ".cfg.bak", ".opt", ".bak", ".tmp"}); }
+bool config_like(const fs::path& p) { return has_ext(p, {".cfg", ".cfg.tmp", ".cfg.bak", ".opt", ".bak", ".tmp", ".ini"}); }
 bool log_like(const fs::path& p) { return has_ext(p, {".log", ".log.tmp", ".txt"}); }
 
 bool scrub_dir_locked(const fs::path& dir, const std::string& token, bool may_remove, std::string* err) {

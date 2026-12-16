@@ -507,7 +507,9 @@ inline void test_progress_file() {
     int with_md5 = 0;
     for (const auto& gm : games)
         for (const auto& a : gm.accepted) with_md5 += a.rom_md5.size() == 32 ? 1 : 0;
-    CHECK(with_md5 == (int)games.size());
+    int cartridges = 0;
+    for (const auto& gm : games) cartridges += gm.gamecube() ? 0 : 1;
+    CHECK(with_md5 == cartridges); // GameCube discs are known by their own hash (see the disc tests)
     if (!games.empty() && !games[0].accepted.empty()) CHECK(games[0].accepted[0].rom_md5 == "3d45c1ee9abd5738df46d2bdda8b57dc");
     // Read in lower case; a hash of another length is none.
     std::string text = platform::read_text(games_json_path);

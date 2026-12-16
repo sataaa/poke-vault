@@ -93,6 +93,90 @@ stage_assets() {
     cp "$HERE/THIRD-PARTY-NOTICES.txt" "$STAGE/"
 }
 
+# The Microsoft Visual C++ runtime Dolphin needs, copied unchanged from Visual Studio's
+# redistributable folder (VC\Redist\MSVC\<version>\x64\Microsoft.VC14x.CRT) into $STAGE/vc-runtime,
+# with manifest.sha256 (each file's SHA-256, sha256sum's binary form) that the app checks before
+# it copies a file beside Dolphin.exe. Only version 14.51 or newer (the runtime the pinned Dolphin
+# was built with) is taken. PV_VC_REDIST_DIR, when set, is a folder collect_vc_redist filled (the
+# CI's vc-runtime job, on a runner with a newer Visual Studio): it is taken first, with the same
+# checks. With none: required (1) fails the build; otherwise the app folder has no copy and
+# Dolphin uses the runtime installed on the PC.
+VC_RUNTIME_FILES="msvcp140.dll msvcp140_1.dll msvcp140_2.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll"
+VC_RUNTIME_MIN=14.51
+
+vc_version_ok() { # vc_version_ok <version>: 14.51 or newer
+    [[ "$1" =~ ^[0-9]+\.[0-9]+ ]] && [[ "$(printf '%s\n%s\n' "$VC_RUNTIME_MIN" "$1" | sort -V | head -1)" == "$VC_RUNTIME_MIN" ]]
+}
+
+# The newest redistributable folder of Visual Studio, 14.51 or newer: "<version> <folder>", or nothing.
+find_vc_redist() {
+    local best="" best_ver="" dir ver
+    for dir in /mnt/c/Program\ Files*/Microsoft\ Visual\ Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT \
+               /c/Program\ Files*/Microsoft\ Visual\ Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT; do
+        [[ -d "$dir" ]] || continue
+        ver="$(basename "$(dirname "$(dirname "$dir")")")"
+        vc_version_ok "$ver" || continue
+        if [[ -z "$best_ver" || "$(printf '%s\n%s\n' "$best_ver" "$ver" | sort -V | tail -1)" == "$ver" ]]; then best="$dir" best_ver="$ver"; fi
+    done
+    [[ -n "$best" ]] && echo "$best_ver $best"
+    return 0
+}
+
+# Copies the six files of the newest redistributable into <folder>, with version.txt, and logs each
+# file's version and SHA-256. Fails without one.
+collect_vc_redist() { # collect_vc_redist <folder>
+    local out="$1" found ver dir f fv
+    found="$(find_vc_redist)"
+    [[ -n "$found" ]] || { echo "no Visual C++ redistributable $VC_RUNTIME_MIN or newer in Visual Studio's VC\\Redist\\MSVC folder" >&2; exit 1; }
+    ver="${found%% *}" dir="${found#* }"
+    mkdir -p "$out"
+    echo "vc-runtime: version $ver from $dir"
+    for f in $VC_RUNTIME_FILES; do
+        [[ -f "$dir/$f" ]] || { echo "vc-runtime: $dir has no $f" >&2; exit 1; }
+        cp "$dir/$f" "$out/$f"
+        fv=""
+        if command -v powershell.exe >/dev/null 2>&1; then
+            fv="$(powershell.exe -NoProfile -Command "(Get-Item -LiteralPath '$(cygpath -w "$out/$f" 2>/dev/null || echo "$out/$f")').VersionInfo.FileVersion" | tr -d '\r')"
+        fi
+        echo "vc-runtime: $f ${fv:-?} $(sha256sum "$out/$f" | cut -d' ' -f1)"
+    done
+    echo "$ver" > "$out/version.txt"
+}
+
+stage_vc_runtime() { # stage_vc_runtime <required: 0 or 1>
+    local required="$1" src="" ver="" found f
+    rm -rf "$STAGE/vc-runtime"
+    if [[ -n "${PV_VC_REDIST_DIR:-}" ]]; then
+        src="$PV_VC_REDIST_DIR"
+        command -v cygpath >/dev/null 2>&1 && src="$(cygpath -u "$src")"
+        ver="$(tr -d '\r\n' < "$src/version.txt" 2>/dev/null || true)"
+        if ! vc_version_ok "$ver"; then
+            echo "vc-runtime: $src holds version '${ver:-none}', not $VC_RUNTIME_MIN or newer" >&2
+            exit 1
+        fi
+    else
+        found="$(find_vc_redist)"
+        if [[ -n "$found" ]]; then ver="${found%% *}" src="${found#* }"; fi
+    fi
+    if [[ -z "$src" ]]; then
+        if [[ "$required" == 1 ]]; then
+            echo "no Visual C++ redistributable $VC_RUNTIME_MIN or newer in Visual Studio's VC\\Redist\\MSVC folder (nor PV_VC_REDIST_DIR)" >&2
+            exit 1
+        fi
+        echo "vc-runtime: no Visual C++ redistributable $VC_RUNTIME_MIN or newer found; the app folder gets no copy (Dolphin uses the PC's runtime)"
+        return 0
+    fi
+    mkdir -p "$STAGE/vc-runtime"
+    echo "vc-runtime: version $ver from $src"
+    for f in $VC_RUNTIME_FILES; do
+        [[ -f "$src/$f" ]] || { echo "vc-runtime: $src has no $f" >&2; exit 1; }
+        cp "$src/$f" "$STAGE/vc-runtime/$f"
+    done
+    # shellcheck disable=SC2086 # the file names, one word each
+    (cd "$STAGE/vc-runtime" && sha256sum -b $VC_RUNTIME_FILES > manifest.sha256)
+    sed 's/^/vc-runtime: /' "$STAGE/vc-runtime/manifest.sha256"
+}
+
 # The app folder: the app's own files and nothing else (no game runtime, no game content).
 install_app() { # install_app <app folder>
     local app="$1"
@@ -101,7 +185,8 @@ install_app() { # install_app <app folder>
     cp "$PROJ/out/pv-firewall/pv-firewall.exe" "$app/pv-firewall.exe"
     cp "$REPO/protocol/games.json" "$app/games.json"
     cp "$REPO/protocol/runtime.json" "$app/runtime.json"
-    rm -rf "$app/assets"
+    rm -rf "$app/assets" "$app/vc-runtime"
     cp -R "$STAGE/assets" "$app/assets"
+    if [[ -d "$STAGE/vc-runtime" ]]; then cp -R "$STAGE/vc-runtime" "$app/vc-runtime"; fi
     cp "$STAGE/THIRD-PARTY-NOTICES.txt" "$app/"
 }

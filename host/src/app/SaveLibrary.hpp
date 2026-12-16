@@ -42,7 +42,9 @@ struct SaveRecord {
 // Stadium: the 1 Mbit FlashRAM of the Nintendo 64 cartridge. It is only known by its game.
 // Gen 3: the 128 KiB flash of a Game Boy Advance cartridge, with mGBA's 16-byte clock footer
 // after it for Ruby, Sapphire and Emerald once their clock was stored.
-enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium, RubySapphire, Emerald, FireRedLeafGreen };
+// GameCube: the game's file from its memory card, as a .gci (Dolphin's memory card folder holds one
+// per game). Only known by its game.
+enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium, RubySapphire, Emerald, FireRedLeafGreen, GameCube };
 constexpr size_t kStadiumSaveSize = 0x20000;
 // The format of a whole Game Boy save file, with or without a clock block.
 SaveFormat detect_format(const std::vector<uint8_t>& file);
@@ -51,6 +53,10 @@ SaveFormat format_for_game(const std::string& game_id);
 // A Nintendo 64 game has exactly one save, in its own folder. It is no part of the
 // saves folder and never listed, imported, exported, swapped or deleted.
 bool has_own_save(const std::string& game_id);
+// A GameCube memory card file: its 64-byte directory entry and whole 8 KiB blocks.
+bool gci_size_ok(size_t size);
+// And its block count (big-endian at 0x38) matches its length.
+bool gci_blocks_ok(const std::vector<uint8_t>& gci);
 // Ruby, Sapphire, Emerald, FireRed and LeafGreen: a Game Boy Advance save.
 bool is_gen3_format(SaveFormat f);
 // Ruby, Sapphire and Emerald: their cartridge has a clock, kept after the flash.

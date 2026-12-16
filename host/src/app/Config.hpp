@@ -30,6 +30,7 @@ struct Config {
     Bindings bindings = default_bindings();
     std::string saves_dir; // empty: the default saves folder under the data root
     std::string roms_folder;  // the player's ROM dumps, read in place; empty: not chosen yet
+    std::string gba_bios;     // the player's Game Boy Advance BIOS chosen in Settings (a file or a .zip); empty: the scan's
     std::string old_games_folder; // read from an older version's "installRoot", never written back
     bool setup_done = false;  // the setup steps after the name were gone through once
     bool achievements_hardcore = true; // with a RetroAchievements account: hardcore (true) or casual

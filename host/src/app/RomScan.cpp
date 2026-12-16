@@ -23,13 +23,33 @@ std::string lower(std::string s) {
     return s;
 }
 
-bool candidate_name(const std::string& name) {
+std::string extension(const std::string& name) {
     const size_t dot = name.find_last_of('.');
-    if (dot == std::string::npos) return false;
-    const std::string ext = lower(name.substr(dot));
-    return ext == ".gb" || ext == ".gbc" || ext == ".gba" || ext == ".z64" || ext == ".n64" || ext == ".v64" ||
-           ext == ".zip";
+    return dot == std::string::npos ? std::string() : lower(name.substr(dot));
 }
+
+bool candidate_name(const std::string& name) {
+    const std::string ext = extension(name);
+    if (ext == ".bin") return lower(name).find("bios") != std::string::npos;
+    return ext == ".gb" || ext == ".gbc" || ext == ".gba" || ext == ".z64" || ext == ".n64" || ext == ".v64" ||
+           ext == ".zip" || disc_file(name);
+}
+
+std::string trim_line(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (unsigned char)s[a] <= ' ') a++;
+    while (b > a && (unsigned char)s[b - 1] <= ' ') b--;
+    return s.substr(a, b - a);
+}
+
+bool is_hex(const std::string& s) {
+    for (char c : s)
+        if (!std::isxdigit((unsigned char)c)) return false;
+    return !s.empty();
+}
+
+// The tail of a file that is too big to read whole: enough for a .zip's central directory.
+constexpr uint64_t kZipTail = 1u << 20;
 
 std::string revision(int v) {
     if (v <= 0 || v > 26) return v == 0 ? "" : "version " + std::to_string(v);
@@ -53,7 +73,79 @@ const CatalogGame* game_by_rom(const std::vector<CatalogGame>& catalog, const st
 
 } // namespace
 
-bool rom_candidate(const fs::path& file) { return candidate_name(path_utf8(file.filename())); }
+bool rom_candidate(const fs::path& file, uint64_t size) {
+    const std::string name = path_utf8(file.filename());
+    return candidate_name(name) || (size == kGbaBiosSize && extension(name) == ".bin");
+}
+
+bool plain_disc(const std::string& name) {
+    const std::string ext = extension(name);
+    return ext == ".iso" || ext == ".gcm";
+}
+
+bool read_plain_disc_header(const std::vector<uint8_t>& first, DiscHeader* out) {
+    if (first.size() < 8) return false;
+    std::string id((const char*)first.data(), 6);
+    for (char c : id)
+        if (!std::isalnum((unsigned char)c)) return false;
+    out->disc_id = id;
+    out->revision = first[7];
+    return true;
+}
+
+bool rom_entry_cacheable(const RomEntry& e) { return e.problem.empty() && (e.disc_id.empty() || e.game_id.empty() || !e.ra_hash.empty()); }
+
+bool disc_file(const std::string& name) {
+    const std::string ext = extension(name);
+    return ext == ".iso" || ext == ".gcm" || ext == ".rvz" || ext == ".gcz" || ext == ".ciso";
+}
+
+bool parse_disc_header(const std::string& text, DiscHeader* out) {
+    DiscHeader h;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = trim_line(text.substr(pos, end - pos));
+        pos = end + 1;
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string key = trim_line(line.substr(0, colon)), value = trim_line(line.substr(colon + 1));
+        if (key == "Game ID") h.disc_id = value;
+        else if (key == "Revision" && !value.empty() && value.size() < 4 && std::isdigit((unsigned char)value[0])) h.revision = std::stoi(value);
+    }
+    if (h.disc_id.size() != 6) return false;
+    for (char c : h.disc_id)
+        if (!std::isalnum((unsigned char)c)) return false;
+    h.ra_hash = out->ra_hash;
+    *out = h;
+    return true;
+}
+
+std::string parse_ra_hash(const std::string& text) {
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = lower(trim_line(text.substr(pos, end - pos)));
+        pos = end + 1;
+        if (line.size() == 32 && is_hex(line)) return line;
+    }
+    return "";
+}
+
+std::vector<std::string> zip_names_from_tail(const std::vector<uint8_t>& tail) {
+    std::vector<std::string> names;
+    // Central directory headers: "PK\1\2", the name's length at +28, the name at +46.
+    for (size_t i = 0; i + 46 <= tail.size(); i++) {
+        if (tail[i] != 'P' || tail[i + 1] != 'K' || tail[i + 2] != 1 || tail[i + 3] != 2) continue;
+        const size_t n = tail[i + 28] | (tail[i + 29] << 8);
+        if (n == 0 || i + 46 + n > tail.size()) continue;
+        names.emplace_back((const char*)&tail[i + 46], n);
+        i += 45 + n;
+    }
+    return names;
+}
 
 Resemblance resemble(const uint8_t* rom, size_t size) {
     Resemblance r;
@@ -134,7 +226,7 @@ Resemblance resemble(const uint8_t* rom, size_t size) {
 }
 
 RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::vector<CatalogGame>& catalog,
-                      const std::atomic<bool>* cancel) {
+                      const std::atomic<bool>* cancel, const DiscProbe* probe, const GbaBios* bios) {
     RomEntry e;
     e.path = rel;
     std::error_code ec;
@@ -143,8 +235,54 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         e.problem = "unreadable";
         return e;
     }
+    const std::string name = path_utf8(file.filename());
+    if (disc_file(name)) {
+        // A GameCube disc: DolphinTool reads its header and its RetroAchievements hash.
+        if (!probe || !*probe) {
+            e.problem = "pending";
+            return e;
+        }
+        DiscHeader h;
+        std::string why;
+        if (plain_disc(name)) {
+            // An .iso or .gcm: its game ID is read here, DolphinTool only computes its hash.
+            std::vector<uint8_t> first;
+            if (!platform::read_head(file, 8, &first) || !read_plain_disc_header(first, &h)) {
+                PV_LOG("disc %s: no game ID in its first bytes", rel.c_str());
+                e.problem = "damaged";
+                return e;
+            }
+        }
+        if (!(*probe)(file, &h, &why, cancel)) {
+            if (cancel && cancel->load()) {
+                e.problem = "cancelled";
+                return e;
+            }
+            PV_LOG("disc %s: %s", rel.c_str(), why.c_str());
+            e.problem = "damaged";
+            return e;
+        }
+        e.disc_id = h.disc_id;
+        e.disc_revision = h.revision;
+        e.ra_hash = h.ra_hash;
+        const AcceptedDisc* d = nullptr;
+        if (const CatalogGame* g = game_by_disc(catalog, h.disc_id, h.revision, &d)) {
+            e.game_id = g->id;
+            return e;
+        }
+        e.like_detail = h.disc_id; // not one of ours: its game ID is all there is to say
+        return e;
+    }
+    const bool zip_file = lower(path_utf8(file.extension())) == ".zip";
     if (e.size > kMaxRomFile) {
         e.problem = "too big";
+        if (zip_file) {
+            // A disc inside a .zip: Dolphin cannot read it there.
+            std::vector<uint8_t> tail;
+            if (platform::read_tail(file, kZipTail, &tail))
+                for (const std::string& n : zip_names_from_tail(tail))
+                    if (disc_file(n)) e.problem = "zipped disc";
+        }
         return e;
     }
     bool ok = false;
@@ -157,8 +295,15 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         e.problem = "cancelled";
         return e;
     }
-    const bool zip = lower(path_utf8(file.extension())) == ".zip";
+    const bool zip = zip_file;
+    auto is_bios = [&](const std::vector<uint8_t>& b) {
+        return bios && bios->size != 0 && b.size() == bios->size && platform::sha1_hex(b.data(), b.size()) == bios->sha1;
+    };
     if (!zip) {
+        if (is_bios(bytes)) {
+            e.bios = true;
+            return e;
+        }
         e.sha1 = platform::sha1_hex(bytes.data(), bytes.size());
         if (const CatalogGame* g = game_by_rom(catalog, e.sha1, bytes.size())) {
             e.game_id = g->id;
@@ -189,9 +334,15 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
                 }
         }
     bool damaged = false;
+    for (const platform::ZipEntry& z : entries)
+        if (disc_file(z.name)) {
+            e.problem = "zipped disc";
+            return e;
+        }
     for (const platform::ZipEntry& z : entries) {
         const std::string ln = lower(z.name);
-        if (ln.empty() || ln.back() == '/' || !candidate_name(ln) || (ln.size() >= 4 && ln.compare(ln.size() - 4, 4, ".zip") == 0)) continue;
+        const bool bios_sized = bios && bios->size != 0 && z.size == bios->size && extension(ln) == ".bin";
+        if (ln.empty() || ln.back() == '/' || (!candidate_name(ln) && !bios_sized) || (ln.size() >= 4 && ln.compare(ln.size() - 4, 4, ".zip") == 0)) continue;
         if (z.size > kMaxRomFile) continue;
         std::vector<uint8_t> rom;
         if (!platform::zip_read(bytes, z, kMaxRomFile, &rom, nullptr, cancel)) {
@@ -201,6 +352,13 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
             }
             damaged = true;
             continue;
+        }
+        if (is_bios(rom)) {
+            e.bios = true;
+            e.inner = z.name;
+            e.like.clear();
+            e.like_detail.clear();
+            return e;
         }
         const std::string sha1 = platform::sha1_hex(rom.data(), rom.size());
         if (const CatalogGame* g = game_by_rom(catalog, sha1, rom.size())) {
@@ -241,6 +399,8 @@ std::vector<InstalledGame> carts_from(const fs::path& folder, const std::vector<
         g.source.file = folder / path_from_utf8(it->second->path);
         g.source.inner = it->second->inner;
         g.source.sha1 = it->second->sha1;
+        g.disc_id = it->second->disc_id;
+        g.ra_hash = it->second->ra_hash;
         g.folder_missing = folder_missing;
         out.push_back(std::move(g));
     }
@@ -297,11 +457,11 @@ bool list_rom_files(const fs::path& folder, std::vector<RomFileStamp>* out, cons
             if (it.depth() >= kRomFolderDepth) it.disable_recursion_pending();
             continue;
         }
-        if (!d.is_regular_file(e2) || !rom_candidate(d.path())) continue;
+        if (!d.is_regular_file(e2)) continue;
         RomFileStamp s;
-        s.path = path_utf8(d.path().lexically_relative(folder));
         s.size = d.file_size(e2);
-        if (e2) continue;
+        if (e2 || !rom_candidate(d.path(), s.size)) continue;
+        s.path = path_utf8(d.path().lexically_relative(folder));
         const auto t = d.last_write_time(e2);
         if (e2) continue;
         s.mtime = std::to_string((long long)t.time_since_epoch().count());
@@ -338,10 +498,12 @@ void RomScanner::start(const std::string& folder, std::vector<RomEntry> cached, 
         m_listing.clear();
         for (const RomEntry& e : m_view.files) {
             m_listing.push_back(RomFileStamp{e.path, e.size, e.mtime});
-            if (e.problem.empty()) m_cache[folder + "|" + e.path + "|" + std::to_string(e.size) + "|" + e.mtime] = e;
+            if (rom_entry_cacheable(e)) m_cache[folder + "|" + e.path + "|" + std::to_string(e.size) + "|" + e.mtime] = e;
         }
         std::sort(m_listing.begin(), m_listing.end(), [](const RomFileStamp& a, const RomFileStamp& b) { return a.path < b.path; });
-        m_retry = false;
+        // Files the last run could not settle (a disc without its hash, one waiting for DolphinTool,
+        // an unreadable file) are looked at again.
+        m_retry = std::any_of(m_view.files.begin(), m_view.files.end(), [](const RomEntry& e) { return !rom_entry_cacheable(e); });
         m_known = scanned;
         m_kick = true;
         changed();
@@ -366,6 +528,27 @@ void RomScanner::cancel() {
         changed();
     }
     if (m_view.scanning && m_view.chosen) m_cancel = true;
+}
+
+void RomScanner::set_disc_probe(DiscProbe probe) {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_probe = std::move(probe);
+        m_probe_gen++;
+        m_retry = true; // discs that waited for it
+        m_kick = true;
+    }
+    m_cv.notify_all();
+}
+
+void RomScanner::set_file_hook(std::function<void(const RomEntry&)> hook) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_file_hook = std::move(hook);
+}
+
+void RomScanner::set_gba_bios(GbaBios bios) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_bios = std::move(bios);
 }
 
 RomFolderView RomScanner::view() const {
@@ -443,7 +626,12 @@ void RomScanner::run() {
 
 bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<RomFileStamp>& files) {
     std::vector<RomEntry> out;
-    bool retry = false;
+    bool retry = false, pending = false;
+    uint64_t probe_gen = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        probe_gen = m_probe_gen;
+    }
     const fs::path root = path_from_utf8(folder);
     const auto started = std::chrono::steady_clock::now();
     int read = 0;
@@ -459,16 +647,30 @@ bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<
             if (it != m_cache.end()) e = it->second, cached = true;
         }
         if (!cached) {
-            e = identify_rom(root / path_from_utf8(f.path), f.path, m_catalog, &m_cancel);
+            DiscProbe probe;
+            GbaBios bios;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                probe = m_probe;
+                bios = m_bios;
+            }
+            e = identify_rom(root / path_from_utf8(f.path), f.path, m_catalog, &m_cancel, &probe, &bios);
             if (e.problem == "cancelled") return false;
             e.size = f.size;
             e.mtime = f.mtime;
             read++;
             if (e.problem == "unreadable") retry = true; // perhaps still being copied: look again
-            else {
+            else if (e.problem == "pending") pending = true; // told once DolphinTool is there
+            else if (rom_entry_cacheable(e)) {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 m_cache[key] = e;
             }
+            std::function<void(const RomEntry&)> hook;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                hook = m_file_hook;
+            }
+            if (hook) hook(e);
         }
         out.push_back(e);
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -491,7 +693,8 @@ bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<
         m_view.files = out;
         m_view.missing = false;
         m_listing = files;
-        m_retry = retry;
+        // A probe that came while this scan ran is not lost: discs left waiting are looked at again.
+        m_retry = retry || (pending && m_probe_gen != probe_gen);
         m_known = true;
         if (!chosen && !arrived.empty()) {
             m_view.arrived = arrived;

@@ -392,6 +392,70 @@ TvLayout tv_layout(double window_w, int window_h, double top) {
     return t;
 }
 
+StageRect gba_beside_tv(const TvLayout& l, double window_w, int window_h, double margin) {
+    constexpr double kW = 240, kH = 160;
+    auto fit = [&](double x, double y, double w, double h) -> StageRect {
+        const int n = (int)std::floor(std::min(w / kW, h / kH));
+        if (n < 1) return {};
+        return {std::round(x + (w - kW * n) / 2), std::round(y + (h - kH * n) / 2), kW * n, kH * n};
+    };
+    // Beside the TV, on its right, as tall as the TV.
+    const double right_x = l.tv.x + l.tv.w + margin;
+    StageRect r = fit(right_x, l.tv.y, window_w - right_x - margin, l.tv.h);
+    if (r.w > 0) return r;
+    // Below the TV, beside the console.
+    const double below_y = l.tv.y + l.tv.h + margin;
+    const double right_of_console = l.console.x + l.console.w + margin;
+    r = fit(right_of_console, below_y, window_w - right_of_console - margin, window_h - below_y - margin);
+    if (r.w > 0) return r;
+    // Over the TV's lower right corner.
+    const double w = std::round(l.screen.w / 4), h = std::round(w * kH / kW);
+    return {l.screen.x + l.screen.w - w - margin, l.screen.y + l.screen.h - h - margin, w, h};
+}
+
+GbaShellPlace gba_shell_place(const StageRect& s, const TvLayout& l, double page_w, double page_h) {
+    GbaShellPlace out;
+    if (s.w <= 0 || s.h <= 0) return out;
+    const double k = s.w / 240;
+    // The area it may use.
+    double bx = 0, by = 0, bw = page_w, bh = page_h;
+    const bool on_tv = s.x >= l.screen.x && s.x + s.w <= l.screen.x + l.screen.w && s.y >= l.screen.y && s.y + s.h <= l.screen.y + l.screen.h;
+    if (on_tv) {
+        bx = l.screen.x, by = l.screen.y, bw = l.screen.w, bh = l.screen.h;
+    } else if (s.x >= l.tv.x + l.tv.w) {
+        bx = l.tv.x + l.tv.w;
+        bw = page_w - bx;
+    } else if (s.y >= l.tv.y + l.tv.h) {
+        by = l.tv.y + l.tv.h;
+        bh = page_h - by;
+    }
+    auto room = [](double want, double have) { return std::max(0.0, std::min(want, have)); };
+    const double top = room(24 * k, s.y - by), bottom = room(24 * k, by + bh - (s.y + s.h));
+    const double left = room(6 * k, s.x - bx), right = room(6 * k, bx + bw - (s.x + s.w));
+    out.body = {s.x - left, s.y - top, s.w + left + right, s.h + top + bottom};
+    // The label above the shell, as tall as about 24k, when that fits in the area.
+    const double half = 12 * k;
+    const double y = s.y - 36 * k;
+    out.label = !on_tv && y - half >= by && y + half <= out.body.y + 2 * k;
+    out.label_x = s.x + s.w / 2;
+    out.label_y = y;
+    return out;
+}
+
+StageRect gba_in_solo(const StageRect& tv, double page_w, double page_h, double margin) {
+    constexpr double kW = 240, kH = 160;
+    const double side = page_w - (tv.x + tv.w);
+    const int n = (int)std::floor(std::min((side - 2 * margin) / kW, (page_h / 2 - margin) / kH));
+    if (n >= 1) return {page_w - margin - kW * n, page_h - margin - kH * n, kW * n, kH * n};
+    // Narrower black (a 16:9 page): as large as it fits there, from half size up.
+    if (side - 2 * margin >= kW / 2) {
+        const double w = std::floor(side - 2 * margin), h = std::round(w * kH / kW);
+        return {page_w - margin - w, page_h - margin - h, w, h};
+    }
+    const double w = std::round(tv.w / 4), h = std::round(w * kH / kW);
+    return {tv.x + tv.w - w - margin, tv.y + tv.h - h - margin, w, h};
+}
+
 PortPads stadium_ports(int runtime_slot) {
     PortPads out{-1, -1, -1, -1};
     if (runtime_slot >= 0) out[0] = pad_key(ControllerKind::XInput, runtime_slot);

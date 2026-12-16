@@ -1,0 +1,125 @@
+// A GameCube game's session folder for the official Dolphin: the user folder it gets with -u
+// (so the player's own Dolphin settings are never read or written), every config file in it,
+// the memory card folder and the Game Boy Advance save in port 2. Plain text and paths only;
+// the process lives in platform/DolphinProcess.
+//
+// Every file is written before Dolphin starts, so nothing waits on a first-run question:
+// analytics off and asked, no update track, no Discord, no covers, no hotkeys at all, no
+// network device in any slot, the built-in Game Boy Advance (SI device 13, never the TCP one,
+// 5, which listens), single core (RetroAchievements needs dual core off), no cheats.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "InputMap.hpp"
+#include "RetroArchConfig.hpp"
+
+namespace pv::app::dolphin {
+
+namespace fs = std::filesystem;
+
+// Colosseum, XD and Box link with a Game Boy Advance only through the GameCube's controller port 2.
+constexpr int kGbaPort = 2;
+// SI devices: the standard controller, nothing, the built-in Game Boy Advance.
+constexpr int kSiController = 6, kSiNone = 0, kSiIntegratedGba = 13, kSiTcpGba = 5;
+// Qt window flags for the Game Boy Advance window: a frameless tool window (no taskbar button).
+constexpr int kGbaWindowFlags = 0x80B;
+
+struct Rect {
+    int x = 0, y = 0, w = 0, h = 0;
+};
+
+// The cartridge in the Game Boy Advance in port 2: its ROM read in place from the ROMs folder,
+// the player's BIOS (copied into the session) and where its screen goes.
+struct GbaSlot {
+    fs::path rom;
+    Rect rect;
+};
+
+struct SessionConfig {
+    fs::path user;                // <session>\User: Dolphin's -u
+    int volume = 100;             // Dolphin's own level; Windows' mixer follows the app
+    bool muted = false;
+    Rect tv;                      // where the TV picture opens (client area, screen pixels)
+    std::optional<GbaSlot> gba;   // port 2's Game Boy Advance
+    std::array<int, kGbButtonCount> keys{}; // the player's keys (virtual-key codes, 0: none): A, B, Select, Start, Right, Left, Up, Down
+    int controller_index = -1;    // an XInput controller for the GameCube pad too, -1: keyboard only
+    std::optional<SessionAccount> account; // achievements on (never with `muted` in a check run)
+};
+
+fs::path config_dir(const fs::path& user);
+fs::path memcard_dir(const fs::path& user);   // GC\memcard: one .gci per game
+fs::path gba_saves_dir(const fs::path& user); // GBA\Saves
+fs::path gba_bios_file(const fs::path& user); // GBA\gba_bios.bin (where Dolphin looks)
+fs::path achievements_file(const fs::path& user);
+// The Game Boy Advance save Dolphin opens for `rom` in port 2: "<ROM file name without extension>-2.sav".
+std::string gba_save_name(const fs::path& rom);
+
+// The files (name -> text), as written into Config\.
+std::string dolphin_ini(const SessionConfig& c);
+std::string qt_ini(const SessionConfig& c);
+std::string gcpad_ini(const SessionConfig& c);
+std::string gba_ini(const SessionConfig& c);
+std::string hotkeys_ini();
+std::string dsu_client_ini();
+std::string achievements_ini(const SessionConfig& c);
+
+// Writes the user folder: Config\ with every file above, the memory card and Game Boy Advance
+// save folders. False with the reason.
+bool write_session(const SessionConfig& c, std::string* err);
+
+// Qt's saved window geometry (QWidget::saveGeometry, version 3) for a window whose client area
+// is `client`, as a Qt.ini value ("@ByteArray(...)").
+std::string qt_geometry(const Rect& client, int caption, int screen_width);
+
+// Dolphin's name of a keyboard key (DirectInput's: "X", "RETURN", "NUMPAD8"), empty for one it has none for.
+std::string key_name(int vk);
+// The keys of each pad as Dolphin's names: the GameCube pad (port 1) and the Game Boy Advance.
+// Never one key in both.
+std::vector<std::string> gc_pad_keys(const SessionConfig& c);
+std::vector<std::string> gba_pad_keys(const SessionConfig& c);
+
+// A memory card file (.gci): its game code ("GC6E"), maker ("01") and the name Dolphin keeps it
+// under in a memory card folder ("01-GC6E-pokemon_colosseum.gci"). Empty for a file too short.
+std::string gci_game_code(const std::vector<uint8_t>& gci);
+std::string gci_maker(const std::vector<uint8_t>& gci);
+std::string gci_file_name(const std::vector<uint8_t>& gci);
+// The .gci files in a memory card folder that belong to the disc `disc_id` ("GC6E01": game code
+// "GC6E", maker "01"), sorted by name.
+std::vector<fs::path> game_gci_files(const fs::path& memcard, const std::string& disc_id);
+
+// A memory card file whose block count (big-endian at 0x38) matches its length: 64 header
+// bytes and 8 KiB per block.
+bool gci_whole(const std::vector<uint8_t>& gci);
+// A whole memory card file of the disc `disc_id` (its game code and maker in the header).
+bool gci_fits_disc(const std::vector<uint8_t>& gci, const std::string& disc_id);
+
+// After Dolphin has ended, however it ended: the memory card file it wrote for the disc becomes
+// the working copy. Of the disc's .gci files in `memcard`, only those that differ from `before`
+// (the working copy as the session began, empty when there was none) count; the newest of them
+// (by time written, `working` itself first on a tie) is copied over `working` through a temporary
+// file and checked by size and SHA-256.
+struct GciAdoption {
+    enum class Result {
+        Unchanged, // no file of the disc differs from `before`
+        InPlace,   // the newest changed file is `working` itself
+        Adopted,   // copied over `working` and checked
+        Failed,    // the copy failed or does not match: `error` says why
+    } result = Result::Unchanged;
+    fs::path from;
+    std::string error;
+};
+GciAdoption adopt_gci(const fs::path& memcard, const std::string& disc_id, const fs::path& working, const std::vector<uint8_t>& before);
+
+// Pokémon Box reads the Pokédex number of a Pokémon deposited from Ruby or Sapphire as its National
+// number unless that save has the National Pokédex (`national`: gen3::national_dex), so its species
+// achievements count the wrong Pokémon. A signed-in player is told before such a save goes into
+// Box's Game Boy Advance.
+bool box_dex_warning(const std::string& gc_game, const std::string& gba_game, int national, bool signed_in);
+
+} // namespace pv::app::dolphin

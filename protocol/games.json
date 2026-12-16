@@ -275,6 +275,102 @@
           "romMd5": "1561c75d11cedf356a8ddb1a4a5f9d5d"
         }
       ]
+    },
+    {
+      "id": "pokecolosseum",
+      "title": "Pokémon Colosseum",
+      "system": "gc",
+      "core": "dolphin",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "gbaPortGames": [
+        "pokeruby",
+        "pokesapphire",
+        "pokeemerald",
+        "pokefirered",
+        "pokeleafgreen"
+      ],
+      "platform": "gc",
+      "accepted": [],
+      "discs": [
+        {
+          "label": "Pokemon Colosseum (USA)",
+          "discId": "GC6E01",
+          "revision": 0,
+          "raHash": "d38a3d49467f2271f8106ba340fc5b56",
+          "raGame": 7423
+        },
+        {
+          "label": "Pokemon Colosseum (Europe)",
+          "discId": "GC6P01"
+        }
+      ]
+    },
+    {
+      "id": "pokexd",
+      "title": "Pokémon XD: Gale of Darkness",
+      "system": "gc",
+      "core": "dolphin",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "gbaPortGames": [
+        "pokeruby",
+        "pokesapphire",
+        "pokeemerald",
+        "pokefirered",
+        "pokeleafgreen"
+      ],
+      "platform": "gc",
+      "accepted": [],
+      "discs": [
+        {
+          "label": "Pokemon XD - Gale of Darkness (Europe) (En,Fr,De,Es,It)",
+          "discId": "GXXP01",
+          "revision": 0,
+          "raHash": "1efcd72f2543cb9b4c38cb39ec3efc66",
+          "raGame": 3780
+        },
+        {
+          "label": "Pokemon XD - Gale of Darkness (USA)",
+          "discId": "GXXE01"
+        }
+      ]
+    },
+    {
+      "id": "pokeboxrs",
+      "title": "Pokémon Box: Ruby & Sapphire",
+      "system": "gc",
+      "core": "dolphin",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "gbaPortGames": [
+        "pokeruby",
+        "pokesapphire",
+        "pokeemerald",
+        "pokefirered",
+        "pokeleafgreen"
+      ],
+      "platform": "gc",
+      "accepted": [],
+      "discs": [
+        {
+          "label": "Pokemon Box - Ruby & Sapphire (Europe) (Rev 1)",
+          "discId": "GPXP01",
+          "revision": 1,
+          "raHash": "a6757d42640434fd9c3485a3bd6eacd8",
+          "raGame": 25464
+        },
+        {
+          "label": "Pokemon Box - Ruby & Sapphire (USA)",
+          "discId": "GPXE01"
+        }
+      ]
     }
-  ]
+  ],
+  "gbaBios": {
+    "label": "Game Boy Advance BIOS",
+    "size": 16384,
+    "sha1": "300c20df6731a33952ded8c436f7f186d25d3492",
+    "md5": "a860e8c0b6d573d191e4ec7db1b1e4f6"
+  }
 }

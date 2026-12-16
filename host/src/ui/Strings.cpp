@@ -585,6 +585,33 @@ constexpr const char32_t* kEnglish[] = {
     // One game fullscreen (handheld menu)
     U"Fullscreen",
     U"Back to the stage",
+    // GameCube
+    U"A GameCube disc inside a .zip. Unzip it (or turn it into .rvz) so it can be played.",
+    U"A GameCube disc. It is looked at once the game runtime is installed.",
+    U"A GameCube disc ({}) that is not one of the supported games.",
+    U"{} · Game Boy Advance",
+    U"Put a Game Boy Advance in port 2?",
+    U"Pick the save to play in the Game Boy Advance, then press Start.",
+    U"No Ruby, Sapphire, Emerald, FireRed or LeafGreen save to use yet.",
+    U"The Game Boy Advance needs your own BIOS file. Put it in the ROMs folder, or choose it in Settings. The game plays without it.",
+    U"Game Boy Advance",
+    U"Game Boy Advance · Port {0} · {1}",
+    U"Pokémon Box",
+    U"Put it in anyway?",
+    U"Put it in anyway",
+    U"{0} has no National Pokédex yet. Pokémon Box reads the Pokémon it deposits by their Hoenn Pokédex number as if it were the National one, so its achievements can unlock for the wrong Pokémon (Treecko counts as Bulbasaur). Get the National Pokédex first, or deposit from Emerald, FireRed or LeafGreen.",
+    U"Box's reward Pokémon count the deposits of each Game Boy Advance game on their own.",
+    U"This disc is not the one RetroAchievements accepts, so achievements are off for this game.",
+    U"Game Boy Advance BIOS",
+    U"Found in the ROMs folder: {}",
+    U"Chosen: {}",
+    U"Not found. GameCube games play; their Game Boy Advance port needs it.",
+    U"Choose…",
+    U"That file is not a Game Boy Advance BIOS.",
+    U"Game Boy Advance BIOS",
+    U"This disc couldn't be checked with RetroAchievements, so achievements are off for now. It is checked again the next time the app starts.",
+    U"The chosen file is gone: {}",
+    U"The chosen file is not a Game Boy Advance BIOS: {}",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

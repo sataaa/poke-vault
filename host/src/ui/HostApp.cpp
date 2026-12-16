@@ -31,13 +31,15 @@ constexpr uint64_t kRelayTraceCap = 64ull << 20; // --relay-trace: the most it w
 // The keyboard hook runs on a thread of its own, so a slow frame never makes Windows drop
 // it. The frame loop gives it the game windows; it hands back the keys it took.
 std::array<std::atomic<HWND>, app::kMaxHandhelds> game_windows{};
+std::array<std::atomic<HWND>, app::kMaxHandhelds> gba_windows{}; // a GameCube game's Game Boy Advance screen
 std::atomic<HWND> host_window{nullptr};
 std::atomic<unsigned> host_key_presses{0};
 std::atomic<bool> host_close_key{false};
 unsigned held_host_keys = 0; // only the hook thread uses it
 
 bool is_game_window(HWND w) {
-    return w && std::any_of(game_windows.begin(), game_windows.end(), [w](const auto& g) { return g.load() == w; });
+    return w && (std::any_of(game_windows.begin(), game_windows.end(), [w](const auto& g) { return g.load() == w; }) ||
+                 std::any_of(gba_windows.begin(), gba_windows.end(), [w](const auto& g) { return g.load() == w; }));
 }
 
 bool any_game_window() {
@@ -157,11 +159,18 @@ void HostApp::start_key_hook() {
     if (!installed.get()) PV_LOG("could not reserve host keys while a game has focus");
 }
 
+Point HostApp::client_on_screen(Point client) const {
+    POINT p{client.x, client.y};
+    ClientToScreen(static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND()), &p);
+    return Point{p.x, p.y};
+}
+
 void HostApp::stop_key_hook() {
     if (!m_key_thread.joinable()) return;
     PostThreadMessageW(m_key_thread_id, WM_QUIT, 0, 0);
     m_key_thread.join();
     for (auto& w : game_windows) w = nullptr;
+    for (auto& w : gba_windows) w = nullptr;
     host_window = nullptr;
     host_key_presses = 0;
     host_close_key = false;
@@ -172,11 +181,16 @@ void HostApp::follow_game_foreground() {
     if (m_pending_game_focus && !handheld_by_serial(m_pending_game_focus)) m_pending_game_focus = 0;
     for (size_t i = 0; i < game_windows.size(); ++i) {
         const HWND window = i < m_hh.size() && m_hh[i]->session ? static_cast<HWND>(m_hh[i]->session->game_window()) : nullptr;
+        const HWND gba = window ? static_cast<HWND>(m_hh[i]->session->gba_window()) : nullptr;
         game_windows[i] = window;
+        gba_windows[i] = gba;
         if (!window) continue;
         auto& handheld = *m_hh[i];
+        // Which of a GameCube game's two windows had the keys last.
+        if (foreground == window) handheld.keys_on_gba = false;
+        else if (gba && foreground == gba) handheld.keys_on_gba = true;
         // A game started again in the background never takes the focus by showing its window.
-        if (!foreground || window != foreground || !handheld.live() || handheld.restarting) continue;
+        if (!foreground || (window != foreground && gba != foreground) || !handheld.live() || handheld.restarting) continue;
         if (m_pending_game_focus == handheld.serial) m_pending_game_focus = 0;
         if (!m_pending_game_focus && game_has_keyboard()) m_focus = (int)i;
     }
@@ -196,7 +210,9 @@ void HostApp::focus_game_or_host() {
     app::ForegroundState st;
     st.host_foreground = foreground == owner;
     st.game_foreground = is_game_window(foreground);
-    st.focused_foreground = window && window == foreground;
+    // A GameCube game's Game Boy Advance screen in front is that game in front (a click gave it the keys).
+    const HWND gba = window ? static_cast<HWND>(h->session->gba_window()) : nullptr;
+    st.focused_foreground = window && (window == foreground || (gba && gba == foreground));
     st.keyboard = keyboard;
     st.covered = game_windows_covered();
     st.window_shown = window && h->session->window_shown();
@@ -207,7 +223,8 @@ void HostApp::focus_game_or_host() {
     switch (app::foreground_action(st)) {
     case app::ForegroundAction::ToHost: SetForegroundWindow(owner); break;
     case app::ForegroundAction::ToGame:
-        if (SetForegroundWindow(window)) {
+        // The keys go back to the window that had them: the TV or the Game Boy Advance.
+        if (SetForegroundWindow(h->keys_on_gba && gba && IsWindow(gba) && h->session->gba_window_shown() ? gba : window)) {
             m_pending_game_focus = 0;
             st.focused_foreground = true;
         }
@@ -306,11 +323,12 @@ void HostApp::autostart() {
         } else if (is_n64(i) && m_hh.empty()) { // without the picker
             std::vector<app::PakCart> paks;
             std::string why;
-            if (m_games[i].game.transfer_pak_games.empty() && !m_opts.pak.empty())
-                PV_LOG("--pak: %s takes no Game Boy game in games.json", id.c_str());
+            // A GameCube game's Game Boy Advance (port 2) is given as --pak too.
+            const std::vector<std::string>& takes =
+                m_games[i].game.gamecube() ? m_games[i].game.gba_port_games : m_games[i].game.transfer_pak_games;
+            if (takes.empty() && !m_opts.pak.empty()) PV_LOG("--pak: %s takes no Game Boy game in games.json", id.c_str());
             if (!runtime_ready()) PV_LOG("--play %s: the game runtime is not ready", id.c_str());
-            else if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why, m_games[i].game.transfer_pak_games))
-                start_session(i, std::move(paks));
+            else if (app::pak::carts_for(m_opts.pak, *m_library, m_games, &paks, &why, takes)) start_session(i, std::move(paks));
             else PV_LOG("--pak: %s", why.c_str());
         } else {
             // Joined by --link: started for the cable, as a cart started connected (Red and Blue on Gambatte).
@@ -347,7 +365,9 @@ void HostApp::autostart() {
 void HostApp::load_games() {
     std::filesystem::path catalog_path = platform::exe_dir() / "games.json";
     std::string err;
-    m_catalog = app::parse_games_json(platform::read_text(catalog_path), &err);
+    const std::string catalog_text = platform::read_text(catalog_path);
+    m_catalog = app::parse_games_json(catalog_text, &err);
+    m_gba_bios = app::parse_gba_bios(catalog_text);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
     // Older versions played games built into <games folder>\<game id>, each with a BUILD-INFO.txt.
     // Said once per start; never deleted.
@@ -1172,11 +1192,13 @@ void HostApp::handle_global_keys() {
         } else if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
-            m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn) { // Esc = Cancel
+            m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
             if (m_modal == Modal::CatchWarn) PV_LOG("catch warning answered: Cancel (Esc)");
+            if (m_modal == Modal::BoxWarn) PV_LOG("Pokémon Box warning answered: Cancel (Esc)");
+            clear_box_warning();
             if (m_modal == Modal::SgbOffer) decline_sgb_offer(" (Esc)");
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
@@ -1566,7 +1588,7 @@ void HostApp::draw_top_row(double reveal) {
     // The carts between the label and the pill: the shared scroller when they do not fit.
     const int n = (int)m_games.size();
     constexpr double kLead = 14, kGap = 22;
-    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.n64(), .gba = m_games[i].game.gba()}, true); };
+    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.tv(), .gba = m_games[i].game.gba()}, true); };
     const RectF view{px(210 - kLead), y0, std::max(0.0, pill.x - px(16) - px(210 - kLead)), h};
     double row_w = -kGap;
     for (int i = 0; i < n; i++) row_w += kGap + cart_w(i);
@@ -1586,7 +1608,7 @@ void HostApp::draw_top_row(double reveal) {
         m_row_carts.assign(m_games.size(), RectF{0, 0, 0, 0});
         for (size_t i = 0; i < m_games.size(); i++) {
             const auto& g = m_games[i];
-            const bool n64 = g.game.n64();
+            const bool n64 = g.game.tv(); // a TV game's cart: Nintendo 64 and GameCube
             // Every cart stands on the same line: 108 px below the row's top.
             const CartArt kind{.n64 = n64, .gba = g.game.gba()};
             const RectF base{x, y0 + px(108 - cart_ref_h(kind, true)), px(cart_ref_w(kind, true)), px(cart_ref_h(kind, true))};
@@ -1706,7 +1728,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // Carts on the ledge. The row is the shared scroller: dragged, flicked and wheeled, never
     // snapped; a new selection (keys, a click) brings the selected cart and its neighbours into view.
     const double cy = top + px(188);
-    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.n64(), .gba = m_games[i].game.gba()}, false); };
+    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.tv(), .gba = m_games[i].game.gba()}, false); };
     constexpr double kGap = 48, kEdge = 96;
     const double view_w = W / px(1), row_x = x0 / px(1);
     std::vector<double> widths((size_t)n);
@@ -1742,7 +1764,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     if (!m_drop_at.empty() && live && mouse_down()) m_drop_at.clear();
     for (int i = 0; i < n; i++) {
         const auto& g = m_games[i];
-        const bool n64 = g.game.n64();
+        const bool n64 = g.game.tv(); // a TV game's cart: Nintendo 64 and GameCube
         const double w = px(cart_w(i)), h = px(cart_ref_h(CartArt{.n64 = n64, .gba = g.game.gba()}, false));
         bool landed = false;
         const double drop = cart_drop(i, &landed);
@@ -1856,6 +1878,8 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
 // ---------------------------------------------------------------------------
 
 void HostApp::draw_modal() {
+    // The Box warning's game and carts live only as long as its dialog, whatever closed it.
+    if (m_modal != Modal::BoxWarn && (m_box_start >= 0 || !m_box_carts.empty())) clear_box_warning();
     if (m_modal == Modal::None) return;
     if (m_modal == Modal::TransferPak) return draw_transfer_pak();
     const Theme& t = T();
@@ -1895,7 +1919,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::SgbOffer) return draw_sgb_offer_modal(scale);
     if (m_modal == Modal::Gen3Link) return draw_gen3_link_modal(scale);
     if (m_modal == Modal::Gen3Unplug) return draw_gen3_unplug_modal(scale);
-    if (m_modal == Modal::CatchWarn) return draw_catch_warn_modal(scale);
+    if (m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn) return draw_catch_warn_modal(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);

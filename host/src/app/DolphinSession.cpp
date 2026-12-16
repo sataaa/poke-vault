@@ -1,0 +1,370 @@
+#include "DolphinSession.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <set>
+
+#include "../platform/Fs.hpp"
+#include "SaveLibrary.hpp"
+#include "../platform/Sha256.hpp"
+
+namespace pv::app::dolphin {
+
+using platform::path_utf8;
+
+namespace {
+
+// Qt.ini values and paths go in as they are: Dolphin reads them up to the line's end.
+std::string line(const std::string& key, const std::string& value) { return key + " = " + value + "\n"; }
+
+std::string quoted(const std::string& name) { return "`" + name + "`"; }
+
+// A keyboard key, or the keyboard key and a controller's control, as one Dolphin expression.
+std::string binding(const SessionConfig& c, const std::string& key, const char* pad) {
+    if (c.controller_index < 0) return key.empty() ? std::string() : quoted(key);
+    std::string out = pad ? quoted(pad) : std::string();
+    if (!key.empty()) out += (out.empty() ? "" : " | ") + quoted("DInput/0/Keyboard Mouse:" + key);
+    return out;
+}
+
+struct PadLine {
+    const char* control; // "Buttons/A"
+    std::string key;     // Dolphin's key name, empty: none
+    const char* pad;     // the controller's control, null: none
+};
+
+// The GameCube pad: the player's keys for A, B, Start and the stick (Select as Z), Dolphin's own
+// keyboard layout for the other buttons where no key of the player's is taken.
+std::vector<PadLine> gc_lines(const SessionConfig& c) {
+    auto player = [&](GbButton b) { return key_name(c.keys[(size_t)b]); };
+    std::set<std::string> taken;
+    for (int b = 0; b < kGbButtonCount; b++)
+        if (!key_name(c.keys[(size_t)b]).empty()) taken.insert(key_name(c.keys[(size_t)b]));
+    auto extra = [&](const char* k) { return taken.count(k) ? std::string() : std::string(k); };
+    const std::string z = player(GbButton::Select);
+    return {
+        {"Buttons/A", player(GbButton::A), "Button A"},
+        {"Buttons/B", player(GbButton::B), "Button B"},
+        {"Buttons/X", extra("C"), "Button X"},
+        {"Buttons/Y", extra("S"), "Button Y"},
+        {"Buttons/Z", z.empty() ? extra("D") : z, "Shoulder R"},
+        {"Buttons/Start", player(GbButton::Start), "Start"},
+        {"Main Stick/Up", player(GbButton::Up), "Left Y+"},
+        {"Main Stick/Down", player(GbButton::Down), "Left Y-"},
+        {"Main Stick/Left", player(GbButton::Left), "Left X-"},
+        {"Main Stick/Right", player(GbButton::Right), "Left X+"},
+        {"C-Stick/Up", extra("I"), "Right Y+"},
+        {"C-Stick/Down", extra("K"), "Right Y-"},
+        {"C-Stick/Left", extra("J"), "Right X-"},
+        {"C-Stick/Right", extra("L"), "Right X+"},
+        {"Triggers/L", extra("Q"), "Trigger L"},
+        {"Triggers/R", extra("W"), "Trigger R"},
+        {"D-Pad/Up", extra("T"), "Pad N"},
+        {"D-Pad/Down", extra("G"), "Pad S"},
+        {"D-Pad/Left", extra("F"), "Pad W"},
+        {"D-Pad/Right", extra("H"), "Pad E"},
+    };
+}
+
+// The Game Boy Advance: a key set of its own, apart from every GameCube key.
+std::vector<PadLine> gba_lines(const SessionConfig& c) {
+    std::set<std::string> taken;
+    for (const PadLine& l : gc_lines(c))
+        if (!l.key.empty()) taken.insert(l.key);
+    auto own = [&](const char* k) { return taken.count(k) ? std::string() : std::string(k); };
+    return {
+        {"Buttons/A", own("M"), nullptr},       {"Buttons/B", own("N"), nullptr},
+        {"Buttons/L", own("Y"), nullptr},       {"Buttons/R", own("U"), nullptr},
+        {"Buttons/SELECT", own("O"), nullptr},  {"Buttons/START", own("P"), nullptr},
+        {"D-Pad/Up", own("NUMPAD8"), nullptr},  {"D-Pad/Down", own("NUMPAD5"), nullptr},
+        {"D-Pad/Left", own("NUMPAD4"), nullptr}, {"D-Pad/Right", own("NUMPAD6"), nullptr},
+    };
+}
+
+std::string rect_bytes(int l, int t, int r, int b) {
+    std::string s;
+    for (int v : {l, t, r, b})
+        for (int i = 3; i >= 0; i--) s.push_back((char)(((uint32_t)v >> (i * 8)) & 0xFF));
+    return s;
+}
+
+} // namespace
+
+fs::path config_dir(const fs::path& user) { return user / "Config"; }
+fs::path memcard_dir(const fs::path& user) { return user / "GC" / "memcard"; }
+fs::path gba_saves_dir(const fs::path& user) { return user / "GBA" / "Saves"; }
+fs::path gba_bios_file(const fs::path& user) { return user / "GBA" / "gba_bios.bin"; }
+fs::path achievements_file(const fs::path& user) { return config_dir(user) / "RetroAchievements.ini"; }
+
+std::string gba_save_name(const fs::path& rom) { return path_utf8(rom.stem()) + "-" + std::to_string(kGbaPort) + ".sav"; }
+
+std::string key_name(int vk) {
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, (char)vk);
+    if (vk >= 0x60 && vk <= 0x69) return "NUMPAD" + std::to_string(vk - 0x60);
+    if (vk >= 0x70 && vk <= 0x7B) return "F" + std::to_string(vk - 0x70 + 1);
+    switch (vk) {
+    case 0x08: return "BACK";
+    case 0x09: return "TAB";
+    case 0x0D: return "RETURN";
+    case 0x10: return "LSHIFT";
+    case 0x11: return "LCONTROL";
+    case 0x20: return "SPACE";
+    case 0x21: return "PRIOR";
+    case 0x22: return "NEXT";
+    case 0x23: return "END";
+    case 0x24: return "HOME";
+    case 0x25: return "LEFT";
+    case 0x26: return "UP";
+    case 0x27: return "RIGHT";
+    case 0x28: return "DOWN";
+    case 0x2D: return "INSERT";
+    case 0x2E: return "DELETE";
+    case 0x6A: return "MULTIPLY";
+    case 0x6B: return "ADD";
+    case 0x6D: return "SUBTRACT";
+    case 0x6E: return "DECIMAL";
+    case 0x6F: return "DIVIDE";
+    case 0xA0: return "LSHIFT";
+    case 0xA1: return "RSHIFT";
+    case 0xA2: return "LCONTROL";
+    case 0xA3: return "RCONTROL";
+    case 0xBA: return "SEMICOLON";
+    case 0xBB: return "EQUALS";
+    case 0xBC: return "COMMA";
+    case 0xBD: return "MINUS";
+    case 0xBE: return "PERIOD";
+    case 0xBF: return "SLASH";
+    case 0xC0: return "GRAVE";
+    case 0xDB: return "LBRACKET";
+    case 0xDC: return "BACKSLASH";
+    case 0xDD: return "RBRACKET";
+    case 0xDE: return "APOSTROPHE";
+    default: return "";
+    }
+}
+
+std::vector<std::string> gc_pad_keys(const SessionConfig& c) {
+    std::vector<std::string> out;
+    for (const PadLine& l : gc_lines(c))
+        if (!l.key.empty()) out.push_back(l.key);
+    return out;
+}
+
+std::vector<std::string> gba_pad_keys(const SessionConfig& c) {
+    std::vector<std::string> out;
+    for (const PadLine& l : gba_lines(c))
+        if (!l.key.empty()) out.push_back(l.key);
+    return out;
+}
+
+std::string dolphin_ini(const SessionConfig& c) {
+    const fs::path user = c.user;
+    std::string s;
+    s += "[Analytics]\n" + line("Enabled", "False") + line("PermissionAsked", "True");
+    s += "[AutoUpdate]\n" + line("UpdateTrack", "") + line("HashOverride", "");
+    s += "[General]\n" + line("UseDiscordPresence", "False") + line("UseGameCovers", "False") + line("ISOPaths", "0");
+    s += "[Interface]\n" + line("ConfirmStop", "False") + line("UsePanicHandlers", "False") + line("OnScreenDisplayMessages", "True") +
+         line("DebugModeEnabled", "False") + line("PauseOnFocusLost", "False");
+    s += "[Display]\n" + line("Fullscreen", "False") + line("RenderToMain", "False") + line("KeepWindowOnTop", "False") +
+         line("RenderWindowAutoSize", "False");
+    s += "[Core]\n" + line("CPUThread", "False") + line("EnableCheats", "False") + line("SkipIPL", "True");
+    for (int port = 1; port <= 4; port++) {
+        const int device = port == 1 ? kSiController : port == kGbaPort && c.gba ? kSiIntegratedGba : kSiNone;
+        s += line("SIDevice" + std::to_string(port - 1), std::to_string(device));
+    }
+    s += line("SlotA", "8") + line("SlotB", "255") + line("SerialPort1", "255");
+    s += line("GCIFolderAPathOverride", path_utf8(memcard_dir(user)));
+    s += "[DSP]\n" + line("Muted", c.muted ? "True" : "False") + line("Volume", std::to_string(std::clamp(c.volume, 0, 100)));
+    s += "[GBA]\n" + line("BIOS", c.gba ? path_utf8(gba_bios_file(user)) : std::string());
+    for (int port = 1; port <= 4; port++) s += line("Rom" + std::to_string(port), port == kGbaPort && c.gba ? path_utf8(c.gba->rom) : std::string());
+    s += line("SavesPath", path_utf8(gba_saves_dir(user))) + line("SavesInRomPath", "False");
+    s += "[Input]\n" + line("BackgroundInput", "False");
+    return s;
+}
+
+std::string qt_geometry(const Rect& client, int caption, int screen_width) {
+    const int l = client.x, t = client.y, r = client.x + client.w - 1, b = client.y + client.h - 1;
+    std::string blob;
+    for (uint32_t v : {0x1D9D0CBu}) // magic
+        for (int i = 3; i >= 0; i--) blob.push_back((char)((v >> (i * 8)) & 0xFF));
+    blob += std::string("\0\3\0\0", 4); // version 3.0
+    blob += rect_bytes(l, t - caption, r, b); // frame
+    blob += rect_bytes(l, t, r, b);           // normal
+    blob += std::string("\0\0\0\0", 4);       // screen 0
+    blob += std::string("\0\0", 2);           // not maximised, not full screen
+    for (int i = 3; i >= 0; i--) blob.push_back((char)(((uint32_t)screen_width >> (i * 8)) & 0xFF));
+    blob += rect_bytes(l, t, r, b); // restored
+    // Every byte escaped, so no literal can be read as part of a hex escape.
+    std::string out = "@ByteArray(";
+    char hex[8];
+    for (unsigned char ch : blob) {
+        if (ch == 0) {
+            out += "\\0";
+        } else {
+            std::snprintf(hex, sizeof hex, "\\x%x", ch);
+            out += hex;
+        }
+    }
+    return out + ")";
+}
+
+std::string qt_ini(const SessionConfig& c) {
+    constexpr int kCaption = 31, kScreenWidth = 1920;
+    std::string s = "[renderwidget]\ngeometry=" + qt_geometry(c.tv, kCaption, kScreenWidth) + "\n\n[gbawidget]\n";
+    for (int port = 1; port <= 4; port++) s += "flags" + std::to_string(port) + "=" + std::to_string(kGbaWindowFlags) + "\n";
+    if (c.gba) s += "geometry" + std::to_string(kGbaPort) + "=" + qt_geometry(c.gba->rect, 0, kScreenWidth) + "\n";
+    return s;
+}
+
+std::string gcpad_ini(const SessionConfig& c) {
+    const std::string device = c.controller_index >= 0 ? "XInput/" + std::to_string(c.controller_index) + "/Gamepad" : "DInput/0/Keyboard Mouse";
+    std::string s = "[GCPad1]\n" + line("Device", device);
+    for (const PadLine& l : gc_lines(c)) {
+        const std::string b = binding(c, l.key, l.pad);
+        if (!b.empty()) s += line(l.control, b);
+    }
+    for (int port = 2; port <= 4; port++) s += "[GCPad" + std::to_string(port) + "]\n" + line("Device", "DInput/0/Keyboard Mouse");
+    return s;
+}
+
+std::string gba_ini(const SessionConfig& c) {
+    std::string s;
+    for (int port = 1; port <= 4; port++) {
+        s += "[GBA" + std::to_string(port) + "]\n" + line("Device", "DInput/0/Keyboard Mouse");
+        if (port != kGbaPort) continue; // the other ports have no Game Boy Advance and get no keys
+        for (const PadLine& l : gba_lines(c))
+            if (!l.key.empty()) s += line(l.control, quoted(l.key));
+    }
+    return s;
+}
+
+std::string hotkeys_ini() { return "[Hotkeys]\n" + line("Device", "DInput/0/Keyboard Mouse"); }
+
+std::string dsu_client_ini() { return "[Server]\n" + line("Enabled", "False") + line("Entries", ""); }
+
+std::string achievements_ini(const SessionConfig& c) {
+    const bool on = c.account && c.account->achievements() && !c.account->user.empty() && !c.account->token.empty();
+    std::string s = "[Achievements]\n" + line("Enabled", on ? "True" : "False") +
+                    line("HardcoreEnabled", on && c.account->hardcore ? "True" : "False");
+    if (on) s += line("Username", c.account->user) + line("ApiToken", c.account->token);
+    s += line("UnofficialEnabled", "False") + line("EncoreEnabled", "False") + line("SpectatorEnabled", "False") +
+         line("DiscordPresenceEnabled", "False");
+    return s;
+}
+
+bool write_session(const SessionConfig& c, std::string* err) {
+    std::error_code ec;
+    for (const fs::path& d : {config_dir(c.user), memcard_dir(c.user), gba_saves_dir(c.user)}) {
+        fs::create_directories(d, ec);
+        if (ec) {
+            *err = "cannot create " + path_utf8(d) + ": " + ec.message();
+            return false;
+        }
+    }
+    const std::pair<const char*, std::string> files[] = {
+        {"Dolphin.ini", dolphin_ini(c)},   {"Qt.ini", qt_ini(c)},          {"GCPadNew.ini", gcpad_ini(c)},
+        {"GBA.ini", gba_ini(c)},           {"Hotkeys.ini", hotkeys_ini()}, {"DSUClient.ini", dsu_client_ini()},
+        {"RetroAchievements.ini", achievements_ini(c)},
+    };
+    for (const auto& [name, text] : files)
+        if (!platform::write_text_atomic(config_dir(c.user) / name, text, err)) return false;
+    return true;
+}
+
+std::string gci_game_code(const std::vector<uint8_t>& gci) { return gci.size() < 64 ? std::string() : std::string((const char*)gci.data(), 4); }
+
+std::string gci_maker(const std::vector<uint8_t>& gci) { return gci.size() < 64 ? std::string() : std::string((const char*)gci.data() + 4, 2); }
+
+std::string gci_file_name(const std::vector<uint8_t>& gci) {
+    if (gci.size() < 64) return "";
+    std::string name;
+    for (size_t i = 8; i < 40 && gci[i]; i++) {
+        const char ch = (char)gci[i];
+        // Dolphin keeps the name as it is; anything a file name cannot hold is left out here.
+        if ((unsigned char)ch < 0x20 || std::string("\\/:*?\"<>|").find(ch) != std::string::npos) continue;
+        name.push_back(ch);
+    }
+    if (name.empty()) return "";
+    return gci_maker(gci) + "-" + gci_game_code(gci) + "-" + name + ".gci";
+}
+
+std::vector<fs::path> game_gci_files(const fs::path& memcard, const std::string& disc_id) {
+    std::vector<fs::path> out;
+    if (disc_id.size() < 6) return out;
+    std::error_code ec;
+    for (auto it = fs::directory_iterator(memcard, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_regular_file(e2)) continue;
+        std::string ext = path_utf8(it->path().extension());
+        for (char& ch : ext) ch = (char)std::tolower((unsigned char)ch);
+        if (ext != ".gci") continue;
+        std::vector<uint8_t> head;
+        bool ok = false;
+        head = platform::read_bytes(it->path(), &ok);
+        if (!ok || gci_game_code(head) != disc_id.substr(0, 4) || gci_maker(head) != disc_id.substr(4, 2)) continue;
+        out.push_back(it->path());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+bool gci_whole(const std::vector<uint8_t>& gci) { return gci_blocks_ok(gci); }
+
+bool gci_fits_disc(const std::vector<uint8_t>& gci, const std::string& disc_id) {
+    return disc_id.size() == 6 && gci_whole(gci) && gci_game_code(gci) == disc_id.substr(0, 4) && gci_maker(gci) == disc_id.substr(4, 2);
+}
+
+GciAdoption adopt_gci(const fs::path& memcard, const std::string& disc_id, const fs::path& working, const std::vector<uint8_t>& before) {
+    GciAdoption out;
+    struct Changed {
+        fs::path file;
+        fs::file_time_type when;
+        std::vector<uint8_t> data;
+    };
+    std::vector<Changed> changed;
+    for (const fs::path& f : game_gci_files(memcard, disc_id)) {
+        bool ok = false;
+        std::vector<uint8_t> data = platform::read_bytes(f, &ok);
+        if (!ok || data == before) continue;
+        std::error_code ec;
+        const fs::file_time_type when = fs::last_write_time(f, ec);
+        changed.push_back({f, ec ? fs::file_time_type::min() : when, std::move(data)});
+    }
+    if (changed.empty()) return out;
+    const fs::path in_place = working.lexically_normal();
+    const auto newer = [&](const Changed& a, const Changed& b) {
+        if (a.when != b.when) return a.when > b.when;
+        const bool aw = a.file.lexically_normal() == in_place, bw = b.file.lexically_normal() == in_place;
+        if (aw != bw) return aw;
+        return a.file < b.file;
+    };
+    const Changed& pick = *std::min_element(changed.begin(), changed.end(), newer);
+    out.from = pick.file;
+    if (pick.file.lexically_normal() == in_place) {
+        out.result = GciAdoption::Result::InPlace;
+        return out;
+    }
+    std::string err;
+    if (!platform::write_file_atomic(working, pick.data.data(), pick.data.size(), &err)) {
+        out.result = GciAdoption::Result::Failed;
+        out.error = "the memory card file " + path_utf8(pick.file.filename()) + " was not copied: " + err;
+        return out;
+    }
+    bool ok = false;
+    const std::vector<uint8_t> back = platform::read_bytes(working, &ok);
+    if (!ok || back.size() != pick.data.size() ||
+        platform::sha256_hex(back.data(), back.size()) != platform::sha256_hex(pick.data.data(), pick.data.size())) {
+        out.result = GciAdoption::Result::Failed;
+        out.error = "the copy of the memory card file " + path_utf8(pick.file.filename()) + " does not match it";
+        return out;
+    }
+    out.result = GciAdoption::Result::Adopted;
+    return out;
+}
+
+bool box_dex_warning(const std::string& gc_game, const std::string& gba_game, int national, bool signed_in) {
+    return signed_in && gc_game == "pokeboxrs" && (gba_game == "pokeruby" || gba_game == "pokesapphire") && national != 1;
+}
+
+} // namespace pv::app::dolphin

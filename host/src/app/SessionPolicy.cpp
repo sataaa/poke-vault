@@ -6,7 +6,7 @@ namespace pv::app {
 
 PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom) {
     if (has_session_layout && has_rom && ((system == "gb" && core == "gambatte") || (system == "gba" && core == "mgba") ||
-                                       (system == "n64" && core == "mupen64plus_next")))
+                                       (system == "n64" && core == "mupen64plus_next") || (system == "gc" && core == "dolphin")))
         return PlayRoute::Runtime;
     return PlayRoute::None;
 }
@@ -17,7 +17,7 @@ bool has_session_layout(const std::string& game_id) {
     // cartridge without its clock block, which stays in the library).
     // Gen 3: the 128 KiB flash as mGBA's .srm (its clock is the computer's).
     return f == SaveFormat::Gen1 || f == SaveFormat::GoldSilver || f == SaveFormat::Crystal || f == SaveFormat::Stadium ||
-           is_gen3_format(f);
+           is_gen3_format(f) || f == SaveFormat::GameCube;
 }
 
 bool super_game_boy_game(const std::string& game_id) { return game_id == "pokered" || game_id == "pokeblue"; }
@@ -66,5 +66,16 @@ bool should_quarantine(SessionEnd end, bool copy_differs_from_canonical) {
     default: return true;
     }
 }
+
+bool dolphin_set_aside(SessionEnd end, bool ran, bool changed) {
+    if (!ran) return changed && end != SessionEnd::TurnedOff;
+    return should_quarantine(end, changed);
+}
+
+bool dolphin_closed_by_player(uint32_t exit_code) { return exit_code == 0; }
+
+bool dolphin_remove_folder(bool scrubbed, bool keep) { return scrubbed && !keep; }
+
+bool dolphin_achievements_ended(bool had_account, bool scrubbed, bool removed) { return had_account && (!scrubbed || !removed); }
 
 } // namespace pv::app

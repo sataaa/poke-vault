@@ -19,7 +19,7 @@ String fill_first(const String& pattern, const String& arg) {
 }
 
 constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowAppVolume = 4,
-              kRowSaves = 5, kRowRoms = 6, kRowRuntime = 7, kRowAchievements = 8, kRowController = 9, kRowMapFirst = 10,
+              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowMapFirst = 11,
               kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
 static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
 static_assert(kRowAchievements == HostApp::kSettingsAchievementsRow);
@@ -445,6 +445,27 @@ void HostApp::draw_settings() {
             text_fit(tr(Str::RomsFolderNotFound) + U": " + u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.warning_text);
         else text_fit(u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.ink);
         if (pill_button(cb, choose, ButtonKind::Secondary, focus(kRowRoms), true, 20) || activate == kRowRoms) pick_roms_folder();
+        y += row_h + gap;
+    }
+    // Game Boy Advance BIOS: the player's own, for a GameCube game's Game Boy Advance; found in the
+    // ROMs folder, or chosen here once
+    {
+        const RectF r = row(y, tr(Str::SetGbaBios), kRowBios);
+        const String choose = tr(Str::SetGbaBiosChoose);
+        const double bw = pill_width(choose, 20, 26);
+        const RectF cb{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)};
+        const double tx = r.x + px(320), tw = cb.x - px(16) - tx;
+        using S = BiosLook::State;
+        const BiosLook& look = gba_bios_look();
+        const Vec2 at{tx, r.center().y};
+        switch (look.state) {
+        case S::Chosen: text_fit(fill_first(tr(Str::SetGbaBiosChosen), u8(m_cfg.gba_bios)), 20, 13, at, tw, t.ink); break;
+        case S::ChosenMissing: text_fit(fill_first(tr(Str::SetGbaBiosMissing), u8(m_cfg.gba_bios)), 20, 13, at, tw, t.danger); break;
+        case S::ChosenWrong: text_fit(fill_first(tr(Str::SetGbaBiosNotBios), u8(m_cfg.gba_bios)), 20, 13, at, tw, t.danger); break;
+        case S::Found: text_fit(fill_first(tr(Str::SetGbaBiosFound), u8(look.found_path)), 20, 13, at, tw, t.ink); break;
+        case S::None: text_fit(tr(Str::SetGbaBiosNone), 20, 13, at, tw, t.ink_muted); break;
+        }
+        if (pill_button(cb, choose, ButtonKind::Secondary, focus(kRowBios), true, 20) || activate == kRowBios) choose_gba_bios();
         y += row_h + gap;
     }
     // Game runtime: its status, and the page that manages it

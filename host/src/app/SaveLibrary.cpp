@@ -28,6 +28,8 @@ fs::path rtc_companion(const fs::path& save_file) {
 }
 
 namespace {
+// The ROM scan's layout in library.json: 2 tells GameCube discs and the Game Boy Advance BIOS apart.
+constexpr int kRomScanVersion = 2;
 bool game_has_clock(const std::string& game_id) {
     const SaveFormat f = format_for_game(game_id);
     return f == SaveFormat::GoldSilver || f == SaveFormat::Crystal;
@@ -166,11 +168,21 @@ SaveFormat format_for_game(const std::string& game_id) {
     if (game_id == "pokestadium" || game_id == "pokestadium2") return SaveFormat::Stadium;
     if (game_id == "pokeruby" || game_id == "pokesapphire") return SaveFormat::RubySapphire;
     if (game_id == "pokeemerald") return SaveFormat::Emerald;
+    if (game_id == "pokecolosseum" || game_id == "pokexd" || game_id == "pokeboxrs") return SaveFormat::GameCube;
     if (game_id == "pokefirered" || game_id == "pokeleafgreen") return SaveFormat::FireRedLeafGreen;
     return SaveFormat::Unknown;
 }
 
-bool has_own_save(const std::string& game_id) { return format_for_game(game_id) == SaveFormat::Stadium; }
+bool has_own_save(const std::string& game_id) {
+    const SaveFormat f = format_for_game(game_id);
+    return f == SaveFormat::Stadium || f == SaveFormat::GameCube;
+}
+
+bool gci_size_ok(size_t size) { return size > 64 && (size - 64) % 0x2000 == 0 && (size - 64) / 0x2000 <= 2043; }
+
+bool gci_blocks_ok(const std::vector<uint8_t>& gci) {
+    return gci_size_ok(gci.size()) && gci.size() == 64 + (((size_t)gci[0x38] << 8) | gci[0x39]) * 0x2000;
+}
 
 bool is_gen3_format(SaveFormat f) {
     return f == SaveFormat::RubySapphire || f == SaveFormat::Emerald || f == SaveFormat::FireRedLeafGreen;
@@ -186,13 +198,14 @@ namespace {
 // becomes the FlashRAM the library keeps. Anything else stays as it is.
 void library_form(const std::string& game_id, std::vector<uint8_t>* data) {
     std::vector<uint8_t> flash;
-    if (has_own_save(game_id) && data->size() == n64::kSrmSize && n64::flash_from_srm(*data, &flash)) *data = std::move(flash);
+    if (format_for_game(game_id) == SaveFormat::Stadium && data->size() == n64::kSrmSize && n64::flash_from_srm(*data, &flash))
+        *data = std::move(flash);
 }
 // The game runtime keeps a Nintendo 64 game's save as the core's .srm.
 bool srm_working_copy(const std::string& game_id, const fs::path& working) {
     std::string ext = path_utf8(working.extension());
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    return has_own_save(game_id) && ext == ".srm";
+    return format_for_game(game_id) == SaveFormat::Stadium && ext == ".srm";
 }
 } // namespace
 
@@ -242,6 +255,9 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         if (g["id"].is_string()) m_installed.push_back(g["id"].as_string());
     }
     m_rom_folder = j["romScan"]["folder"].as_string("");
+    // A scan from before GameCube discs and the Game Boy Advance BIOS were told apart: the files it
+    // did not recognise are looked at again.
+    const bool old_scan = j["romScan"]["version"].as_int(1) < kRomScanVersion;
     for (const Json& f : j["romScan"]["files"].items()) {
         RomEntry e;
         e.path = f["path"].as_string("");
@@ -253,6 +269,11 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         e.like = f["like"].as_string("");
         e.like_detail = f["likeDetail"].as_string("");
         e.problem = f["problem"].as_string("");
+        e.disc_id = f["discId"].as_string("");
+        e.disc_revision = f["discRevision"].is_number() ? f["discRevision"].as_int(-1) : -1;
+        e.ra_hash = f["raHash"].as_string("");
+        e.bios = f["bios"].is_bool() && f["bios"].as_bool();
+        if (old_scan && !e.recognised()) continue;
         if (!e.path.empty() && !e.mtime.empty()) m_rom_files.push_back(std::move(e));
     }
     // Stale locks: the previous host ended while a game held these saves.
@@ -299,6 +320,7 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
         std::string why;
         const bool whole = format == SaveFormat::Gen1      ? whole_cartridge(it->second.game_id, data)
                            : format == SaveFormat::Stadium ? data.size() == kStadiumSaveSize
+                           : format == SaveFormat::GameCube ? gci_blocks_ok(data)
                            : is_gen3_format(format)        ? gen3_library_form(it->second.game_id, working, unix_now(), &data, &why)
                            : staged                        ? whole_cartridge(it->second.game_id, data)
                                                            : true;
@@ -406,7 +428,7 @@ void SaveLibrary::set_installed(const std::vector<InstalledGame>& games) {
         SaveRecord r;
         r.id = it == m_saves.end() ? g.game.id : next_id_locked(g.game.id);
         r.game_id = g.game.id;
-        r.file = r.id + ".sav";
+        r.file = r.id + (format_for_game(g.game.id) == SaveFormat::GameCube ? ".gci" : ".sav");
         r.created = platform::timestamp_human();
         m_saves[r.id] = r;
         m_cartridges[g.game.id] = r.id;
@@ -447,6 +469,11 @@ bool SaveLibrary::check_size(const SaveRecord& r, const fs::path& file, size_t s
         if (err)
             *err = path_utf8(file) + " has " + std::to_string(size) + " bytes, a Game Boy Advance save has " +
                    std::to_string(gen3::kFlashSize) + " (and " + std::to_string(gen3::kClockFooterSize) + " for its clock)";
+        return false;
+    }
+    if (format_for_game(r.game_id) == SaveFormat::GameCube) {
+        if (gci_size_ok(size)) return true;
+        if (err) *err = path_utf8(file) + " has " + std::to_string(size) + " bytes: no GameCube memory card file";
         return false;
     }
     if (!has_own_save(r.game_id) || size == kStadiumSaveSize) return true;
@@ -604,6 +631,10 @@ bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, boo
     }
     library_form(r.game_id, data);
     if (!check_size(r, use.working, data->size(), err)) return false;
+    if (format_for_game(r.game_id) == SaveFormat::GameCube && !gci_blocks_ok(*data)) {
+        *err = path_utf8(use.working) + ": its block count does not match its length";
+        return false;
+    }
     if (use.port > 0 && !whole_cartridge(r.game_id, *data)) {
         *err = path_utf8(use.working) + (data->size() != gen1::kSramSize
                                              ? " has " + std::to_string(data->size()) + " bytes instead of " + std::to_string(gen1::kSramSize)
@@ -1607,6 +1638,7 @@ bool SaveLibrary::persist_locked(std::string* err) {
     if (!m_rom_folder.empty()) {
         Json scan = Json::object();
         scan.set("folder", m_rom_folder);
+        scan.set("version", kRomScanVersion);
         Json files = Json::array();
         for (const RomEntry& e : m_rom_files) {
             Json f = Json::object();
@@ -1619,6 +1651,10 @@ bool SaveLibrary::persist_locked(std::string* err) {
             if (!e.like.empty()) f.set("like", e.like);
             if (!e.like_detail.empty()) f.set("likeDetail", e.like_detail);
             if (!e.problem.empty()) f.set("problem", e.problem);
+            if (!e.disc_id.empty()) f.set("discId", e.disc_id);
+            if (e.disc_revision >= 0) f.set("discRevision", e.disc_revision);
+            if (!e.ra_hash.empty()) f.set("raHash", e.ra_hash);
+            if (e.bios) f.set("bios", true);
             files.push_back(f);
         }
         scan.set("files", files);

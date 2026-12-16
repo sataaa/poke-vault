@@ -86,8 +86,8 @@ String pad_label(app::ControllerKind kind, int code);
 
 class HostApp {
 public:
-    static constexpr int kSettingsRuntimeRow = 7;      // the Game runtime row on the Settings page
-    static constexpr int kSettingsAchievementsRow = 8; // the RetroAchievements row (opens the same page at its block)
+    static constexpr int kSettingsRuntimeRow = 8;      // the Game runtime row on the Settings page
+    static constexpr int kSettingsAchievementsRow = 9; // the RetroAchievements row (opens the same page at its block)
     explicit HostApp(StartupOptions opts);
     ~HostApp();
 
@@ -99,7 +99,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -129,6 +129,8 @@ private:
         double log_time = -1;
         bool live() const;          // booting or running, not powering off
         RectF screen;               // the drawn screen in this frame, empty when not drawn
+        RectF gba_screen;           // a GameCube game's Game Boy Advance screen this frame, empty when none
+        bool keys_on_gba = false;   // its Game Boy Advance window had the keys last (they go back there)
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
         int controller_index = -1;
@@ -184,6 +186,22 @@ private:
     // The ROMs folder (HostRoms.cpp)
     void init_roms();
     void poll_roms();
+    Point client_on_screen(Point client) const; // a point of the window's inside on the screen
+    // GameCube discs are looked at with DolphinTool once Dolphin is installed; the Game Boy
+    // Advance BIOS is the scan's or the one chosen in Settings.
+    void update_disc_probe();
+    std::optional<app::RomSource> gba_bios_source() const;
+    // Where the BIOS comes from, worked out again only when the chosen file or the ROMs folder's
+    // files change (the Settings row and Play use the same answer).
+    struct BiosLook {
+        enum class State { None, Chosen, ChosenMissing, ChosenWrong, Found } state = State::None;
+        std::optional<app::RomSource> source;
+        std::string found_path; // the ROMs folder's BIOS, relative
+        std::string key;
+    };
+    const BiosLook& gba_bios_look() const;
+    mutable BiosLook m_bios_look;
+    void choose_gba_bios();
     void rebuild_games();
     std::string roms_folder() const; // the folder in use, UTF-8; empty: none
     void pick_roms_folder();        // the Windows folder picker, then a scan of the chosen folder
@@ -417,6 +435,9 @@ private:
     // A Game Boy cable with Blue or Silver: asks first (true: the question is open, nothing happens yet).
     bool ask_catch_warning(uint64 a, uint64 b, int start_index);
     void draw_catch_warn_modal(double scale);
+    // Before a Ruby or Sapphire save without the National Pokédex goes into Pokémon Box (signed in):
+    // true when the dialog opened (the game starts from it), false: start now.
+    bool ask_box_warning(int game, const std::vector<app::PakCart>& carts);
     void draw_relink_modal(double scale);
     void draw_sgb_offer_modal(double scale);
     String handheld_names(const std::vector<uint64>& serials, Str one, Str two) const;
@@ -549,6 +570,8 @@ private:
     // Transfer Pak picker
     app::pak::Picker m_pak;
     int m_pak_game = -1;                   // the game it starts
+    bool m_pak_gba = false;                // a GameCube game's Game Boy Advance in port 2, not a Transfer Pak
+    bool m_pak_no_bios = false;            // that Game Boy Advance has no BIOS: nothing can be put in
     std::vector<std::string> m_pak_takes;  // the games that game's Transfer Pak takes (catalogue)
     PakPhase m_pak_phase = PakPhase::Choose;
     double m_pak_t = 0;                    // time in this phase
@@ -596,6 +619,15 @@ private:
         std::vector<std::string> saves;
     };
     CatchAsk m_catch_ask;
+    // The Pokémon Box warning: the game and the save it starts with once the player goes ahead.
+    int m_box_start = -1;
+    std::vector<app::PakCart> m_box_carts;
+    std::vector<String> m_box_lines;
+    void clear_box_warning();
+    app::GbaBios m_gba_bios;       // games.json: the Game Boy Advance BIOS by its size and hash
+    bool m_disc_probe_set = false; // DolphinTool looks at the discs
+    std::string m_disc_probe_state; // the runtime's state when the tool was last looked for
+    std::string m_bios_logged;     // the BIOS last logged as in use
     bool m_catch_pass = false;           // the next link goes ahead without asking again
     std::set<std::string> m_catch_told;  // saves whose player said Link anyway this run
     uint64 m_unplug_ask = 0;            // the link the unplug dialog asks about

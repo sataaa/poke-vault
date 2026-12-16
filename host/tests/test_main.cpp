@@ -104,8 +104,8 @@ static void test_games_json() {
     std::string err;
     auto games = app::parse_games_json(platform::read_text(games_json_path), &err);
     CHECK(err.empty());
-    CHECK(games.size() == 13);
-    if (games.size() == 13) {
+    CHECK(games.size() == 16);
+    if (games.size() == 16) {
         CHECK(games[0].id == "pokered");
         CHECK(games[0].title == "Pok\xC3\xA9mon Red Version");
         CHECK(games[0].platform == "gb");
@@ -135,7 +135,18 @@ static void test_games_json() {
         CHECK(games[12].id == "pokestadium2" && games[12].platform == "n64");
         CHECK(games[12].transfer_pak_games.size() == 6 && games[12].accepted.size() == 1);
         CHECK(games[12].accepted[0].rom_sha1 == "d8343e69a7dc63b869cf6361d87cde64444281d3");
-        for (const auto& g : games) CHECK(!g.accepted.empty() && g.accepted[0].rom_sha1.size() == 40 && g.accepted[0].rom_size > 0);
+        for (const auto& g : games)
+            if (!g.gamecube()) CHECK(!g.accepted.empty() && g.accepted[0].rom_sha1.size() == 40 && g.accepted[0].rom_size > 0);
+        // The GameCube games: Dolphin, told by their discs' game IDs, the Game Boy Advance in port 2
+        // taking the five Gen 3 games.
+        const char* gc[] = {"pokecolosseum", "pokexd", "pokeboxrs"};
+        for (int i = 0; i < 3; i++) {
+            CHECK(games[13 + i].id == gc[i]);
+            CHECK(games[13 + i].gamecube() && games[13 + i].tv() && !games[13 + i].handheld() && !games[13 + i].n64());
+            CHECK(games[13 + i].core == "dolphin" && games[13 + i].accepted.empty() && games[13 + i].discs.size() == 2);
+            CHECK(games[13 + i].gba_port_games.size() == 5 && games[13 + i].transfer_pak_games.empty());
+        }
+        CHECK(games[11].tv() && !games[0].tv());
         // Super Game Boy colours: Red and Blue only, still Gambatte in the catalogue (the cable's core).
         for (const auto& g : games)
             CHECK(g.super_game_boy == (g.id == "pokered" || g.id == "pokeblue"));
@@ -4674,6 +4685,7 @@ static void test_n64_interrupted_store() {
 #include "rom_tests.hpp"
 #include "gen3_tests.hpp"
 #include "gen3link_tests.hpp"
+#include "dolphin_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -4795,6 +4807,7 @@ int main(int argc, char** argv) {
         {"runtime_resume", test_runtime_resume},
         {"runtime_no_range", test_runtime_no_range},
         {"runtime_damaged_repair", test_runtime_damaged_repair},
+        {"runtime_dolphin_folder", test_runtime_dolphin_folder},
         {"runtime_disk_full", test_runtime_disk_full},
         {"runtime_update", test_runtime_update},
         {"runtime_folder", test_runtime_folder},
@@ -4862,6 +4875,17 @@ int main(int argc, char** argv) {
         {"rom_dex_pictures_from_zip", rom_tests::test_dex_pictures_from_zip},
         {"rom_transfer_pak_needs_a_dump", rom_tests::test_transfer_pak_needs_a_dump},
         {"rom_real_folder", rom_tests::test_real_roms_folder},
+        {"gamecube_catalogue", dolphin_tests::test_gamecube_catalogue},
+        {"disc_tool_output", dolphin_tests::test_disc_tool_output},
+        {"disc_scan", dolphin_tests::test_disc_scan},
+        {"disc_probe_race", dolphin_tests::test_disc_probe_race},
+        {"dolphin_session_files", dolphin_tests::test_dolphin_session_files},
+        {"dolphin_keys", dolphin_tests::test_dolphin_keys},
+        {"dolphin_account", dolphin_tests::test_dolphin_account},
+        {"memory_card_files", dolphin_tests::test_memory_card_files},
+        {"memory_card_adoption", dolphin_tests::test_memory_card_adoption},
+        {"dolphin_endings", dolphin_tests::test_dolphin_endings},
+        {"box_warning_and_gba_place", dolphin_tests::test_box_warning_and_gba_place},
         {"retroarch_session", test_retroarch_session},
         {"achievements_request_and_replies", achievements_tests::test_request_and_replies},
         {"achievements_session_config", achievements_tests::test_session_config},

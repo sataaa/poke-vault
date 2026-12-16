@@ -50,15 +50,65 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
             for (char& ch : r.zip_sha256) ch = (char)std::tolower((unsigned char)ch);
             if (r.rom_sha1.size() == 40) c.accepted.push_back(std::move(r));
         }
+        for (const Json& a : g["discs"].items()) {
+            AcceptedDisc d;
+            d.label = a["label"].as_string("");
+            d.disc_id = a["discId"].as_string("");
+            d.revision = a["revision"].is_number() ? a["revision"].as_int(-1) : -1;
+            d.ra_hash = a["raHash"].as_string("");
+            for (char& ch : d.ra_hash) ch = (char)std::tolower((unsigned char)ch);
+            if (d.ra_hash.size() != 32) d.ra_hash.clear();
+            d.ra_game = a["raGame"].as_int(0);
+            if (d.disc_id.size() == 6) c.discs.push_back(std::move(d));
+        }
+        for (const Json& t : g["gbaPortGames"].items())
+            if (t.is_string()) c.gba_port_games.push_back(t.as_string());
         for (const Json& t : g["transferPakGames"].items())
             if (t.is_string()) c.transfer_pak_games.push_back(t.as_string());
         c.own_save_size = (uint64_t)g["ownSaveSize"].as_number(0);
         c.super_game_boy = g["superGameBoy"].is_bool() && g["superGameBoy"].as_bool();
-        if (c.id.empty() || c.accepted.empty()) continue;
+        if (c.id.empty() || (c.accepted.empty() && c.discs.empty())) continue;
         out.push_back(std::move(c));
     }
     if (err) err->clear();
     return out;
+}
+
+GbaBios parse_gba_bios(const std::string& games_json) {
+    GbaBios b;
+    std::string perr;
+    const Json j = Json::parse(games_json, &perr);
+    if (!perr.empty()) return b;
+    b.size = (uint64_t)j["gbaBios"]["size"].as_number(0);
+    b.sha1 = j["gbaBios"]["sha1"].as_string("");
+    for (char& ch : b.sha1) ch = (char)std::tolower((unsigned char)ch);
+    if (b.sha1.size() != 40) b = GbaBios{};
+    return b;
+}
+
+const CatalogGame* game_by_disc(const std::vector<CatalogGame>& catalog, const std::string& disc_id, int revision,
+                                const AcceptedDisc** disc) {
+    // The game ID decides the game; the revision only picks the closest entry (achievements follow the hash).
+    for (int pass = 0; pass < 2; pass++)
+        for (const CatalogGame& g : catalog)
+            for (const AcceptedDisc& d : g.discs)
+                if (d.disc_id == disc_id && (pass == 1 || d.revision < 0 || d.revision == revision)) {
+                    if (disc) *disc = &d;
+                    return &g;
+                }
+    return nullptr;
+}
+
+DiscRa disc_ra_state(const CatalogGame& game, const std::string& ra_hash) {
+    if (ra_hash.empty()) return DiscRa::Unknown;
+    return disc_ra_accepted(game, ra_hash) ? DiscRa::Accepted : DiscRa::NotAccepted;
+}
+
+bool disc_ra_accepted(const CatalogGame& game, const std::string& ra_hash) {
+    if (ra_hash.empty()) return false;
+    for (const AcceptedDisc& d : game.discs)
+        if (d.ra_hash == ra_hash) return true;
+    return false;
 }
 
 CartLabel cart_label(const std::string& title) {

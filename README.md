@@ -1,6 +1,6 @@
 # Poke Vault
 
-A Windows desktop app for the Game Boy Pokémon games (Red, Blue, Yellow, Gold, Silver and Crystal), the Game Boy Advance ones (Ruby, Sapphire, Emerald, FireRed and LeafGreen) and Pokémon Stadium 1 and 2. It runs up to four games at once in one window, keeps every save in one library, joins games with a link cable and boots Stadium with your Game Boy saves in its Transfer Pak. The games run in [RetroArch](https://www.retroarch.com/), exactly as the libretro team releases it, which Poke Vault downloads and sets up for you.
+A Windows desktop app for the Game Boy Pokémon games (Red, Blue, Yellow, Gold, Silver and Crystal), the Game Boy Advance ones (Ruby, Sapphire, Emerald, FireRed and LeafGreen), Pokémon Stadium 1 and 2, and the GameCube games Pokémon Colosseum, XD: Gale of Darkness and Box: Ruby & Sapphire. It runs up to four games at once in one window, keeps every save in one library, joins games with a link cable and boots Stadium with your Game Boy saves in its Transfer Pak. The games run in [RetroArch](https://www.retroarch.com/), exactly as the libretro team releases it, and the GameCube games in [Dolphin](https://dolphin-emu.org/), exactly as the Dolphin team releases it; Poke Vault downloads and sets up both for you.
 
 **No ROMs or game content are included or distributed.** You supply your own dumps.
 
@@ -12,14 +12,14 @@ Early development. The downloads are beta versions.
 
 You need a Windows 10 or 11 PC (64-bit), about 1 GB of free disk space, and your own dumps of the games. No compiler and no other program is needed.
 
-Download the zip of the latest release from the [Releases page](https://github.com/sataaa/poke-vault/releases) and unpack it into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `assets\` (font and sounds, with their licences) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
+Download the zip of the latest release from the [Releases page](https://github.com/sataaa/poke-vault/releases) and unpack it into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
 
 To build it yourself instead, see [Building from source](docs/building.md#building-from-source).
 
 ## First start
 
 1. **Start `PokeVault.exe`.** The first start asks for a profile name.
-2. **Get the game runtime.** The next step offers RetroArch with the four cores the games need (Gambatte, mGBA, gpSP and Mupen64Plus-Next); press **Download** (about 430 MB, from `buildbot.libretro.com`, every file checked against the hashes Poke Vault pins). It goes into `retroarch\` beside the app folder. If you already have the files, **I have the files in a folder** installs them without the network. More in [Game runtime](docs/guide.md#game-runtime).
+2. **Get the game runtime.** The next step offers RetroArch with the four cores the games need (Gambatte, mGBA, gpSP and Mupen64Plus-Next) and Dolphin 2609b for the GameCube games; press **Download** (about 450 MB, from `buildbot.libretro.com` and `dl.dolphin-emu.org`, every file checked against the hashes Poke Vault pins). It goes into `retroarch\` beside the app folder. If you already have the files, **I have the files in a folder** installs them without the network. More in [Game runtime](docs/guide.md#game-runtime).
 3. **Allow the firewall rule.** The last step asks Windows once for permission to add a rule that keeps other computers away from the games. You can skip it; see [Firewall rule](docs/guide.md#firewall-rule) for what that changes.
 4. **Choose your ROMs folder.** The Library shows **Choose your ROMs folder**; pick the folder with your dumps (see [ROMs](#roms)). You can change the folder later in Settings.
 5. **Play.** Pick a cartridge and press **Play**. The game boots inside a handheld.
@@ -28,7 +28,7 @@ Your settings and saves are kept in `%LOCALAPPDATA%\PokeVault\` (see [Data folde
 
 ## ROMs
 
-Poke Vault never provides games: bring your own dumps (`.gb`, `.gbc`, `.gba`, `.z64` or `.zip`; subfolders of the ROMs folder up to three levels down are read too). Poke Vault only reads the ROMs folder: nothing is copied, moved or changed. Each dump it knows becomes a cartridge on the shelf; files it does not know are listed under **Not recognised**, with what they look like.
+Poke Vault never provides games: bring your own dumps (`.gb`, `.gbc`, `.gba`, `.z64` or `.zip`, and GameCube discs as `.iso`, `.gcm`, `.rvz`, `.gcz` or `.ciso`; subfolders of the ROMs folder up to three levels down are read too). Poke Vault only reads the ROMs folder: nothing is copied, moved or changed. Each dump it knows becomes a cartridge on the shelf; files it does not know are listed under **Not recognised**, with what they look like.
 
 These dumps are recognised, by their hashes in [`protocol/games.json`](protocol/games.json), so file names do not matter:
 
@@ -37,8 +37,9 @@ These dumps are recognised, by their hashes in [`protocol/games.json`](protocol/
 - Pokémon Ruby and Sapphire (USA, Europe) (Rev 2), Emerald (USA, Europe), FireRed and LeafGreen (USA, Europe) (Rev 1): one revision per game. Another revision is listed under **Not recognised**, naming the one that is wanted.
 - Pokémon Stadium (USA), the first version, not Rev A or Rev B
 - Pokémon Stadium 2 (USA)
+- Pokémon Colosseum, XD: Gale of Darkness and Box: Ruby & Sapphire (USA or Europe), told by the game ID in the disc's header. Achievements need the disc RetroAchievements accepts (Colosseum USA, XD Europe, Box Europe Rev 1); another disc of the same game plays with achievements off and says why. A disc inside a `.zip` is listed under **Not recognised**: unzip it first.
 
-No Game Boy Advance or Super Game Boy BIOS is needed or used.
+The Game Boy, Game Boy Advance and Super Game Boy games need no BIOS. Only the Game Boy Advance plugged into a GameCube game needs your own Game Boy Advance BIOS dump: put it in the ROMs folder (it is found by its hash, also inside a `.zip`) or choose it in **Settings → Game Boy Advance BIOS**. It is read in place and never copied anywhere but into the running game's own folder. Without it the GameCube games play, and their Game Boy Advance port says why it is off.
 
 ## Playing
 
@@ -56,6 +57,10 @@ Both need the firewall step of the first start done.
 ## Pokémon Stadium
 
 Stadium and Stadium 2 play on a TV with a Nintendo 64 below it, always alone. Before Stadium starts, Poke Vault asks which Game Boy save goes into the Transfer Pak, and stores the saves back together when you turn it off. See [Pokémon Stadium](docs/guide.md#pokémon-stadium) and [Transfer Pak](docs/guide.md#transfer-pak).
+
+## GameCube games
+
+Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in Dolphin with a user folder of their own (your own Dolphin settings are never read or written). Before one starts, Poke Vault asks which Ruby, Sapphire, Emerald, FireRed or LeafGreen save goes into the Game Boy Advance on port 2; its screen shows beside the TV, and the save comes back to the library when you turn the game off. Click the TV or the Game Boy Advance screen to play that one; the Game Boy Advance has its own keys (M, N, Y, U, O, P and the number pad). Each game's memory card file is kept in the library. See [GameCube games](docs/guide.md#gamecube-games).
 
 ## RetroAchievements
 
@@ -78,6 +83,7 @@ Stadium and Stadium 2 play on a TV with a Nintendo 64 below it, always alone. Be
 
 ## Built on
 
+- [Dolphin](https://dolphin-emu.org/) 2609b (GPL-2.0-or-later), downloaded unmodified at setup
 - [RetroArch](https://www.retroarch.com/) (GPL-3.0) with the [Gambatte](https://github.com/libretro/gambatte-libretro), [mGBA](https://github.com/libretro/mgba) (MPL-2.0), [gpSP](https://github.com/libretro/gpsp) (GPL-2.0) and [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx) cores, downloaded unmodified at setup
 - [OpenSiv3D](https://siv3d.github.io/) (MIT) for the app window
 
