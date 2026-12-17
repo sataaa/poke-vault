@@ -8,6 +8,7 @@
 
 #include "app/Config.hpp"
 #include "app/ControlLabels.hpp"
+#include "app/PageLayout.hpp"
 #include "app/DolphinSession.hpp"
 #include "app/RetroArchConfig.hpp"
 #include "app/Stage.hpp"
@@ -228,23 +229,67 @@ inline void test_caps_fit_and_places() {
 }
 
 inline void test_show_controls_config() {
+    using app::ControlsShown;
     const fs::path d = g_tmp_root / "show-controls";
     fs::create_directories(d);
     std::string err;
     app::Config c;
     c.profile_name = "Ash";
-    CHECK(c.show_controls);
-    CHECK(app::save_config(d / "config.json", c, &err));
+    CHECK(c.show_controls == ControlsShown::Legend); // the default: the legend line
+    for (ControlsShown v : {ControlsShown::Legend, ControlsShown::Off, ControlsShown::Full}) {
+        c.show_controls = v;
+        CHECK(app::save_config(d / "config.json", c, &err));
+        app::Config back;
+        back.show_controls = v == ControlsShown::Off ? ControlsShown::Full : ControlsShown::Off;
+        CHECK(app::load_config(d / "config.json", &back, &err) && back.show_controls == v);
+    }
+    {
+        const std::string text = platform::read_text(d / "config.json");
+        CHECK(text.find("controlsOnScreen") != std::string::npos && text.find("\"full\"") != std::string::npos);
+        CHECK(text.find("showControls") == std::string::npos);
+    }
+    // A config written before the setting existed: the legend.
     app::Config back;
-    back.show_controls = false;
-    CHECK(app::load_config(d / "config.json", &back, &err) && back.show_controls);
-    c.show_controls = false;
-    CHECK(app::save_config(d / "config.json", c, &err));
-    CHECK(app::load_config(d / "config.json", &back, &err) && !back.show_controls);
-    // A config written before the setting existed: on.
     write_file(d / "old.json", "{\"version\":1,\"profileName\":\"Ash\"}");
-    back.show_controls = false;
-    CHECK(app::load_config(d / "old.json", &back, &err) && back.show_controls);
+    back.show_controls = ControlsShown::Off;
+    CHECK(app::load_config(d / "old.json", &back, &err) && back.show_controls == ControlsShown::Legend);
+    // A config from the on/off switch: on is the legend, off stays off.
+    write_file(d / "on.json", "{\"version\":1,\"profileName\":\"Ash\",\"showControls\":true}");
+    back.show_controls = ControlsShown::Off;
+    CHECK(app::load_config(d / "on.json", &back, &err) && back.show_controls == ControlsShown::Legend);
+    write_file(d / "off.json", "{\"version\":1,\"profileName\":\"Ash\",\"showControls\":false}");
+    back.show_controls = ControlsShown::Legend;
+    CHECK(app::load_config(d / "off.json", &back, &err) && back.show_controls == ControlsShown::Off);
+    // The new value wins over an old switch beside it; an unknown value is the legend.
+    CHECK(app::controls_shown_from("full", true, false) == ControlsShown::Full);
+    CHECK(app::controls_shown_from("bright", false, false) == ControlsShown::Legend);
+    // An unknown value (a later build's) is the legend, and the old switch beside it is not read.
+    CHECK(app::controls_shown_from("bright", true, false) == ControlsShown::Legend);
+    write_file(d / "unknown.json", "{\"version\":1,\"profileName\":\"Ash\",\"controlsOnScreen\":\"bright\",\"showControls\":false}");
+    back.show_controls = ControlsShown::Off;
+    CHECK(app::load_config(d / "unknown.json", &back, &err) && back.show_controls == ControlsShown::Legend);
+    CHECK(app::controls_shown_from("", true, false) == ControlsShown::Off);
+    // Light buttons when pressed: its own setting, on by default (also in a config from before it),
+    // kept apart from the legend's (Off with the lights on, and the other way round).
+    {
+        app::Config l;
+        l.profile_name = "Ash";
+        CHECK(l.light_buttons);
+        for (const auto& [shown, light] : {std::pair{ControlsShown::Off, true}, std::pair{ControlsShown::Full, false},
+                                           std::pair{ControlsShown::Legend, false}, std::pair{ControlsShown::Off, false}}) {
+            l.show_controls = shown;
+            l.light_buttons = light;
+            CHECK(app::save_config(d / "lights.json", l, &err));
+            app::Config r;
+            r.light_buttons = !light;
+            CHECK(app::load_config(d / "lights.json", &r, &err) && r.light_buttons == light && r.show_controls == shown);
+        }
+        app::Config r;
+        r.light_buttons = false;
+        CHECK(app::load_config(d / "off.json", &r, &err) && r.light_buttons && r.show_controls == ControlsShown::Off);
+    }
+    CHECK(std::string(app::controls_shown_id(ControlsShown::Full)) == "full" && std::string(app::controls_shown_id(ControlsShown::Off)) == "off" &&
+          std::string(app::controls_shown_id(ControlsShown::Legend)) == "legend");
 }
 
 // The caps' short words, through the same rule the stage draws them with.
@@ -298,6 +343,188 @@ inline void test_pad_input_edges() {
     CHECK(!app::pad_pressed_now(held, {{1, true}}));   // back in front with it held: nothing
     CHECK(!app::pad_pressed_now(held, {{1, false}, {2, false}}));
     CHECK(app::pad_pressed_now(held, {{1, false}, {2, true}}));
+}
+
+// The legend line of every system the stage runs, for the keys and for a controller: each button by
+// its name on the console with the key that works it, never a bare letter beside a letter.
+inline void test_legend_per_system() {
+    const app::Bindings b = app::default_bindings();
+    const auto k = keys_of(b);
+    auto legend = [&](ControlSet set, bool pad) { return app::legend_text(app::legend_pairs(set, app::control_caps(set, k), pad)); };
+    // Game Boy and Game Boy Color, and the Super Game Boy (the same handheld, the same buttons).
+    CHECK(app::handheld_controls(app::ScreenShape::GameBoy) == ControlSet::GameBoy);
+    CHECK(app::handheld_controls(app::ScreenShape::SuperGameBoy) == ControlSet::GameBoy);
+    CHECK(app::handheld_controls(app::ScreenShape::GameBoyAdvance) == ControlSet::GameBoyAdvance);
+    CHECK(app::handheld_controls(app::ScreenShape::PokemonMini) == ControlSet::PokemonMini);
+    CHECK(legend(ControlSet::GameBoy, false) == "(A) X · (B) Z · (START) Enter · (SELECT) Bksp · (✚) Arrows");
+    CHECK(legend(ControlSet::GameBoy, true) == "(A) B · (B) A · (START) Menu · (SELECT) View · (✚) D-pad");
+    // Game Boy Advance: L and R on the keys its config gets.
+    CHECK(legend(ControlSet::GameBoyAdvance, false) == "(A) X · (B) Z · (L) A · (R) S · (START) Enter · (SELECT) Bksp · (✚) Arrows");
+    CHECK(legend(ControlSet::GameBoyAdvance, true) == "(A) B · (B) A · (L) LB · (R) RB · (START) Menu · (SELECT) View · (✚) D-pad");
+    // Pokémon mini: A, B, C, the power button and the shake.
+    CHECK(legend(ControlSet::PokemonMini, false) == "(A) X · (B) Z · (C) S · (✚) Arrows · (POWER) Bksp · (Shake) A");
+    CHECK(legend(ControlSet::PokemonMini, true) == "(A) B · (B) A · (C) RB · (✚) D-pad · (POWER) View · (Shake) LB");
+    // Nintendo 64 (Stadium, Snap, Puzzle League): the stick and the four C buttons as one pair each.
+    CHECK(legend(ControlSet::N64, false) == "(A) X · (B) Z · (Z) Bksp · (START) Enter · (L) Q · (R) E · (Stick) W A S D · (C) I J K L · (✚) Arrows");
+    CHECK(legend(ControlSet::N64, true) == "(A) A · (B) X · (Z) LT · (START) Menu · (L) LB · (R) RB · (Stick) L stick · (C) R stick · (✚) D-pad");
+    // GameCube, and the Game Boy Advance in its port 2 (the keyboard only, also with a controller).
+    CHECK(legend(ControlSet::GameCube, false) ==
+          "(A) X · (B) Z · (X) C · (Y) S · (Z) Bksp · (START) Enter · (L) Q · (R) W · (Stick) Arrows · (C) I J K L · (✚) T F G H");
+    CHECK(legend(ControlSet::GameCube, true) ==
+          "(A) A · (B) B · (X) X · (Y) Y · (Z) RB · (START) Menu · (L) LT · (R) RT · (Stick) L stick · (C) R stick · (✚) D-pad");
+    CHECK(legend(ControlSet::GameCubeGba, false) == "(A) M · (B) N · (L) Y · (R) U · (START) P · (SELECT) O · (✚) Num 8 4 5 6");
+    CHECK(legend(ControlSet::GameCubeGba, true) == legend(ControlSet::GameCubeGba, false));
+    // A key remapped in Settings (A on K) is in the line; a key taken away reads "—"; arrows moved
+    // off one direction read as the keys.
+    app::Bindings remap = b;
+    remap.key[(size_t)app::GbButton::A] = 'K';
+    remap.key[(size_t)app::GbButton::Select] = app::kNoBinding;
+    remap.key[(size_t)app::GbButton::Up] = 'W';
+    const auto rk = keys_of(remap);
+    CHECK(app::legend_text(app::legend_pairs(ControlSet::GameBoy, app::control_caps(ControlSet::GameBoy, rk), false)) ==
+          "(A) K · (B) Z · (START) Enter · (SELECT) — · (✚) W ← ↓ →");
+    // The words come from the caller (the string table).
+    app::LegendWords jp;
+    jp.start = "スタート";
+    jp.arrows = "方向キー";
+    CHECK(app::legend_text(app::legend_pairs(ControlSet::GameBoy, app::control_caps(ControlSet::GameBoy, k), false, jp)) ==
+          "(A) X · (B) Z · (スタート) Enter · (SELECT) Bksp · (✚) 方向キー");
+    // Two shapes: the console's names are round buttons, the words pills; tones follow the drawings.
+    const auto gb = app::legend_pairs(ControlSet::GameBoy, app::control_caps(ControlSet::GameBoy, k), false);
+    CHECK(gb.size() == 5 && !gb[0].word && gb[2].word && gb[0].tone == app::GlyphTone::Face && gb[4].tone == app::GlyphTone::Dpad);
+    const auto n64 = app::legend_pairs(ControlSet::N64, app::control_caps(ControlSet::N64, k), false);
+    CHECK(n64[0].tone == app::GlyphTone::Blue && n64[1].tone == app::GlyphTone::Green && n64[7].tone == app::GlyphTone::Yellow);
+    const auto gc = app::legend_pairs(ControlSet::GameCube, app::control_caps(ControlSet::GameCube, k), false);
+    CHECK(gc[0].tone == app::GlyphTone::Green && gc[1].tone == app::GlyphTone::Red && gc[4].tone == app::GlyphTone::Purple);
+    // Every pair of every system reads something, also with every key gone.
+    std::array<int, 8> none{};
+    for (ControlSet set : {ControlSet::GameBoy, ControlSet::GameBoyAdvance, ControlSet::PokemonMini, ControlSet::N64, ControlSet::GameCube,
+                           ControlSet::GameCubeGba})
+        for (bool pad : {false, true})
+            for (const app::LegendPair& p : app::legend_pairs(set, app::control_caps(set, none), pad)) CHECK(!p.key.empty() && !p.button.empty());
+}
+
+// Two copies of the Trading Card Game: the same buttons and keys in both, the line naming the copy
+// it is for (only when more than one game runs).
+inline void test_legend_two_copies() {
+    const auto k = keys_of(app::default_bindings());
+    const auto one = app::legend_pairs(ControlSet::GameBoy, app::control_caps(ControlSet::GameBoy, k), false);
+    const auto two = app::legend_pairs(ControlSet::GameBoy, app::control_caps(ControlSet::GameBoy, k), false);
+    CHECK(app::legend_text(one) == app::legend_text(two));
+    CHECK(app::legend_title("Trading Card Game", 1).empty());
+    CHECK(app::legend_title("Trading Card Game (2)", 2) == "Trading Card Game (2)");
+    CHECK(app::legend_title("Gold", 3) == "Gold");
+}
+
+// The legend wraps by whole pairs; a key held lights its button and the light fades in 120 ms.
+inline void test_legend_rows_and_lights() {
+    CHECK((app::legend_rows({50, 50, 50}, 10, 200) == std::vector<int>{3}));
+    CHECK((app::legend_rows({50, 50, 50}, 10, 110) == std::vector<int>{2, 1}));
+    CHECK((app::legend_rows({50, 50, 50}, 10, 109) == std::vector<int>{1, 1, 1}));
+    CHECK(app::legend_rows({50, 120}, 10, 100).empty());
+    CHECK(app::legend_rows({}, 10, 100).empty());
+
+    const auto k = keys_of(app::default_bindings());
+    const auto gb = app::control_caps(ControlSet::GameBoy, k);
+    auto held = [](std::vector<int> down) { return [down](int vk) { return std::find(down.begin(), down.end(), vk) != down.end(); }; };
+    CHECK((app::controls_held(gb, held({'X'})) == std::vector<Control>{Control::A}));
+    CHECK((app::controls_held(gb, held({0x26, 0x0D})) == std::vector<Control>{Control::Start, Control::Up}));
+    CHECK(app::controls_held(gb, held({'Q'})).empty());
+    const auto n64 = app::control_caps(ControlSet::N64, k);
+    CHECK((app::controls_held(n64, held({'D'})) == std::vector<Control>{Control::Stick}));
+    CHECK((app::controls_held(n64, held({'K'})) == std::vector<Control>{Control::CDown}));
+    // A key that works two buttons (one key bound twice) lights both.
+    std::array<int, 8> twice = k;
+    twice[(size_t)app::GbButton::B] = 'X';
+    CHECK((app::controls_held(app::control_caps(ControlSet::GameBoy, twice), held({'X'})) == std::vector<Control>{Control::A, Control::B}));
+
+    // A controller lights the buttons its parts work: the runtime's A is the pad's B on a handheld.
+    app::PadHeld pad;
+    pad.parts = {PadPart::B};
+    pad.left = true;
+    CHECK((app::controls_held_pad(gb, pad) == std::vector<Control>{Control::A, Control::Left}));
+    app::PadHeld c;
+    c.c_down = true;
+    c.parts = {PadPart::LT, PadPart::LStick};
+    CHECK((app::controls_held_pad(n64, c) == std::vector<Control>{Control::Z, Control::Stick, Control::CDown}));
+    const auto gc = app::control_caps(ControlSet::GameCube, k);
+    c = {};
+    c.c_left = true;
+    c.up = true;
+    CHECK((app::controls_held_pad(gc, c) == std::vector<Control>{Control::CStick, Control::Dpad}));
+    // The GameCube's Game Boy Advance is the keyboard's only: a controller lights nothing there.
+    pad.parts = {PadPart::A, PadPart::B, PadPart::LB, PadPart::Menu};
+    CHECK(app::controls_held_pad(app::control_caps(ControlSet::GameCubeGba, k), pad).empty());
+    CHECK(app::controls_held_pad(gb, app::PadHeld{}).empty());
+
+    CHECK(app::press_glow(0, true, 0.016, true) == 1.0);
+    CHECK(std::abs(app::press_glow(1, false, 0.06, true) - 0.5) < 1e-9);
+    CHECK(app::press_glow(0.1, false, 0.06, true) == 0.0);
+    CHECK(app::press_glow(1, false, 0.001, false) == 0.0); // Animations off: out at once
+    CHECK(app::press_glow(0, true, 0.016, false) == 1.0);  // and still lit while held
+}
+
+// The legend band at the page's bottom: kept only when no picture loses its multiple; the line
+// centred under the focused game, else slid along the band clear of shells, pictures, the hint bar
+// and the Pokédex dock.
+inline void test_legend_band() {
+    using app::ScreenShape;
+    const double band = 46 * 1280.0 / 1920.0;
+    struct Size {
+        double w, h;
+    };
+    for (const Size sz : {Size{1280, 720 - 32}, Size{1366, 768 - 32}, Size{1920, 1080 - 32}}) {
+        const double top = 124 * sz.h / 1048.0;
+        for (int n = 1; n <= 4; n++) {
+            std::vector<ScreenShape> shapes;
+            for (int i = 0; i < n; i++) shapes.push_back(i % 2 ? ScreenShape::GameBoyAdvance : ScreenShape::GameBoy);
+            const bool fits = app::legend_band_fits(shapes, n - 1, sz.w, sz.h, top, band);
+            const auto free = app::stage_layout(shapes, n - 1, sz.w, sz.h, top);
+            const auto kept = app::stage_layout(shapes, n - 1, sz.w, sz.h - band, top);
+            bool same = free.size() == kept.size();
+            for (size_t i = 0; same && i < free.size(); i++) same = kept[i].picture >= free[i].picture;
+            CHECK(fits == same);
+            if (fits)
+                for (const auto& s : kept) CHECK(s.y + s.h <= sz.h - band + 0.5);
+        }
+    }
+    // The legend's rows fit the band they stand in, at 100 % and 150 % displays, at 1280x720 and
+    // 1080p, with the hint band's real height (and a font with a tall line).
+    for (const double display : {1.0, 1.5})
+        for (const double u : {2.0 / 3.0, 1.0})
+            for (const double ratio : {1.2, 1.45, 3.0}) {
+                const double bh = app::page::hint_band(u, display);
+                const double row = app::legend_row_height(u, display, ratio, bh, 4 * u);
+                CHECK(row <= bh - 4 * u + 1e-9 && row > 0);
+                if (ratio < 2) CHECK(row >= 24 * u - 1e-9); // the usual font: never clamped below its 24 px row
+            }
+    CHECK(std::abs(app::legend_row_height(1, 1, 1.45, 0, 0) - std::max(24.0, app::page::text_px(13, 1, 1) * 1.45 + 6)) < 1e-9);
+    // One Game Boy maximised on a 1080p screen keeps its size with the band.
+    CHECK(app::legend_band_fits({ScreenShape::GameBoy}, 0, 1920, 1048, 124, 46));
+    CHECK(!app::legend_band_fits({}, 0, 1920, 1048, 124, 46));
+    CHECK(!app::legend_band_fits({ScreenShape::GameBoy}, 0, 1920, 1048, 124, 0));
+
+    const app::StageRect b{0, 650, 1280, 38};
+    // Clear: centred under the game.
+    app::StageRect r = app::legend_spot(400, 26, 640, b, {}, 8);
+    CHECK(r.w == 400 && r.x == 440 && r.y == 656);
+    // Near the edge: kept on the band.
+    r = app::legend_spot(400, 26, 100, b, {}, 8);
+    CHECK(r.x == 0);
+    // The game's shell reaching into the band: beside it, the nearer side.
+    const app::StageRect shell{500, 200, 300, 480};
+    r = app::legend_spot(400, 26, 600, b, {shell}, 8);
+    CHECK(r.w > 0 && (r.x + r.w <= shell.x - 8 || r.x >= shell.x + shell.w + 8));
+    // With the hint bar on the left and the dock on the right, the room between them.
+    const app::StageRect hint{24, 655, 300, 30}, dock{1230, 400, 50, 300};
+    r = app::legend_spot(400, 26, 640, b, {hint, dock}, 8);
+    CHECK(r.x == 440);
+    r = app::legend_spot(400, 26, 200, b, {hint, dock}, 8);
+    CHECK(r.x == 332);
+    // No room anywhere: nothing.
+    CHECK(app::legend_spot(400, 26, 640, b, {app::StageRect{100, 600, 1100, 100}}, 8).w == 0);
+    CHECK(app::legend_spot(1300, 26, 640, b, {}, 8).w == 0);
+    CHECK(app::legend_spot(100, 40, 640, b, {}, 8).w == 0);
 }
 
 } // namespace controls_tests

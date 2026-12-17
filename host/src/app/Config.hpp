@@ -19,6 +19,15 @@ struct ControllerChoice {
     std::string name; // last seen device name, to show while unplugged
 };
 
+// How the running games' controls are shown: one line pairing each button of the game's system
+// with its key (Legend), nothing (Off), or a cap with the key on each drawn button (Full).
+enum class ControlsShown { Legend, Off, Full };
+const char* controls_shown_id(ControlsShown c); // "legend", "off", "full"
+// The stored value: "controlsOnScreen" ("legend", "off", "full"); a config from before the three
+// choices has only the switch "showControls" (on: Legend, off: Off), read only when the new value
+// is missing. Missing (and no switch) or unknown: Legend.
+ControlsShown controls_shown_from(const std::string& id, bool has_old_switch, bool old_switch);
+
 struct Config {
     std::string profile_name;
     std::string theme = "pokeball"; // "pokeball" | "ultraball"
@@ -37,7 +46,8 @@ struct Config {
     std::string achievements_sort = "set"; // the achievements panel's sort (app::badges::sort_id)
     bool achievements_on_shelf = true;     // the shelf shows achievement progress (strips, pins, plaques)
     int shell_tips = 0;       // times the "click the screen" tip beside a handheld has shown (it stops at 3)
-    bool show_controls = true; // key caps on the running games' buttons and the TV's controller
+    ControlsShown show_controls = ControlsShown::Legend; // Settings' "Show controls on screen"
+    bool light_buttons = true; // Settings' "Light buttons when pressed": a drawn button lights while its key or controller button is held
     bool fullscreen_whole = true; // a game shown alone: at a whole multiple of its picture (true) or as large as fits
     bool sgb_border = true;       // Red and Blue as a Super Game Boy: with its border (true), or the colours alone at 160x144
     bool center_reminder_off = false; // "Don't show again" on the Pokémon Center reminder before a GameCube game with a Game Boy Advance

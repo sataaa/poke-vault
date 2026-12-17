@@ -30,7 +30,7 @@ Category step(Category c, int dir) { return (Category)std::clamp((int)c + (dir <
 const char* setting_id(Setting s) {
     static const char* names[] = {"profile name", "theme", "UI sounds", "animations", "app volume", "licences",
                                   "show controls on screen", "fullscreen picture", "Super Game Boy border",
-                                  "controller", "button map", "reset buttons",
+                                  "controller", "button map", "reset buttons", "light buttons when pressed",
                                   "saves folder", "ROMs folder",
                                   "game runtime", "cores", "firewall", "Game Boy Advance BIOS", "runtime credits",
                                   "RetroAchievements account", "hardcore", "Trainer Card", "progress on the shelf"};
@@ -41,7 +41,7 @@ const char* setting_id(Setting s) {
 Category category_of(Setting s) {
     if (s <= Setting::Licences) return Category::General;
     if (s <= Setting::SgbBorder) return Category::Display;
-    if (s <= Setting::ResetButtons) return Category::Controls;
+    if (s <= Setting::LightButtons) return Category::Controls;
     if (s <= Setting::RomsFolder) return Category::Folders;
     if (s <= Setting::RuntimeCredits) return Category::Runtime;
     return Category::Achievements;
@@ -59,7 +59,7 @@ std::vector<Row> rows(Category c) {
     case Category::General: return {Row::ProfileName, Row::Theme, Row::UiSounds, Row::Animations, Row::AppVolume, Row::Licences};
     case Category::Display: return {Row::ShowControls, Row::FullscreenPicture, Row::SgbBorder};
     case Category::Controls: {
-        std::vector<Row> r{Row::Controller};
+        std::vector<Row> r{Row::Controller, Row::LightButtons};
         for (int k = (int)Row::Map0; k <= (int)Row::Map7; k++) r.push_back((Row)k);
         r.push_back(Row::ResetButtons);
         return r;
@@ -78,7 +78,8 @@ bool row_takes_sides(Row r) {
     case Row::ShowControls:
     case Row::FullscreenPicture:
     case Row::SgbBorder:
-    case Row::Controller: return true;
+    case Row::Controller:
+    case Row::LightButtons: return true;
     default: return r >= Row::Map0 && r <= Row::Map7; // the keyboard and the controller column
     }
 }
@@ -173,7 +174,7 @@ double pane_height(Category c, const State& s) {
         h += 3 * row + 2 * kNoteH + kRowGap; // two of them with a note under them
         break;
     case Category::Controls:
-        h += row + (s.no_controllers ? kNoteH : 0) + kMapHeadH + 8 * (kMapRowH + kMapRowGap) + kResetH;
+        h += row + kSlimRowH + kRowGap + (s.no_controllers ? kNoteH : 0) + kMapHeadH + 8 * (kMapRowH + kMapRowGap) + kResetH; // controller, lights
         break;
     case Category::Folders:
         h += 2 * row + 56; // and the message line under them

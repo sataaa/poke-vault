@@ -823,6 +823,17 @@ enum class Str : int {
     SetTrainerCardRow,
     HintCategory,
     RaSignedInLine,
+    LegendStart,
+    LegendSelect,
+    LegendPower,
+    LegendStick,
+    LegendArrows,
+    ControlsLegend,
+    ControlsOff,
+    ControlsFull,
+    SetLightButtons,
+    ControlsCardShow,
+    ControlsCardHide,
     Count
 };
 

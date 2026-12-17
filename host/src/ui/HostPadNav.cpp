@@ -274,6 +274,7 @@ void HostApp::undo_last() {
 void HostApp::draw_hint_bar() {
     // One game shown alone: only the view's own hint (Esc / the menu button), drawn beside the picture.
     if (m_solo_serial) {
+        m_hint_drawn = RectF{0, 0, 0, 0};
         if (m_opts.data_dir && m_hint_logged != 0) {
             m_hint_logged = 0;
             PV_LOG("hint bar: none (one game fullscreen)");
@@ -394,8 +395,11 @@ void HostApp::draw_hint_bar() {
             }
         }
     }
-    if (items.empty()) return;
-    hint_bar(h);
+    if (items.empty()) {
+        m_hint_drawn = RectF{0, 0, 0, 0};
+        return;
+    }
+    m_hint_drawn = hint_bar(h);
 }
 
 void HostApp::draw_tooltips() {

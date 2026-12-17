@@ -5,6 +5,7 @@
 #include <map>
 
 #include "DolphinSession.hpp"
+#include "PageLayout.hpp"
 #include "RetroArchConfig.hpp"
 
 namespace pv::app {
@@ -70,6 +71,14 @@ std::vector<ControlCap> gamecube_gba(const std::array<int, kGbButtonCount>& keys
 }
 
 } // namespace
+
+ControlSet handheld_controls(ScreenShape shape) {
+    switch (shape) {
+    case ScreenShape::GameBoyAdvance: return ControlSet::GameBoyAdvance;
+    case ScreenShape::PokemonMini: return ControlSet::PokemonMini;
+    default: return ControlSet::GameBoy;
+    }
+}
 
 std::vector<ControlCap> control_caps(ControlSet set, const std::array<int, kGbButtonCount>& keys) {
     auto k = [&](GbButton b) { return key_of(keys, b); };
@@ -210,6 +219,176 @@ std::string cap_label_text(const ControlCap& c, bool controller, const CapWords&
         else out += other_key ? other_key(vk) : key_name(vk);
     }
     return out.empty() ? "—" : out;
+}
+
+namespace {
+
+bool arrow_keys(const std::vector<int>& keys) {
+    return keys == std::vector<int>{0x26, 0x25, 0x28, 0x27}; // up, left, down, right
+}
+
+LegendPair pair_of(const ControlCap& c, const std::string& button, GlyphTone tone, bool word, bool controller, const LegendWords& w,
+                   const std::function<std::string(int)>& other_key) {
+    LegendPair p;
+    p.control = c.control;
+    p.button = button;
+    p.tone = tone;
+    p.word = word;
+    p.key = !(controller && c.pad != PadPart::None) && arrow_keys(c.keys) ? w.arrows : cap_label_text(c, controller, w.caps, other_key);
+    return p;
+}
+
+// Four caps of `caps` (up, left, down, right) as one control.
+ControlCap four_of(const std::vector<ControlCap>& caps, Control as, std::initializer_list<Control> parts) {
+    ControlCap d{as, {}, PadPart::None};
+    for (Control c : parts)
+        for (const ControlCap& k : caps)
+            if (k.control == c) {
+                d.keys.push_back(k.keys.empty() ? 0 : k.keys[0]);
+                if (d.pad == PadPart::None) d.pad = k.pad;
+            }
+    return d;
+}
+
+} // namespace
+
+std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCap>& caps, bool controller, const LegendWords& w,
+                                     const std::function<std::string(int)>& other_key) {
+    using G = GlyphTone;
+    struct Want {
+        Control c;
+        std::string name;
+        G tone;
+        bool word;
+    };
+    std::vector<Want> order;
+    switch (set) {
+    case ControlSet::GameBoy:
+        order = {{Control::A, "A", G::Face, false}, {Control::B, "B", G::Face, false}, {Control::Start, w.start, G::Pill, true},
+                 {Control::Select, w.select, G::Pill, true}, {Control::Dpad, w.dpad, G::Dpad, false}};
+        break;
+    case ControlSet::GameBoyAdvance:
+    case ControlSet::GameCubeGba:
+        order = {{Control::A, "A", G::Face, false},           {Control::B, "B", G::Face, false},
+                 {Control::L, "L", G::Dpad, false},           {Control::R, "R", G::Dpad, false},
+                 {Control::Start, w.start, G::Pill, true},    {Control::Select, w.select, G::Pill, true},
+                 {Control::Dpad, w.dpad, G::Dpad, false}};
+        break;
+    case ControlSet::PokemonMini:
+        order = {{Control::A, "A", G::Face, false},        {Control::B, "B", G::Face, false},
+                 {Control::C, w.c, G::Face, false},        {Control::Dpad, w.dpad, G::Dpad, false},
+                 {Control::Power, w.power, G::Pill, true}, {Control::Shake, w.shake, G::Grey, true}};
+        break;
+    case ControlSet::N64:
+        order = {{Control::A, "A", G::Blue, false},          {Control::B, "B", G::Green, false},
+                 {Control::Z, "Z", G::Dark, false},          {Control::Start, w.start, G::Red, true},
+                 {Control::L, "L", G::Dark, false},          {Control::R, "R", G::Dark, false},
+                 {Control::Stick, w.stick, G::Grey, true},   {Control::CUp, w.c, G::Yellow, false},
+                 {Control::Dpad, w.dpad, G::Dark, false}};
+        break;
+    case ControlSet::GameCube:
+        order = {{Control::A, "A", G::Green, false},        {Control::B, "B", G::Red, false},
+                 {Control::X, "X", G::Grey, false},         {Control::Y, "Y", G::Grey, false},
+                 {Control::Z, "Z", G::Purple, false},       {Control::Start, w.start, G::Dark, true},
+                 {Control::L, "L", G::Dark, false},         {Control::R, "R", G::Dark, false},
+                 {Control::Stick, w.stick, G::Grey, true},  {Control::CStick, w.c, G::Yellow, false},
+                 {Control::Dpad, w.dpad, G::Dark, false}};
+        break;
+    }
+    std::vector<LegendPair> out;
+    for (const Want& want : order) {
+        ControlCap cap{want.c, {}, PadPart::None};
+        bool found = false;
+        if (want.c == Control::Dpad && set != ControlSet::N64 && set != ControlSet::GameCube && set != ControlSet::GameCubeGba) {
+            cap = four_of(caps, Control::Dpad, {Control::Up, Control::Left, Control::Down, Control::Right});
+            found = !cap.keys.empty();
+        } else if (want.c == Control::CUp && set == ControlSet::N64) {
+            cap = four_of(caps, Control::CUp, {Control::CUp, Control::CLeft, Control::CDown, Control::CRight});
+            found = !cap.keys.empty();
+        } else {
+            for (const ControlCap& k : caps)
+                if (k.control == want.c) cap = k, found = true;
+        }
+        if (found) out.push_back(pair_of(cap, want.name, want.tone, want.word, controller, w, other_key));
+    }
+    return out;
+}
+
+std::string legend_text(const std::vector<LegendPair>& pairs) {
+    std::string s;
+    for (const LegendPair& p : pairs) s += (s.empty() ? "(" : " · (") + p.button + ") " + p.key;
+    return s;
+}
+
+std::string legend_title(const std::string& name, int running) { return running > 1 ? name : std::string(); }
+
+double legend_row_height(double u, double display, double line_ratio, double band_h, double margin) {
+    const double natural = std::max(24 * u, page::text_px(kLegendTextRef, u, display) * line_ratio + 6 * u);
+    return band_h > margin ? std::min(natural, band_h - margin) : natural;
+}
+
+std::vector<int> legend_rows(const std::vector<double>& widths, double gap, double max_w) {
+    std::vector<int> rows;
+    double used = 0;
+    for (double w : widths) {
+        if (w > max_w) return {};
+        if (!rows.empty() && rows.back() > 0 && used + gap + w <= max_w) {
+            rows.back()++;
+            used += gap + w;
+        } else {
+            rows.push_back(1);
+            used = w;
+        }
+    }
+    return rows;
+}
+
+std::vector<Control> controls_held(const std::vector<ControlCap>& caps, const std::function<bool(int)>& held) {
+    std::vector<Control> out;
+    for (const ControlCap& c : caps) {
+        bool down = false;
+        for (int vk : c.keys) down = down || (vk > 0 && held(vk));
+        if (down) out.push_back(c.control);
+    }
+    return out;
+}
+
+std::vector<Control> controls_held_pad(const std::vector<ControlCap>& caps, const PadHeld& p) {
+    auto has = [&](PadPart part) { return std::find(p.parts.begin(), p.parts.end(), part) != p.parts.end(); };
+    std::vector<Control> out;
+    for (const ControlCap& c : caps) {
+        bool down = false;
+        switch (c.pad) {
+        case PadPart::None: break;
+        case PadPart::Dpad:
+            switch (c.control) {
+            case Control::Up: down = p.up; break;
+            case Control::Down: down = p.down; break;
+            case Control::Left: down = p.left; break;
+            case Control::Right: down = p.right; break;
+            default: down = p.up || p.down || p.left || p.right;
+            }
+            break;
+        case PadPart::RStick:
+            switch (c.control) {
+            case Control::CUp: down = p.c_up; break;
+            case Control::CDown: down = p.c_down; break;
+            case Control::CLeft: down = p.c_left; break;
+            case Control::CRight: down = p.c_right; break;
+            default: down = p.c_up || p.c_down || p.c_left || p.c_right;
+            }
+            break;
+        default: down = has(c.pad);
+        }
+        if (down) out.push_back(c.control);
+    }
+    return out;
+}
+
+double press_glow(double level, bool held, double dt, bool animations) {
+    if (held) return 1.0;
+    if (!animations) return 0.0;
+    return std::max(0.0, level - dt / kPressGlow);
 }
 
 bool pad_reading_active(const PadReading& r, double dz) {

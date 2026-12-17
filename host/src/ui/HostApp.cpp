@@ -654,6 +654,7 @@ void HostApp::run_frame() {
         g_ui.tab_nav = b == app::nav::Button::Count ? 0 : app::nav::bit(b);
     }
     update_controls_device();
+    update_control_lights(dt);
     // --then-open click-undo: a press and a release of the left button over the Undo pill.
     m_click_undo_now = m_click_undo > 0;
     if (m_click_undo > 0) g_ui.test_pointer = m_click_undo-- == 2 ? ix::Pointer{true, true, false} : ix::Pointer{false, false, true};
@@ -943,11 +944,23 @@ void HostApp::run_then_open(bool setup) {
         // The on-screen controls show a controller's buttons, or the keys, as after a press of one.
         m_controls_pad = tab == "controls-pad";
         PV_LOG("--then-open %s: the on-screen controls show the %s", tab.c_str(), m_controls_pad ? "controller's buttons" : "keys");
-    } else if (test && (tab == "controls-off" || tab == "controls-on")) {
-        // Settings' "Show controls on screen", as its switch sets it.
-        m_cfg.show_controls = tab == "controls-on";
+    } else if (test && (tab == "controls-off" || tab == "controls-legend" || tab == "controls-full")) {
+        // Settings' "Show controls on screen", as its choice sets it.
+        const app::ControlsShown v = tab == "controls-off"    ? app::ControlsShown::Off
+                                     : tab == "controls-full" ? app::ControlsShown::Full
+                                                              : app::ControlsShown::Legend;
+        set_controls_shown(v, "--then-open");
         save_config();
-        PV_LOG("show controls on screen: %s (--then-open %s)", m_cfg.show_controls ? "on" : "off", tab.c_str());
+        PV_LOG("show controls on screen: %s (--then-open %s)", app::controls_shown_id(m_cfg.show_controls), tab.c_str());
+    } else if (test && (tab == "lights-on" || tab == "lights-off")) {
+        // Settings' "Light buttons when pressed", as its switch sets it.
+        m_cfg.light_buttons = tab == "lights-on";
+        save_config();
+        PV_LOG("light buttons when pressed: %s (--then-open %s)", m_cfg.light_buttons ? "on" : "off", tab.c_str());
+    } else if (test && tab == "controls-light") {
+        // The focused game's A lit for 2 s, as a key held on it lights it (for pictures).
+        m_light_test = 2.0;
+        PV_LOG("--then-open controls-light: the focused game's A lit for 2 s");
     } else if (test && tab.rfind("shelf-", 0) == 0) {
         // A shelf tab picked, as a click on it does (shelf-all, shelf-gb, shelf-gbc, shelf-gba, shelf-n64, shelf-gc).
         set_shelf(app::clean_shelf_id(tab.substr(6)), "--then-open");
@@ -2174,6 +2187,86 @@ void HostApp::update_controls_device() {
     m_controls_key_held = key;
     if (was != m_controls_pad && m_opts.data_dir && !m_hh.empty())
         PV_LOG("on-screen controls: the %s", m_controls_pad ? "controller's buttons" : "keys");
+}
+
+// Settings' "Light buttons when pressed" (apart from "Show controls on screen"): the game that has
+// the keys lights the drawn buttons its held keys work (a GameCube game: its TV controller's, or its
+// Game Boy Advance's while that window has the keys), and a game lights the buttons its controller
+// holds (an XInput controller, the one that plays it). Every other light goes out. Only read while
+// the app or one of its games is in front.
+void HostApp::update_control_lights(double dt) {
+    const HWND foreground = GetForegroundWindow();
+    const HWND owner = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
+    const bool ours = foreground && (foreground == owner || is_game_window(foreground));
+    const bool lights = m_cfg.light_buttons;
+    const bool keys = lights && ours && game_has_keyboard();
+    auto held = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    if (m_light_test > 0) m_light_test = std::max(0.0, m_light_test - dt);
+    // What each XInput controller holds, and the game it plays.
+    std::vector<std::pair<int, app::PadHeld>> pads; // (handheld index, held)
+    if (lights && ours && m_tab == Tab::Library && !m_dex_open && m_modal == Modal::None && !m_menu_open) {
+        const app::InputRouting r = routing();
+        const app::PortPads ports = stadium_ports();
+        for (const auto& c : m_controllers) {
+            if (c.kind != app::ControllerKind::XInput) continue;
+            const int key = app::pad_key(c.kind, c.index);
+            const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
+            const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
+            if (target < 0) continue;
+            const app::ControllerState st = controller_state(c.kind, c.index);
+            app::PadHeld p;
+            auto is = [&](int code) { return std::find(st.held.begin(), st.held.end(), code) != st.held.end(); };
+            const std::pair<int, app::PadPart> parts[] = {{app::xi::A, app::PadPart::A},       {app::xi::B, app::PadPart::B},
+                                                          {app::xi::X, app::PadPart::X},       {app::xi::Y, app::PadPart::Y},
+                                                          {app::xi::LShoulder, app::PadPart::LB}, {app::xi::RShoulder, app::PadPart::RB},
+                                                          {app::xi::Start, app::PadPart::Menu}, {app::xi::Back, app::PadPart::View}};
+            for (const auto& [code, part] : parts)
+                if (is(code)) p.parts.push_back(part);
+            if (st.left_trigger > 0.5) p.parts.push_back(app::PadPart::LT);
+            if (st.right_trigger > 0.5) p.parts.push_back(app::PadPart::RT);
+            if (std::abs(st.left_x) > app::kXInputDeadZone || std::abs(st.left_y) > app::kXInputDeadZone) p.parts.push_back(app::PadPart::LStick);
+            p.up = is(app::xi::DpadUp), p.down = is(app::xi::DpadDown), p.left = is(app::xi::DpadLeft), p.right = is(app::xi::DpadRight);
+            p.c_up = st.right_y < -app::kXInputDeadZone, p.c_down = st.right_y > app::kXInputDeadZone;
+            p.c_left = st.right_x < -app::kXInputDeadZone, p.c_right = st.right_x > app::kXInputDeadZone;
+            pads.push_back({target, p});
+        }
+    }
+    std::string lit_now;
+    for (int i = 0; i < (int)m_hh.size(); i++) {
+        Handheld& h = *m_hh[i];
+        const bool target = keys && i == m_focus && h.session && h.game >= 0;
+        std::vector<app::Control> down, gba_down;
+        if (target) {
+            const auto& g = m_games[h.game].game;
+            const bool tv = is_n64(h.game) || g.gamecube();
+            const app::ControlSet set = g.gamecube() ? app::ControlSet::GameCube : tv ? app::ControlSet::N64 : app::handheld_controls(shape_of(h));
+            const bool gba_front = g.gamecube() && h.keys_on_gba;
+            if (!gba_front) down = app::controls_held(controls_of(h, set), held);
+            else if (!h.session->paks().empty()) gba_down = app::controls_held(controls_of(h, app::ControlSet::GameCubeGba), held);
+        }
+        for (const auto& [plays, p] : pads) {
+            if (plays != i || !h.session || h.game < 0) continue;
+            const auto& g = m_games[h.game].game;
+            const app::ControlSet set =
+                g.gamecube() ? app::ControlSet::GameCube : is_n64(h.game) ? app::ControlSet::N64 : app::handheld_controls(shape_of(h));
+            for (app::Control c : app::controls_held_pad(controls_of(h, set), p)) down.push_back(c);
+        }
+        if (lights && i == m_focus && m_light_test > 0) down.push_back(app::Control::A); // --then-open controls-light
+        for (size_t c = 0; c < h.lit.size(); c++) {
+            const bool on = std::find(down.begin(), down.end(), (app::Control)c) != down.end();
+            const bool gba_on = std::find(gba_down.begin(), gba_down.end(), (app::Control)c) != gba_down.end();
+            h.lit[c] = app::press_glow(h.lit[c], on, dt, g_ui.animations);
+            h.gba_lit[c] = app::press_glow(h.gba_lit[c], gba_on, dt, g_ui.animations);
+        }
+        if (m_opts.data_dir && h.session) {
+            for (app::Control c : down) lit_now += h.session->instance_id() + " " + app::control_name(c) + "; ";
+            for (app::Control c : gba_down) lit_now += h.session->instance_id() + " Game Boy Advance " + app::control_name(c) + "; ";
+        }
+    }
+    if (m_opts.data_dir && lit_now != m_lit_logged) {
+        m_lit_logged = lit_now;
+        if (!lit_now.empty()) PV_LOG("controls lit: %s", lit_now.c_str());
+    }
 }
 
 app::ControllerState HostApp::controller_state(app::ControllerKind kind, int index) const {

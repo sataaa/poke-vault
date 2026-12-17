@@ -57,6 +57,23 @@ NameCheck check_profile_name(const std::string& utf8, std::string* trimmed) {
     return NameCheck::Ok;
 }
 
+const char* controls_shown_id(ControlsShown c) {
+    switch (c) {
+    case ControlsShown::Off: return "off";
+    case ControlsShown::Full: return "full";
+    default: return "legend";
+    }
+}
+
+ControlsShown controls_shown_from(const std::string& id, bool has_old_switch, bool old_switch) {
+    if (id == "legend") return ControlsShown::Legend;
+    if (id == "off") return ControlsShown::Off;
+    if (id == "full") return ControlsShown::Full;
+    if (!id.empty()) return ControlsShown::Legend; // a value this build does not know: the default, never the old switch
+    if (has_old_switch && !old_switch) return ControlsShown::Off;
+    return ControlsShown::Legend;
+}
+
 bool load_config(const fs::path& file, Config* out, std::string* err) {
     *out = Config();
     std::error_code ec;
@@ -104,7 +121,9 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->old_games_folder = j["installRoot"].as_string("");
     out->setup_done = j["setupDone"].as_bool(false);
     out->shell_tips = std::clamp(j["shellTips"].as_int(0), 0, 3);
-    out->show_controls = j["showControls"].as_bool(true);
+    out->show_controls = controls_shown_from(j["controlsOnScreen"].as_string(""), j["showControls"].is_bool(),
+                                             j["showControls"].as_bool(true));
+    out->light_buttons = j["lightButtons"].as_bool(true); // missing (before the setting): on
     out->fullscreen_whole = j["fullscreenPicture"].as_string("whole") != "fit"; // missing or unknown: whole-number
     out->sgb_border = j["sgbBorder"].as_string("show") != "hide"; // missing or unknown: shown
     out->center_reminder_off = j["centerReminderOff"].as_bool(false);
@@ -143,7 +162,8 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     if (!c.gba_bios.empty()) j.set("gbaBios", c.gba_bios);
     j.set("setupDone", c.setup_done);
     j.set("shellTips", c.shell_tips);
-    j.set("showControls", c.show_controls);
+    j.set("controlsOnScreen", controls_shown_id(c.show_controls));
+    j.set("lightButtons", c.light_buttons);
     j.set("fullscreenPicture", c.fullscreen_whole ? "whole" : "fit");
     j.set("sgbBorder", c.sgb_border ? "show" : "hide");
     j.set("centerReminderOff", c.center_reminder_off);

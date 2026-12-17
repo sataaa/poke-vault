@@ -416,6 +416,48 @@ StageRect volume_panel(StageRect shell, const std::vector<StageRect>& screens, i
     return best;
 }
 
+bool legend_band_fits(const std::vector<ScreenShape>& shapes, int focus, double window_w, double window_h, double top, double band_h,
+                      StageRect keep_clear, StageRect keep_clear_left) {
+    if (shapes.empty() || band_h <= 0) return false;
+    const std::vector<StageSlot> free = stage_layout(shapes, focus, window_w, window_h, top, keep_clear, keep_clear_left);
+    const std::vector<StageSlot> kept = stage_layout(shapes, focus, window_w, window_h - band_h, top, keep_clear, keep_clear_left);
+    if (free.size() != kept.size()) return false;
+    for (size_t i = 0; i < free.size(); i++) {
+        if (kept[i].picture < free[i].picture) return false;
+        if (kept[i].y + kept[i].h > window_h - band_h + 0.5) return false; // a stage too small lays out anyway
+    }
+    return true;
+}
+
+StageRect legend_spot(double w, double h, double anchor_x, const StageRect& band, const std::vector<StageRect>& avoid, double gap) {
+    if (w <= 0 || h <= 0 || w > band.w || h > band.h) return {};
+    const double y = band.y + (band.h - h) / 2;
+    auto clear = [&](double x) {
+        if (x < band.x - 0.01 || x + w > band.x + band.w + 0.01) return false;
+        for (const StageRect& a : avoid) {
+            if (a.w <= 0 || a.h <= 0) continue;
+            if (x < a.x + a.w + gap && a.x - gap < x + w && y < a.y + a.h && a.y < y + h) return false;
+        }
+        return true;
+    };
+    std::vector<double> xs{std::clamp(std::round(anchor_x - w / 2), band.x, band.x + band.w - w)};
+    for (const StageRect& a : avoid) {
+        xs.push_back(std::round(a.x + a.w + gap));
+        xs.push_back(std::round(a.x - gap - w));
+    }
+    xs.push_back(band.x);
+    xs.push_back(band.x + band.w - w);
+    double best = 0;
+    bool found = false;
+    for (double x : xs) {
+        if (!clear(x)) continue;
+        const double d = std::abs(x + w / 2 - anchor_x);
+        if (!found || d < std::abs(best + w / 2 - anchor_x)) best = x, found = true;
+    }
+    if (!found) return {};
+    return {best, std::round(y), w, h};
+}
+
 StageRect dialog_card_rect(double width, double wanted, double page_w, double page_h, double margin, double least) {
     const double h = std::max(least, std::min(wanted, page_h - 2 * margin));
     return {page_w / 2 - width / 2, std::max(0.0, page_h / 2 - h / 2), width, h};

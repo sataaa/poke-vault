@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "InputMap.hpp"
+#include "Stage.hpp"
 
 namespace pv::app {
 
@@ -35,6 +36,9 @@ struct ControlCap {
     PadPart pad = PadPart::None; // None: the keyboard only (the GameCube's Game Boy Advance)
 };
 
+// The controls of a handheld drawn with `shape` (a Super Game Boy has the Game Boy's).
+ControlSet handheld_controls(ScreenShape shape);
+
 // The caps of `set` for the player's keys (A, B, Select, Start, Right, Left, Up, Down; 0: none), as
 // the game started with them.
 std::vector<ControlCap> control_caps(ControlSet set, const std::array<int, kGbButtonCount>& keys);
@@ -57,6 +61,58 @@ struct CapWords {
 };
 std::string cap_label_text(const ControlCap& c, bool controller, const CapWords& words,
                            const std::function<std::string(int)>& other_key = {});
+
+// --- the legend: each button of the system, by its name on the console, paired with the key (or
+// the controller's part) that works it. A handheld's four D-pad arms are one pair, as are the
+// Nintendo 64's four C buttons; four arrow keys read as one word.
+enum class GlyphTone { Face, Dpad, Pill, Dark, Blue, Green, Red, Yellow, Grey, Purple }; // the drawn button's colour
+struct LegendPair {
+    Control control = Control::A; // Dpad for a handheld's D-pad, CUp for the four C buttons
+    std::string button;           // its name on the console: "A", "START", "✚", "C"
+    std::string key;              // what works it: "X", "Enter", "Arrows", "W A S D"; a controller's "B", "Menu"
+    GlyphTone tone = GlyphTone::Face;
+    bool word = false;            // the name is a word (drawn as a pill, not a round button)
+};
+struct LegendWords {
+    CapWords caps;
+    std::string start = "START", select = "SELECT", power = "POWER", shake = "Shake", stick = "Stick", dpad = "✚", c = "C";
+    std::string arrows = "Arrows";
+};
+// The pairs of `set` in the order the legend reads them. `controller`: the controller's parts
+// (a control the controller does not work, as the GameCube's Game Boy Advance, keeps its key).
+std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCap>& caps, bool controller, const LegendWords& w = {},
+                                     const std::function<std::string(int)>& other_key = {});
+// The pairs as one line of text, for host.log and the checks: "(A) X · (B) Z · (START) Enter".
+std::string legend_text(const std::vector<LegendPair>& pairs);
+// What the legend line starts with: the game's name when more than one game runs (whose keys they
+// are), else nothing.
+std::string legend_title(const std::string& name, int running);
+// The rows a legend takes when wrapped to `max_w`: how many pairs each row holds, in order, pairs
+// `gap` apart. Empty when there is nothing, or one pair alone is wider than `max_w`.
+std::vector<int> legend_rows(const std::vector<double>& widths, double gap, double max_w);
+
+// The height of a legend row at layout scale `u` on a `display` display: 24 reference px, or its
+// text's line (13 reference px; `line_ratio`: the font's line height over its size) and a little
+// room, whichever is taller, but never taller than `band_h` less `margin` (the band it stands in).
+constexpr double kLegendTextRef = 13;
+double legend_row_height(double u, double display, double line_ratio, double band_h, double margin);
+
+// --- a key pressed lights its drawn button
+// The controls of `caps` that the keys held (`held(vk)`) work: a handheld's D-pad arms and the C
+// buttons one by one, a control of four keys (a stick, a controller's D-pad) as one.
+std::vector<Control> controls_held(const std::vector<ControlCap>& caps, const std::function<bool(int)>& held);
+// The same for a controller: the parts it holds (a stick moved past its dead zone counts as held),
+// with the D-pad's and the right stick's directions apart (a handheld's D-pad arms, the C buttons).
+struct PadHeld {
+    std::vector<PadPart> parts;
+    bool up = false, down = false, left = false, right = false;             // the D-pad
+    bool c_up = false, c_down = false, c_left = false, c_right = false;     // the right stick
+};
+std::vector<Control> controls_held_pad(const std::vector<ControlCap>& caps, const PadHeld& held);
+// A button's light: full while held, then fading out over kPressGlow seconds; without animations
+// it goes out at once (it still lights for every frame the key is held).
+constexpr double kPressGlow = 0.12;
+double press_glow(double level, bool held, double dt, bool animations);
 
 // A controller's state as the on-screen controls read it, and whether it is input: a button, the
 // hat, a stick past `dead_zone` or a trigger past half. A generic controller's sticks rest further
