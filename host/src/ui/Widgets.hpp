@@ -21,6 +21,9 @@ enum class Sfx { Tick, Seat, PowerOn, PowerOff, Prompt, Chime, Error, Count };
 struct Ui {
     const Theme* t = &theme_pokeball();
     double u = 1.0; // layout scale
+    double display = 1.0; // the display scale (the window's dpi / 96): the text floor grows with it
+    bool text_floor_on = true; // off while a drawn object (a cart, a device) prints its own markings
+    bool label_floor = false;  // a label shrinking to fit: it keeps the label floor
     // The page: the window's inside below the app's own title strip, where every screen is laid
     // out and drawn (its top left is 0,0 while drawing). page_top: where it starts in the window.
     Size page{1280, 720};
@@ -54,6 +57,8 @@ struct Ui {
     // This frame's host navigation presses from the controllers allowed to move the host UI
     // (app::nav bits); read them through the nav_* functions below.
     uint32 pad_nav = 0;
+    // This frame's Tab or Shift+Tab, as the arrow it stands for on this page (app::nav bits).
+    uint32 tab_nav = 0;
     // The device used last for the host UI, for the hint bar: a controller (of this kind) or the keys.
     bool pad_last = false;
     app::ControllerKind pad_last_kind = app::ControllerKind::XInput;
@@ -91,7 +96,29 @@ inline double ease_out(double t) { return motion::ease_out(t); }
 inline double clamp01(double t) { return motion::clamp01(t); }
 ColorF with_alpha(const ColorF& c, double a);
 
-// Text in Kosugi Maru. `size` is in reference pixels.
+// Text in Kosugi Maru. `size` is in reference pixels; the drawn size never goes below the text
+// floor (app::page), except for markings printed on drawn objects (see ArtText).
+// The physical size of text of this reference size, and the height of one of its lines.
+double text_px(double size);
+double line_height(double size);
+// While it lives, text is the drawing's own (cart labels, device markings): it scales with the
+// drawing and keeps no floor of the page's (the drawings keep their own, kTextFloorPx).
+// While it lives, everything is laid out `k` times its size (a toast in a fullscreen game's
+// margin): the boxes shrink, the text too but never below the floor.
+struct ScopedLayoutScale {
+    double was;
+    explicit ScopedLayoutScale(double k) : was(g_ui.u) { g_ui.u *= k; }
+    ~ScopedLayoutScale() { g_ui.u = was; }
+    ScopedLayoutScale(const ScopedLayoutScale&) = delete;
+    ScopedLayoutScale& operator=(const ScopedLayoutScale&) = delete;
+};
+struct ArtText {
+    bool was;
+    ArtText() : was(g_ui.text_floor_on) { g_ui.text_floor_on = false; }
+    ~ArtText() { g_ui.text_floor_on = was; }
+    ArtText(const ArtText&) = delete;
+    ArtText& operator=(const ArtText&) = delete;
+};
 RectF text(const String& s, double size, const Vec2& top_left, const ColorF& color);
 RectF text_center(const String& s, double size, const Vec2& center, const ColorF& color);
 RectF text_left_center(const String& s, double size, const Vec2& left_center, const ColorF& color);
@@ -159,10 +186,11 @@ inline bool mouse_held() { return g_ui.pointer.held; }
 inline bool mouse_up() { return g_ui.pointer.up; }
 // Host navigation: a key, or the same meaning pressed on a controller that may move the host UI.
 inline bool pad_pressed(app::nav::Button b) { return (g_ui.pad_nav & app::nav::bit(b)) != 0; }
-inline bool nav_up() { return KeyUp.down() || pad_pressed(app::nav::Button::Up); }
-inline bool nav_down() { return KeyDown.down() || pad_pressed(app::nav::Button::Down); }
-inline bool nav_left() { return KeyLeft.down() || pad_pressed(app::nav::Button::Left); }
-inline bool nav_right() { return KeyRight.down() || pad_pressed(app::nav::Button::Right); }
+inline bool tab_pressed(app::nav::Button b) { return (g_ui.tab_nav & app::nav::bit(b)) != 0; }
+inline bool nav_up() { return KeyUp.down() || pad_pressed(app::nav::Button::Up) || tab_pressed(app::nav::Button::Up); }
+inline bool nav_down() { return KeyDown.down() || pad_pressed(app::nav::Button::Down) || tab_pressed(app::nav::Button::Down); }
+inline bool nav_left() { return KeyLeft.down() || pad_pressed(app::nav::Button::Left) || tab_pressed(app::nav::Button::Left); }
+inline bool nav_right() { return KeyRight.down() || pad_pressed(app::nav::Button::Right) || tab_pressed(app::nav::Button::Right); }
 // The modifiers held now, and Enter / Space / Tab pressed as themselves (not Alt+Enter, Ctrl+Tab...).
 inline app::KeyMods key_mods() {
     return app::KeyMods{KeyControl.pressed(), KeyAlt.pressed(), KeyShift.pressed(),
@@ -272,6 +300,16 @@ void draw_spine(const RectF& r, const CartArt& art);
 // The smallest type the shelf and the carts print, in physical px (reference px = this / Ui::u).
 constexpr double kTextFloorPx = 12;
 
+// A status pill: one look for every status mark (signed in, achievements off, in cartridge, in use,
+// its own controller). Ok green, Warn amber, Off grey; an icon, then a word that never goes below the
+// text floor. `h`: its height (physical px), `size`: the word's reference size. `on_band`: on the dark
+// title band. Anchored at its left centre, or its right centre with `right_align`. Returns its rectangle.
+enum class Tone { Ok, Warn, Off };
+enum class PillIcon { None, Star, StarCrossed, Pad };
+double status_pill_width(PillIcon icon, const String& text, double h, double size);
+RectF status_pill(const Vec2& anchor, bool right_align, Tone tone, PillIcon icon, const String& text, double h, double size,
+                  bool on_band = false);
+
 bool toggle_switch(const RectF& r, bool on, bool focused);
 // Horizontal slider, value 0..100. Returns true while the value changes.
 bool slider(const RectF& r, int& value, bool focused, bool& dragging);
@@ -282,11 +320,16 @@ bool chip(const RectF& r, const String& label, bool active, bool focused);
 RectF pokedex_dock_rect();
 void pokedex_dock(int owned, int total, bool focused);
 
-void toast(const String& message, double alpha, bool top);
+// Toasts, drawn with their top centre at `at`; their sizes (physical px) for laying them out first.
+SizeF toast_size(const String& message);
+SizeF link_toast_size(const String& message, const String& games);
+SizeF unlock_toast_size(const String& message, const String& detail);
+SizeF action_toast_size(const String& message, const String& action);
+RectF toast(const String& message, double alpha, const Vec2& at);
 // A toast with an action at its right end ("Undo"). Returns the action's rectangle (its pill).
-RectF action_toast(const String& message, const String& action, double alpha, bool top, bool focused, const Feel* f);
+RectF action_toast(const String& message, const String& action, double alpha, const Vec2& at, bool focused, const Feel* f);
 // Where action_toast puts its action pill, before it is drawn (to ask feel() for it once).
-RectF action_toast_button(const String& message, const String& action, bool top);
+RectF action_toast_button(const String& message, const String& action, const Vec2& at);
 
 // Tooltips: a control offers its tip each frame it is hovered (or focused); the tip of the one
 // offered last shows after the hover delay (at once when focused), beside the control and never
@@ -301,13 +344,16 @@ struct Hint {
     String pad;    // controller name ("A", "LB"), empty: none on a controller
     String label;  // "Play"
 };
-// Bottom-left, for the device used last. Returns its rectangle (empty when nothing was drawn).
-RectF hint_bar(const std::vector<Hint>& hints);
+// The hint band's height (app::page) on this page, in physical px.
+double hint_band_h();
+// Bottom-left in the hint band, for the device used last. Returns its rectangle (empty when
+// nothing was drawn); `measure`: only where it would be, nothing drawn.
+RectF hint_bar(const std::vector<Hint>& hints, bool measure = false);
 // Link cable toast: an icon disc, the message and the two games in muted text.
 // Returns where it is drawn.
-RectF link_toast(const String& message, const String& games, double alpha, bool top);
+RectF link_toast(const String& message, const String& games, double alpha, const Vec2& at);
 // Achievement toast: a star disc, the message and a muted line under it. Returns where it is drawn.
-RectF unlock_toast(const String& message, const String& detail, double alpha, bool top);
+RectF unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at);
 // The little cable with a plug at each end, centred on `c`.
 void cable_icon(const Vec2& c, double scale, const ColorF& color);
 

@@ -81,7 +81,7 @@ void HostApp::ask_gen3_link(uint64 a, uint64 b) {
     m_cart_menu = -1;
     m_modal = Modal::Gen3Link;
     m_modal_t = 0;
-    m_modal_focus = 0; // Cancel
+    m_modal_focus = app::nav::footer_first_focus(true); // Cancel: the action restarts or ends something
     g_ui.play(Sfx::Prompt);
     PV_LOG("link dialog: %s and %s would start again on gpsp for the link (Cancel focused)",
            handheld_by_serial(a)->session->instance_id().c_str(), handheld_by_serial(b)->session->instance_id().c_str());
@@ -144,7 +144,7 @@ void HostApp::ask_gen3_start(uint64 partner, int index) {
     m_cart_menu = -1;
     m_modal = Modal::Gen3Link;
     m_modal_t = 0;
-    m_modal_focus = 0; // Cancel
+    m_modal_focus = app::nav::footer_first_focus(true); // Cancel: the action restarts or ends something
     g_ui.play(Sfx::Prompt);
     PV_LOG("link dialog: %s would start again on gpsp and %s start linked to it (Cancel focused)",
            handheld_by_serial(partner)->session->instance_id().c_str(), id.c_str());
@@ -220,7 +220,7 @@ void HostApp::ask_gen3_unplug(uint64 link) {
     m_cart_menu = -1;
     m_modal = Modal::Gen3Unplug;
     m_modal_t = 0;
-    m_modal_focus = 0; // Keep linked
+    m_modal_focus = app::nav::footer_first_focus(true); // Keep linked
     g_ui.play(Sfx::Prompt);
     PV_LOG("unplug dialog: link %llu, both games would start again on mgba (Keep linked focused)", (unsigned long long)link);
 }
@@ -411,26 +411,14 @@ void HostApp::draw_gen3_link_modal(double scale) {
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(cart ? Str::Gen3StartTitle : Str::Gen3LinkTitle), t.accent);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
-    const String cancel = tr(Str::Cancel), go = tr(Str::Gen3LinkGo);
-    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
-    const uint32 pad = dialog_input();
-    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
-    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
-    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
-    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
-    bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
-    if (pressed(app::GbButton::B)) cancel_hit = true;
-    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : cancel_hit) = true;
-    if (cancel_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Cancel), tr(Str::Gen3LinkGo), ButtonKind::DangerFilled, 160, 0, 0, take_restart_answer()});
+    if (answer == A::Cancel) {
         PV_LOG("link dialog answered: Cancel");
         m_modal = Modal::None;
         return;
     }
-    if (!go_hit) return;
+    if (answer != A::Confirm) return;
     m_modal = Modal::None;
     PV_LOG("link dialog answered: Restart and link");
     if (cart) return confirm_gen3_start();
@@ -485,26 +473,14 @@ void HostApp::draw_gen3_unplug_modal(double scale) {
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::Gen3UnplugTitle), t.accent);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
-    const String keep = tr(Str::Gen3KeepLinked), go = tr(Str::Gen3UnplugGo);
-    const double kw = std::max(pill_width(keep, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF kr{gr.x - px(16) - kw, by, kw, px(68)};
-    const uint32 pad = dialog_input();
-    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
-    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
-    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
-    bool keep_hit = pill_button(kr, keep, ButtonKind::Secondary, m_modal_focus == 0);
-    bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? keep_hit : go_hit) = true;
-    if (pressed(app::GbButton::B)) keep_hit = true;
-    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : keep_hit) = true;
-    if (keep_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Gen3KeepLinked), tr(Str::Gen3UnplugGo), ButtonKind::DangerFilled, 160, 160, 0, take_restart_answer()});
+    if (answer == A::Cancel) {
         PV_LOG("unplug dialog answered: Keep linked");
         m_modal = Modal::None;
         return;
     }
-    if (!go_hit) return;
+    if (answer != A::Confirm) return;
     m_modal = Modal::None;
     PV_LOG("unplug dialog answered: Unplug and restart");
     end_gen3_link(m_unplug_ask, "unplugged", tr(Str::CableUnplugged));
@@ -512,19 +488,11 @@ void HostApp::draw_gen3_unplug_modal(double scale) {
 
 // On a linked game's shell, beside the power LED's row: achievements are off while it is linked.
 void HostApp::draw_gen3_badge(const Handheld& h, Vec2 right_top, double hs) {
-    const Theme& t = T();
+    // A status pill (off grey, a crossed star): achievements are off while it is linked.
     const String label = tr(Str::Gen3AchievementsOff);
     const double fs = 17 * hs / g_ui.u;
-    const double bw = (12 + 26 + 8 + 14) * hs + text_width(label, fs);
-    const RectF badge{right_top.x - bw, right_top.y, bw, 36 * hs};
-    badge.rounded(badge.h / 2).draw(t.surface_alt);
-    badge.rounded(badge.h / 2).drawFrame(1.5 * hs, 0, with_alpha(t.ink_muted, 0.35));
-    // A star with a line through it.
-    const Vec2 c{badge.x + 25 * hs, badge.center().y};
-    Shape2D::Star(10 * hs, c).draw(t.ink_muted);
-    Line{c + Vec2{-11, 11} * hs, c + Vec2{11, -11} * hs}.draw(LineStyle::RoundCap, 3.5 * hs, t.surface_alt);
-    Line{c + Vec2{-11, 11} * hs, c + Vec2{11, -11} * hs}.draw(LineStyle::RoundCap, 1.8 * hs, t.ink_muted);
-    text_left_center(label, fs, Vec2{badge.x + (12 + 26 + 8) * hs, badge.center().y}, t.ink);
+    const double ph = std::max(36 * hs, line_height(fs) + 8 * hs);
+    const RectF badge = status_pill(Vec2{right_top.x, right_top.y + ph / 2}, true, Tone::Off, PillIcon::StarCrossed, label, ph, fs);
     if (!h.badge_logged && h.session && h.settled) {
         h.badge_logged = true;
         PV_LOG("%s: achievements-off badge at %.0f,%.0f,%.0fx%.0f", h.session->instance_id().c_str(), badge.x, badge.y, badge.w, badge.h);
@@ -624,7 +592,7 @@ bool HostApp::ask_catch_warning(uint64 a, uint64 b, int start_index) {
     m_cart_menu = -1;
     m_modal = Modal::CatchWarn;
     m_modal_t = 0;
-    m_modal_focus = 0; // Cancel
+    m_modal_focus = app::nav::footer_first_focus(true); // Cancel: the action restarts or ends something
     g_ui.play(Sfx::Prompt);
     PV_LOG("catch warning: %zu line(s) before the cable (Cancel focused)", m_catch_ask.lines.size());
     return true;
@@ -655,7 +623,7 @@ bool HostApp::ask_box_warning(int game, const std::vector<app::PakCart>& carts) 
     m_box_carts = carts;
     m_modal = Modal::BoxWarn;
     m_modal_t = 0;
-    m_modal_focus = 0; // Cancel
+    m_modal_focus = app::nav::footer_first_focus(true); // Cancel: the action restarts or ends something
     g_ui.play(Sfx::Prompt);
     PV_LOG("Pokémon Box warning: save %s (%s) has no National Pokédex (Cancel focused)", c.save_id.c_str(), c.game_id.c_str());
     return true;
@@ -673,26 +641,15 @@ void HostApp::draw_catch_warn_modal(double scale) {
     const RectF body = card_with_header(card, tr(box ? Str::BoxWarnKicker : Str::RelinkKicker), tr(box ? Str::BoxWarnTitle : Str::CatchWarnTitle), t.accent);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
-    const String cancel = tr(Str::Cancel), go = tr(box ? Str::BoxWarnGo : Str::CatchWarnGo);
-    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
-    const uint32 pad = dialog_input();
-    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
-    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
-    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
-    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
-    bool go_hit = pill_button(gr, go, ButtonKind::Primary, m_modal_focus == 1);
-    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
-    if (pressed(app::GbButton::B)) cancel_hit = true;
-    if (cancel_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Cancel), tr(box ? Str::BoxWarnGo : Str::CatchWarnGo)});
+    if (answer == A::Cancel) {
         PV_LOG("%s answered: Cancel", box ? "Pokémon Box warning" : "catch warning");
         m_modal = Modal::None;
         clear_box_warning();
         return;
     }
-    if (!go_hit) return;
+    if (answer != A::Confirm) return;
     m_modal = Modal::None;
     if (box) {
         const int game = std::exchange(m_box_start, -1);
@@ -751,7 +708,7 @@ bool HostApp::ask_center_reminder(int game, const std::vector<app::PakCart>& car
     m_center_dont = false;
     m_modal = Modal::CenterNote;
     m_modal_t = 0;
-    m_modal_focus = 2; // Start: it only reminds
+    m_modal_focus = app::nav::footer_first_focus(false, 1); // Start: it only reminds, nothing is lost
     g_ui.play(Sfx::Prompt);
     PV_LOG("Pokémon Center reminder shown before %s with %s in port 2 (Start focused)", m_games[game].game.id.c_str(),
            carts[0].game_id.c_str());
@@ -780,39 +737,24 @@ void HostApp::draw_center_reminder(double scale) {
     const double by = card.y + card.h - px(32 + 68);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), by - px(64 + 12));
 
-    // Focus: 0 "Don't show again", 1 Cancel, 2 Start.
-    const uint32 pad = dialog_input();
-    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
-    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = std::max(0, m_modal_focus - 1);
-    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = std::min(2, m_modal_focus + 1);
-    if (KeyUp.down() || pressed(app::GbButton::Up)) m_modal_focus = 0;
-    if (KeyDown.down() || pressed(app::GbButton::Down)) m_modal_focus = 2;
+    // Focus: 0 "Don't show again", 1 Cancel, 2 Start. Nothing is lost: it opens on Start.
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Cancel), tr(Str::CenterGo), ButtonKind::Primary, 160, 160, 1});
     const RectF sw{card.x + px(40), by + px(68) / 2 - px(18), px(64), px(36)};
-    bool toggle = toggle_switch(sw, m_center_dont, m_modal_focus == 0);
+    bool toggle = toggle_switch(sw, m_center_dont, m_modal_focus == 0) || answer == A::Extra;
     text_left_center(tr(Str::CenterDontShow), 22, Vec2{sw.x + sw.w + px(14), sw.center().y}, t.ink);
-    const String cancel = tr(Str::Cancel), go = tr(Str::CenterGo);
-    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
-    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
-    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 1);
-    bool go_hit = pill_button(gr, go, ButtonKind::Primary, m_modal_focus == 2);
-    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) {
-        if (m_modal_focus == 0) toggle = true;
-        else (m_modal_focus == 1 ? cancel_hit : go_hit) = true;
-    }
-    if (pressed(app::GbButton::B)) cancel_hit = true;
     if (toggle) {
         m_center_dont = !m_center_dont;
         m_modal_focus = 0;
         g_ui.play(Sfx::Tick);
     }
-    if (cancel_hit) {
+    if (answer == A::Cancel) {
         PV_LOG("Pokémon Center reminder answered: Cancel");
         m_modal = Modal::None;
         clear_center_reminder();
         return;
     }
-    if (!go_hit) return;
+    if (answer != A::Confirm) return;
     m_modal = Modal::None;
     if (m_center_dont) {
         m_cfg.center_reminder_off = true;

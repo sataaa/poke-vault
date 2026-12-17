@@ -141,6 +141,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
 }
 
 void HostApp::draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& offset, double open) {
+    const ArtText art_text; // markings printed on the drawing
     const Theme& t = T();
     const double k = l.scale;
     const RectF body{l.tv.x + offset.x, l.tv.y + offset.y, l.tv.w, l.tv.h};
@@ -203,6 +204,7 @@ void HostApp::draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& off
 }
 
 void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered) {
+    const ArtText art_text; // markings printed on the drawing
     if (h.game >= 0 && m_games[h.game].game.gamecube()) return draw_gamecube(h, l, offset, powered);
     const Theme& t = T();
     const double k = l.console_scale;
@@ -258,6 +260,7 @@ void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2
 // the Game Boy Advance cable's when one is plugged in; their cords hang below. Drawn in the same
 // 400 x 150 frame (and the 40 above it) as the Nintendo 64.
 void HostApp::draw_gamecube(const Handheld& h, const app::TvLayout& l, const Vec2& offset, bool powered) {
+    const ArtText art_text; // markings printed on the drawing
     const Theme& t = T();
     const double k = l.console_scale;
     const RectF body{l.console.x + offset.x, l.console.y + offset.y, l.console.w, l.console.h};
@@ -367,21 +370,10 @@ void HostApp::draw_stadium_modal(double scale) {
     text_box(lead, 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(44)}, t.ink);
     text_box(lose, 22, RectF{body.x + px(40), body.y + px(78), body.w - px(80), px(72)}, t.ink_muted);
 
-    const String cancel = tr(Str::Cancel), go = tr(Str::TurnOffAndContinue);
-    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
-    const uint32 pad = dialog_input();
-    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
-    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
-    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
-    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
-    bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
-    if (pressed(app::GbButton::B)) cancel_hit = true;
-    if (cancel_hit) m_modal = Modal::None;
-    if (go_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Cancel), tr(Str::TurnOffAndContinue), ButtonKind::DangerFilled, 160, 0});
+    if (answer == A::Cancel) m_modal = Modal::None;
+    if (answer == A::Confirm) {
         m_modal = Modal::None;
         turn_off_and_start(m_confirm_start);
     }

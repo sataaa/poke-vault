@@ -80,7 +80,7 @@ void HostApp::ask_relink(uint64 a, uint64 b, int start_game) {
     m_cart_menu = -1;
     m_modal = Modal::Relink;
     m_modal_t = 0;
-    m_modal_focus = 0; // Cancel
+    m_modal_focus = app::nav::footer_first_focus(true); // Cancel: the action restarts or ends something
     g_ui.play(Sfx::Prompt);
     PV_LOG("restart dialog: %s would start again on Gambatte for the cable%s (Cancel focused)", who.c_str(),
            start_game >= 0 ? (", with " + m_games[start_game].game.id + " started connected").c_str() : "");
@@ -279,7 +279,7 @@ void HostApp::update_relink() {
         m_cart_menu = -1;
         m_modal = Modal::SgbOffer;
         m_modal_t = 0;
-        m_modal_focus = 0; // Keep playing
+        m_modal_focus = app::nav::footer_first_focus(true); // Keep playing
         g_ui.play(Sfx::Prompt);
         PV_LOG("Super Game Boy offer: %s may start again on mGBA (Keep playing focused)", who.c_str());
     }
@@ -306,26 +306,14 @@ void HostApp::draw_relink_modal(double scale) {
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(Str::RelinkTitle), t.accent);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
-    const String cancel = tr(Str::Cancel), go = tr(Str::RelinkGo);
-    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), gw = pill_width(go, 24, 40);
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
-    const uint32 pad = dialog_input();
-    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
-    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
-    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
-    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
-    bool go_hit = pill_button(gr, go, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? cancel_hit : go_hit) = true;
-    if (pressed(app::GbButton::B)) cancel_hit = true;
-    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : cancel_hit) = true;
-    if (cancel_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Cancel), tr(Str::RelinkGo), ButtonKind::DangerFilled, 160, 0, 0, take_restart_answer()});
+    if (answer == A::Cancel) {
         PV_LOG("restart dialog answered: Cancel");
         m_modal = Modal::None;
         return;
     }
-    if (!go_hit) return;
+    if (answer != A::Confirm) return;
     m_modal = Modal::None;
     PV_LOG("restart dialog answered: Restart and connect");
     Relink q = m_relink_ask;
@@ -395,25 +383,13 @@ void HostApp::draw_sgb_offer_modal(double scale) {
                                         tr(Str::SgbOfferTitle), known ? game_color(m_games[first->game].game.id) : t.accent);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
 
-    const String keep = tr(Str::KeepPlaying), go = tr(Str::SgbOfferGo);
-    const double kw = std::max(pill_width(keep, 24, 40), px(160)), gw = std::max(pill_width(go, 24, 40), px(160));
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF kr{gr.x - px(16) - kw, by, kw, px(68)};
-    const uint32 pad = dialog_input();
-    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
-    if (KeyLeft.down() || pressed(app::GbButton::Left)) m_modal_focus = 0;
-    if (KeyRight.down() || pressed(app::GbButton::Right)) m_modal_focus = 1;
-    bool keep_hit = pill_button(kr, keep, ButtonKind::Secondary, m_modal_focus == 0);
-    bool go_hit = pill_button(gr, go, ButtonKind::Primary, m_modal_focus == 1);
-    if (m_modal_t > 0 && (key_enter() || pressed(app::GbButton::A))) (m_modal_focus == 0 ? keep_hit : go_hit) = true;
-    if (pressed(app::GbButton::B)) keep_hit = true;
-    if (const int answer = take_restart_answer(); answer != 0) (answer > 0 ? go_hit : keep_hit) = true;
-    if (keep_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::KeepPlaying), tr(Str::SgbOfferGo), ButtonKind::Primary, 160, 160, 0, take_restart_answer()});
+    if (answer == A::Cancel) {
         decline_sgb_offer("");
         return;
     }
-    if (!go_hit) return;
+    if (answer != A::Confirm) return;
     PV_LOG("Super Game Boy offer answered: Restart");
     m_modal = Modal::None;
     for (uint64 s : std::exchange(m_sgb_offer, {}))
@@ -435,12 +411,33 @@ void HostApp::log_dialog_lines(const char* which, const std::vector<DialogLine>&
     std::string said = std::string("dialog lines: ") + which + " on a " + std::to_string((int)card.w) + "x" + std::to_string((int)card.h) + " card:";
     const double w = card.w - px(80);
     for (const DialogLine& l : lines) {
-        const int rows = (int)std::lround(text_box_height(l.text, l.size, w) / g_ui.font().height(px(l.size)));
+        const int rows = (int)std::lround(text_box_height(l.text, l.size, w) / line_height(l.size));
         said += " '" + l.text.toUTF8() + "' in " + std::to_string(rows) + (rows == 1 ? " row;" : " rows;");
     }
     if (said == m_dialog_logged) return;
     m_dialog_logged = said;
     PV_LOG("%s", said.c_str());
+}
+
+app::nav::FooterAnswer HostApp::dialog_footer(const RectF& card, const FooterSpec& f) {
+    const uint32 pad = dialog_input();
+    auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
+    app::nav::FooterInput move;
+    move.left = nav_left(), move.right = nav_right(), move.up = nav_up(), move.down = nav_down();
+    app::nav::footer_step(m_modal_focus, move, f.extra);
+    const double cw = std::max(pill_width(f.cancel, 24, 40), px(f.cancel_min));
+    const double gw = std::max(pill_width(f.confirm, 24, 40), px(f.confirm_min));
+    const double by = card.y + card.h - px(32 + 68);
+    const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
+    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
+    app::nav::FooterInput act;
+    act.click_cancel = pill_button(cr, f.cancel, ButtonKind::Secondary, m_modal_focus == f.extra);
+    act.click_confirm = pill_button(gr, f.confirm, f.confirm_kind, m_modal_focus == f.extra + 1);
+    act.enter = key_enter() || pressed(app::GbButton::A) || f.enter;
+    act.back = pressed(app::GbButton::B);
+    act.scripted = f.scripted;
+    act.open_for = m_modal_t;
+    return app::nav::footer_step(m_modal_focus, act, f.extra);
 }
 
 int HostApp::take_restart_answer() {

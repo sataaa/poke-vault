@@ -121,6 +121,12 @@
 //                maximised in both themes, and the sixty with the last game picked (its board scrolled in);
 //                --scenes a,b runs only those scenes (library-light, library-dark, top-row-light, top-row-dark,
 //                count-2, count-12, count-60)
+//   roundup      every page at 1280x720, 1366x768 and maximised in both themes: a made-up shelf of sixty
+//                games (library, Saves on the last cart, Settings, two toasts), then Red from --save-a running
+//                (the top row, its menu, the Pokédex, a toast in the fullscreen margin, two toasts on the stage,
+//                the close confirmation); the
+//                open cart in the Saves list's view, the hint bar in its band, the menu's order and the
+//                confirmation opening on Cancel come from host.log
 //   (motion --games reads the games from --roms)
 //
 // link-check journey (the same program, below): one library from a fresh install through every leg,
@@ -263,6 +269,7 @@ public:
             else if (o.what == "looks") looks();
             else if (o.what == "controls") controls();
             else if (o.what == "shelves") shelves();
+            else if (o.what == "roundup") roundup();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "sgb") sgb();
@@ -1483,7 +1490,7 @@ private:
         say("  Red waited 9 s for Blue at the receptionist: %s", waited ? "the cable named Blue" : "the games answered at once, nothing to name");
 
         // The menus' labels: each glyph drawn as a glyph, never as a solid box in the text colour.
-        menu_labels(w, "menu of handheld 2 open", "cable-menu-handheld", 4); // Turn off, Fullscreen, Use another controller, the cable
+        menu_labels(w, "menu of handheld 2 open", "cable-menu-handheld", 4); // Use another controller, Fullscreen, the cable, Turn off
         menu_labels(w, "--then-open cable-menu: open", "cable-menu-cable", 1);
 
         // Unplugged by the test option, as the cable menu does; both games keep running.
@@ -2163,7 +2170,7 @@ private:
         const HWND w = start(L" --play " + pair + L" --link " + pair + L" --mute --then-open settings,saves,library,menu-2,cable-menu,close-menu@20");
         resize_client(w, o.width, o.height);
         wait_live_games(w, 2, 30);
-        menu_labels(w, "menu of handheld 2 open", "menus-handheld", 4); // Turn off, Fullscreen, Use another controller, the cable
+        menu_labels(w, "menu of handheld 2 open", "menus-handheld", 4); // Use another controller, Fullscreen, the cable, Turn off
         menu_labels(w, "--then-open cable-menu: open", "menus-cable", 1);
         close_normally(w, 40);
         no_locks_left();
@@ -4326,6 +4333,165 @@ private:
         }
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window shelves");
+    }
+
+    // The pages at the small windows: every page and the stage at 1280x720, 1366x768 and maximised in
+    // both themes. A made-up shelf of sixty games (library, Saves on the last cart, Settings, two
+    // toasts at once), then Red running (the top row, its menu, the Pokédex, two toasts on the stage,
+    // the close confirmation). host.log says the open cart is in the Saves list's view, the hint bar
+    // sits in its band, the toasts are stacked clear of the game screen, the menu has its harmless
+    // item first and Turn off last, and the confirmation opens on Cancel.
+    void roundup() {
+        m_own_appdata = true;
+        int failures = 0;
+        auto check = [&](bool ok, const std::string& what) {
+            say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+            if (!ok) failures++;
+        };
+        auto set_theme = [&](const char* theme) {
+            std::string err;
+            app::Json j = app::Json::parse(text_of(paths.config()), &err);
+            j.set("theme", theme);
+            std::ofstream(paths.config(), std::ios::binary) << j.dump();
+        };
+        // The three sizes, one picture each (with the game windows put in when games run).
+        auto shoot = [&](HWND w, const std::string& name, bool games) {
+            for (const auto& [cw, ch] : std::vector<std::pair<int, int>>{{1280, 720}, {1366, 768}, {0, 0}}) {
+                const std::string size = cw ? std::to_string(cw) + "x" + std::to_string(ch) : "maximised";
+                if (cw) {
+                    resize_client(w, cw, ch);
+                } else {
+                    PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+                    for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+                }
+                Sleep(1300);
+                if (games) picture_with_games(w, name + "-" + size);
+                else require(capture(w, name + "-" + size), "the picture " + name + "-" + size + " is empty");
+                if (!cw) PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+            }
+            resize_client(w, 1280, 720);
+        };
+        // host.log after the chain's mark `name` (empty until it is there).
+        auto after_mark = [&](const std::string& name, int seconds) {
+            const std::string mark = "--then-open mark-" + name;
+            const std::string log = wait_log(mark, seconds);
+            return log.substr(log.rfind(mark));
+        };
+        auto hint_in_band = [&](const std::string&, const std::string& where) {
+            const std::string line = last_line(log_since_start(), "hint bar: "); // said when it changes, before the mark
+            check(line.find(" in a band of ") != std::string::npos || line == "hint bar: none", where + ": " + line);
+        };
+
+        const fs::path dir = o.out / "made-up-60";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir / "roms");
+        const fs::path catalogue = dir / "games.json";
+        const std::string last = made_up_shelf(60, dir / "roms", catalogue);
+        for (const char* theme : {"light", "dark"}) {
+            const std::string th = theme;
+            // 1. The pages, no game running.
+            m_roms_override = dir / "roms";
+            fresh_profile(true);
+            set_theme(th == "dark" ? "ultraball" : "pokeball");
+            const HWND w = start(L" --mute --catalogue " + quoted(catalogue.wstring()) +
+                                 L" --then-open wait-6,mark-library,wait-14,manage-" + wide(last) +
+                                 L",mark-saves,wait-14,settings,mark-settings,wait-14,library,toast-pair,mark-toast,wait-14,mark-end");
+            resize_client(w, 1280, 720);
+            std::string log = after_mark("library", 90);
+            hint_in_band(log, "library hint bar");
+            shoot(w, "roundup-library-" + th, false);
+            log = after_mark("saves", 30);
+            {
+                std::string line; // said once the list stands still
+                for (const auto at = Clock::now(); line.empty() && seconds_since(at) < 10; Sleep(200))
+                    line = last_line(log_after("--then-open manage-"), "saves list: ");
+                const int n = line.empty() ? 0 : std::atoi(line.c_str() + 12);
+                check(n >= 13 && line.find("in view") != std::string::npos && line.find("OUT OF VIEW") == std::string::npos,
+                      "Saves with " + std::to_string(n) + " carts, the last one open: " + line);
+            }
+            shoot(w, "roundup-saves-" + th, false);
+            {
+                const std::string line = last_line(log_after("--then-open manage-"), "saves list: ");
+                check(line.find("in view") != std::string::npos && line.find("OUT OF VIEW") == std::string::npos,
+                      "after the sizes, the open cart is still in the list: " + line);
+            }
+            log = after_mark("settings", 30);
+            Sleep(600);
+            hint_in_band(log_after("--then-open mark-settings"), "Settings hint bar");
+            shoot(w, "roundup-settings-" + th, false);
+            log = after_mark("toast", 30);
+            Sleep(600);
+            shoot(w, "roundup-toasts-" + th, false);
+            {
+                const std::string t = log_after("--then-open toast-pair");
+                check(t.find("(place 2 of 2") != std::string::npos && t.find("COVERS A SCREEN") == std::string::npos,
+                      "two toasts stacked on the library: " + last_line(t, "link toast '"));
+            }
+            close_normally(w, 40);
+            m_roms_override.clear();
+
+            // 2. Red running: the top row, its menu, the Pokédex, toasts on the stage, the close confirmation.
+            profile_with_save_a();
+            set_theme(th == "dark" ? "ultraball" : "pokeball");
+            const HWND r = start(L" --play pokered --mute --then-open wait-12,mark-top,wait-16,menu-1,mark-menu,wait-16,close-menu,"
+                                 L"pokedex-open,mark-dex,wait-16,pokedex-close,wait-2,menu-1,pick-fullscreen,wait-3,toast-link,mark-margin,wait-8,key-esc,wait-3,"
+                                 L"toast-pair,mark-toast,wait-16,ask-close,mark-dialog,wait-16,mark-end");
+            resize_client(r, 1280, 720);
+            wait_live_games(r, 1, 60);
+            after_mark("top", 60);
+            Sleep(600);
+            shoot(r, "roundup-top-row-" + th, true);
+            after_mark("menu", 30);
+            Sleep(700);
+            {
+                const std::string m = log_after("--then-open menu-1"); // the labels come once it is open
+                const std::string focus = last_line(m, "menu: ");
+                std::vector<std::string> labels;
+                for (size_t at = m.find("menu label '"); at != std::string::npos; at = m.find("menu label '", at + 1))
+                    labels.push_back(m.substr(at + 12, m.find("' at ", at) - at - 12));
+                check(!labels.empty() && labels.back() == "Turn off", "Turn off last, first item '" + (labels.empty() ? std::string("?") : labels.front()) + "'");
+                const size_t fp = focus.find("focus on item ");
+                const int fi = fp == std::string::npos ? 0 : std::atoi(focus.c_str() + fp + 14);
+                const std::string on = fi >= 1 && fi <= (int)labels.size() ? labels[fi - 1] : "?";
+                check(on != "?" && on != "Turn off" && on != "Fullscreen" && on != "Back to the stage",
+                      "the cursor starts on a harmless item: '" + on + "' (" + focus + ")");
+            }
+            shoot(r, "roundup-menu-" + th, true);
+            after_mark("dex", 30);
+            Sleep(1200);
+            shoot(r, "roundup-pokedex-" + th, true);
+            // Red alone in fullscreen: the link toast in the black margin beside the picture, its text
+            // no smaller than the floor (one picture: the view keeps the window's size).
+            after_mark("margin", 30);
+            Sleep(900);
+            picture_with_games(r, "roundup-fullscreen-margin-" + th);
+            {
+                const std::string line = last_line(log_after("--then-open toast-link"), "link toast 'Link cable unplugged");
+                const size_t tp = line.find(", text ");
+                const double text_px = tp == std::string::npos ? 0 : std::atof(line.c_str() + tp + 7);
+                check(line.find("fullscreen margin at") != std::string::npos ? text_px >= 14 && line.find("clear of every screen") != std::string::npos
+                                                                            : line.find("clear of every screen") != std::string::npos,
+                      "the toast over the fullscreen game: " + (line.empty() ? std::string("none (it waits: no margin holds it)") : line));
+            }
+            after_mark("toast", 30);
+            Sleep(700);
+            shoot(r, "roundup-stage-toasts-" + th, true);
+            {
+                const std::string t = log_after("--then-open toast-pair");
+                check(t.find("link toast '") != std::string::npos && t.find("COVERS A SCREEN") == std::string::npos,
+                      "toasts on the stage clear of Red's screen: " + last_line(t, "link toast '"));
+            }
+            after_mark("dialog", 30);
+            Sleep(700);
+            check(log_since_start().find("ask-close: close confirmation opened with Cancel focused") != std::string::npos,
+                  "the close confirmation opens on Cancel");
+            shoot(r, "roundup-dialog-" + th, true);
+            close_normally(r, 40);
+        }
+        no_locks_left();
+        if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
+        say("PASS window roundup");
     }
 
     void gba() {
@@ -7437,7 +7603,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "fixes")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "roundup" && o.what != "fixes")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -7527,6 +7693,8 @@ int window_main(int argc, char** argv) {
         return usage_window("fixes needs --save-a (Red's save), --runtime-dir (a game runtime with the firewall rule and no "
                             "Dolphin), --roms, and --runtime-from (a copy with Dolphin and no firewall rule) for its Dolphin scenes; "
                             "--mode shelf,bios,cable-off,red-live,colosseum-live,cpu runs only those");
+    if (o.what == "roundup" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+        return usage_window("roundup needs --save-a (Red's save), --runtime-dir and --roms");
     if (o.what == "shelves" && (o.runtime.empty() || o.roms.empty()))
         return usage_window("shelves needs --runtime-dir (with Dolphin, so the GameCube discs are on the shelf) and --roms");
     if (o.what == "looks" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))

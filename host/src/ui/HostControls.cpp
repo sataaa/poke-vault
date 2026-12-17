@@ -180,6 +180,7 @@ std::vector<app::ControlCap> HostApp::controls_of(const Handheld& h, app::Contro
 // is over it. `screens`: every game picture on the stage, which nothing here may cover.
 void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hovered, const std::vector<RectF>& screens,
                                  const std::vector<RectF>& shells) {
+    const ArtText art_text; // markings printed on the drawing
     if (!controls_shown() || !h.session || !h.settled || !h.screen_open || h.off_t >= 0 || h.restarting) return;
     const Theme& t = T();
     const bool gba = shape_of(h) == app::ScreenShape::GameBoyAdvance;
@@ -292,6 +293,7 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
 // GameCube game with a Game Boy Advance in port 2, that Game Boy Advance's keys under or over its
 // screen. Drawing units: a 320 x 230 panel.
 void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double offset_x, const RectF& gba_body) {
+    const ArtText art_text; // markings printed on the drawing
     if (!controls_shown() || !h.session || !h.settled || !h.screen_open || h.restarting || offset_x != 0 || h.off_t >= 0 || h.game < 0) return;
     const Theme& t = T();
     const bool gc = m_games[h.game].game.gamecube();

@@ -307,7 +307,7 @@ void HostApp::handle_dropped_files() {
     m_drop_folder = folder;
     m_modal = Modal::ConfirmRoms;
     m_modal_t = 0;
-    m_modal_focus = 1;
+    m_modal_focus = app::nav::footer_first_focus(false); // Use: nothing is lost, the folder can be changed back
     g_ui.play(Sfx::Prompt);
 }
 
@@ -499,18 +499,10 @@ void HostApp::draw_confirm_roms_modal(double scale) {
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RomsKicker), tr(Str::RomsDropTitle), t.accent);
     text_box(fill(tr(Str::RomsDropBody), u8(m_drop_folder)), 24, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
-    const String cancel = tr(Str::Cancel), use = tr(Str::RomsDropUse);
-    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), uw = pill_width(use, 24, 40);
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF ur{card.x + card.w - px(40) - uw, by, uw, px(68)};
-    const RectF cr{ur.x - px(16) - cw, by, cw, px(68)};
-    if (nav_left()) m_modal_focus = 0;
-    if (nav_right()) m_modal_focus = 1;
-    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
-    bool use_hit = pill_button(ur, use, ButtonKind::Primary, m_modal_focus == 1);
-    if (m_modal_t > 0 && nav_enter()) (m_modal_focus == 0 ? cancel_hit : use_hit) = true;
-    if (cancel_hit) m_modal = Modal::None;
-    if (use_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Cancel), tr(Str::RomsDropUse), ButtonKind::Primary, 160, 0});
+    if (answer == A::Cancel) m_modal = Modal::None;
+    if (answer == A::Confirm) {
         m_modal = Modal::None;
         choose_roms_folder(m_drop_folder);
     }

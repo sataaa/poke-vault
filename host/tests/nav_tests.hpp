@@ -142,24 +142,24 @@ inline void test_nav_hints() {
     };
     HintPage shelf;
     shelf.shelf = true;
-    CHECK((labels(shelf) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Tabs, HintLabel::Menu}));
+    CHECK((labels(shelf) == std::vector<HintLabel>{HintLabel::Play, HintLabel::ChangeTab, HintLabel::Tabs}));
     shelf.manage = true;
-    CHECK((labels(shelf) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Manage, HintLabel::Tabs, HintLabel::Menu}));
+    CHECK((labels(shelf) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Manage, HintLabel::ChangeTab, HintLabel::Tabs}));
     shelf.undo = true;
     CHECK(labels(shelf).back() == HintLabel::Undo);
     HintPage tabs = shelf; // the keys on the shelf tabs: Enter shows one, LB/RB change the shelf
     tabs.shelves = true;
-    CHECK((labels(tabs) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Shelves, HintLabel::Menu, HintLabel::Undo}));
+    CHECK((labels(tabs) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Shelves, HintLabel::Tabs, HintLabel::Undo}));
     CHECK(app::nav::hint_items(tabs)[1].button == app::nav::Button::TabNext);
     HintPage boards = shelf; // the keys on the boards, with shelf tabs above: LB/RB change the shelf there too
     boards.boards = true;
-    CHECK((labels(boards) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Manage, HintLabel::Shelves, HintLabel::Menu, HintLabel::Undo}));
-    // The top row's shelves while games run: Choose, LB/RB Shelves, Menu (the pages); else no bar there.
+    CHECK((labels(boards) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Manage, HintLabel::Shelves, HintLabel::Tabs, HintLabel::Undo}));
+    // The top row's shelves while games run: Choose, LB/RB Shelves, Menu or Esc to the tabs; else no bar there.
     HintPage row;
     row.stage = true;
     CHECK(labels(row).empty());
     row.row = true;
-    CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Shelves, HintLabel::Menu}));
+    CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Shelves, HintLabel::Tabs}));
     CHECK(app::nav::hint_items(row)[2].button == app::nav::Button::Menu);
     row.modal = true;
     CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back}));
@@ -195,15 +195,28 @@ inline void test_nav_hints() {
     CHECK(labels(pak).empty());
     HintPage saves; // Saves or Settings: Choose, not Play; no Manage there
     saves.manage = true;
-    CHECK((labels(saves) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Tabs, HintLabel::Menu}));
+    CHECK((labels(saves) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::ChangeTab, HintLabel::Tabs}));
     HintPage strip = shelf; // the keys on the title strip's buttons: their own three, no Undo
     strip.frame = true;
     CHECK((labels(strip) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back, HintLabel::Tabs}));
     CHECK(app::nav::hint_items(strip)[2].button == app::nav::Button::Down);
-    HintPage strip_stage = strip; // on the stage the games have the room: no bar, as for the rest of it
+    HintPage strip_stage = strip; // on the stage the host has the keys there: the same three
     strip_stage.stage = true;
     strip_stage.shelf = false;
-    CHECK(labels(strip_stage).empty());
+    CHECK((labels(strip_stage) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back, HintLabel::Tabs}));
+    // The stage with the keys on the tabs: F1-F4 a game (no controller name), Esc back to the game.
+    HintPage host = stage;
+    host.dex = false;
+    host.host_keys = true;
+    CHECK((labels(host) == std::vector<HintLabel>{HintLabel::ChooseGame, HintLabel::ToGame}));
+    CHECK(app::nav::hint_items(host)[0].button == app::nav::Button::Count);
+    CHECK(app::nav::hint_items(host)[1].button == app::nav::Button::Back);
+    host.modal = true; // a dialog's own bar
+    CHECK((labels(host) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back}));
+    // Every label has its name for host.log; "Menu" is no longer listed anywhere.
+    for (int l = 0; l < (int)HintLabel::Count; l++) CHECK(std::string(app::nav::hint_label_name((HintLabel)l)) != "?");
+    for (const HintPage& p : {shelf, tabs, boards, row, saves, strip, strip_stage, host})
+        for (const auto& it : app::nav::hint_items(p)) CHECK(it.label != HintLabel::Menu);
     using app::nav::HintDevice;
     CHECK(app::nav::hint_device(HintDevice::Keys, false, true, ControllerKind::XInput) == HintDevice::XInput);
     CHECK(app::nav::hint_device(HintDevice::XInput, true, false, ControllerKind::XInput) == HintDevice::Keys);

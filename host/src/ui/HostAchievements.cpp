@@ -90,7 +90,7 @@ void HostApp::open_sign_in_mark() {
 // The small mark in the top bar (and the running band pill) while an account is signed in: a star
 // with a green dot while the sign-in works, a warning dot when the service refused it. Nothing is
 // drawn, and nothing moves, while signed out. Returns its left edge (`right` when not drawn).
-double HostApp::draw_sign_in_mark(double right, double cy) {
+double HostApp::draw_sign_in_mark(double right, double cy, bool wide) {
     const app::cheevos::SignInMark mark = sign_in_mark();
     if (mark == app::cheevos::SignInMark::None) {
         m_mark_logged.clear();
@@ -99,21 +99,29 @@ double HostApp::draw_sign_in_mark(double right, double cy) {
     const Theme& t = T();
     const bool refused = mark == app::cheevos::SignInMark::Refused;
     const double d = px(44);
-    const RectF r{right - d, cy - d / 2, d, d};
+    const String word = wide ? tr(refused ? Str::RaMarkRefused : Str::RaMarkOn) : String();
+    const double w = wide ? status_pill_width(PillIcon::Star, word, d, 18) : d;
+    const RectF r{right - w, cy - d / 2, w, d};
     note_clickable(r);
     const Feel f = feel(tipkey::kSignInMark, r.mouseOver());
     const RoundRect rr = r.rounded(d / 2);
-    rr.draw(ColorF{1, 0.08});
-    draw_feel(rr, f, true);
-    const Vec2 c = r.center();
-    Shape2D::Star(px(10.5), c, 0).draw(refused ? t.band_muted : t.band_ink);
-    // The state dot at the lower right, ringed in the band so it reads on the star.
-    const Vec2 dc = c + Vec2{px(10), px(10)};
-    Circle{dc, px(7)}.draw(t.band);
-    Circle{dc, px(5.5)}.draw(refused ? t.warning : t.success);
-    if (refused) {
-        RectF{dc.x - px(0.9), dc.y - px(3.6), px(1.8), px(4.4)}.draw(t.band);
-        Circle{dc.x, dc.y + px(2.6), px(0.95)}.draw(t.band);
+    if (wide) {
+        // The status pill: green signed in, amber refused, the star and its word.
+        status_pill(Vec2{r.x, cy}, false, refused ? Tone::Warn : Tone::Ok, PillIcon::Star, word, d, 18, true);
+        draw_feel(rr, f, true);
+    } else {
+        rr.draw(ColorF{1, 0.08});
+        draw_feel(rr, f, true);
+        const Vec2 c = r.center();
+        Shape2D::Star(px(10.5), c, 0).draw(refused ? t.band_muted : t.band_ink);
+        // The state dot at the lower right, ringed in the band so it reads on the star.
+        const Vec2 dc = c + Vec2{px(10), px(10)};
+        Circle{dc, px(7)}.draw(t.band);
+        Circle{dc, px(5.5)}.draw(refused ? t.warning : t.success);
+        if (refused) {
+            RectF{dc.x - px(0.9), dc.y - px(3.6), px(1.8), px(4.4)}.draw(t.band);
+            Circle{dc.x, dc.y + px(2.6), px(0.95)}.draw(t.band);
+        }
     }
     const bool focused = m_zone == Zone::Tabs && m_tab_focus == app::nav::kTabStopMark && page_has_keys();
     if (focused) focus_ring(rr);
@@ -354,8 +362,7 @@ void HostApp::forget_progress() {
     m_rp_ran.clear();
     m_rp_seen.clear();
     m_rp_job_games.clear();
-    m_unlock_toasts.clear();
-    m_unlock_merged = 0;
+    m_toasts.clear_unlocks();
     if (!app::cheevos::forget_progress(app::cheevos::progress_file(m_paths.root)))
         PV_LOG("achievements view: its file could not be removed");
 }
@@ -428,21 +435,9 @@ void HostApp::refresh_progress(bool all) {
 }
 
 void HostApp::queue_unlock_toast(const String& message, const String& detail) {
-    if (m_unlock_toasts.size() < 3) {
-        m_unlock_toasts.emplace_back(message, detail);
-        m_unlock_merged = 0;
-        return;
-    }
-    // More waiting than can be read: the last toast stands for all the rest.
-    const int n = (m_unlock_merged > 0 ? m_unlock_merged : 1) + 1;
-    m_unlock_toasts.back() = {format_str(tr(Str::RaUnlockMany), {Format(n)}), detail};
-    m_unlock_merged = n;
-}
-
-void HostApp::show_unlock_toast(const String& message, const String& detail) {
-    show_link_toast(message, detail);
-    m_toast_star = true;
-    m_toast_len = 4.0; // longer than other toasts: a name to read
+    // Longer than other toasts (a name to read); it waits for a free place, never takes one.
+    m_toasts.queue_unlock({0, app::toast::Kind::Unlock, message.toUTF8(), detail.toUTF8(), 4.0},
+                          [](int n) { return format_str(tr(Str::RaUnlockMany), {Format(n)}).toUTF8(); });
 }
 
 // The unlocks a game's session reported since the last look: a toast each, and the view's list.
@@ -489,14 +484,7 @@ void HostApp::poll_progress() {
         if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err))
             PV_LOG("achievements view: its file not written: %s", err.c_str());
     }
-    // One toast at a time: an unlock waits for the toast before it.
-    if (!m_unlock_toasts.empty() && m_toast_t < 0) {
-        auto [message, detail] = std::move(m_unlock_toasts.front());
-        m_unlock_toasts.pop_front();
-        if (m_unlock_toasts.empty()) m_unlock_merged = 0;
-        show_unlock_toast(message, detail);
-        g_ui.play(Sfx::Chime);
-    }
+    // The waiting unlocks show as places free up (m_toasts.step), each with its chime.
 
     // The view just opened: it asks about what may have changed, once the shelf's games are known.
     if (m_rp_auto && m_modal == Modal::Achievements && !m_rp_job && !progress_asks().empty()) {

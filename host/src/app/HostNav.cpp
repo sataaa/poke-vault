@@ -117,11 +117,34 @@ uint32_t dialog_gb_buttons(uint32_t nav) {
     return out;
 }
 
+const char* hint_label_name(HintLabel l) {
+    switch (l) {
+    case HintLabel::Play: return "Play";
+    case HintLabel::Choose: return "Choose";
+    case HintLabel::Back: return "Back";
+    case HintLabel::Close: return "Close";
+    case HintLabel::Tabs: return "Tabs";
+    case HintLabel::Menu: return "Menu";
+    case HintLabel::Manage: return "Manage";
+    case HintLabel::Filter: return "Filter";
+    case HintLabel::Undo: return "Undo";
+    case HintLabel::Scroll: return "Scroll";
+    case HintLabel::Shelves: return "Shelves";
+    case HintLabel::ChangeTab: return "Change tab";
+    case HintLabel::ChooseGame: return "Choose game";
+    case HintLabel::ToGame: return "Back to the game";
+    default: return "?";
+    }
+}
+
 std::vector<HintItem> hint_items(const HintPage& p) {
     if (p.onboarding || p.transfer_pak) return {};
-    if (p.stage && p.row && !p.modal && !p.dex)
-        return {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Menu}};
-    if (p.stage && !p.modal && !p.dex) return {};
+    if (p.stage && !p.modal && !p.dex) {
+        if (p.frame) return {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}, {Button::Down, HintLabel::Tabs}};
+        if (p.row) return {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Tabs}};
+        if (p.host_keys) return {{Button::Count, HintLabel::ChooseGame}, {Button::Back, HintLabel::ToGame}};
+        return {};
+    }
     std::vector<HintItem> h;
     if (p.modal) {
         h = {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}};
@@ -135,16 +158,41 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     if (p.dex) {
         h = {{Button::TabNext, HintLabel::Filter}, {Button::Back, HintLabel::Close}};
     } else if (p.shelf && p.shelves) {
-        h = {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Menu}};
+        h = {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Tabs}};
     } else {
         h.push_back({Button::Confirm, p.shelf ? HintLabel::Play : HintLabel::Choose});
         if (p.shelf && p.manage) h.push_back({Button::Extra, HintLabel::Manage});
-        h.push_back({Button::TabNext, p.shelf && p.boards ? HintLabel::Shelves : HintLabel::Tabs});
-        h.push_back({Button::Menu, HintLabel::Menu});
+        h.push_back({Button::TabNext, p.shelf && p.boards ? HintLabel::Shelves : HintLabel::ChangeTab});
+        h.push_back({Button::Menu, HintLabel::Tabs});
     }
     if (p.undo) h.push_back({Button::Undo, HintLabel::Undo});
     return h;
 }
+
+Button tab_arrow(TabAxis axis, bool shift) {
+    switch (axis) {
+    case TabAxis::Across: return shift ? Button::Left : Button::Right;
+    case TabAxis::Down: return shift ? Button::Up : Button::Down;
+    default: return Button::Count;
+    }
+}
+
+FooterAnswer footer_step(int& focus, const FooterInput& in, int extra) {
+    const int last = extra + 1;
+    focus = std::clamp(focus, 0, last);
+    if (in.left) focus = std::max(0, focus - 1);
+    if (in.right) focus = std::min(last, focus + 1);
+    if (extra > 0 && in.up) focus = 0;
+    if (extra > 0 && in.down) focus = last;
+    if (in.click_cancel) return focus = extra, FooterAnswer::Cancel;
+    if (in.click_confirm) return focus = last, FooterAnswer::Confirm;
+    if (in.open_for > 0 && in.enter) return focus < extra ? FooterAnswer::Extra : focus == extra ? FooterAnswer::Cancel : FooterAnswer::Confirm;
+    if (in.back) return FooterAnswer::Cancel;
+    if (in.scripted != 0) return in.scripted > 0 ? FooterAnswer::Confirm : FooterAnswer::Cancel;
+    return FooterAnswer::Pending;
+}
+
+int footer_first_focus(bool action_loses, int extra) { return action_loses ? extra : extra + 1; }
 
 int shelf_detail_focus(int focus, bool on_library_content, bool tabs) {
     return focus == -2 && !(on_library_content && tabs) ? -1 : focus;
