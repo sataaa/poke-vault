@@ -32,7 +32,7 @@ bool candidate_name(const std::string& name) {
     const std::string ext = extension(name);
     if (ext == ".bin") return lower(name).find("bios") != std::string::npos;
     return ext == ".gb" || ext == ".gbc" || ext == ".gba" || ext == ".z64" || ext == ".n64" || ext == ".v64" ||
-           ext == ".zip" || disc_file(name);
+           ext == ".min" || ext == ".zip" || disc_file(name);
 }
 
 std::string trim_line(const std::string& s) {
@@ -165,18 +165,64 @@ std::vector<std::string> zip_names_from_tail(const std::vector<uint8_t>& tail) {
     return names;
 }
 
-Resemblance resemble(const uint8_t* rom, size_t size) {
+namespace {
+
+// The catalogue game whose header hint (for `system`) `said` starts with; the longest hint wins
+// (Stadium 2 before Stadium). Hints are matched in upper case.
+const CatalogGame* game_by_header(const std::vector<CatalogGame>& catalog, const std::string& system, const std::string& said) {
+    const CatalogGame* best = nullptr;
+    for (const CatalogGame& g : catalog) {
+        if (g.platform != system || g.header.empty()) continue;
+        std::string hint = g.header;
+        for (char& c : hint) c = (char)std::toupper((unsigned char)c);
+        if (said.rfind(hint, 0) == 0 && (!best || hint.size() > best->header.size())) best = &g;
+    }
+    return best;
+}
+
+// Letters and digits only, upper case: "Hey You, Pikachu!" and "HEY YOU PIKACHU" read the same.
+std::string letters_of(const std::string& s) {
+    std::string out;
+    for (char c : s)
+        if (std::isalnum((unsigned char)c)) out += (char)std::toupper((unsigned char)c);
+    return out;
+}
+
+// A known dump that is no game, by the start of its header name (letters and digits only). Its
+// hint may hold several starts, split by '|' (the same game under another name elsewhere).
+const NotGame* not_game_by_header(const std::vector<NotGame>& not_games, const std::string& system, const std::string& said) {
+    const std::string name = letters_of(said);
+    for (const NotGame& n : not_games) {
+        if (n.system != system || n.header.empty()) continue;
+        size_t from = 0;
+        for (;;) {
+            const size_t bar = n.header.find('|', from);
+            const std::string hint = letters_of(n.header.substr(from, bar == std::string::npos ? std::string::npos : bar - from));
+            if (!hint.empty() && name.rfind(hint, 0) == 0) return &n;
+            if (bar == std::string::npos) break;
+            from = bar + 1;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+Resemblance resemble(const uint8_t* rom, size_t size, const std::vector<CatalogGame>& catalog, const std::vector<NotGame>& not_games) {
     Resemblance r;
+    auto name = [&](const std::string& system, const std::string& said) {
+        if (const CatalogGame* g = game_by_header(catalog, system, said)) r.game_id = g->id;
+        else if (const NotGame* n = not_game_by_header(not_games, system, said)) {
+            r.not_game = not_game_reason_key(n->reason);
+            r.not_game_label = n->label;
+        }
+    };
     // Game Boy: the Nintendo logo at 0x104, the title at 0x134.
     static constexpr uint8_t logo[4] = {0xCE, 0xED, 0x66, 0x66};
     if (size >= 0x150 && std::equal(logo, logo + 4, rom + 0x104)) {
         std::string title;
         for (size_t i = 0x134; i < 0x144 && rom[i] >= 0x20 && rom[i] < 0x7F; i++) title += (char)std::toupper(rom[i]);
-        static const std::pair<const char*, const char*> names[] = {
-            {"POKEMON RED", "pokered"},     {"POKEMON BLUE", "pokeblue"},  {"POKEMON YELLOW", "pokeyellow"},
-            {"POKEMON_GLD", "pokegold"},    {"POKEMON_SLV", "pokesilver"}, {"PM_CRYSTAL", "pokecrystal"}};
-        for (const auto& [prefix, id] : names)
-            if (title.rfind(prefix, 0) == 0) r.game_id = id;
+        name("gb", title);
         if (!r.game_id.empty()) r.detail = join({rom[0x14A] == 0 ? "Japan" : "", revision(rom[0x14C])});
         return r;
     }
@@ -186,10 +232,7 @@ Resemblance resemble(const uint8_t* rom, size_t size) {
     if (size >= 0xC0 && rom[3] == 0xEA && rom[0xB2] == 0x96) {
         std::string code;
         for (size_t i = 0xAC; i < 0xB0; i++) code += (char)std::toupper(rom[i]);
-        static const std::pair<const char*, const char*> codes[] = {
-            {"AXV", "pokeruby"}, {"AXP", "pokesapphire"}, {"BPE", "pokeemerald"}, {"BPR", "pokefirered"}, {"BPG", "pokeleafgreen"}};
-        for (const auto& [prefix, id] : codes)
-            if (code.compare(0, 3, prefix) == 0) r.game_id = id;
+        name("gba", code.substr(0, 3));
         if (r.game_id.empty()) return r;
         std::string language;
         switch (code[3]) {
@@ -203,6 +246,15 @@ Resemblance resemble(const uint8_t* rom, size_t size) {
         default: language = std::isalnum((unsigned char)code[3]) ? std::string(1, code[3]) : ""; break; // shown as it is
         }
         r.detail = join({language, rom[0xBC] > 0 ? "Rev " + std::to_string(rom[0xBC]) : std::string()});
+        return r;
+    }
+    // Pokémon mini: "MN" at 0x2100, the game code at 0x21AC (three letters for the game, one for
+    // the region).
+    if (size >= 0x21C0 && rom[0x2100] == 'M' && rom[0x2101] == 'N') {
+        std::string code;
+        for (size_t i = 0x21AC; i < 0x21B0; i++) code += (char)std::toupper(rom[i]);
+        name("mini", code.substr(0, 3));
+        if (!r.game_id.empty()) r.detail = code[3] == 'J' ? "Japan" : "";
         return r;
     }
     // Nintendo 64: the image name at 0x20, the region at 0x3E and the revision at 0x3F, in
@@ -221,11 +273,10 @@ Resemblance resemble(const uint8_t* rom, size_t size) {
     } else {
         return r;
     }
-    std::string name;
-    for (int i = 0x20; i < 0x34; i++) name += (char)std::toupper(h[i]);
-    while (!name.empty() && (name.back() == ' ' || name.back() == '\0')) name.pop_back();
-    if (name.rfind("POKEMON STADIUM 2", 0) == 0) r.game_id = "pokestadium2";
-    else if (name.rfind("POKEMON STADIUM", 0) == 0) r.game_id = "pokestadium";
+    std::string image;
+    for (int i = 0x20; i < 0x34; i++) image += (char)std::toupper(h[i]);
+    while (!image.empty() && (image.back() == ' ' || image.back() == '\0')) image.pop_back();
+    name("n64", image);
     if (r.game_id.empty()) return r;
     std::string region;
     switch (h[0x3E]) {
@@ -243,8 +294,52 @@ Resemblance resemble(const uint8_t* rom, size_t size) {
     return r;
 }
 
+NotRecognisedGroup not_recognised_group(const RomEntry& e) {
+    if (e.not_game == "voice") return NotRecognisedGroup::NotPlayable;
+    if (!e.not_game.empty()) return NotRecognisedGroup::EventCart;
+    if (e.problem == "pending") return NotRecognisedGroup::NeedsRuntime;
+    if (!e.problem.empty()) return NotRecognisedGroup::CannotRead;
+    if (!e.like.empty()) return NotRecognisedGroup::OtherVersion;
+    return NotRecognisedGroup::NotSupported;
+}
+
+std::vector<NotRecognisedSection> group_not_recognised(const std::vector<RomEntry>& files) {
+    std::vector<NotRecognisedSection> out;
+    for (NotRecognisedGroup g : {NotRecognisedGroup::OtherVersion, NotRecognisedGroup::NotSupported, NotRecognisedGroup::EventCart,
+                                 NotRecognisedGroup::NotPlayable, NotRecognisedGroup::NeedsRuntime, NotRecognisedGroup::CannotRead}) {
+        NotRecognisedSection sec{g, {}};
+        for (size_t i = 0; i < files.size(); i++)
+            if (files[i].not_recognised() && not_recognised_group(files[i]) == g) sec.rows.push_back((int)i);
+        if (!sec.rows.empty()) out.push_back(std::move(sec));
+    }
+    return out;
+}
+
 RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::vector<CatalogGame>& catalog,
-                      const std::atomic<bool>* cancel, const DiscProbe* probe, const GbaBios* bios) {
+                      const std::atomic<bool>* cancel, const DiscProbe* probe, const GbaBios* bios,
+                      const std::vector<NotGame>* not_games) {
+    static const std::vector<NotGame> kNone;
+    const std::vector<NotGame>& known = not_games ? *not_games : kNone;
+    // A known dump that is no game: by its hash.
+    auto not_game = [&](RomEntry& e, const std::string& sha1, uint64_t size) {
+        for (const NotGame& n : known)
+            if (!n.rom_sha1.empty() && n.rom_sha1 == sha1 && (n.rom_size == 0 || n.rom_size == size)) {
+                e.not_game = not_game_reason_key(n.reason);
+                e.not_game_label = n.label;
+                e.like.clear();
+                e.like_detail.clear();
+                return true;
+            }
+        return false;
+    };
+    auto take = [&](RomEntry& e, const Resemblance& r) {
+        e.like = r.game_id;
+        e.like_detail = r.detail;
+        if (!r.not_game.empty()) {
+            e.not_game = r.not_game;
+            e.not_game_label = r.not_game_label;
+        }
+    };
     RomEntry e;
     e.path = rel;
     std::error_code ec;
@@ -327,10 +422,10 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
             e.game_id = g->id;
             return e;
         }
+        const std::string sha1 = e.sha1;
         e.sha1.clear();
-        const Resemblance r = resemble(bytes.data(), bytes.size());
-        e.like = r.game_id;
-        e.like_detail = r.detail;
+        if (not_game(e, sha1, bytes.size())) return e;
+        take(e, resemble(bytes.data(), bytes.size(), catalog, known));
         return e;
     }
     std::vector<platform::ZipEntry> entries;
@@ -387,13 +482,10 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
             e.like_detail.clear();
             return e;
         }
-        if (e.like.empty()) {
-            const Resemblance r = resemble(rom.data(), rom.size());
-            e.like = r.game_id;
-            e.like_detail = r.detail;
-        }
+        if (not_game(e, sha1, rom.size())) return e;
+        if (e.like.empty() && e.not_game.empty()) take(e, resemble(rom.data(), rom.size(), catalog, known));
     }
-    if (damaged && e.like.empty()) e.problem = "damaged";
+    if (damaged && e.like.empty() && e.not_game.empty()) e.problem = "damaged";
     return e;
 }
 
@@ -404,23 +496,31 @@ std::vector<InstalledGame> carts_from(const fs::path& folder, const std::vector<
     for (const RomEntry& f : files)
         if (f.recognised()) sorted.push_back(&f);
     std::sort(sorted.begin(), sorted.end(), [](const RomEntry* a, const RomEntry* b) { return a->path < b->path; });
-    std::map<std::string, const RomEntry*> first;
-    for (const RomEntry* f : sorted) {
-        if (!first.emplace(f->game_id, f).second && duplicates) duplicates->push_back(f->path);
-    }
-    std::vector<InstalledGame> out;
-    for (const CatalogGame& c : catalog) {
-        const auto it = first.find(c.id);
-        if (it == first.end()) continue;
+    auto installed = [&](const CatalogGame& c, const RomEntry& f) {
         InstalledGame g;
         g.game = c;
-        g.source.file = folder / path_from_utf8(it->second->path);
-        g.source.inner = it->second->inner;
-        g.source.sha1 = it->second->sha1;
-        g.disc_id = it->second->disc_id;
-        g.ra_hash = it->second->ra_hash;
+        g.source.file = folder / path_from_utf8(f.path);
+        g.source.inner = f.inner;
+        g.source.sha1 = f.sha1;
+        g.disc_id = f.disc_id;
+        g.ra_hash = f.ra_hash;
         g.folder_missing = folder_missing;
-        out.push_back(std::move(g));
+        return g;
+    };
+    std::vector<InstalledGame> out;
+    for (const CatalogGame& c : catalog) {
+        // One file per game: the first by path, unless a later one has achievements and it has none
+        // (Stadium's Rev A beside its first release).
+        const RomEntry* pick = nullptr;
+        for (const RomEntry* f : sorted) {
+            if (f->game_id != c.id) continue;
+            if (!pick) pick = f;
+            else if (!dump_has_achievements(installed(c, *pick)) && dump_has_achievements(installed(c, *f))) {
+                if (duplicates) duplicates->push_back(pick->path);
+                pick = f;
+            } else if (duplicates) duplicates->push_back(f->path);
+        }
+        if (pick) out.push_back(installed(c, *pick));
     }
     return out;
 }
@@ -565,6 +665,11 @@ void RomScanner::set_file_hook(std::function<void(const RomEntry&)> hook) {
     m_file_hook = std::move(hook);
 }
 
+void RomScanner::set_not_games(std::vector<NotGame> not_games) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_not_games = std::move(not_games);
+}
+
 void RomScanner::set_gba_bios(GbaBios bios) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_bios = std::move(bios);
@@ -668,12 +773,14 @@ bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<
         if (!cached) {
             DiscProbe probe;
             GbaBios bios;
+            std::vector<NotGame> not_games;
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 probe = m_probe;
                 bios = m_bios;
+                not_games = m_not_games;
             }
-            e = identify_rom(root / path_from_utf8(f.path), f.path, m_catalog, &m_cancel, &probe, &bios);
+            e = identify_rom(root / path_from_utf8(f.path), f.path, m_catalog, &m_cancel, &probe, &bios, &not_games);
             if (e.problem == "cancelled") return false;
             e.size = f.size;
             e.mtime = f.mtime;

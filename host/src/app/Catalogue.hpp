@@ -106,6 +106,14 @@ struct CatalogGame {
     std::vector<AcceptedDisc> discs;             // a GameCube game's discs
     std::vector<std::string> gba_port_games;     // games whose cartridge its GBA port (port 2) takes
     std::vector<std::string> transfer_pak_games; // games whose cartridge its Transfer Pak takes
+    // games.json "header": what a dump's header says when it is this game, so a dump that is not an
+    // accepted one can be named under Not recognised (a hint only: a dump is accepted by its hash).
+    // A Game Boy game's title (its start), a Game Boy Advance game's code (three letters), a Nintendo
+    // 64 game's image name (its start), a Pokémon mini game's code (three letters).
+    std::string header;
+    // games.json "playerPatched": the accepted dump is the original with a translation the player
+    // applies (never shipped); the unpatched original is told so under Not recognised.
+    bool player_patched = false;
     uint64_t own_save_size = 0;                  // its own save (Nintendo 64), 0: none
     // A Super Game Boy enhanced cartridge that starts on mGBA in Super Game Boy mode when no
     // cable is plugged in (Red and Blue only; see super_game_boy_game in PokemonRules).
@@ -117,9 +125,10 @@ struct CatalogGame {
     std::string cable_group;
     GameLook look;    // games.json "looks", with the console's plastic where the game's is not known
     std::string form; // how it is drawn: its console's form ("gb", "gba", "n64", "disc", "ds", "mini")
-    // A handheld's game (Game Boy or Game Boy Advance): a cartridge with saves, drawn on the stage.
-    bool handheld() const { return platform == "gb" || platform == "gba"; }
+    // A handheld's game (Game Boy, Game Boy Advance or Pokémon mini): a cartridge with saves, drawn on the stage.
+    bool handheld() const { return platform == "gb" || platform == "gba" || platform == "mini"; }
     bool gba() const { return platform == "gba"; }
+    bool mini() const { return platform == "mini"; }
     bool n64() const { return platform == "n64"; }
     bool gamecube() const { return platform == "gc"; }
     // A game on a TV (Nintendo 64 or GameCube): it runs alone on the stage.
@@ -151,11 +160,13 @@ struct Runtime {
     const char* system;
     const char* core;
 };
-// The runtimes of this version: gb on Gambatte, gba on mGBA, n64 on Mupen64Plus-Next, gc on Dolphin.
+// The runtimes of this version: gb on Gambatte, gba on mGBA, n64 on Mupen64Plus-Next, gc on Dolphin,
+// mini (the Pokémon mini) on PokeMini.
 const std::vector<Runtime>& supported_runtimes();
 bool supported_runtime(const std::string& system, const std::string& core);
 // The save layouts of this version, by their games.json "save" key: "gen1" (Red, Blue, Yellow),
-// "goldsilver", "crystal", "stadium", "rubysapphire", "emerald", "fireredleafgreen", "gamecube",
+// "goldsilver", "crystal", "stadium", "n64flash" (a Nintendo 64 cartridge's flash RAM, kept as
+// Stadium's is), "rubysapphire", "emerald", "fireredleafgreen", "gamecube",
 // "battery" (a cartridge's battery-backed save as the core writes it, any size, kept as it is) and
 // "none" (on the shelf, never played: no save).
 const std::vector<std::string>& save_layouts();
@@ -165,6 +176,9 @@ bool known_save_layout(const std::string& key);
 // use_game_definitions sets it with the save layouts). A game it does not know has none.
 void use_link_cables(const std::vector<CatalogGame>& games);
 LinkCable link_cable_of(const std::string& game_id);
+// Whether another game of the catalogue takes the same cable in the same group as `game_id`: a
+// cable that can only join the game to itself is never offered (one copy of a game runs at a time).
+bool link_partner_exists(const std::string& game_id);
 // The group of games it may be joined to (empty: none).
 std::string link_group_of(const std::string& game_id);
 
@@ -173,6 +187,25 @@ struct LeftOutGame {
     std::string id; // "#<n>" (its place, from 1) when it has no id
     std::string reason;
 };
+// A dump that is known and is not a game to play (games.json "notGames"): an event distribution
+// cartridge, known by its hash, or a game no emulator can play, known by its header. It never
+// reaches the shelf: Not recognised names it with its reason.
+enum class NotGameReason { EventCart, NeedsVoiceUnit };
+struct NotGame {
+    std::string label;
+    NotGameReason reason = NotGameReason::EventCart;
+    uint64_t rom_size = 0;
+    std::string rom_sha1; // lower case; empty: known by its header
+    std::string system;   // with `header`: "gb", "gba", "n64" or "mini"
+    std::string header;
+};
+// The reason as kept in the scan ("event", "voice") and back (EventCart for anything else).
+const char* not_game_reason_key(NotGameReason r);
+NotGameReason not_game_reason_from(const std::string& key);
+// games.json "notGames"; rows without a valid SHA-1 or a system and header, or with an unknown
+// reason, are left out.
+std::vector<NotGame> parse_not_games(const std::string& text);
+
 struct CatalogueRead {
     std::vector<CatalogGame> games;     // the checked games, in file order
     std::vector<LeftOutGame> left_out;  // entries that failed a check
@@ -217,6 +250,12 @@ struct InstalledGame {
     DiscRa ra_state() const { return disc_ra_state(game, ra_hash); }
     bool folder_missing = false; // the ROMs folder is not there now: shown greyed, not playable
 };
+
+// Whether RetroAchievements has a set for the dump on the shelf: a cartridge whose accepted dump
+// has its hash there (games.json "romMd5"), a disc whose hash it accepts. False only when known not
+// to (Stadium's Rev A, Togepi's dump, an American Channel disc): "No achievements for this version".
+// A cartridge whose dump is not known yet (no SHA-1) and a disc not hashed yet count as having one.
+bool dump_has_achievements(const InstalledGame& g);
 
 // The shelves of the cartridge row: All, and one per console the player has games for. A shelf
 // is a console id from games.json ("gb", "gbc", "gba", ...), or "all".

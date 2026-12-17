@@ -23,7 +23,7 @@ std::string trim(const std::string& s) {
 
 const std::vector<Runtime>& supported_runtimes() {
     static const std::vector<Runtime> kRuntimes = {
-        {"gb", "gambatte"}, {"gba", "mgba"}, {"n64", "mupen64plus_next"}, {"gc", "dolphin"}};
+        {"gb", "gambatte"}, {"gba", "mgba"}, {"n64", "mupen64plus_next"}, {"gc", "dolphin"}, {"mini", "pokemini"}};
     return kRuntimes;
 }
 
@@ -34,7 +34,7 @@ bool supported_runtime(const std::string& system, const std::string& core) {
 }
 
 const std::vector<std::string>& save_layouts() {
-    static const std::vector<std::string> kLayouts = {"gen1",     "goldsilver", "crystal",  "stadium", "rubysapphire",
+    static const std::vector<std::string> kLayouts = {"gen1",     "goldsilver", "crystal",  "stadium", "n64flash", "rubysapphire",
                                                       "emerald",  "fireredleafgreen", "gamecube", "battery", "none"};
     return kLayouts;
 }
@@ -82,6 +82,47 @@ std::string entry_problem(const Json& g, const CatalogGame& c, const std::vector
 }
 
 } // namespace
+
+const char* not_game_reason_key(NotGameReason r) { return r == NotGameReason::NeedsVoiceUnit ? "voice" : "event"; }
+
+NotGameReason not_game_reason_from(const std::string& key) {
+    return key == "voice" ? NotGameReason::NeedsVoiceUnit : NotGameReason::EventCart;
+}
+
+std::vector<NotGame> parse_not_games(const std::string& text) {
+    std::vector<NotGame> out;
+    std::string perr;
+    const Json j = Json::parse(text, &perr);
+    if (!perr.empty()) return out;
+    for (const Json& n : j["notGames"].items()) {
+        NotGame g;
+        g.label = n["label"].as_string("");
+        const std::string reason = n["reason"].as_string("");
+        if (reason != "event" && reason != "voice") continue;
+        g.reason = not_game_reason_from(reason);
+        g.rom_size = (uint64_t)n["romSize"].as_number(0);
+        g.rom_sha1 = n["romSha1"].as_string("");
+        for (char& ch : g.rom_sha1) ch = (char)std::tolower((unsigned char)ch);
+        g.system = n["system"].as_string("");
+        g.header = n["header"].as_string("");
+        bool sha_ok = g.rom_sha1.size() == 40;
+        for (char ch : g.rom_sha1) sha_ok = sha_ok && std::isxdigit((unsigned char)ch);
+        if (!sha_ok) g.rom_sha1.clear();
+        if (g.rom_sha1.empty() && (g.system.empty() || g.header.empty())) continue;
+        out.push_back(std::move(g));
+    }
+    return out;
+}
+
+bool dump_has_achievements(const InstalledGame& g) {
+    if (g.game.gamecube()) return g.ra_state() != DiscRa::NotAccepted;
+    if (g.source.sha1.empty()) return true;
+    std::string sha1 = g.source.sha1;
+    for (char& ch : sha1) ch = (char)std::tolower((unsigned char)ch);
+    for (const AcceptedRom& a : g.game.accepted)
+        if (a.rom_sha1 == sha1) return !a.rom_md5.empty();
+    return true;
+}
 
 CatalogueRead read_catalogue(const std::string& text, std::string* err) {
     CatalogueRead read;
@@ -147,6 +188,8 @@ CatalogueRead read_catalogue(const std::string& text, std::string* err) {
         for (const Json& t : g["transferPakGames"].items())
             if (t.is_string()) c.transfer_pak_games.push_back(t.as_string());
         c.own_save_size = (uint64_t)g["ownSaveSize"].as_number(0);
+        c.header = g["header"].as_string("");
+        c.player_patched = g["playerPatched"].is_bool() && g["playerPatched"].as_bool();
         c.super_game_boy = g["superGameBoy"].is_bool() && g["superGameBoy"].as_bool();
         // The cable: a Game Boy cable on a Game Boy game, a Game Boy Advance cable on a Game Boy
         // Advance game. Any other value, or a cable on another system, is none (with a note).
@@ -230,6 +273,15 @@ LinkCable link_cable_of(const std::string& game_id) {
     std::lock_guard<std::mutex> lock(g_cables_mutex);
     const auto it = g_cables.find(game_id);
     return it == g_cables.end() ? LinkCable::None : it->second.first;
+}
+
+bool link_partner_exists(const std::string& game_id) {
+    std::lock_guard<std::mutex> lock(g_cables_mutex);
+    const auto self = g_cables.find(game_id);
+    if (self == g_cables.end()) return false;
+    for (const auto& [id, cable] : g_cables)
+        if (id != game_id && cable == self->second) return true;
+    return false;
 }
 
 std::string link_group_of(const std::string& game_id) {

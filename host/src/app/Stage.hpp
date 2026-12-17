@@ -17,7 +17,8 @@ constexpr int kShortWindowHeight = 960; // below this every handheld is drawn at
 
 // The three handhelds the stage draws: the Game Boy (160x144), the same upright handheld showing a
 // Super Game Boy's 256x224 picture with its border, and the Game Boy Advance (240x160), wide.
-enum class ScreenShape { GameBoy, GameBoyAdvance, SuperGameBoy };
+// The Pokémon mini's 96x64 screen stands in a small body of its own (see shell_geometry).
+enum class ScreenShape { GameBoy, GameBoyAdvance, SuperGameBoy, PokemonMini };
 // A Game Boy game's screen: the Super Game Boy's 256x224 only with its border shown (Settings can
 // hide it: the colours stay and the picture is the Game Boy's 160x144, by its rules everywhere).
 inline ScreenShape game_boy_shape(bool super_game_boy, bool border) {
@@ -41,6 +42,9 @@ struct ShellGeometry {
     double speaker_x = 0, speaker_y = 0, speaker_r = 0;
 };
 ShellGeometry shell_geometry(ScreenShape shape, double p);
+// The most whole multiple a Pokémon mini's picture is drawn at on the stage: 6 per 1080 px of window
+// height (at least 4). Its 96x64 picture would otherwise grow to fill a window alone.
+int mini_most_multiple(double window_h);
 // Where its picture is for a shell whose top left is (sx, sy), in whole pixels.
 ScreenRect handheld_screen_rect(double sx, double sy, double p, ScreenShape shape);
 
@@ -292,7 +296,7 @@ ScreenRect fit_picture(double pic_w, double pic_h, double page_w, double page_h)
 ScreenRect whole_picture(double pic_w, double pic_h, double page_w, double page_h, int step = 1, int* multiple = nullptr);
 
 // What a game shown alone draws: its picture's own size and how it is scaled to the page.
-enum class SoloSystem { GameBoy, SuperGameBoy, GameBoyAdvance, Nintendo64, GameCube };
+enum class SoloSystem { GameBoy, SuperGameBoy, GameBoyAdvance, Nintendo64, GameCube, PokemonMini };
 struct SoloPicture {
     ScreenRect rect;
     double pic_w = 0, pic_h = 0; // the picture's own size

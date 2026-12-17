@@ -10,6 +10,7 @@ ScreenRect picture_size(ScreenShape shape, double p) {
     switch (shape) {
     case ScreenShape::GameBoyAdvance: return {0, 0, std::round(240 * p), std::round(160 * p)};
     case ScreenShape::SuperGameBoy: return {0, 0, std::round(256 * p), std::round(224 * p)};
+    case ScreenShape::PokemonMini: return {0, 0, std::round(96 * p), std::round(64 * p)};
     default: return {0, 0, std::round(160 * p), std::round(144 * p)};
     }
 }
@@ -25,6 +26,14 @@ ShellGeometry shell_geometry(ScreenShape shape, double p) {
         top = std::round(24 * u);
         g.w = 2 * left + pic.w;
         g.h = std::round(pic.h + 48 * u);
+    } else if (shape == ScreenShape::PokemonMini) {
+        // A small body, wider than tall as the real one: 12 units of lens, 36 of body at the
+        // sides, 28 over it (the power button on the top edge), the controls in 112 under it.
+        const double u = g.unit = pic.h / 192;
+        left = std::round(48 * u);
+        top = std::round(40 * u);
+        g.w = 2 * left + pic.w;
+        g.h = std::round(pic.h + 164 * u);
     } else {
         // Upright: 12 units of lens, 10 of body at the sides, 8 over it, the controls in 104 under it.
         const double u = g.unit = pic.h / 432;
@@ -79,6 +88,7 @@ SoloPicture solo_picture(SoloSystem system, bool whole_number, double page_w, do
     case SoloSystem::GameBoyAdvance: p.pic_w = 240, p.pic_h = 160; break;
     case SoloSystem::Nintendo64: p.pic_w = 320, p.pic_h = 240, step = 2; break;
     case SoloSystem::GameCube: p.pic_w = 640, p.pic_h = 480, whole_number = false; break;
+    case SoloSystem::PokemonMini: p.pic_w = 96, p.pic_h = 64; break;
     }
     p.rect = whole_number ? whole_picture(p.pic_w, p.pic_h, page_w, page_h, step, &p.multiple)
                           : fit_picture(p.pic_w, p.pic_h, page_w, page_h);
@@ -92,9 +102,12 @@ const char* solo_system_name(SoloSystem system) {
     case SoloSystem::GameBoyAdvance: return "Game Boy Advance";
     case SoloSystem::Nintendo64: return "Nintendo 64";
     case SoloSystem::GameCube: return "GameCube";
+    case SoloSystem::PokemonMini: return "Pokémon mini";
     }
     return "?";
 }
+
+int mini_most_multiple(double window_h) { return std::max(4, (int)(6 * window_h / 1080)); }
 
 bool solo_can_show(bool live, bool restarting, bool restart_pending, bool turn_off_asked) {
     return live && !restarting && !restart_pending && !turn_off_asked;
@@ -208,6 +221,7 @@ std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int 
         for (int p = 1; p <= kMost; p++) {
             table[i][p] = shell_geometry(shapes[i], p);
             size[i][p] = std::sqrt(table[i][p].screen.w * table[i][p].screen.h);
+            if (shapes[i] == ScreenShape::PokemonMini && p > mini_most_multiple(window_h)) continue;
             if (p > 1 && (table[i][p].w + 2 * kMinGap <= window_w && table[i][p].h + table[i][p].above <= stage_h)) most[i] = p;
         }
         floors[i] = shapes[i] == ScreenShape::GameBoy ? handheld_scale(n, i, focus, (int)window_h) : 1; // its size on main

@@ -81,7 +81,7 @@ bool clear_session_slot(SaveLibrary& library, const std::string& game, const std
         return true;
     };
     // The game runtime's save files.
-    if (!list(saves, false, [&](const fs::path& p) { if (lower_ext(p) == ".srm") copies.push_back({p, game}); })) return false;
+    if (!list(saves, false, [&](const fs::path& p) { if (lower_ext(p) == ".srm" || lower_ext(p) == ".eep") copies.push_back({p, game}); })) return false;
     // Dolphin's: every memory card file, whatever its name, and the Game Boy Advance saves.
     const fs::path user = dir / "User";
     if (!list(user / "GC", true, [&](const fs::path& p) { if (lower_ext(p) == ".gci") copies.push_back({p, game}); })) return false;

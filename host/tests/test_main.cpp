@@ -118,8 +118,8 @@ static void test_games_json() {
     std::string err;
     auto games = app::parse_games_json(platform::read_text(games_json_path), &err);
     CHECK(err.empty());
-    CHECK(games.size() == 16);
-    if (games.size() == 16) {
+    CHECK(games.size() == 35);
+    if (games.size() >= 16) {
         CHECK(games[0].id == "pokered");
         CHECK(games[0].title == "Pok\xC3\xA9mon Red Version");
         CHECK(games[0].platform == "gb");
@@ -533,6 +533,7 @@ static void test_shelves() {
         if (g.gamecube()) CHECK(g.form == "disc");
         else if (g.n64()) CHECK(g.form == "n64");
         else if (g.gba()) CHECK(g.form == "gba");
+        else if (g.mini()) CHECK(g.form == "mini");
         else CHECK(g.form == "gb");
     }
     // Without "consoles" (an older games.json): this version's five.
@@ -5713,6 +5714,7 @@ static void test_n64_interrupted_store() {
 #include "game_definition_tests.hpp"
 #include "launch_plan_tests.hpp"
 #include "held_game_tests.hpp"
+#include "more_games_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5738,6 +5740,12 @@ int main(int argc, char** argv) {
         {"shipped_game_routes", test_shipped_game_routes},
         {"game_definition_checks", test_game_definition_checks},
         {"plain_battery_save", test_plain_battery_save},
+        {"more_games_catalogue", more_games_tests::test_catalogue},
+        {"more_games_not_games", more_games_tests::test_not_games},
+        {"more_games_recognition", more_games_tests::test_recognition},
+        {"not_recognised_groups", more_games_tests::test_not_recognised_groups},
+        {"mini_rules", more_games_tests::test_mini_rules},
+        {"more_games_save_guards", more_games_tests::test_save_guards},
         {"launch_table", launch_plan_tests::test_launch_table},
         {"catalogue_cables", launch_plan_tests::test_catalogue_cables},
         {"confirmation_and_start_agree", launch_plan_tests::test_confirmation_and_start_agree},

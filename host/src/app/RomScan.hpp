@@ -43,6 +43,10 @@ struct RomEntry {
     std::string ra_hash;
     // The player's Game Boy Advance BIOS (loose, or `inner` in a .zip): not a game, never "not recognised".
     bool bios = false;
+    // A known dump that is no game to play (games.json "notGames"): "event" (an event distribution
+    // cartridge) or "voice" (a game that needs a part no emulator has). Shown under Not recognised.
+    std::string not_game;
+    std::string not_game_label; // its name, for the note
     bool recognised() const { return !game_id.empty(); }
     bool not_recognised() const { return game_id.empty() && !bios; }
 };
@@ -59,7 +63,7 @@ std::vector<RomEntry> entries_shown(const std::vector<RomEntry>& files, bool dis
 
 // The Game Boy Advance BIOS's size: any .bin of this size is looked at, whatever its name.
 constexpr uint64_t kGbaBiosSize = 16384;
-// Files worth looking into: .gb .gbc .gba .z64 .n64 .v64 .zip, GameCube discs (.iso .gcm .rvz
+// Files worth looking into: .gb .gbc .gba .z64 .n64 .v64 .min .zip, GameCube discs (.iso .gcm .rvz
 // .gcz .ciso) and a .bin with "bios" in its name (any case) or of the BIOS's size.
 bool rom_candidate(const fs::path& file, uint64_t size = 0);
 // A GameCube disc image Dolphin reads: .iso .gcm .rvz .gcz .ciso.
@@ -88,20 +92,43 @@ std::vector<std::string> zip_names_from_tail(const std::vector<uint8_t>& tail);
 
 // The game a ROM's header names (Game Boy title, Game Boy Advance game code, Nintendo 64 image name), with its region and
 // revision; empty game when it names none of the catalogue's.
+// The header hints are the catalogue's (CatalogGame::header), and those of `not_games` with a header.
 struct Resemblance {
     std::string game_id, detail;
+    std::string not_game; // a known dump that is not a game ("voice"), by its header: game_id is empty then
+    std::string not_game_label;
 };
-Resemblance resemble(const uint8_t* rom, size_t size);
+Resemblance resemble(const uint8_t* rom, size_t size, const std::vector<CatalogGame>& catalog,
+                     const std::vector<NotGame>& not_games = {});
+
+// --- Not recognised, grouped by reason
+//
+// The groups the list shows, in this order: dumps that look like a game of the catalogue but are
+// another version (or the untranslated original), files that are not a supported game, event
+// distribution cartridges, games that cannot be played, discs waiting for the game runtime
+// (Dolphin), and files that could not be read (damaged, too big, a zipped disc, unreadable).
+enum class NotRecognisedGroup { OtherVersion, NotSupported, EventCart, NotPlayable, NeedsRuntime, CannotRead };
+NotRecognisedGroup not_recognised_group(const RomEntry& e);
+// The not recognised entries of `files` (as indices), grouped in the order above, each group in
+// the files' order. Empty groups are left out.
+struct NotRecognisedSection {
+    NotRecognisedGroup group;
+    std::vector<int> rows;
+};
+std::vector<NotRecognisedSection> group_not_recognised(const std::vector<RomEntry>& files);
 
 // Looks at one file. `rel` is its path relative to the ROMs folder. Reads it whole (at most
 // kMaxRomFile), so this runs on a worker.
 // A disc goes to `probe` (DolphinTool): without one it is "pending" (looked at again once there
 // is one). A file of `bios`'s size and hash is the Game Boy Advance BIOS.
+// A dump in `not_games` (by its hash, or its header) is a known dump that is not a game.
 RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::vector<CatalogGame>& catalog,
-                      const std::atomic<bool>* cancel = nullptr, const DiscProbe* probe = nullptr, const GbaBios* bios = nullptr);
+                      const std::atomic<bool>* cancel = nullptr, const DiscProbe* probe = nullptr, const GbaBios* bios = nullptr,
+                      const std::vector<NotGame>* not_games = nullptr);
 
 // The shelf from a scan: one cartridge per game, in catalogue order, from the first file (by
-// path) that is an accepted dump of it. `duplicates` gets the paths of other accepted dumps.
+// path) that is an accepted dump of it, one with achievements before one without.
+// `duplicates` gets the paths of other accepted dumps.
 std::vector<InstalledGame> carts_from(const fs::path& folder, const std::vector<RomEntry>& files,
                                       const std::vector<CatalogGame>& catalog, bool folder_missing,
                                       std::vector<std::string>* duplicates = nullptr);
@@ -158,6 +185,8 @@ public:
     // at again then. Any thread.
     void set_disc_probe(DiscProbe probe);
     void set_gba_bios(GbaBios bios);
+    // The known dumps that are not games (games.json "notGames"). Before start.
+    void set_not_games(std::vector<NotGame> not_games);
     // For the tests: runs on the worker after each file a scan reads, before the next one.
     void set_file_hook(std::function<void(const RomEntry&)> hook);
     RomFolderView view() const;
@@ -172,6 +201,7 @@ private:
     const Commit m_commit;
     DiscProbe m_probe;  // guarded by m_mutex
     GbaBios m_bios;     // guarded by m_mutex
+    std::vector<NotGame> m_not_games; // guarded by m_mutex
     std::function<void(const RomEntry&)> m_file_hook; // guarded by m_mutex
     const double m_watch;
     mutable std::mutex m_mutex;

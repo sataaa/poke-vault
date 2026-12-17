@@ -46,6 +46,11 @@ const char* const kN64PadButtons[] = {"b", "y", "l2", "start", "right", "left", 
 bool is_n64_core(const std::string& core) { return core == "mupen64plus_next"; }
 bool is_gba_core(const std::string& core) { return core == "mgba" || is_link_core(core); }
 bool gba_session(const RetroArchSession& s) { return is_gba_core(s.core) && !s.super_game_boy; }
+// A Pokémon mini (PokeMini): its C button is the pad's R, its shake L, its power Select.
+bool mini_session(const RetroArchSession& s) { return s.core == "pokemini"; }
+// The sessions whose L and R are keys of their own: a Game Boy Advance's shoulders, a Pokémon
+// mini's shake (L) and C button (R).
+bool shoulder_session(const RetroArchSession& s) { return gba_session(s) || mini_session(s); }
 
 std::pair<int, int> gba_shoulder_keys(const std::array<int, 8>& keys) {
     std::vector<int> used(keys.begin(), keys.end());
@@ -76,10 +81,15 @@ fs::path save_content_name(const fs::path& rom_file, const fs::path& inner) {
     return inner.empty() ? rom_file : inner;
 }
 
-fs::path session_save_file(const fs::path& dir, const fs::path& content) {
+fs::path session_save_file(const fs::path& dir, const fs::path& content, const std::string& core) {
     fs::path name = content.filename();
-    name.replace_extension(".srm");
+    name.replace_extension(save_file_extension(core));
     return dir / "saves" / name;
+}
+
+const char* save_file_extension(const std::string& core) {
+    // PokeMini writes the Pokémon mini's EEPROM itself, as <content>.eep in the saves folder.
+    return core == "pokemini" ? ".eep" : ".srm";
 }
 
 std::string audio_volume_db(int percent) {
@@ -365,7 +375,7 @@ Settings retroarch_settings(const RetroArchSession& s) {
         // The Game Boy Advance's shoulder buttons: A and S, as mGBA has them. A key the player gave
         // to another button keeps that meaning, and the shoulder takes the next free key of its
         // list. (On a controller they are its shoulder buttons, through RetroArch's profile for it.)
-        if (gba_session(s)) {
+        if (shoulder_session(s)) {
             const auto [l, r] = gba_shoulder_keys(s.keys);
             for (const auto& [name, first, vk] : {std::tuple<const char*, int, int>{"l", 'A', l}, {"r", 'S', r}}) {
                 if (vk != first)
@@ -376,7 +386,7 @@ Settings retroarch_settings(const RetroArchSession& s) {
         }
         // The buttons a Game Boy does not have.
         for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) {
-            if (gba_session(s) && (std::string(b) == "l" || std::string(b) == "r")) continue;
+            if (shoulder_session(s) && (std::string(b) == "l" || std::string(b) == "r")) continue;
             o.push_back({std::string("input_player1_") + b, "nul"});
         }
         return o;

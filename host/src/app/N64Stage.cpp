@@ -54,6 +54,13 @@ bool flash_from_srm(const std::vector<uint8_t>& srm, std::vector<uint8_t>* flash
     return true;
 }
 
+bool saved_outside_flash(const std::vector<uint8_t>& srm) {
+    if (srm.size() != kSrmSize) return false;
+    if (!std::all_of(srm.begin() + kFlashOffset, srm.end(), [](uint8_t b) { return b == 0xFF; })) return false;
+    const std::vector<uint8_t> unused = srm_from_flash({});
+    return !std::equal(srm.begin(), srm.begin() + kFlashOffset, unused.begin());
+}
+
 bool cart_changed(const std::vector<uint8_t>& before, const std::vector<uint8_t>& after) {
     if (before.size() != after.size()) return true;
     if (before.size() <= kBootScratchEnd) return before != after; // not a cartridge's RAM: every byte counts

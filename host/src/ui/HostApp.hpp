@@ -228,6 +228,7 @@ private:
     void handle_dropped_files();
     int not_recognised_count() const;
     String rom_note(const app::RomEntry& e) const; // "Looks like Pokémon Crystal Version (Rev A) …"
+    static String nr_group_title(app::NotRecognisedGroup g); // a Not recognised group's heading, "{}" for its count
     void open_not_recognised();
     void draw_not_recognised_modal(double scale);
     void draw_confirm_roms_modal(double scale);
@@ -293,6 +294,7 @@ private:
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
+    void draw_mini_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_handheld_screen(const Handheld& h, const RectF& scr, double hs, bool powered, double open);
     void draw_speaker_badge(const Circle& spk, double hs, bool audible);
     void draw_pad_badge(const Handheld& h, Vec2 at, double hs);
@@ -324,7 +326,10 @@ private:
     std::string m_bios_note_logged;                         // what host.log last said of the BIOS row's note (checks)
     // Pokémon Stadium (HostStadium.cpp)
     bool is_n64(int game) const;
-    bool game_is_gba(int game) const; // a Game Boy Advance cartridge on the shelf (false out of range)
+    bool game_is_gba(int game) const;
+    // The screen a cartridge's game shows on the stage: a Game Boy Advance's, a Pokémon mini's, else
+    // a Game Boy's (a Super Game Boy's with its border when `super_game_boy`).
+    app::ScreenShape cart_shape(const app::CatalogGame& g, bool super_game_boy) const; // a Game Boy Advance cartridge on the shelf (false out of range)
     Handheld* stadium() const; // its session and screen while it is on the stage
     void turn_off_and_start(int game);
     void draw_stadium_stage(Handheld& h);
@@ -798,6 +803,7 @@ private:
     std::vector<String> m_box_lines;
     void clear_box_warning();
     app::GbaBios m_gba_bios;       // games.json: the Game Boy Advance BIOS by its size and hash
+    std::vector<app::NotGame> m_not_games; // games.json: known dumps that are not games
     bool m_disc_probe_set = false; // DolphinTool looks at the discs
     std::string m_disc_probe_state; // the runtime's state when the tool was last looked for
     std::string m_bios_logged;     // the BIOS last logged as in use
