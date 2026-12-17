@@ -2548,6 +2548,7 @@ static void test_json() {
 #include "achievement_progress_tests.hpp"
 #include "badge_case_tests.hpp"
 #include "unlock_moments_tests.hpp"
+#include "shelf_marks_tests.hpp"
 
 static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
@@ -5962,6 +5963,15 @@ int main(int argc, char** argv) {
         {"unlock_moment_fullscreen", unlock_moments_tests::test_fullscreen_hold_and_summary},
         {"unlock_moment_held_bounded", unlock_moments_tests::test_held_bounded},
         {"unlock_moment_panel_keys", unlock_moments_tests::test_panel_keys},
+        {"shelf_marks_strip", shelf_marks_tests::test_strip_shares},
+        {"shelf_marks_levels", shelf_marks_tests::test_levels},
+        {"shelf_marks_set_update", shelf_marks_tests::test_set_update_notch},
+        {"shelf_marks_card_line", shelf_marks_tests::test_card_line},
+        {"shelf_marks_switch", shelf_marks_tests::test_switch_in_config},
+        {"shelf_marks_card_stops", shelf_marks_tests::test_card_stops},
+        {"shelf_marks_motion", shelf_marks_tests::test_motion},
+        {"shelf_marks_live_mastery", shelf_marks_tests::test_live_mastery_then_update},
+        {"shelf_marks_refresh_lands", shelf_marks_tests::test_refresh_lands_once},
         {"unlock_moment_esc_repeat", unlock_moments_tests::test_esc_repeat_after_hand_over},
         {"badge_case_answer_fields", badge_case_tests::test_answer_fields},
         {"badge_case_file_versions", badge_case_tests::test_file_versions},

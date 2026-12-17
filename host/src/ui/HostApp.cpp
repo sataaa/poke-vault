@@ -928,6 +928,97 @@ void HostApp::run_then_open(bool setup) {
         m_ra_live = std::make_shared<std::atomic<bool>>(true);
         m_ra_refused = tab == "ra-mark-refused";
         PV_LOG("--then-open %s: a made-up account in memory, %s", tab.c_str(), m_ra_refused ? "its sign-in refused" : "signed in");
+    } else if (test && (tab == "marks-on" || tab == "marks-off")) {
+        // Settings' "Show progress on the shelf", as its switch sets it.
+        m_cfg.achievements_on_shelf = tab == "marks-on";
+        save_config();
+        PV_LOG("--then-open %s: progress on the shelf %s", tab.c_str(), m_cfg.achievements_on_shelf ? "shown" : "hidden");
+    } else if (test && tab == "achievements-settings") {
+        // Settings' Game runtime page at its RetroAchievements block, as --open achievements opens it.
+        m_rt_at_ra = true;
+        open_runtime_page();
+        PV_LOG("--then-open achievements-settings: open");
+    } else if (test && tab == "marks-fake") {
+        // Made-up lists for the games on the shelf, made in memory (the service is never asked; the
+        // check's own data folder may keep them): in turn mastered, beaten in hardcore, under way in
+        // both modes, completed, beaten in softcore, mastered before a set update, untouched, no set,
+        // under way in softcore.
+        using namespace app::cheevos;
+        static const char* kSteps[] = {"Boulder Badge", "Cascade Badge", "Thunder Badge", "Rainbow Badge"};
+        m_rp.clear();
+        int k = 0;
+        for (const GameAsk& a : progress_asks()) {
+            GameProgress g;
+            g.game = a.game;
+            g.md5 = a.md5;
+            g.ra_id = 7000 + (uint32_t)k;
+            g.title = a.game;
+            g.unlocks_known = true;
+            const int state = k++ % 9;
+            if (state == 7) { // no set for this ROM
+                g.ra_id = 0;
+                m_rp.push_back(std::move(g));
+                continue;
+            }
+            for (int n = 0; n < 20; n++) {
+                Achievement x;
+                x.id = g.ra_id * 100 + (uint32_t)n;
+                x.title = n < 4 ? kSteps[n] : n == 4 ? "Champion" : "Extra " + std::to_string(n);
+                x.points = n == 4 ? 25 : 5;
+                x.type = n < 4 ? AchType::Progression : n == 4 ? AchType::Win : AchType::Standard;
+                const bool all = state == 0 || state == 3 || state == 5;
+                const bool beat = state == 1 || state == 4;
+                x.unlocked = all || (beat && n <= 6) || (state == 2 && n % 2 == 1) || (state == 8 && n % 3 == 0);
+                x.hardcore = x.unlocked && (state == 0 || state == 5 || state == 1 || (state == 3 && n % 4 != 0) || (state == 2 && n % 4 == 1));
+                if (x.unlocked) x.unlocked_at = "2026-12-" + std::to_string(10 + n % 8) + " 20:0" + std::to_string(n % 10);
+                if (x.hardcore) x.hc_at = x.unlocked_at;
+                g.achievements.push_back(std::move(x));
+            }
+            if (state == 5) { // mastered, then the set gained two: open again
+                g.best = Ribbon::Mastered;
+                for (int n = 20; n < 22; n++) {
+                    Achievement x;
+                    x.id = g.ra_id * 100 + (uint32_t)n;
+                    x.title = "New " + std::to_string(n);
+                    x.points = 5;
+                    x.is_new = true;
+                    g.achievements.push_back(std::move(x));
+                }
+                g.set_added = 2;
+            }
+            g.best = std::max(g.best, ribbon_of(g));
+            m_rp.push_back(std::move(g));
+        }
+        if (!m_ra) m_ra = app::cheevos::Account{"Tester", "made-up"};
+        m_ra_live = std::make_shared<std::atomic<bool>>(true);
+        m_ra_refused = false;
+        PV_LOG("--then-open marks-fake: %zu made-up list(s) in memory, a made-up account (never stored)", m_rp.size());
+    } else if (test && tab.rfind("marks-reach-", 0) == 0) {
+        // That game's last achievement unlocked in hardcore as a game's log reports it, every other one
+        // already unlocked in hardcore: the mastery moment (toast, and the mark waiting for the Library).
+        const std::string id = tab.substr(12);
+        const int gi = game_index(id);
+        app::cheevos::Unlock u;
+        for (auto& g : m_rp)
+            if (g.game == id && !g.achievements.empty()) {
+                for (auto& a : g.achievements) a.unlocked = a.hardcore = true, a.pending = false, a.is_new = false;
+                auto& last = g.achievements.back();
+                last.unlocked = last.hardcore = false;
+                g.set_added = 0;
+                g.best = app::cheevos::ribbon_of(g);
+                u.id = last.id;
+                u.title = last.title;
+                u.hardcore = true;
+            }
+        if (gi >= 0 && u.id != 0) note_unlock(id, gi, u);
+        PV_LOG("--then-open %s: %s", tab.c_str(), gi >= 0 && u.id != 0 ? "mastered" : "no list for that game");
+    } else if (test && tab == "marks-signed-out") {
+        // Back to no account, as after Sign out (the made-up lists go with it).
+        m_ra.reset();
+        m_rp.clear();
+        m_marks_waiting.clear();
+        m_mark_land.clear();
+        PV_LOG("--then-open marks-signed-out");
     } else if (test && tab.rfind("badges-", 0) == 0) {
         // The achievements panel, as its tab, controls and keys work it.
         const std::string w = tab.substr(7);
@@ -2038,6 +2129,9 @@ void HostApp::draw_top_row(double reveal) {
                 const ScopedColorMul2D dim{ColorF{1, playing ? 0.7 : port > 0 ? 0.42 : 1.0}};
                 draw_cartridge(cr, art, true);
             }
+            // A mastered game keeps a thin gold line under its cart (the row has no other marks).
+            if (const app::marks::Mark& mk = shelf_mark((int)i); mk.level == app::cheevos::Ribbon::Mastered && !mk.gap && !mark_settling(g.game.id))
+                RectF{cr.x + px(8), y0 + px(108 + 3), cr.w - px(16), std::max(2.0, px(2))}.rounded(1).draw(T().medal_gold);
             if (playing) {
                 const Circle led{cr.center().x, cr.y - px(9), std::max(px(5), 3.5 * g_ui.display)};
                 led.drawShadow(Vec2{0, 0}, led.r * 1.6, 0, t.power_led);
@@ -2266,6 +2360,154 @@ double HostApp::shelf_width() const {
 
 double HostApp::shelf_plaque_size() const { return std::max(16.0, 14 / g_ui.u); }
 
+// ---------------------------------------------------------------------------
+// the shelf's achievement marks
+// ---------------------------------------------------------------------------
+
+const app::marks::Mark& HostApp::shelf_mark(int game) {
+    static const app::marks::Mark no_mark;
+    update_shelf_marks();
+    return game >= 0 && game < (int)m_marks.size() ? m_marks[(size_t)game] : no_mark;
+}
+
+void HostApp::update_shelf_marks() {
+    if (m_marks_frame == Scene::FrameCount() && m_marks.size() == m_games.size()) return;
+    m_marks_frame = Scene::FrameCount();
+    // Only what is kept on disk, and only while signed in: no request is made for the marks.
+    const bool signed_in = marks_signed_in();
+    m_marks.assign(m_games.size(), app::marks::Mark{});
+    int strips = 0, pins = 0, plaques = 0, notched = 0;
+    std::string games;
+    for (size_t i = 0; i < m_games.size(); i++) {
+        const app::marks::Mark m = app::marks::mark_of(signed_in ? bc_progress((int)i) : nullptr, m_cfg.achievements_on_shelf, signed_in);
+        m_marks[i] = m;
+        strips += m.strip;
+        pins += m.pin();
+        plaques += m.plaque();
+        notched += m.gap;
+        if (m.level != app::cheevos::Ribbon::None)
+            games += std::string(games.empty() ? "" : ", ") + m_games[i].game.id + " " + app::cheevos::ribbon_name(m.level) +
+                     (m.gold ? " gold" : " silver") + (m.gap ? " notched" : "");
+    }
+    if (m_opts.data_dir) { // for the checks: what the shelf marks, when it changes
+        char line[200];
+        snprintf(line, sizeof line, "shelf marks: %s; %d strip(s), %d pin(s), %d plaque(s) (%d notched)",
+                 m_cfg.achievements_on_shelf ? (signed_in ? "signed in" : "signed out") : "off", strips, pins, plaques, notched);
+        const std::string said = std::string(line) + (games.empty() ? "" : "; " + games);
+        if (said != m_marks_logged) PV_LOG("%s", (m_marks_logged = said).c_str());
+    }
+}
+
+bool HostApp::mark_settling(const std::string& game) const {
+    return m_marks_waiting.count(game) > 0 || m_mark_land.count(game) > 0;
+}
+
+void HostApp::land_shelf_marks() {
+    for (auto it = m_marks_waiting.begin(); it != m_marks_waiting.end();) {
+        const int gi = game_index(it->first);
+        if (gi < 0) {
+            it = m_marks_waiting.erase(it);
+            continue;
+        }
+        // It waits for its shelf to show, and for a mark to draw (signed in, the switch on, a level).
+        if (!on_shelf(gi) || shelf_mark(gi).level == app::cheevos::Ribbon::None) {
+            ++it;
+            continue;
+        }
+        m_mark_land[it->first] = 0;
+        PV_LOG("shelf mark lands: %s %s", it->first.c_str(), app::cheevos::ribbon_name(it->second));
+        it = m_marks_waiting.erase(it);
+    }
+}
+
+void HostApp::draw_shelf_mark(int game, const RectF& base, const RectF& front, const ColorF& board, bool live) {
+    const app::marks::Mark& m = shelf_mark(game);
+    if (!m.strip && m.level == app::cheevos::Ribbon::None) return;
+    const Theme& t = T();
+    const std::string& id = m_games[game].game.id;
+    // In the board's front edge, under the game: never over the cart, as wide as it is.
+    const double x = base.x + px(2), w = std::max(0.0, base.w - px(4)), top = front.y - px(3);
+    if (m.strip) {
+        const double h = std::max(px(4), 3.0);
+        const RectF track{x, top, w, h};
+        track.rounded(h / 2).draw(with_alpha(t.ink_muted, 0.22));
+        // Each part at least as wide as the strip is high (a small share is a short bar, never a blip).
+        double wg = m.hard > 0 ? std::max(w * m.hard, h) : 0;
+        double ws = m.soft > 0 ? std::max(w * m.soft, h) : 0;
+        wg = std::min(wg, w);
+        ws = std::min(ws, w - wg);
+        const double line = std::max(1.0, px(1));
+        if (wg > 0) {
+            RectF{x, top, wg, h}.rounded(std::min(h, wg) / 2).draw(t.medal_gold);
+            RectF{x, top + h - line, wg, line}.draw(t.medal_gold_edge);
+        }
+        if (ws > 0) {
+            RectF{x + wg, top, ws, h}.rounded(std::min(h, ws) / 2).draw(t.medal_silver);
+            RectF{x + wg, top + h - line, ws, line}.draw(t.medal_silver_edge);
+        }
+    }
+    if (m.level == app::cheevos::Ribbon::None || m_marks_waiting.count(id)) return;
+    // Landing: it drops from above and settles with the seat click.
+    double drop = 0;
+    if (auto it = m_mark_land.find(id); it != m_mark_land.end()) {
+        double& lt = it->second;
+        drop = app::marks::land_drop(lt, g_ui.animations);
+        if (live) {
+            const double before = lt;
+            lt += g_ui.dt;
+            if (!g_ui.animations || (before < app::marks::kLandTime && lt >= app::marks::kLandTime)) {
+                g_ui.play(Sfx::Seat);
+                m_mark_land.erase(it);
+            }
+        }
+    }
+    const ScopedColorMul2D land_fade{ColorF{1, 1 - drop * 0.6}};
+    const double dy = -drop * px(22);
+    const ColorF metal = m.gold ? t.medal_gold : t.medal_silver, edge = m.gold ? t.medal_gold_edge : t.medal_silver_edge;
+    if (m.pin()) {
+        // A push pin on the board's front edge at the strip's right end, kept within a narrow spine.
+        const double r = std::min(std::max(px(5.5), 4.0), std::max(2.0, base.w * 0.3));
+        const double cx = std::clamp(base.x + base.w - px(8), base.x + r, base.x + base.w - r);
+        const Vec2 c{cx, front.y - px(1) + dy};
+        Circle{c.movedBy(0, r * 0.45), r}.draw(with_alpha(t.shadow, t.shadow.a * 0.9));
+        Circle{c, r}.draw(metal);
+        Circle{c, r}.drawFrame(std::max(1.0, px(1.4)), edge);
+        Circle{c.movedBy(-r * 0.32, -r * 0.32), r * 0.3}.draw(with_alpha(ColorF{1, 1, 1}, 0.7));
+        return;
+    }
+    // A nameplate as wide as the game, in the strip's place: silver completed, gold mastered (its star).
+    const double h = std::max(px(10), 7.0);
+    const RectF pl{x, top + dy, w, h};
+    const double rad = std::min({h / 2, px(3), w / 2});
+    pl.movedBy(0, std::max(1.0, px(1.5))).rounded(rad).draw(with_alpha(t.shadow, t.shadow.a * 0.8));
+    pl.rounded(rad).draw(metal);
+    if (pl.w > 2 * rad) RectF{pl.x + rad, pl.y + std::max(1.0, px(1)), pl.w - 2 * rad, std::max(1.0, px(1.2))}.draw(with_alpha(ColorF{1, 1, 1}, 0.55));
+    pl.rounded(rad).drawFrame(std::max(1.0, px(1)), edge);
+    const double mark_r = std::min(h * 0.46, pl.w * 0.3); // within a narrow spine's plaque
+    if (m.gold) Shape2D::Star(mark_r, pl.center()).draw(edge);
+    else Circle{pl.center(), std::min(h * 0.2, mark_r)}.draw(edge);
+    if (m.gap) {
+        // A set update re-opened it: a gap in the plaque, and the part after it faint.
+        const double gx = pl.x + pl.w * 0.72, gw = std::max(px(3), 2.0);
+        RectF{gx + gw, pl.y, std::max(0.0, pl.x + pl.w - gx - gw), pl.h}.draw(with_alpha(board, 0.55));
+        RectF{gx, pl.y - 1, gw, pl.h + 2}.draw(board);
+    }
+    // The light across it as its game is picked (none with Animations off).
+    if (id == m_mark_sweep_game) {
+        const double s = app::marks::sweep_at(m_mark_sweep_t, g_ui.animations);
+        if (s >= 0) {
+            const double c = pl.x + s * pl.w, half = std::max(px(9), 5.0);
+            const double l = std::max(pl.x, c - half), r = std::min(pl.x + pl.w, c + half);
+            if (r > l) RectF{l, pl.y, r - l, pl.h}.draw(Arg::left = with_alpha(ColorF{1, 1, 1}, 0.0), Arg::right = with_alpha(ColorF{1, 1, 1}, 0.75));
+        }
+    }
+}
+
+app::marks::Line HostApp::detail_line() {
+    if (m_selected < 0 || m_selected >= (int)m_games.size()) return {};
+    return app::marks::line_of(bc_progress(m_selected), m_cfg.achievements_on_shelf, marks_signed_in());
+}
+
 void HostApp::lay_out_shelf() {
     // Under All each console's name stands on the board's edge: a console of few games still keeps
     // room for it when it shares a board.
@@ -2394,14 +2636,16 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             }
             if (nav_enter()) start_game(m_selected);
         } else {
+            // The card's stops: the achievements line, Manage save (no Manage save on Stadium), Play.
             const bool sel_gb = m_games[m_selected].game.handheld();
-            if (nav_left() && sel_gb) m_detail_focus = 0; // no Manage save on Stadium
-            if (!sel_gb && m_detail_focus == 0) m_detail_focus = 1;
-            if (nav_right()) m_detail_focus = 1;
-            if (nav_up()) m_detail_focus = -1;
+            const bool line = app::marks::has_line(detail_line());
+            const int before = m_detail_focus;
+            m_detail_focus = app::nav::detail_focus_step(m_detail_focus, nav_left(), nav_right(), nav_up(), sel_gb, line);
+            if (m_detail_focus != before && m_detail_focus >= 0 && (nav_left() || nav_right())) g_ui.play(Sfx::Tick);
             if (nav_enter()) {
-                if (m_detail_focus == 1) start_game(m_selected);
-                else open_saves_on(m_selected);
+                if (m_detail_focus == app::nav::kDetailLine) open_detail_line("Enter on the card's line");
+                else if (m_detail_focus == 1) start_game(m_selected);
+                else if (m_detail_focus == 0) open_saves_on(m_selected);
             }
         }
         // X: Manage save, from the carts and from their buttons alike.
@@ -2419,6 +2663,18 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // The ROMs folder: a scan's rising count (with Cancel for a newly chosen folder), or that it is gone.
     const double right = x0 + px(cw);
     const bool live = alpha >= 1 && offset_y == 0 && !running() && m_tab == Tab::Library;
+    if (live) {
+        // The moments reached while away land now; a plaque catches the light as its game is picked.
+        land_shelf_marks();
+        // A new selection while the shelf was already live (never the first frame it shows).
+        const bool was_live = m_marks_live_frame == Scene::FrameCount() - 1;
+        m_marks_live_frame = Scene::FrameCount();
+        const std::string sel = m_selected >= 0 && m_selected < n ? m_games[m_selected].game.id : std::string();
+        if (sel != m_mark_sel_seen && was_live && shelf_mark(m_selected).plaque()) m_mark_sweep_game = sel, m_mark_sweep_t = 0;
+        m_mark_sweep_t += g_ui.dt;
+    }
+    // Followed on every frame, live or not.
+    m_mark_sel_seen = m_selected >= 0 && m_selected < n ? m_games[m_selected].game.id : std::string();
     if (m_rv.scanning && (m_rv.chosen || m_scan_shown_t > 0.5)) {
         const double pw = px(640);
         if (draw_roms_progress(RectF{right - pw, hy - px(6), pw, px(52)}, false)) m_roms->cancel();
@@ -2545,6 +2801,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                     if (show_face) draw_shelf_item(full, art);
                     else draw_spine(full, art);
                 }
+                if (!pak_holds(i) && pak_port(i) == 0) draw_shelf_mark(i, base, front, front_c, live);
                 if (g.folder_missing) // why it is greyed, on its board
                     text_center(tr(Str::RomsFolderNotFound), std::max(13.0, 12 / g_ui.u), Vec2{cr.center().x, front.center().y}, t.warning_text);
                 if (i == m_selected) selection_ring(ring);
@@ -2580,8 +2837,13 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             for (const app::shelf::Part& part : lay.boards[(size_t)b].parts) {
                 if (!part.first) continue;
                 const String name = shelf_name(part.console, false);
-                const double ph = front.h - px(8);
-                const RectF plaque{x0 + px(kShelfBoardLead + part.x), front.center().y - ph / 2, text_width(name, plaque_fs) + px(24), ph};
+                // With the achievement marks on, the name sits a little lower: they take the edge's top.
+                // (only while marks can show: signed in, the switch on; else exactly as before). Never
+                // shorter than its text and 4 px, at any UI scale.
+                const bool marks = m_cfg.achievements_on_shelf && marks_signed_in();
+                const double ph = marks ? std::max(front.h - px(10), text_px(plaque_fs) + 4.0) : front.h - px(8);
+                const double py = marks ? std::min(front.y + px(7), front.y + front.h - px(1) - ph) : front.center().y - ph / 2;
+                const RectF plaque{x0 + px(kShelfBoardLead + part.x), py, text_width(name, plaque_fs) + px(24), ph};
                 plaque.rounded(px(5)).draw(t.surface);
                 plaque.rounded(px(5)).drawFrame(px(1), with_alpha(t.ink, 0.22));
                 text_center(name, plaque_fs, plaque.center(), t.ink);
@@ -2644,6 +2906,12 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const String manage = tr(Str::ManageSave);
     const double mw = pill_width(manage, 24, 40);
     const RectF manage_r{play_r.x - px(16) - mw, play_r.center().y - px(34), mw, px(68)};
+    // The achievements line under the text, left of the buttons: a click, or Enter on it, opens the panel.
+    {
+        const double line_y = card.y + px(gb ? 34 + 48 + 40 + 50 : 34 + 52 + 50);
+        const double line_end = (gb ? manage_r.x : play_r.x) - px(24);
+        if (draw_detail_line(Vec2{tx, line_y}, line_end - tx, keys && m_detail_focus == app::nav::kDetailLine)) open_detail_line("a click on the card's line");
+    }
     if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
     const String blocked = cart_block_reason(m_selected);
     if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, blocked.isEmpty(), 32)) start_game(m_selected);
@@ -2654,6 +2922,68 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         text_right_center(blocked, 20, Vec2{card.x + card.w - px(40), card.y + card.h + px(30)}, t.ink_muted);
 }
 
+
+void HostApp::open_detail_line(const char* how) {
+    if (m_bc_open) {
+        m_bc_keys = true;
+        m_keys_used_frame = Scene::FrameCount();
+        PV_LOG("achievements panel: keys from %s", how);
+    } else {
+        open_badge_case(how);
+    }
+}
+
+bool HostApp::draw_detail_line(const Vec2& left_center, double max_w, bool focused) {
+    using Kind = app::marks::Line::Kind;
+    const Theme& t = T();
+    const app::marks::Line l = detail_line();
+    String said;
+    if (l.kind == Kind::Progress) {
+        said = format_str(tr(Str::ShelfLineCount), {Format(l.got), Format(l.total), Format(l.points)});
+        if (l.beaten) said += U" · " + tr(Str::BcBeaten);
+        else if (!l.next.empty()) said += U" · " + fill(tr(Str::BcNext), u8(l.next));
+    } else if (l.kind == Kind::Done) {
+        const bool m = l.level == app::cheevos::Ribbon::Mastered;
+        said = l.day.empty() ? tr(m ? Str::BcMastered : Str::BcCompleted)
+                             : format_str(tr(m ? Str::ShelfMasteredOn : Str::ShelfCompletedOn), {u8(app::badges::short_date(l.day, false))});
+    }
+    if (m_opts.data_dir) {
+        const std::string line = "card line: " + (m_selected >= 0 && m_selected < (int)m_games.size() ? m_games[m_selected].game.id : std::string("?")) +
+                                 " " + (said.isEmpty() ? std::string("none") : said.toUTF8());
+        if (line != m_detail_line_logged) PV_LOG("%s", (m_detail_line_logged = line).c_str());
+    }
+    if (!app::marks::has_line(l)) return false; // the same rule the card's stops use
+    const double icon_w = px(24);
+    const Vec2 ic{left_center.x + icon_w / 2, left_center.y};
+    if (l.kind == Kind::Progress) {
+        // A small Poké Ball ring: gold for hardcore, silver for softcore only, the rest the track.
+        const double rr = icon_w / 2, w = std::max(3.0, px(4));
+        const double fh = l.total ? (double)l.hard / l.total : 0, fs = l.total ? (double)(l.got - l.hard) / l.total : 0;
+        Circle{ic, rr - w / 2}.drawArc(0_deg, 360_deg, w / 2, w / 2, t.surface_alt.lerp(t.ink_muted, 0.25));
+        if (fh > 0) Circle{ic, rr - w / 2}.drawArc(0_deg, fh * 360_deg, w / 2, w / 2, t.medal_gold);
+        if (fs > 0) Circle{ic, rr - w / 2}.drawArc(fh * 360_deg, fs * 360_deg, w / 2, w / 2, t.medal_silver);
+        Line{ic.movedBy(-(rr - w), 0), ic.movedBy(rr - w, 0)}.draw(std::max(1.0, px(1.5)), with_alpha(t.ink, 0.3));
+        Circle{ic, (rr - w) * 0.45}.draw(t.surface);
+        Circle{ic, (rr - w) * 0.45}.drawFrame(std::max(1.0, px(1.5)), with_alpha(t.ink, 0.3));
+    } else {
+        // The plaque of the shelf, small.
+        const RectF pl{ic.x - icon_w / 2, ic.y - px(6), icon_w, px(12)};
+        const ColorF metal = l.gold ? t.medal_gold : t.medal_silver, edge = l.gold ? t.medal_gold_edge : t.medal_silver_edge;
+        pl.rounded(px(3)).draw(metal);
+        pl.rounded(px(3)).drawFrame(std::max(1.0, px(1)), edge);
+        if (l.gold) Shape2D::Star(px(5), pl.center()).draw(edge);
+        else Circle{pl.center(), px(2.4)}.draw(edge);
+    }
+    const RectF tr_ = text_fit(said, 20, 14, Vec2{left_center.x + icon_w + px(10), left_center.y}, max_w - icon_w - px(10), t.ink);
+    const RectF hit{left_center.x - px(6), left_center.y - px(18), tr_.x + tr_.w - left_center.x + px(12), px(36)};
+    note_clickable(hit);
+    const Feel f = feel(hit);
+    draw_feel(hit.rounded(px(10)), f, false);
+    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+    if (f.over || (focused && g_ui.focus_visible)) tooltip_offer(key_of(hit), hit, tr(Str::ShelfLineTip), focused && !f.over);
+    if (focused) focus_ring(hit.rounded(px(10)));
+    return f.fired;
+}
 
 // ---------------------------------------------------------------------------
 // modal and toast

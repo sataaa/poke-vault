@@ -35,6 +35,7 @@ struct Config {
     bool setup_done = false;  // the setup steps after the name were gone through once
     bool achievements_hardcore = true; // with a RetroAchievements account: hardcore (true) or softcore
     std::string achievements_sort = "set"; // the achievements panel's sort (app::badges::sort_id)
+    bool achievements_on_shelf = true;     // the shelf shows achievement progress (strips, pins, plaques)
     int shell_tips = 0;       // times the "click the screen" tip beside a handheld has shown (it stops at 3)
     bool show_controls = true; // key caps on the running games' buttons and the TV's controller
     bool fullscreen_whole = true; // a game shown alone: at a whole multiple of its picture (true) or as large as fits

@@ -268,6 +268,37 @@ uint32_t GameProgress::points_unlocked() const {
     return n;
 }
 
+Ribbon ribbon_of(const GameProgress& g) {
+    if (g.achievements.empty()) return Ribbon::None;
+    bool all = true, all_hc = true, prog = true, any_prog = false, any_win = false, win = false;
+    for (const Achievement& a : g.achievements) {
+        all = all && a.unlocked;
+        all_hc = all_hc && a.hardcore;
+        if (a.type == AchType::Progression) any_prog = true, prog = prog && a.unlocked;
+        if (a.type == AchType::Win) any_win = true, win = win || a.unlocked;
+    }
+    if (all_hc) return Ribbon::Mastered;
+    if (all) return Ribbon::Completed;
+    if ((any_prog || any_win) && prog && (win || !any_win)) return Ribbon::Beaten;
+    return Ribbon::None;
+}
+
+const char* ribbon_name(Ribbon r) {
+    switch (r) {
+    case Ribbon::Beaten: return "beaten";
+    case Ribbon::Completed: return "completed";
+    case Ribbon::Mastered: return "mastered";
+    default: return "";
+    }
+}
+
+Ribbon ribbon_from_name(const std::string& s) {
+    if (s == "beaten") return Ribbon::Beaten;
+    if (s == "completed") return Ribbon::Completed;
+    if (s == "mastered") return Ribbon::Mastered;
+    return Ribbon::None;
+}
+
 std::vector<GameAsk> progress_asks(const std::vector<InstalledGame>& games, std::vector<std::string>* skipped) {
     std::vector<GameAsk> asks;
     for (const InstalledGame& g : games) {
@@ -470,6 +501,7 @@ bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, con
             a.hardcore = a.hardcore || u.hardcore;
             if (a.unlocked != was_unlocked || a.hardcore != was_hardcore) {
                 a.pending = true;
+                g.best = std::max(g.best, ribbon_of(g)); // the furthest it has come, seen as it happened
                 // The diary: seen as it happened.
                 if (!was_unlocked && !now.empty()) a.unlocked_at = now, a.unlocked_src = DateSource::Seen;
                 if (a.hardcore && !was_hardcore && !now.empty()) a.hc_at = now;
@@ -516,6 +548,8 @@ bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> f
             }
             f.set_added = added > 0 ? added : (it->set_ids == f.set_ids ? it->set_added : 0);
         }
+        // The furthest it has come carries over for the same ROM (a set update lowers the ribbon, not this).
+        if (!f.failed) f.best = std::max({same ? it->best : Ribbon::None, same ? ribbon_of(*it) : Ribbon::None, ribbon_of(f)});
         if (it != held.end()) *it = std::move(f);
         else held.push_back(std::move(f));
     }
@@ -587,6 +621,7 @@ bool save_progress(const fs::path& file, const std::vector<GameProgress>& games,
         o.set("setIds", g.set_ids);
         o.set("setFetched", g.set_fetched);
         o.set("setAdded", (int64_t)g.set_added);
+        if (g.best != Ribbon::None) o.set("best", ribbon_name(g.best));
         Json as = Json::array();
         for (const Achievement& a : g.achievements) {
             Json x = Json::object();
@@ -683,6 +718,7 @@ std::vector<GameProgress> load_progress(const fs::path& file, const std::string&
                 a.is_new = x["new"].as_bool(false);
                 g.achievements.push_back(std::move(a));
             }
+        g.best = std::max(ribbon_from_name(o["best"].as_string("")), ribbon_of(g)); // files before it: as it is now
         out.push_back(std::move(g));
     }
     return out;

@@ -186,21 +186,6 @@ int jump_to(const std::vector<Entry>& rows, const GameProgress& g, const std::st
     return -1;
 }
 
-Ribbon ribbon_of(const GameProgress& g) {
-    if (g.achievements.empty()) return Ribbon::None;
-    bool all = true, all_hc = true, prog = true, any_prog = false, any_win = false, win = false;
-    for (const Achievement& a : g.achievements) {
-        all = all && a.unlocked;
-        all_hc = all_hc && a.hardcore;
-        if (a.type == AchType::Progression) any_prog = true, prog = prog && a.unlocked;
-        if (a.type == AchType::Win) any_win = true, win = win || a.unlocked;
-    }
-    if (all_hc) return Ribbon::Mastered;
-    if (all) return Ribbon::Completed;
-    if ((any_prog || any_win) && prog && (win || !any_win)) return Ribbon::Beaten;
-    return Ribbon::None;
-}
-
 int next_step(const GameProgress& g) {
     const Ribbon r = ribbon_of(g);
     if (r != Ribbon::None) return -1;

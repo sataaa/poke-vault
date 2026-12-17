@@ -294,6 +294,7 @@ void HostApp::draw_hint_bar() {
     page.shelves = page.shelf && m_zone == Zone::Content && m_detail_focus == -2 && !m_shelf_tabs.empty();
     page.boards = page.shelf && m_zone == Zone::Content && m_detail_focus == -1 && !m_shelf_tabs.empty();
     page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.handheld();
+    page.detail_line = page.shelf && m_zone == Zone::Content && m_detail_focus == app::nav::kDetailLine && page_has_keys();
     page.undo = undo_acts();
     page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
     page.badges = bc_panel_keys();

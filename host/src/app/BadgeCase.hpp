@@ -59,11 +59,8 @@ int jump_to(const std::vector<Entry>& rows, const GameProgress& g, const std::st
 
 // --- a game's progress
 
-enum class Ribbon { None, Beaten, Completed, Mastered };
-// Mastered: everything unlocked in hardcore. Completed: everything unlocked, some only in softcore.
-// Beaten: every progression achievement and at least one win condition unlocked (a set with
-// progression but no win: every progression; a set with neither: never beaten).
-Ribbon ribbon_of(const GameProgress& g);
+using cheevos::Ribbon;
+using cheevos::ribbon_of;
 // The first locked progression achievement in set order (-1: none, or the game is beaten).
 int next_step(const GameProgress& g);
 
