@@ -281,13 +281,6 @@ constexpr const char32_t* kEnglish[] = {
     U"All",
     U"Owned",
     U"Missing",
-    U"Dots show which game owns it",
-    U"Red",
-    U"Blue",
-    U"Yellow",
-    U"Gold",
-    U"Silver",
-    U"Crystal",
     U"No.{}",
     U"No Pokémon yet. Saved catches show here, and catches in a running game once it has loaded a save.",
     U"Nothing is missing. You own every Pokémon here!",
@@ -448,7 +441,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Poke Vault will read your games from {}. Nothing there is copied or changed.",
     U"Use this folder",
     U"Where are your games?",
-    U"Poke Vault reads the Pokémon games from a folder of your own ROM dumps (.gb, .gbc, .z64 or .zip). Nothing is copied: the files stay where they are.",
+    U"Poke Vault reads the Pokémon games from a folder of your own ROM dumps (.gb, .gbc, .gba, .min, .z64, GameCube discs or .zip). Nothing is copied: the files stay where they are.",
     U"You can also choose it later in Settings.",
     U"Folder: {}",
     U"ROMs folder",
@@ -806,6 +799,35 @@ constexpr const char32_t* kEnglish[] = {
     U"RetroAchievements asked to slow down. Try again in a minute.", // TcSlowDown
     U"Section", // HintSection
     U"Open game", // HintOpenGame
+    U"That game is no longer on the shelf.", // GameLeftShelf
+    U"C", // BtnC
+    U"Shake", // BtnShake
+    U"Power", // BtnPower
+    U"Another version of a game", // RomsGroupOtherVersion
+    U"Not a supported game", // RomsGroupNotSupported
+    U"Event distribution carts", // RomsGroupEventCart
+    U"Can't be played", // RomsGroupNotPlayable
+    U"Waiting for the game runtime", // RomsGroupNeedsRuntime
+    U"Can't be read", // RomsGroupCannotRead
+    U"An event distribution cart, not a game: {}", // RomsEventCart
+    U"{} needs the Voice Recognition Unit, which no emulator has, so it can't be played", // RomsNeedsVoiceUnit
+    U"Looks like {0}, but untranslated or another version. Poke Vault reads {2}; a translation patch is yours to apply.", // RomsNeedsPatch
+    U"No achievements for this version", // PlayNoAchievementsVersion
+    U"This game is already running. A cable joins two different games.", // LinkSameGame
+    U"These two Game Boy games can't trade or battle with each other.", // GbOtherFamily
+    U"Kanto", // DexKanto
+    U"Johto", // DexJohto
+    U"Hoenn", // DexHoenn
+    U"{0} {1}", // DexSectionChip: "Hoenn No.252"
+    U"Jump to {0} {1}", // DexJumpTip: "Jump to No.252 Treecko"
+    U"In 1 save", // DexInOneSave
+    U"In {} saves", // DexInSaves
+    U"Its picture comes from Emerald, FireRed, LeafGreen, Ruby or Sapphire.", // DexPictureFrom
+    U"In your saves", // DexCardSaves
+    U"Not in any save yet.", // DexCardNone
+    U"and {} more", // DexCardMore
+    U"Generation", // HintGeneration
+    U"???", // DexUnknownName
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

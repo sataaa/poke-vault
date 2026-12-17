@@ -53,6 +53,7 @@ void HostApp::init_roms() {
     m_roms = std::make_unique<app::RomScanner>(
         m_catalog, [library](const std::string& f, const std::vector<app::RomEntry>& files) { library->set_rom_scan(f, files); });
     m_roms->set_gba_bios(m_gba_bios);
+    m_roms->set_not_games(m_not_games);
     update_disc_probe(); // before the start: discs known from before show only when Dolphin can read them
     m_roms->start(folder, std::move(cached), scanned);
     m_rv = m_roms->view();
@@ -126,38 +127,81 @@ void HostApp::rebuild_games() {
         m_games_stale = false;
         return;
     }
-    // Another set of carts changes every index: wait until nothing on the stage or in the
-    // Transfer Pak picker refers to one.
-    if (running() || m_modal == Modal::TransferPak || m_modal == Modal::BoxWarn || m_modal == Modal::CenterNote || m_pak_game >= 0) {
+    // Another set of carts changes every index. Dialogs and a waiting start hold their game by id
+    // and look it up at the answer; the running games hold theirs by index, so the new set waits
+    // until none runs.
+    if (running()) {
         m_games_stale = true;
         return;
     }
     m_games_stale = false;
     for (const std::string& d : duplicates) PV_LOG("ROMs folder: %s is another dump of a game already on the shelf", d.c_str());
-    const std::string selected = m_selected >= 0 && m_selected < (int)m_games.size() ? m_games[m_selected].game.id : "";
+    std::vector<std::string> before;
+    for (const app::InstalledGame& g : m_games) before.push_back(g.game.id);
     std::map<std::string, std::pair<motion::Spring, motion::Spring>> lifts;
     for (size_t i = 0; i < m_games.size() && i < m_lift.size() && i < m_row_lift.size(); i++)
         lifts[m_games[i].game.id] = {m_lift[i], m_row_lift[i]};
     m_games = std::move(carts);
+    // What the page shows and follows (the selection, the open cartridge on the Saves page, the
+    // achievements panel's game) stays on the same game where it is still there.
+    auto moved = [&](int index) { return index >= 0 && index < (int)before.size() ? game_index(before[(size_t)index]) : -1; };
+    const int selected = moved(m_selected);
+    const bool selected_gone = selected < 0;
+    m_selected = std::max(0, selected);
+    m_sv_cart = std::max(0, moved(m_sv_cart));
+    if (m_bc_shown_game >= 0 && (m_bc_shown_game = moved(m_bc_shown_game)) < 0) m_bc_shown_game = -3; // follow again
+    if (m_bc_ask_game >= 0) m_bc_ask_game = moved(m_bc_ask_game);
+    if (m_bc_ask_wait >= 0) m_bc_ask_wait = moved(m_bc_ask_wait);
+    else if (m_bc_ask_wait <= -2) m_bc_ask_wait = moved(-2 - m_bc_ask_wait) >= 0 ? -2 - moved(-2 - m_bc_ask_wait) : -1;
     m_rp_asks_dirty = true;
     m_library->set_installed(m_games);
     m_lift.assign(m_games.size(), motion::Spring{});
     m_row_lift.assign(m_games.size(), motion::Spring{});
-    m_selected = 0;
-    for (size_t i = 0; i < m_games.size(); i++) {
+    for (size_t i = 0; i < m_games.size(); i++)
         if (const auto it = lifts.find(m_games[i].game.id); it != lifts.end()) m_lift[i] = it->second.first, m_row_lift[i] = it->second.second;
-        if (m_games[i].game.id == selected) m_selected = (int)i;
-    }
     m_sv_cart = std::clamp(m_sv_cart, 0, std::max(0, (int)m_games.size() - 1));
-    if (m_row_focus >= 0 || app::shelf_tabs(m_games, m_consoles).empty()) // -1: the shelf switcher, kept while there are shelves
-        m_row_focus = std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
+    if (m_row_focus >= 0 || app::shelf_tabs(m_games, m_consoles).empty()) { // -1: the shelf switcher, kept while there are shelves
+        const int row = moved(m_row_focus); // the same cart keeps the keys; clamped only when it went
+        m_row_focus = row >= 0 ? row : std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
+    }
     m_cart_menu = -1;
     m_detail_focus = -1;
     refresh_shelves(true); // the shelves hold indices into the new carts
-    m_dex_rev = 0; // the Pokédex's size follows the games
+    // The selected game left: the selection goes to the first game of the shown shelf, also while a
+    // dialog is open (a dialog holds its own game by id, never the selection).
+    if (selected_gone) {
+        m_selected = m_on_shelf.empty() ? 0 : m_on_shelf.front();
+        m_shelf_snap = true;
+    }
+    m_dex_data.invalidate(); // the Pokédex's size follows the games
     PV_LOG("shelf: %zu cartridge(s) from %s", m_games.size(), m_rv.folder.empty() ? "no ROMs folder" : m_rv.folder.c_str());
-    const auto sources = app::dex::picture_sources(m_games);
-    if (!sources.empty() && sources[0].game.id != m_dex_source) load_dex_pictures();
+    log_held_games();
+    // The Transfer Pak picker lists cartridges by their place: listed again from the new games (one
+    // whose cartridge left is taken out, and the picker says so).
+    if (m_modal == Modal::TransferPak) refresh_pak();
+    if (app::dex::pictures_stale(m_games, m_dexv.last_read)) load_dex_pictures();
+}
+
+// host.log, after the games changed: what the open dialog or a waiting start holds, and whether that
+// game is still on the shelf (it is looked up again at the answer).
+void HostApp::log_held_games() {
+    struct Held {
+        const char* what;
+        bool open; // its dialog is open (or the start waits)
+        const app::HeldGame& game;
+    };
+    const Held held[] = {{"the waiting start", m_pending.waiting(), m_pending.game()},
+                         {"Play", m_modal == Modal::ConfirmStadium, m_confirm_start},
+                         {"Transfer Pak", m_modal == Modal::TransferPak, m_pak_game},
+                         {"restart", m_modal == Modal::Relink, m_relink_ask.start_game},
+                         {"link", m_modal == Modal::Gen3Link, m_link_ask.start_game},
+                         {"catch warning", m_modal == Modal::CatchWarn, m_catch_ask.start},
+                         {"Pokémon Box warning", m_modal == Modal::BoxWarn, m_box_start},
+                         {"Pokémon Center reminder", m_modal == Modal::CenterNote, m_center_start}};
+    for (const Held& h : held)
+        if (h.open && h.game.held())
+            PV_LOG("held by id: %s, %s %s", h.what, h.game.id.c_str(),
+                   app::find_game(m_games, h.game) >= 0 ? "still on the shelf" : "no longer on the shelf");
 }
 
 void HostApp::choose_roms_folder(const std::string& folder) {
@@ -318,6 +362,8 @@ int HostApp::not_recognised_count() const {
 }
 
 String HostApp::rom_note(const app::RomEntry& e) const {
+    if (e.not_game == "voice") return fill(tr(Str::RomsNeedsVoiceUnit), u8(e.not_game_label));
+    if (!e.not_game.empty()) return fill(tr(Str::RomsEventCart), u8(e.not_game_label));
     if (e.problem == "damaged") return tr(Str::RomsDamaged);
     if (e.problem == "zipped disc") return tr(Str::RomsZippedDisc);
     if (e.problem == "pending") return tr(Str::RomsDiscPending);
@@ -328,7 +374,9 @@ String HostApp::rom_note(const app::RomEntry& e) const {
     const app::CatalogGame* g = catalog_game(m_catalog, e.like);
     const String title = u8(g ? g->title : e.like);
     const String wanted = u8(g && !g->accepted.empty() ? g->accepted[0].label : std::string());
-    return tr(e.like_detail.empty() ? Str::RomsLooksLikePlain : Str::RomsLooksLike)
+    // A game the player translates: the untranslated original (its Japanese header) is told so.
+    const bool untranslated = g && g->player_patched && e.like_detail.find("Japan") != std::string::npos;
+    return tr(untranslated ? Str::RomsNeedsPatch : e.like_detail.empty() ? Str::RomsLooksLikePlain : Str::RomsLooksLike)
         .replaced(U"{0}", title)
         .replaced(U"{1}", u8(e.like_detail))
         .replaced(U"{2}", wanted);
@@ -449,35 +497,64 @@ void HostApp::draw_empty_state() {
     }
 }
 
+String HostApp::nr_group_title(app::NotRecognisedGroup g) {
+    switch (g) {
+    case app::NotRecognisedGroup::OtherVersion: return tr(Str::RomsGroupOtherVersion) + U" ({})";
+    case app::NotRecognisedGroup::NotSupported: return tr(Str::RomsGroupNotSupported) + U" ({})";
+    case app::NotRecognisedGroup::EventCart: return tr(Str::RomsGroupEventCart) + U" ({})";
+    case app::NotRecognisedGroup::NotPlayable: return tr(Str::RomsGroupNotPlayable) + U" ({})";
+    case app::NotRecognisedGroup::NeedsRuntime: return tr(Str::RomsGroupNeedsRuntime) + U" ({})";
+    case app::NotRecognisedGroup::CannotRead: return tr(Str::RomsGroupCannotRead) + U" ({})";
+    }
+    return U"{}";
+}
+
 void HostApp::draw_not_recognised_modal(double scale) {
     const Theme& t = T();
     const double W = page_w(), H = page_h();
     const RectF card{W / 2 - px(560), H / 2 - px(330), px(1120), px(660)};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    std::vector<const app::RomEntry*> rows;
-    for (const app::RomEntry& e : m_rv.files)
-        if (e.not_recognised()) rows.push_back(&e);
-    const RectF body = card_with_header(card, tr(Str::RomsKicker), fill(tr(Str::RomsNotRecognised), Format(rows.size())), t.accent);
+    // The list, grouped by reason: a heading over each group, then its files.
+    struct Row {
+        const app::RomEntry* entry = nullptr; // null: a group's heading
+        String heading;
+    };
+    std::vector<Row> rows;
+    int count = 0;
+    for (const app::NotRecognisedSection& sec : app::group_not_recognised(m_rv.files)) {
+        rows.push_back({nullptr, fill(nr_group_title(sec.group), Format(sec.rows.size()))});
+        for (int i : sec.rows) rows.push_back({&m_rv.files[i], {}});
+        count += (int)sec.rows.size();
+    }
+    const RectF body = card_with_header(card, tr(Str::RomsKicker), fill(tr(Str::RomsNotRecognised), Format(count)), t.accent);
     const double x = body.x + px(40), w = body.w - px(80);
     text_fit(fill(tr(Str::RomsNotRecLead), u8(m_rv.folder)), 20, 14, Vec2{x, body.y + px(30)}, w, t.ink_muted);
     // The list, on the shared scroller.
-    const double row_h = 84;
+    const double row_h = 84, head_h = 44;
+    std::vector<double> top(rows.size());
+    double total = 0;
+    for (size_t i = 0; i < rows.size(); i++) top[i] = total, total += rows[i].entry ? row_h : head_h;
     const RectF view{x, body.y + px(58), w, card.y + card.h - px(32 + 68 + 20) - (body.y + px(58))};
     const double view_h = view.h / px(1);
-    const double max = std::max(0.0, rows.size() * row_h - view_h);
+    const double max = std::max(0.0, total - view_h);
     m_nr_sc.update(view, max, Axis::Y, row_h, true);
     {
         const Rect old_clip = Graphics2D::GetScissorRect();
         const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
         Graphics2D::SetScissorRect(view.asRect());
         for (size_t i = 0; i < rows.size(); i++) {
-            const double y = view.y + px(i * row_h) - px(m_nr_sc.offset());
-            if (y > view.y + view.h || y + px(row_h) < view.y) continue;
+            const double y = view.y + px(top[i]) - px(m_nr_sc.offset());
+            const double hh = rows[i].entry ? row_h : head_h;
+            if (y > view.y + view.h || y + px(hh) < view.y) continue;
+            if (!rows[i].entry) {
+                text_fit(rows[i].heading, 20, 14, Vec2{view.x + px(4), y + px(26)}, view.w - px(32), t.accent_text);
+                continue;
+            }
             const RectF r{view.x, y + px(6), view.w - px(24), px(row_h - 12)};
             r.rounded(px(14)).draw(t.surface_alt);
-            text_fit(u8(rows[i]->path), 22, 15, Vec2{r.x + px(20), r.y + px(22)}, r.w - px(40), t.ink);
-            text_fit(rom_note(*rows[i]), 18, 13, Vec2{r.x + px(20), r.y + px(52)}, r.w - px(40), t.ink_muted);
+            text_fit(u8(rows[i].entry->path), 22, 15, Vec2{r.x + px(20), r.y + px(22)}, r.w - px(40), t.ink);
+            text_fit(rom_note(*rows[i].entry), 18, 13, Vec2{r.x + px(20), r.y + px(52)}, r.w - px(40), t.ink_muted);
         }
         Graphics2D::SetScissorRect(old_clip);
     }

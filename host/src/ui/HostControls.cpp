@@ -51,6 +51,9 @@ String control_label(Control c) {
     case Control::B: return tr(Str::BtnB);
     case Control::Start: return tr(Str::BtnStart);
     case Control::Select: return tr(Str::BtnSelect);
+    case Control::C: return tr(Str::BtnC);
+    case Control::Shake: return tr(Str::BtnShake);
+    case Control::Power: return tr(Str::BtnPower);
     case Control::Up:
     case Control::Down:
     case Control::Left:
@@ -184,7 +187,9 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
     if (!controls_shown() || !h.session || !h.settled || !h.screen_open || h.off_t >= 0 || h.restarting) return;
     const Theme& t = T();
     const bool gba = shape_of(h) == app::ScreenShape::GameBoyAdvance;
-    const std::vector<ControlCap> caps = controls_of(h, gba ? app::ControlSet::GameBoyAdvance : app::ControlSet::GameBoy);
+    const bool mini = shape_of(h) == app::ScreenShape::PokemonMini;
+    const std::vector<ControlCap> caps =
+        controls_of(h, gba ? app::ControlSet::GameBoyAdvance : mini ? app::ControlSet::PokemonMini : app::ControlSet::GameBoy);
     const bool pad = m_controls_pad;
     const app::ShellGeometry geo = geometry_of(h);
     const double u = geo.unit, W = geo.w / u;
@@ -198,7 +203,25 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
         placed.push_back({cap_rect(text, at, ch), text, with_alpha(t.ink_muted, 0.45)});
     };
     const ControlCap dpad = dpad_of(caps);
-    if (!gba) {
+    if (mini) {
+        // On the drawing of draw_mini_handheld: the D-pad, B, A and C, the power button on the top
+        // edge and the shake on the left of the top edge (the console is shaken, it has no button).
+        const double band = (geo.lens.y + geo.lens.h) / u;
+        auto at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + (band + y) * u}; };
+        if (pad) {
+            put(&dpad, at(72, 50));
+        } else {
+            put(find(caps, Control::Up), at(72, 24));
+            put(find(caps, Control::Down), at(72, 76));
+            put(find(caps, Control::Left), at(46, 50));
+            put(find(caps, Control::Right), at(98, 50));
+        }
+        put(find(caps, Control::B), at(W - 120, 74));
+        put(find(caps, Control::A), at(W - 72, 50));
+        put(find(caps, Control::C), at(W - 34, 22));
+        put(find(caps, Control::Power), Vec2{shell.x + (W - 70) * u, shell.y + 2 * u});
+        put(find(caps, Control::Shake), Vec2{shell.x + 70 * u, shell.y + 2 * u});
+    } else if (!gba) {
         const double band = (geo.lens.y + geo.lens.h) / u;
         auto at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + (band + y) * u}; };
         if (pad) {
@@ -251,7 +274,8 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
     } else if (hovered && !m_menu_open && !m_volume_serial && m_drag_cart < 0) {
         // Too small for legible caps: a card beside it, clear of every game picture and of the dock.
         std::vector<std::pair<String, String>> rows;
-        for (Control c : {Control::A, Control::B, Control::L, Control::R, Control::Start, Control::Select})
+        for (Control c : {Control::A, Control::B, Control::C, Control::L, Control::R, Control::Start, Control::Select, Control::Power,
+                          Control::Shake})
             if (const ControlCap* k = find(caps, c)) rows.push_back({control_label(c), cap_label(*k, pad)});
         rows.push_back({U"✚", cap_label(dpad, pad)});
         const Legend l = make_legend(rows, 2, 20);

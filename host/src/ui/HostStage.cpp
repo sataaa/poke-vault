@@ -87,7 +87,7 @@ void HostApp::set_focus(int index) {
 // Stadium runs alone: the confirm before the running games are turned off for it (Cancel focused).
 void HostApp::ask_turn_off_for(int index) {
     PV_LOG("Play: %s asks first to turn off the running games", m_games[index].game.id.c_str());
-    m_confirm_start = index;
+    m_confirm_start = app::hold_game(m_games, index);
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
@@ -150,7 +150,10 @@ bool HostApp::start_game(int index, bool cable, const LinkStart* link) {
     case app::StartAction::ReplaceStadium:
     case app::StartAction::StartWhenEmpty: turn_off_and_start(index); return false;
     }
-    if (n64) {
+    // A game with a port (Stadium's Transfer Pak, a GameCube game's Game Boy Advance) asks what goes
+    // in first; one without (Snap, Puzzle League, Channel) starts at once.
+    const app::CatalogGame& def = m_games[index].game;
+    if (n64 && !(def.gamecube() ? def.gba_port_games : def.transfer_pak_games).empty()) {
         open_transfer_pak(index); // it starts the game
         return false;
     }
@@ -172,7 +175,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
         for (const auto& h : m_hh) shapes.push_back(target_shape(*h)); // a partner restarting for the cable: a Game Boy
         // Its shape: a Game Boy Advance, or Red and Blue as a Super Game Boy when they start on mGBA.
         const bool as_sgb = !g.game.gba() && !link && launch_plan(index, launch_request(cable, link)).super_game_boy;
-        shapes.push_back(g.game.gba() ? app::ScreenShape::GameBoyAdvance : app::game_boy_shape(as_sgb, m_cfg.sgb_border));
+        shapes.push_back(cart_shape(g.game, as_sgb));
         // Should the stage still differ once it settles, place_game_windows sizes the window to the
         // screen drawn then.
         const auto slots = stage_slots(shapes, (int)m_hh.size(), true);
@@ -307,8 +310,7 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
             rt.gba_height = (int)gba.h;
         } else {
             // The whole multiple of the place it will stand in, for the core it starts on.
-            const app::ScreenShape shape = g.game.gba() ? app::ScreenShape::GameBoyAdvance
-                                                        : app::game_boy_shape(choice.super_game_boy, m_cfg.sgb_border);
+            const app::ScreenShape shape = cart_shape(g.game, choice.super_game_boy);
             const RectF scr = handheld_screen(RectF{0, 0, 0, 0}, place.picture, shape);
             rt.width = (int)scr.w;
             rt.height = (int)scr.h;
@@ -380,8 +382,12 @@ void HostApp::update_handhelds() {
     if (m_hh.empty()) {
         // The shelf has been drawn once with the waiting cart selected: it flies from there.
         // A dialog that is open comes first: Stadium has one of its own.
-        if (m_modal == Modal::None)
-            if (const int next = m_pending.take(0); next >= 0) start_game(next);
+        if (m_modal == Modal::None && m_pending.waiting()) {
+            const std::string id = m_pending.game().id;
+            const app::Held next = m_pending.take(0, m_games);
+            if (next.answer == app::HeldAnswer::Go) start_game(next.index);
+            else held_game_now(app::HeldGame{id}, "the waiting start"); // it left the shelf: told
+        }
         if (m_hh.empty()) return;
     }
     m_stage_t += g_ui.dt;
@@ -398,7 +404,7 @@ void HostApp::update_handhelds() {
         const bool cleanly = h.ended && h.ended->end == app::SessionEnd::TurnedOff;
         if (!cleanly && m_pending.waiting()) PV_LOG("a game did not end cleanly: the waiting start is cancelled");
         m_pending.game_ended(cleanly);
-        if (h.ended && !cleanly) m_endings.emplace_back(h.game, *h.ended);
+        if (h.ended && !cleanly) m_endings.emplace_back(h.game >= 0 && h.game < (int)m_games.size() ? m_games[h.game].game.id : std::string(), *h.ended);
         else if (h.ended && !h.ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
         if (m_menu_serial == h.serial) close_handheld_menu();
         if (m_volume_serial == h.serial) close_volume();
@@ -615,6 +621,7 @@ void HostApp::draw_stage() {
                 PV_LOG("%s: screen %s on a %.0fx%.0f page, shell %s (%s)", h.session->instance_id().c_str(), where.c_str(), W, H,
                        fmt_rect(shells[i]).c_str(),
                        shape_of(h) == app::ScreenShape::GameBoyAdvance ? "Game Boy Advance"
+                       : shape_of(h) == app::ScreenShape::PokemonMini  ? "Pokémon mini"
                        : shape_of(h) == app::ScreenShape::SuperGameBoy ? "Super Game Boy"
                                                                         : "Game Boy");
             }
@@ -874,8 +881,15 @@ void HostApp::place_game_windows() {
     }
 }
 
+app::ScreenShape HostApp::cart_shape(const app::CatalogGame& g, bool super_game_boy) const {
+    if (g.gba()) return app::ScreenShape::GameBoyAdvance;
+    if (g.mini()) return app::ScreenShape::PokemonMini;
+    return app::game_boy_shape(super_game_boy, m_cfg.sgb_border);
+}
+
 app::ScreenShape HostApp::shape_of(const Handheld& h, bool drawn) const {
     if (game_is_gba(h.game)) return app::ScreenShape::GameBoyAdvance;
+    if (h.game >= 0 && h.game < (int)m_games.size() && m_games[h.game].game.mini()) return app::ScreenShape::PokemonMini;
     return app::game_boy_shape(drawn ? h.drawn_sgb : h.sgb, h.sgb_border);
 }
 
@@ -911,6 +925,7 @@ app::StageRect HostApp::stage_keep_clear() const {
 
 void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible) {
     if (shape_of(h) == app::ScreenShape::GameBoyAdvance) return draw_gba_handheld(h, shell, powered, open, audible);
+    if (shape_of(h) == app::ScreenShape::PokemonMini) return draw_mini_handheld(h, shell, powered, open, audible);
     // Upright, hugging its picture: the lens, then the controls in the band under it. Units: `u`
     // (1 at a 432 px high picture); x from the left edge, y from the band's top.
     const Theme& t = T();
@@ -1049,6 +1064,66 @@ void HostApp::draw_gba_handheld(const Handheld& h, const RectF& shell, bool powe
     // Its own controller and the linked badge over the top edge, either side of the cart (never on the lens).
     if (h.pad) draw_pad_badge(h, at(20, -36), u * 0.62);
     if (h.link_core) draw_gen3_badge(h, at(W - 50, -36), u * 0.62);
+    draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
+}
+
+// The Pokémon mini, a small body wider than tall hugging its 96x64 picture: the power button on the
+// top edge, the D-pad under the screen on the left, A and B on the right with C over them, the cart
+// in the back (its top edge over the shell). Units: `u` (1 at a 192 px high picture).
+void HostApp::draw_mini_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible) {
+    const Theme& t = T();
+    const app::ShellGeometry geo = geometry_of(h);
+    const double u = geo.unit, W = geo.w / u;
+    const double band = (geo.lens.y + geo.lens.h) / u; // where the controls start, in units
+    auto at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + (band + y) * u}; };
+    auto top_at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + y * u}; };
+    const ColorF plastic = colour_from_hex(app::console_info(m_consoles, "mini").shell, t.shell);
+
+    // The cart standing out of the back (behind the shell), and the power button on the top edge.
+    if (h.game >= 0 && h.play_t >= g_ui.dur(kSeat)) {
+        const auto& g = m_games[h.game];
+        const RectF peek{shell.x + shell.w / 2 - 70 * u, shell.y - 26 * u, 140 * u, 44 * u};
+        const Polygon pp = peek.rounded(8 * u, 8 * u, 0, 0);
+        pp.draw(colour_from_hex(g.game.look.shell, plastic));
+        pp.drawFrame(2 * u, hex(0x3A2A3124));
+        const RectF lab{peek.x + 10 * u, peek.y + 5 * u, peek.w - 20 * u, 16 * u};
+        lab.rounded(4 * u).draw(game_color(g.game.id));
+        const ArtText art_text;
+        text_center(u8(app::cart_label(g.game.title).name).uppercased(), 11 * u / g_ui.u, lab.center(), game_label_ink(g.game.id));
+    }
+    RectF{Arg::center = top_at(W - 70, 0), 44 * u, 14 * u}.rounded(5 * u).draw(t.start_select);
+
+    const double r = 44 * u;
+    const Polygon body = shell.rounded(r, r, r, r);
+    const double gl = h.glow;
+    if (gl > 0) RoundRect{shell, r}.drawShadow(Vec2{0, 0}, px(18), px(8), times_alpha(t.glow, gl));
+    RoundRect{shell, r}.drawShadow(Vec2{0, 14 * u}, 32 * u, 0, t.shadow);
+    body.draw(plastic);
+    body.drawFrame(2 * u, t.shell_edge);
+    if (gl > 0) {
+        for (const auto& [grow, width, colour] : {std::tuple{px(1.5), px(3), t.focus}, std::tuple{px(3.5), px(1), t.focus_edge}})
+            shell.stretched(grow).rounded(r + grow).drawFrame(width, times_alpha(colour, gl));
+    }
+
+    // Lens and screen.
+    RectF{shell.x + geo.lens.x, shell.y + geo.lens.y, geo.lens.w, geo.lens.h}.rounded(10 * u).draw(t.lens);
+    draw_handheld_screen(h, handheld_screen(shell, h.p, app::ScreenShape::PokemonMini), u, powered, open);
+
+    // The power LED left of the lens, the D-pad, then C over B and A (the real one's diagonal).
+    const Circle led{top_at(24, geo.lens.y / u + 16), 5 * u};
+    if (powered) {
+        led.drawShadow(Vec2{0, 0}, 6 * u, 0, t.power_led);
+        led.draw(t.power_led);
+    } else {
+        led.draw(hex6(0xC9BFC4));
+    }
+    RectF{Arg::center = at(72, 50), 78 * u, 26 * u}.rounded(6 * u).draw(t.dpad);
+    RectF{Arg::center = at(72, 50), 26 * u, 78 * u}.rounded(6 * u).draw(t.dpad);
+    Circle{at(W - 120, 74), 19 * u}.draw(t.accent);
+    Circle{at(W - 72, 50), 19 * u}.draw(t.accent);
+    Circle{at(W - 34, 22), 13 * u}.draw(t.accent);
+
+    if (h.pad) draw_pad_badge(h, at(W / 2 - 40, 8), u * 0.6);
     draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
 }
 
@@ -1255,9 +1330,11 @@ void HostApp::draw_solo(Handheld& h) {
     // multiple or as large as fits (Settings' Fullscreen picture).
     const bool n64 = is_n64(h.game), gba = game_is_gba(h.game);
     const bool gc = h.game >= 0 && m_games[h.game].game.gamecube();
+    const bool mini = h.game >= 0 && m_games[h.game].game.mini();
     const app::SoloSystem system = gc    ? app::SoloSystem::GameCube
                                    : n64 ? app::SoloSystem::Nintendo64
                                    : gba ? app::SoloSystem::GameBoyAdvance
+                                   : mini ? app::SoloSystem::PokemonMini
                                    : h.sgb && h.sgb_border ? app::SoloSystem::SuperGameBoy
                                            : app::SoloSystem::GameBoy;
     const app::SoloPicture pic = app::solo_picture(system, m_cfg.fullscreen_whole, page.w, page.h);
@@ -1386,7 +1463,10 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
     if (solo() != &h) out.push_back(screen);
     // A cable that cannot work is shown turned off and says why (its target: the reason): a Game Boy
     // Advance game without gpSP in the runtime, or a link game running without the firewall rule.
-    if (const app::CableOff off = app::cable_item_off(cable_side(h), have_link_core()); off != app::CableOff::None) {
+    // A game no other game links with (Trading Card Game: only another copy of itself) has no cable item.
+    const bool has_partner_game = h.game >= 0 && app::link_partner_exists(m_games[h.game].game.id);
+    if (!has_partner_game) {
+    } else if (const app::CableOff off = app::cable_item_off(cable_side(h), have_link_core()); off != app::CableOff::None) {
         out.push_back({MenuItem::CableUnavailable, -1, (uint64)off, tr(off == app::CableOff::NeedsLinkCore ? Str::CableUnavailable : Str::ConnectCable)});
     } else {
         const std::vector<app::Cable> cables = all_cables();
@@ -2100,7 +2180,7 @@ bool HostApp::cart_menu_connect(int game, bool* link, String* note) const {
     const bool replace = gb && stadium() != nullptr;
     // The Game Boy games, and the Game Boy Advance games, can also start joined to the focused game
     // (one of their own family).
-    *link = g.game.cable != app::LinkCable::None && !replace;
+    *link = g.game.cable != app::LinkCable::None && !replace && app::link_partner_exists(g.game.id);
     const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
     note->clear();
     if (m_pending.waiting()) *note = tr(Str::StartWaiting);
@@ -2132,7 +2212,11 @@ String HostApp::link_refusal_note(int game, const Handheld* target) const {
     const app::LinkRefusal refusal = app::start_connected_refusal(g.game.id, target ? &lg : nullptr, all_cables(), at_cap());
     const String name = target ? handheld_name(target->serial) : String();
     if (refusal == app::LinkRefusal::FocusHasCable) return fill(tr(Str::FocusHasCable), name);
-    if (refusal == app::LinkRefusal::OtherFamily) return tr(Str::Gen3OnlyGen3);
+    if (refusal == app::LinkRefusal::SameGame) return tr(Str::LinkSameGame);
+    if (refusal == app::LinkRefusal::OtherFamily)
+        return tr(target && app::link_cable_of(lg.id) == app::LinkCable::GameBoy && g.game.cable == app::LinkCable::GameBoy
+                      ? Str::GbOtherFamily
+                      : Str::Gen3OnlyGen3);
     // A Game Boy Advance cart beside a Game Boy Advance game: the link's own rules say why not
     // (gpSP missing, no block rule, a link already made or under way).
     if (target && g.game.cable == app::LinkCable::GameBoyAdvance &&
@@ -2238,7 +2322,7 @@ void HostApp::update_cart_drag() {
         std::vector<app::ScreenShape> shapes;
         for (const auto& h : m_hh) shapes.push_back(target_shape(*h));
         if (shapes[over] == app::ScreenShape::SuperGameBoy) shapes[over] = app::ScreenShape::GameBoy; // restarts for the cable
-        shapes.push_back(g.game.gba() ? app::ScreenShape::GameBoyAdvance : app::ScreenShape::GameBoy);
+        shapes.push_back(cart_shape(g.game, false));
         const auto slots = stage_slots(shapes, (int)m_hh.size(), true);
         bool right = true;
         if (slots.size() == shapes.size()) {

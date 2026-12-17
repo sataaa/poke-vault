@@ -116,6 +116,13 @@ bool bcd(uint8_t b, int lo, int hi, int* out) {
 
 uint8_t to_bcd(int v) { return (uint8_t)((v / 10) << 4 | (v % 10)); }
 
+// The Pokédex in the trainer section at 0x18: 16 bytes, then the owned flags (52 bytes), one bit per
+// species in National order, species 1 in bit 0. The same place in every Gen 3 game.
+constexpr size_t kOwnedAt = 0x28;
+constexpr int kSpecies = 386;
+
+gen1::OwnedSet owned_flags(const uint8_t* trainer) { return gen1::read_owned(trainer + kOwnedAt, kSpecies); }
+
 } // namespace
 
 size_t sector_size(Layout layout, int id) { return layout == Layout::None || id < 0 || id >= kSlotSectors ? 0 : size_of(layout, id); }
@@ -137,20 +144,13 @@ bool parse(const std::vector<uint8_t>& flash, gen1::Info* out) {
     out->hours = u16(t + kHoursAt);
     out->minutes = std::min<int>(t[kMinutesAt], 59);
     out->seconds = std::min<int>(t[kSecondsAt], 59);
+    out->owned = owned_flags(t);
     return true;
 }
 
 int owned_count(const std::vector<uint8_t>& flash) {
     const Slot c = newest_copy(flash);
-    if (!c.trainer) return -1;
-    // The Pokédex in the trainer section at 0x18: 16 bytes, then the owned flags (52 bytes), one bit
-    // per species in National order, species 1 in bit 0.
-    constexpr size_t kOwnedAt = 0x28;
-    constexpr int kSpecies = 386;
-    int n = 0;
-    for (int i = 0; i < kSpecies; i++)
-        if (c.trainer[kOwnedAt + i / 8] & (1 << (i % 8))) n++;
-    return n;
+    return c.trainer ? (int)owned_flags(c.trainer).count() : -1;
 }
 
 int national_dex(const std::vector<uint8_t>& flash) {

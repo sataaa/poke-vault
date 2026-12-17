@@ -53,8 +53,35 @@ constexpr Gen2Rom kGen2Roms[] = {
 constexpr size_t kGen2RomSize = 0x200000;
 constexpr size_t kGen2StatsLength = 32;
 
+// The US and European ROMs the catalogue accepts, known by the game code and version in their header.
+struct Gen3Rom {
+    const char* id;
+    char code[5];
+    uint8_t version;
+    Gen3Tables tables;
+};
+constexpr int kGen3Species = 411; // internal species 1..411 (past them come the egg and Unown's letters)
+constexpr Gen3Rom kGen3Roms[] = {
+    {"pokeemerald", "BPEE", 0, {0x31DC82, 0x301418, 0x303678, kGen3Species}},
+    {"pokefirered", "BPRE", 1, {0x25205E, 0x23511C, 0x23737C, kGen3Species}},
+    {"pokeleafgreen", "BPGE", 1, {0x25203A, 0x2350F8, 0x237358, kGen3Species}},
+    {"pokeruby", "AXVE", 2, {0x1FC52E, 0x1E836C, 0x1EA5CC, kGen3Species}},
+    {"pokesapphire", "AXPE", 2, {0x1FC4BE, 0x1E82FC, 0x1EA55C, kGen3Species}},
+};
+constexpr size_t kGen3RomSize = 0x1000000;
+constexpr size_t kGen3CodeAt = 0xAC, kGen3VersionAt = 0xBC;
+constexpr uint32_t kGbaRom = 0x08000000;
+constexpr size_t kGen3PictureBytes = kGen3PictureSize * kGen3PictureSize / 2; // 4 bits a pixel
+constexpr size_t kGen3PaletteBytes = 16 * 2;
+// Castform keeps its four forms one under the other; nothing is larger.
+constexpr size_t kGen3MaxUnpacked = 4 * kGen3PictureBytes;
+
 using Rgb = std::array<uint8_t, 3>;
 using Palette = std::array<Rgb, 4>;
+using Palette16 = std::array<Rgb, 16>;
+
+uint16_t u16le(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
+uint32_t u32le(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
 Rgb rgb555(const uint8_t* p, bool sgb) {
     const int v = p[0] | p[1] << 8;
@@ -230,6 +257,22 @@ bool decode_gen2(const Gen2Rom& r, const std::vector<uint8_t>& rom, std::vector<
     return true;
 }
 
+// LZ77 data a ROM pointer leads to, unpacked: false unless the pointer is inside the ROM and the
+// data is whole and at least `least` bytes long.
+bool unpack_at(const std::vector<uint8_t>& rom, uint32_t pointer, size_t least, std::vector<uint8_t>* out) {
+    if (pointer < kGbaRom || pointer - kGbaRom >= rom.size()) return false;
+    const size_t at = pointer - kGbaRom;
+    return decompress_lz77(rom.data() + at, rom.size() - at, kGen3MaxUnpacked, out) && out->size() >= least;
+}
+
+bool known_gen3(const std::vector<uint8_t>& rom, const Gen3Rom& r, std::string* err) {
+    if (rom.size() != kGen3RomSize) *err = "the ROM has the wrong size (" + std::to_string(rom.size()) + " bytes)";
+    else if (!std::equal(r.code, r.code + 4, rom.begin() + kGen3CodeAt) || rom[kGen3VersionAt] != r.version)
+        *err = "the ROM is another version";
+    else return true;
+    return false;
+}
+
 bool known_version(const std::vector<uint8_t>& rom, size_t size, const uint8_t (&sum)[2], std::string* err) {
     if (rom.size() != size) *err = "the ROM has the wrong size (" + std::to_string(rom.size()) + " bytes)";
     else if (rom[0x14E] != sum[0] || rom[0x14F] != sum[1]) *err = "the ROM has another checksum";
@@ -330,6 +373,90 @@ bool decompress_lz3(const uint8_t* data, size_t size, size_t max_out, std::vecto
     return false; // no end mark
 }
 
+bool decompress_lz77(const uint8_t* data, size_t size, size_t max_out, std::vector<uint8_t>* out) {
+    out->clear();
+    if (size < 4 || data[0] != 0x10) return false;
+    const size_t want = (size_t)data[1] | (size_t)data[2] << 8 | (size_t)data[3] << 16;
+    if (want > max_out) return false;
+    out->reserve(want);
+    size_t at = 4;
+    while (out->size() < want) {
+        if (at >= size) return false;
+        const uint8_t flags = data[at++];
+        for (int b = 7; b >= 0 && out->size() < want; b--) {
+            if (!((flags >> b) & 1)) {
+                if (at >= size) return false;
+                out->push_back(data[at++]);
+                continue;
+            }
+            // A back reference: 4 bits of length (3..18) and 12 bits of distance (1..4096).
+            if (size - at < 2) return false;
+            const size_t length = (size_t)(data[at] >> 4) + 3, back = ((size_t)(data[at] & 0x0F) << 8 | data[at + 1]) + 1;
+            at += 2;
+            if (back > out->size() || length > want - out->size()) return false;
+            for (size_t i = 0; i < length; i++) out->push_back((*out)[out->size() - back]);
+        }
+    }
+    return true;
+}
+
+bool decode_gen3_pictures(const std::vector<uint8_t>& rom, const Gen3Tables& t, std::vector<Picture>* out,
+                          std::string* err) {
+    out->clear();
+    const size_t entries = (size_t)t.species + 1; // the picture tables start with species 0
+    if (t.species < kNationalSize || (size_t)t.national + (size_t)t.species * 2 > rom.size() ||
+        (size_t)t.pictures + entries * 8 > rom.size() || (size_t)t.palettes + entries * 8 > rom.size()) {
+        *err = "the ROM has no species tables there";
+        return false;
+    }
+    // Each National number from exactly one internal species; numbers past 386 are not in the Pokédex.
+    std::vector<int> internal(kNationalSize + 1, 0);
+    for (int i = 1; i <= t.species; i++) {
+        const int n = u16le(&rom[t.national + (size_t)(i - 1) * 2]);
+        if (n < 1 || n > kNationalSize) continue;
+        if (internal[n]) {
+            *err = "No." + std::to_string(n) + " comes from two species";
+            return false;
+        }
+        internal[n] = i;
+    }
+    for (int n = 1; n <= kNationalSize; n++)
+        if (!internal[n]) {
+            *err = "picture " + std::to_string(n) + " has no species";
+            return false;
+        }
+    std::vector<uint8_t> tiles, colours;
+    for (int n = 1; n <= kNationalSize; n++) {
+        const std::string where = "picture " + std::to_string(n);
+        const size_t i = (size_t)internal[n];
+        // A form beyond the first (Castform's weathers, Deoxys's other form) follows it: only the first is shown.
+        if (!unpack_at(rom, u32le(&rom[t.pictures + i * 8]), kGen3PictureBytes, &tiles) ||
+            !unpack_at(rom, u32le(&rom[t.palettes + i * 8]), kGen3PaletteBytes, &colours)) {
+            *err = where + " is damaged";
+            out->clear();
+            return false;
+        }
+        Palette16 palette;
+        for (int c = 0; c < 16; c++) palette[c] = rgb555(&colours[c * 2], false);
+        Picture p;
+        p.size = kGen3PictureSize;
+        p.background = {255, 255, 255}; // colour 0 only marks what is not drawn
+        p.rgba.resize((size_t)kGen3PictureSize * kGen3PictureSize * 4);
+        // 4bpp tiles, row by row, eight tiles to a row; the left pixel of a byte in its low half.
+        for (int y = 0; y < kGen3PictureSize; y++)
+            for (int x = 0; x < kGen3PictureSize; x++) {
+                const uint8_t pair = tiles[(size_t)(y / 8 * 8 + x / 8) * 32 + (y % 8) * 4 + (x % 8) / 2];
+                const int c = x % 2 ? pair >> 4 : pair & 0x0F;
+                uint8_t* px = &p.rgba[((size_t)y * kGen3PictureSize + x) * 4];
+                const Rgb& rgb = c ? palette[c] : p.background;
+                std::copy(rgb.begin(), rgb.end(), px);
+                px[3] = c ? 255 : 0;
+            }
+        out->push_back(std::move(p));
+    }
+    return true;
+}
+
 bool decode_pictures(const std::string& game_id, const std::vector<uint8_t>& rom, std::vector<Picture>* out,
                      std::string* err) {
     std::string reason = "no pictures are known for this game";
@@ -339,6 +466,8 @@ bool decode_pictures(const std::string& game_id, const std::vector<uint8_t>& rom
         if (game_id == r.id) ok = known_version(rom, kGen1RomSize, r.sum, &reason) && decode_gen1(r, rom, out, &reason);
     for (const Gen2Rom& r : kGen2Roms)
         if (game_id == r.id) ok = known_version(rom, kGen2RomSize, r.sum, &reason) && decode_gen2(r, rom, out, &reason);
+    for (const Gen3Rom& r : kGen3Roms)
+        if (game_id == r.id) ok = known_gen3(rom, r, &reason) && decode_gen3_pictures(rom, r.tables, out, &reason);
     if (ok) return true;
     out->clear();
     if (err) *err = reason;
@@ -347,7 +476,8 @@ bool decode_pictures(const std::string& game_id, const std::vector<uint8_t>& rom
 
 std::vector<InstalledGame> picture_sources(const std::vector<InstalledGame>& installed) {
     std::vector<InstalledGame> out;
-    for (const char* id : {"pokecrystal", "pokegold", "pokesilver", "pokeyellow", "pokered", "pokeblue"})
+    for (const char* id : {"pokeemerald", "pokefirered", "pokeleafgreen", "pokeruby", "pokesapphire", "pokecrystal", "pokegold",
+                           "pokesilver", "pokeyellow", "pokered", "pokeblue"})
         for (const InstalledGame& g : installed)
             if (g.game.id == id) out.push_back(g);
     return out;
@@ -359,6 +489,7 @@ PictureSet load_pictures(const std::vector<InstalledGame>& installed) {
         // From the ROMs folder, unpacked in memory.
         std::string err = "the ROM could not be read";
         std::vector<uint8_t> rom;
+        set.tried.push_back(source_key(g));
         const bool read = read_rom(g.source, &rom, &err);
         if (read && decode_pictures(g.game.id, rom, &set.pictures, &err)) {
             set.game_id = g.game.id;
@@ -367,6 +498,18 @@ PictureSet load_pictures(const std::vector<InstalledGame>& installed) {
         set.problems.push_back(g.game.id + ": " + err);
     }
     return set;
+}
+
+std::string source_key(const InstalledGame& game) {
+    return game.game.id + "|" + game.source.file.generic_string() + "|" + game.source.inner + "|" + game.source.sha1;
+}
+
+bool pictures_stale(const std::vector<InstalledGame>& installed, const PictureSet& last) {
+    const std::vector<InstalledGame> sources = picture_sources(installed);
+    if (last.tried.size() > sources.size()) return true;
+    for (size_t i = 0; i < last.tried.size(); i++)
+        if (source_key(sources[i]) != last.tried[i]) return true;
+    return last.game_id.empty() && sources.size() > last.tried.size();
 }
 
 } // namespace pv::app::dex

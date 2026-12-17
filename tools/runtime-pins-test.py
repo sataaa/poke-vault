@@ -35,7 +35,7 @@ class RuntimePins(unittest.TestCase):
         put(os.path.join(ra, "filters", "audio", "echo.dll"), b"echo")
         put(os.path.join(ra, "readme.txt"), b"not pinned")
         cores = os.path.join(d, "cores", "RetroArch-Win64", "cores")
-        for n in ("gambatte", "mupen64plus_next", "mgba", "gpsp"):
+        for n in ("gambatte", "mupen64plus_next", "mgba", "gpsp", "pokemini"):
             put(os.path.join(cores, n + "_libretro.dll"), n.encode())
         dol = os.path.join(d, "dol", "Dolphin-x64")
         put(os.path.join(dol, "Dolphin.exe"), b"dolphin")
@@ -65,7 +65,7 @@ class RuntimePins(unittest.TestCase):
         pins = json.loads(r.stdout)
         self.assertEqual(pins["setVersion"], 4)
         self.assertEqual(pins["cores"]["gpsp"], "cores/gpsp_libretro.dll")
-        self.assertEqual(list(pins["cores"]), ["gambatte", "mupen64plus_next", "mgba", "gpsp"])
+        self.assertEqual(list(pins["cores"]), ["gambatte", "mupen64plus_next", "mgba", "gpsp", "pokemini"])
         self.assertEqual(pins["dolphin"], {"version": "2609b", "executable": "dolphin/Dolphin.exe", "tool": "dolphin/DolphinTool.exe"})
         ra, cores, dol = pins["archives"]
         # RetroArch: every .exe and .dll, shallow first; the whole tree counted.
@@ -73,7 +73,7 @@ class RuntimePins(unittest.TestCase):
         self.assertEqual(ra["unpackedFiles"], 4)
         self.assertNotIn("dest", ra)
         # Cores: only the listed ones.
-        self.assertEqual(cores["unpackedFiles"], 4)
+        self.assertEqual(cores["unpackedFiles"], 5)
         self.assertEqual(cores["files"]["cores/gpsp_libretro.dll"], sha(b"gpsp"))
         # Dolphin: its own URL and root, unpacked into dolphin/, its names start with it.
         self.assertEqual(dol["url"], "https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b-x64.7z")
@@ -87,7 +87,7 @@ class RuntimePins(unittest.TestCase):
                                               "dolphin/QtPlugins/platforms/qwindows.dll"])
         self.assertEqual(dol["files"]["dolphin/Dolphin.exe"], sha(b"dolphin"))
         names = [c["name"] for c in pins["credits"]]
-        self.assertEqual(names[-2:], ["gpSP", "Dolphin 2609b"])
+        self.assertEqual(names[-3:], ["gpSP", "PokeMini", "Dolphin 2609b"])
         # The same input, the same bytes.
         self.assertEqual(self.run_pins().stdout, r.stdout)
         self.assertTrue(r.stdout.endswith("}\n"))

@@ -504,12 +504,19 @@ inline void test_progress_file() {
     std::string cerr;
     const auto games = app::parse_games_json(platform::read_text(games_json_path), &cerr);
     CHECK(cerr.empty());
-    int with_md5 = 0;
-    for (const auto& gm : games)
-        for (const auto& a : gm.accepted) with_md5 += a.rom_md5.size() == 32 ? 1 : 0;
-    int cartridges = 0;
-    for (const auto& gm : games) cartridges += gm.gamecube() ? 0 : 1;
-    CHECK(with_md5 == cartridges); // GameCube discs are known by their own hash (see the disc tests)
+    // Every cartridge game has a dump RetroAchievements accepts, but Togepi (no set there); the
+    // dumps it does not accept (Stadium's Rev A and B, Togepi's) play with achievements off.
+    std::vector<std::string> without;
+    for (const auto& gm : games) {
+        int with_md5 = 0;
+        for (const auto& a : gm.accepted) {
+            with_md5 += a.rom_md5.size() == 32 ? 1 : 0;
+            if (a.rom_md5.empty()) without.push_back(a.label);
+        }
+        if (!gm.gamecube()) CHECK_MSG((with_md5 > 0) == (gm.id != "poketogepi"), gm.id); // discs: their own hash (disc tests)
+    }
+    CHECK((without == std::vector<std::string>{"Pokemon Stadium (USA) (Rev A)", "Pokemon Stadium (USA) (Rev B)",
+                                                "Togepi no Daibouken (Japan) (En) (translation)"}));
     if (!games.empty() && !games[0].accepted.empty()) CHECK(games[0].accepted[0].rom_md5 == "3d45c1ee9abd5738df46d2bdda8b57dc");
     // Read in lower case; a hash of another length is none.
     std::string text = platform::read_text(games_json_path);

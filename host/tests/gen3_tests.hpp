@@ -206,8 +206,8 @@ inline void test_gen3_saves() {
     CHECK(app::gen3_has_clock("pokeruby") && app::gen3_has_clock("pokesapphire") && app::gen3_has_clock("pokeemerald"));
     CHECK(!app::gen3_has_clock("pokefirered") && !app::gen3_has_clock("pokeleafgreen") && !app::gen3_has_clock("pokegold"));
     CHECK(!app::has_own_save("pokeemerald"));
-    // Not in the Pokédex, and no live reads of their memory.
-    CHECK(app::dex::game_slot("pokeemerald") < 0 && app::dex::live_span("pokeemerald").length == 0);
+    // In the Pokédex by what they saved, with no live reads of their memory.
+    CHECK(app::dex::generation_of_game("pokeemerald") && app::dex::live_span("pokeemerald").length == 0);
 }
 
 inline void test_gen3_library() {
@@ -493,19 +493,21 @@ inline void test_gen3_roms() {
         {"AXVE", 0, "pokeruby", "USA"},          {"AXVE", 1, "pokeruby", "USA, Rev 1"},
         {"AXPJ", 0, "pokesapphire", "Japan"},    {"BPEE", 0, "pokeemerald", "USA"},
         {"BPRE", 0, "pokefirered", "USA"},       {"BPGD", 1, "pokeleafgreen", "Germany, Rev 1"},
-        {"BPPE", 0, "", ""}, // Pinball
-        {"B24E", 0, "", ""}, // Mystery Dungeon
-        {"BUUJ", 0, "", ""}, // a distribution cartridge
+        {"BPPE", 0, "pokepinballrs", "USA"}, // Pinball: Ruby & Sapphire
+        {"B24E", 0, "pokemdred", "USA"},     // Mystery Dungeon: Red Rescue Team
+        {"BUUJ", 0, "", ""},                 // a distribution cartridge
+        {"ZZZE", 0, "", ""},                 // no game of the catalogue
     };
+    const auto shipped = app::parse_games_json(platform::read_text(games_json_path), nullptr);
     for (const auto& c : cases) {
         const auto r = header(c.code, c.version);
-        const auto like = app::resemble(r.data(), r.size());
+        const auto like = app::resemble(r.data(), r.size(), shipped);
         CHECK(like.game_id == c.game);
         if (*c.game) CHECK(like.detail == c.detail);
     }
     auto no_branch = header("BPEE", 0);
     no_branch[3] = 0;
-    CHECK(app::resemble(no_branch.data(), no_branch.size()).game_id.empty());
+    CHECK(app::resemble(no_branch.data(), no_branch.size(), shipped).game_id.empty());
     // In a folder: a .gba of another revision, loose and in a subfolder's .zip, is listed as like the game.
     const fs::path dir = fresh_dir("gen3-roms");
     write_bytes(dir / "gba" / "ruby.gba", header("AXVE", 0));

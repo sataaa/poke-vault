@@ -154,9 +154,6 @@ private:
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
         int controller_index = -1;
-        uint64 dex_read_seq = 0;             // the last memory read the Pokédex took from its session
-        std::optional<app::gen1::OwnedSet> dex_live; // its owned flags as last read; none: not readable
-        std::string dex_logged;              // what host.log last said about them
         mutable bool booting_logged = false; // host.log has said Booting… is shown
         // Red and Blue: on mGBA as a Super Game Boy (8:7 picture with its border), or on Gambatte.
         bool sgb = false;
@@ -231,6 +228,7 @@ private:
     void handle_dropped_files();
     int not_recognised_count() const;
     String rom_note(const app::RomEntry& e) const; // "Looks like Pokémon Crystal Version (Rev A) …"
+    static String nr_group_title(app::NotRecognisedGroup g); // a Not recognised group's heading, "{}" for its count
     void open_not_recognised();
     void draw_not_recognised_modal(double scale);
     void draw_confirm_roms_modal(double scale);
@@ -245,6 +243,10 @@ private:
     void apply_theme_and_sound_prefs();
     void save_config();
     int game_index(const std::string& id) const;
+    // The game a dialog or a waiting start held, looked up at the answer: its place now; -1 when none
+    // is held, or when it left the shelf (then host.log and a toast say so, and nothing happens).
+    int held_game_now(const app::HeldGame& held, const char* what);
+    void log_held_games();
 
     // --- frame parts
     void run_frame();
@@ -292,6 +294,7 @@ private:
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
+    void draw_mini_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_handheld_screen(const Handheld& h, const RectF& scr, double hs, bool powered, double open);
     void draw_speaker_badge(const Circle& spk, double hs, bool audible);
     void draw_pad_badge(const Handheld& h, Vec2 at, double hs);
@@ -323,7 +326,10 @@ private:
     std::string m_bios_note_logged;                         // what host.log last said of the BIOS row's note (checks)
     // Pokémon Stadium (HostStadium.cpp)
     bool is_n64(int game) const;
-    bool game_is_gba(int game) const; // a Game Boy Advance cartridge on the shelf (false out of range)
+    bool game_is_gba(int game) const;
+    // The screen a cartridge's game shows on the stage: a Game Boy Advance's, a Pokémon mini's, else
+    // a Game Boy's (a Super Game Boy's with its border when `super_game_boy`).
+    app::ScreenShape cart_shape(const app::CatalogGame& g, bool super_game_boy) const; // a Game Boy Advance cartridge on the shelf (false out of range)
     Handheld* stadium() const; // its session and screen while it is on the stage
     void turn_off_and_start(int game);
     void draw_stadium_stage(Handheld& h);
@@ -587,6 +593,7 @@ private:
     // then the Box warning, then the start.
     void start_gamecube_from_picker(int game, std::vector<app::PakCart> carts);
     bool ask_center_reminder(int game, const std::vector<app::PakCart>& carts);
+    bool pak_carts_now(std::vector<app::PakCart>* carts, const char* what);
     void clear_center_reminder();
     void draw_center_reminder(double scale);
     void restart_gba(Handheld& h);
@@ -620,7 +627,7 @@ private:
     void draw_stage_volume(const std::vector<RectF>& shells, const std::vector<int>& order);
     void set_app_volume(int value);
     void open_cart_menu(int game);
-    void open_error(int game, const app::SessionOutcome& o);
+    void open_error(const std::string& game_id, const app::SessionOutcome& o);
     void open_notice(const String& kicker, const String& title, const String& body);
     void move_saves_to(const std::filesystem::path& target);
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
@@ -691,6 +698,13 @@ private:
     void open_dex();
     void close_dex();
     void set_dex_filter(app::dex::Filter f);
+    void jump_dex_section(int section, const char* how); // the list to that generation's first species
+    void move_dex_cursor(int place, bool ease = true);  // the focused tile, kept in view
+    void open_dex_card(int number, const char* how);
+    void close_dex_card();
+    void draw_dex_card(const RectF& device, bool live);
+    String dex_game_name(const std::string& game_id) const; // its short name, installed or not
+    void dex_layout();                                  // the device's size and the grid's columns, from the page
     void handle_dex_keys();
     void draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest);
     double dex_max_scroll() const;
@@ -730,7 +744,7 @@ private:
     RectF m_flight_from;       // the selected cart on the shelf
     std::vector<RectF> m_row_carts; // top-row cart rects, per game, as last drawn
     app::PendingStart m_pending; // starts once every running game is off
-    std::deque<std::pair<int, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close
+    std::deque<std::pair<std::string, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close (game id)
     double m_fps_t = 0;
     double m_slow_frame = 0, m_slow_work = 0; // slowest UI frame since the last frame-rate line (s)
     double m_frame_stamp = -1;
@@ -738,11 +752,11 @@ private:
     // Pokémon Stadium
     void stop_leftover_rumble(); // every XInput slot no game holds
     app::PortPads stadium_ports() const; // which controller plays which port of Stadium's console
-    int m_confirm_start = -1;              // the game the confirm dialog is about
+    app::HeldGame m_confirm_start;         // the game the confirm dialog is about
 
     // Transfer Pak picker
     app::pak::Picker m_pak;
-    int m_pak_game = -1;                   // the game it starts
+    app::HeldGame m_pak_game;              // the game it starts (held while the picker is open)
     bool m_pak_gba = false;                // a GameCube game's Game Boy Advance in port 2, not a Transfer Pak
     bool m_pak_no_bios = false;            // that Game Boy Advance has no BIOS: nothing can be put in
     std::vector<std::string> m_pak_takes;  // the games that game's Transfer Pak takes (catalogue)
@@ -764,7 +778,7 @@ private:
     struct Relink {
         uint64 a = 0, b = 0;          // the games it joins (b: 0 while a cart to start connected waits)
         std::vector<uint64> restart;  // the games on mGBA that start again on Gambatte
-        int start_game = -1;          // a cart started connected to `a`, once the player said yes
+        app::HeldGame start_game;     // a cart started connected to `a`, once the player said yes
     };
     Relink m_relink_ask;
     std::optional<Relink> m_relink;
@@ -777,7 +791,7 @@ private:
         double t = -1;               // when it was confirmed (Scene::Time)
         double host_run_t = -1;      // when the host ran on the link core (the wait for the link counts from it)
         bool host_marked = false, client_marked = false; // the saves' linked mark is written
-        int start_game = -1;         // the dialog's question only: a cart to start connected to `client` (it hosts)
+        app::HeldGame start_game;    // the dialog's question only: a cart to start connected to `client` (it hosts)
         bool cart_hosted = false;    // the host is a cart started connected (its partner restarts first)
     };
     std::vector<Gen3Link> m_links;
@@ -786,21 +800,22 @@ private:
     std::vector<String> m_link_warn;    // its catch-'em-all lines
     struct CatchAsk {
         uint64 a = 0, b = 0;  // connect_cable(a, b), or
-        int start_index = -1; // start_connected(start_index)
+        app::HeldGame start;  // start_connected(that game)
         uint64 partner = 0;   // the focused game it starts beside
         std::vector<String> lines;
         std::vector<std::string> saves;
     };
     CatchAsk m_catch_ask;
     // The Pokémon Box warning: the game and the save it starts with once the player goes ahead.
-    int m_center_start = -1;
+    app::HeldGame m_center_start;
     std::vector<app::PakCart> m_center_carts;
     bool m_center_dont = false; // its "Don't show again", stored only when the game starts
-    int m_box_start = -1;
+    app::HeldGame m_box_start;
     std::vector<app::PakCart> m_box_carts;
     std::vector<String> m_box_lines;
     void clear_box_warning();
     app::GbaBios m_gba_bios;       // games.json: the Game Boy Advance BIOS by its size and hash
+    std::vector<app::NotGame> m_not_games; // games.json: known dumps that are not games
     bool m_disc_probe_set = false; // DolphinTool looks at the discs
     std::string m_disc_probe_state; // the runtime's state when the tool was last looked for
     std::string m_bios_logged;     // the BIOS last logged as in use
@@ -812,7 +827,7 @@ private:
     mutable double m_link_core_at = -1;            // when,
     mutable bool m_link_core = false;              // and what it found
     // --link of two Game Boy Advance games: the second cart starts connected to the first once it runs.
-    std::pair<uint64, int> m_autolink_gen3{0, -1};
+    std::pair<uint64, app::HeldGame> m_autolink_gen3{0, {}};
     std::vector<uint64> m_sgb_offer; // after an unplug: games offered the way back to the Super Game Boy
     double m_sgb_offer_at = -1;      // when the offer opens (after the unplug's animation)
     double m_relink_t = -1;          // when the relink was confirmed (Scene::Time): it gives up after 90 s
@@ -827,6 +842,8 @@ private:
     int m_tab_focus = 0; // 0..2 the tabs, 3 the Pokédex dock
     int32 m_keys_used_frame = -1; // frame whose key press the tabs already handled
     int m_selected = 0;
+    int m_shelf_wait_tries = 0;      // --then-open wait-shelf-<n>: looks so far
+    std::string m_shelf_wait_token; // the wait-shelf-<n> those looks are for
     int m_select_tries = 0; // --then-open select-<id> while the shelf is still being read
     std::string m_select_token; // the select-<id> those tries are for
     int m_detail_focus = -1; // -2 the shelf tabs, -1 shelf, 0 Manage save, 1 Play, 2 the achievements line
@@ -1182,28 +1199,36 @@ private:
     std::map<std::string, BadgePic> m_bc_pics;
     double m_lib_x = 0;                         // the library starts here (the docked panel's width as it slides)
 
-    // Pokédex overlay
-    enum class DexFocus { All, Owned, Missing, Minimise, List };
+    // Pokédex overlay. Its data (what the saves and the running games own, what pops) is the
+    // tracker's; the view keeps what it draws from and where the keys are.
+    enum class DexFocus { All, Owned, Missing, Minimise, List, Section };
     bool m_dex_open = false;
     int32 m_dex_open_frame = -1; // the click that opened it is not a click outside it
     double m_dex_k = 0;          // 0 docked .. 1 open
     DexFocus m_dex_focus = DexFocus::All;
-    app::dex::Filter m_dex_filter = app::dex::Filter::All;
     ScrollArea m_dex_sc; // the grid (design pixels)
-    uint64 m_dex_rev = 0;
-    int m_dex_size = app::dex::kGen1Size, m_dex_owned = 0;
-    app::dex::Owners m_dex_owners{};    // committed saves and running games
-    app::dex::Owners m_dex_committed{}; // committed saves only
-    app::dex::Owners m_dex_unsaved{};   // per species: the games that caught it since their last save
-    app::dex::Owners m_dex_announced{}; // per species: the games whose unsaved catch has popped
-    std::map<std::string, app::gen1::OwnedSet> m_dex_saved; // committed saves by id: what each owns
-    std::vector<app::dex::LiveGame> m_dex_live; // what the running games said, as merged
-    double m_dex_read_next = 0;         // UI clock of the next live read while open
-    int m_dex_reads = 0;
-    std::array<double, app::dex::kGen2Size> m_dex_pop{}; // UI clock a tile's pop starts; <0 none, inf: when at rest
-    std::vector<int> m_dex_list; // the species the filter shows
-    Texture m_dex_atlas;         // every picture, in number order
-    std::vector<ColorF> m_dex_backgrounds;
+    app::dex::Tracker m_dex_data;
+    struct DexView {
+        double read_next = 0; // UI clock of the next live read while open
+        int reads = 0;
+        std::vector<double> pop = std::vector<double>(app::dex::kNationalSize + 1, -1.0); // by number: UI clock its pop starts; <0 none, inf: when at rest
+        Texture atlas;        // every picture, in number order
+        std::vector<ColorF> backgrounds;
+        int picture_size = app::dex::kPictureSize;
+        std::string source;   // the game the pictures come from
+        app::dex::PictureSet last_read; // what the last read tried (its pictures are not kept here)
+        int columns = 13;     // of the grid, from its width
+        double device_w = 1600, device_h = 910; // the device, from the page (design pixels)
+        double view_w = 1460, view_h = 648;     // the grid
+        std::vector<app::dex::Section> sections; // the generations the list shows
+        int section_focus = 0;  // the generation chip the keys are on (DexFocus::Section)
+        int lit = 0;            // the generation in view
+        int cursor = 0;         // the focused tile: its place in the list
+        int card = 0;           // the species card shown (its number), 0: none
+        double card_k = 0;      // 0 closed .. 1 open
+        double key_repeat = 0;  // UI clock of the next repeat of a held arrow
+        std::string logged;     // what host.log last said about the view (checks)
+    } m_dexv;
 
     // ROMs folder
     std::unique_ptr<app::RomScanner> m_roms;
@@ -1212,7 +1237,6 @@ private:
     bool m_games_stale = false;       // the scan changed while the shelf could not follow
     uint64 m_arrived_seen = 0;
     std::map<std::string, double> m_drop_at; // game id -> UI clock when its cart starts to drop in
-    std::string m_dex_source;          // the game the Pokédex pictures come from
     std::string m_drop_folder;         // a folder dropped onto the window, waiting for the confirm
     ScrollArea m_nr_sc;                // the Not recognised list
     int m_roms_focus = 0;              // the ROMs step and the empty state: keyboard focus

@@ -31,8 +31,8 @@ enum class Layout { None, RubySapphire, Emerald, FireRedLeafGreen };
 // the two whole copies (the second on a tie) is the save.
 Layout detect(const std::vector<uint8_t>& flash);
 
-// Fills `out` (name and play time; badges and owned species are not read) and returns true when
-// the save is valid (detect() != None).
+// Fills `out` (name, play time and the species its Pokédex owns; badges are not read) and returns
+// true when the save is valid (detect() != None).
 bool parse(const std::vector<uint8_t>& flash, gen1::Info* out);
 
 // How many species the save's Pokédex marks as owned (the owned flags in the trainer section,

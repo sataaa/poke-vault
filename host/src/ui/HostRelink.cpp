@@ -48,7 +48,7 @@ void HostApp::ask_relink(uint64 a, uint64 b, int start_game) {
     Relink q;
     q.a = a;
     q.b = b;
-    q.start_game = start_game;
+    q.start_game = app::hold_game(m_games, start_game);
     // Who restarts: the games on mGBA (Red and Blue only). A cart to start connected is a game on
     // Gambatte with its port to come.
     const Handheld* ha = handheld_by_serial(a);
@@ -56,9 +56,9 @@ void HostApp::ask_relink(uint64 a, uint64 b, int start_game) {
     app::CableSide sa = cable_side(*ha), sb;
     if (const Handheld* hb = handheld_by_serial(b)) {
         sb = cable_side(*hb);
-    } else if (start_game >= 0 && start_game < (int)m_games.size()) {
+    } else if (q.start_game.held()) {
         sb.game = 0;
-        sb.id = m_games[start_game].game.id;
+        sb.id = q.start_game.id;
         sb.live = sb.has_port = true;
     }
     const app::RelinkPlan plan = app::plan_relink(sa, sb);
@@ -83,7 +83,7 @@ void HostApp::ask_relink(uint64 a, uint64 b, int start_game) {
     m_modal_focus = app::nav::footer_first_focus(true); // Cancel: the action restarts or ends something
     g_ui.play(Sfx::Prompt);
     PV_LOG("restart dialog: %s would start again on Gambatte for the cable%s (Cancel focused)", who.c_str(),
-           start_game >= 0 ? (", with " + m_games[start_game].game.id + " started connected").c_str() : "");
+           q.start_game.held() ? (", with " + q.start_game.id + " started connected").c_str() : "");
 }
 
 bool HostApp::restart_handheld(Handheld& h, Handheld::Restart to) {
@@ -192,8 +192,7 @@ bool HostApp::relaunch(Handheld& h) {
     h.ra_times_asked = false;
     h.ra_test_loaded = 0;
     h.ra_test_user.clear();
-    h.dex_read_seq = 0;
-    h.dex_live.reset();
+    if (h.session) m_dex_data.forget(h.session->instance_id()); // the new session says what it owns afresh
     h.log_seq = 0;
     h.log_time = -1;
     h.booting_logged = false;
@@ -337,13 +336,15 @@ void HostApp::draw_relink_modal(double scale) {
         g_ui.play(Sfx::Error);
         return;
     }
-    if (q.start_game >= 0) { // the cart to start connected boots on Gambatte now
-        if (!start_game(q.start_game, true)) {
-            PV_LOG("restart: %s did not start, so nothing restarts", m_games[q.start_game].game.id.c_str());
+    if (q.start_game.held()) { // the cart to start connected boots on Gambatte now (looked up now)
+        const int cart = held_game_now(q.start_game, "restart");
+        if (cart < 0) return;
+        if (!start_game(cart, true)) {
+            PV_LOG("restart: %s did not start, so nothing restarts", q.start_game.id.c_str());
             return;
         }
         q.b = m_hh.back()->serial;
-        q.start_game = -1;
+        q.start_game.clear();
     }
     std::vector<uint64> restarted;
     for (uint64 s : q.restart)
@@ -354,7 +355,7 @@ void HostApp::draw_relink_modal(double scale) {
         show_toast(handheld_names(q.restart, Str::RelinkFailed, Str::RelinkFailedTwo));
         g_ui.play(Sfx::Error);
         if (q.b != 0 && std::find(q.restart.begin(), q.restart.end(), q.b) == q.restart.end())
-            if (Handheld* started = handheld_by_serial(q.b); started && m_relink_ask.start_game >= 0) request_turn_off(*started);
+            if (Handheld* started = handheld_by_serial(q.b); started && m_relink_ask.start_game.held()) request_turn_off(*started);
         return;
     }
     q.restart = restarted;

@@ -5,6 +5,7 @@
 // the player's own files are checked too. No ROM bytes are part of these tests.
 #pragma once
 
+#include <chrono>
 #include <set>
 
 #include "app/RomScan.hpp"
@@ -108,6 +109,8 @@ inline app::CatalogGame game_with(const std::string& id, const std::vector<uint8
     a.rom_sha1 = platform::sha1_hex(rom.data(), rom.size());
     a.zip_sha256 = zip_sha;
     g.accepted.push_back(a);
+    // Its header hint: the Game Boy title the made-up ROM has.
+    for (size_t i = 0x134; i < 0x144 && i < rom.size() && rom[i] >= 0x20 && rom[i] < 0x7F; i++) g.header += (char)rom[i];
     return g;
 }
 
@@ -211,19 +214,21 @@ inline void test_identify_and_resemble() {
     CHECK(!dmg.recognised() && dmg.problem == "damaged");
     CHECK(app::identify_rom(dir / "gone.gb", "gone.gb", catalog).problem == "unreadable");
 
-    // Headers: Game Boy region and revision; Nintendo 64 in either byte order.
+    // Headers: Game Boy region and revision; Nintendo 64 in either byte order. The hints are the
+    // catalogue's.
+    const auto shipped = app::parse_games_json(platform::read_text(games_json_path), nullptr);
     auto jp = fake_gb("POKEMON_GLDAAUJ", 0, 4);
     jp[0x14A] = 0;
-    CHECK(app::resemble(jp.data(), jp.size()).game_id == "pokegold" && app::resemble(jp.data(), jp.size()).detail == "Japan");
-    CHECK(app::resemble(fake_gb("PM_CRYSTAL", 1, 5).data(), 0x8000).game_id == "pokecrystal");
+    CHECK(app::resemble(jp.data(), jp.size(), shipped).game_id == "pokegold" && app::resemble(jp.data(), jp.size(), shipped).detail == "Japan");
+    CHECK(app::resemble(fake_gb("PM_CRYSTAL", 1, 5).data(), 0x8000, shipped).game_id == "pokecrystal");
     auto s2 = fake_n64("POKEMON STADIUM 2", 'E', 0, false);
-    CHECK(app::resemble(s2.data(), s2.size()).game_id == "pokestadium2" && app::resemble(s2.data(), s2.size()).detail == "USA");
+    CHECK(app::resemble(s2.data(), s2.size(), shipped).game_id == "pokestadium2" && app::resemble(s2.data(), s2.size(), shipped).detail == "USA");
     auto s1 = fake_n64("POKEMON STADIUM", 'E', 2, true);
-    const auto r1 = app::resemble(s1.data(), s1.size());
+    const auto r1 = app::resemble(s1.data(), s1.size(), shipped);
     CHECK(r1.game_id == "pokestadium" && r1.detail == "USA, Rev B, byte-swapped");
     auto zelda = fake_n64("THE LEGEND OF ZELDA", 'E', 0, false);
-    CHECK(app::resemble(zelda.data(), zelda.size()).game_id.empty());
-    CHECK(app::resemble(red.data(), 10).game_id.empty());
+    CHECK(app::resemble(zelda.data(), zelda.size(), shipped).game_id.empty());
+    CHECK(app::resemble(red.data(), 10, shipped).game_id.empty());
 
     // Only ROM-like files are listed; nothing in the folder changes.
     std::vector<app::RomFileStamp> files;
@@ -485,27 +490,36 @@ inline void test_real_roms_folder() {
         std::string err;
         CHECK(app::read_rom(c.source, &bytes, &err));
     }
+    const auto read_from = std::chrono::steady_clock::now();
     const auto set = app::dex::load_pictures(carts);
-    CHECK(set.game_id == "pokecrystal" && set.pictures.size() == 251);
-    // Each Game Boy cartridge alone gives all its pictures, as many as the Pokedex it makes; a
-    // Nintendo 64 or Game Boy Advance one gives none.
+    printf("  Pokedex pictures from %s read in %lld ms\n", set.game_id.c_str(),
+           (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - read_from).count());
+    CHECK(set.game_id == "pokeemerald" && set.pictures.size() == 386);
+    // Each main cartridge alone gives all its pictures, as many as the Pokédex it makes; any other
+    // gives none.
     int decoded = 0;
     for (const auto& c : carts) {
         const auto one = app::dex::load_pictures({c});
         const int size = app::dex::dex_size({c});
-        const bool gb = c.game.platform == "gb";
+        const app::dex::Generation* gen = app::dex::generation_of_game(c.game.id); // the spin-offs have none
         printf("  pictures of %s: %zu (Pokedex of %d)%s\n", c.game.id.c_str(), one.pictures.size(), size,
                one.problems.empty() ? "" : (" " + one.problems[0]).c_str());
-        CHECK(size == (gb && app::dex::game_slot(c.game.id) >= app::dex::kFirstGen2Slot ? 251 : 151));
-        if (gb) {
+        CHECK(size == (gen ? gen->last : 151));
+        if (gen) {
             CHECK(one.game_id == c.game.id && (int)one.pictures.size() == size && one.problems.empty());
-            for (const auto& pic : one.pictures) CHECK(!pic.rgba.empty());
+            for (const auto& pic : one.pictures) CHECK((int)pic.rgba.size() == pic.size * pic.size * 4);
+            // Something is drawn in every picture.
+            for (const auto& pic : one.pictures) {
+                bool drawn = false;
+                for (size_t i = 3; i < pic.rgba.size() && !drawn; i += 4) drawn = pic.rgba[i] != 0;
+                CHECK(drawn);
+            }
             decoded++;
         } else {
             CHECK(one.game_id.empty() && one.pictures.empty());
         }
     }
-    CHECK(decoded == 6);
+    CHECK(decoded == 11);
     CHECK(listing(dir) == before); // nothing written
 }
 

@@ -195,8 +195,12 @@ inline void test_nav_hints() {
     HintPage stage;
     stage.stage = true;
     CHECK(labels(stage).empty());
-    stage.dex = true;
-    CHECK((labels(stage) == std::vector<HintLabel>{HintLabel::Filter, HintLabel::Close}));
+    stage.dex = true; // the Pokédex: Enter chooses (a species opens its card), LB/RB (Tab) the generations when it has more than one
+    CHECK((labels(stage) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Close}));
+    stage.dex_sections = true;
+    CHECK((labels(stage) == std::vector<HintLabel>{HintLabel::Generation, HintLabel::Choose, HintLabel::Close}));
+    CHECK(app::nav::hint_items(stage)[0].button == app::nav::Button::TabNext);
+    stage.dex_sections = false;
     HintPage pak;
     pak.modal = pak.transfer_pak = true;
     CHECK(labels(pak).empty());

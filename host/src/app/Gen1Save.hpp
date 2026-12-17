@@ -33,8 +33,11 @@ enum class Check {
     BadChecksum, // the main data does not add up: empty, damaged or not a Gen 1 save
 };
 
-// Pokédex owned flags of a Gen 1 or Gen 2 save: bit n-1 = species n.
-using OwnedSet = std::bitset<251>;
+// Pokédex owned flags of any save, in National Pokédex order: bit n-1 = species n. As wide as the
+// National Pokédex of the newest generation the saves are read for (Ruby, Sapphire, Emerald,
+// FireRed and LeafGreen: 386).
+constexpr size_t kNationalSpecies = 386;
+using OwnedSet = std::bitset<kNationalSpecies>;
 // Reads the flags of species 1..count from packed bytes, lowest bit first.
 OwnedSet read_owned(const uint8_t* flags, size_t count);
 
@@ -42,7 +45,7 @@ struct Info {
     std::string name; // UTF-8, as the game shows it
     int badges = 0;   // 0..8 (Gen 2: 0..16)
     int hours = 0, minutes = 0, seconds = 0;
-    OwnedSet owned;   // Gen 1: species 1..151 only
+    OwnedSet owned;   // Gen 1: species 1..151 only; Gen 2: 1..251
 };
 
 // The checksum the game would store for this image: the complement of the

@@ -238,16 +238,21 @@ inline void test_launch_table() {
 inline void test_catalogue_cables() {
     g_test = "catalogue cables";
     const auto games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
-    const std::vector<std::string> gb = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"};
+    const std::vector<std::string> gb = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal", "poketcg", "poketcg2"};
     const std::vector<std::string> gba = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
     auto in = [](const std::vector<std::string>& v, const std::string& id) { return std::find(v.begin(), v.end(), id) != v.end(); };
-    CHECK(games.size() == 16);
+    CHECK(games.size() == 35);
     for (const app::CatalogGame& g : games) {
         const app::LinkCable want = in(gb, g.id) ? app::LinkCable::GameBoy : in(gba, g.id) ? app::LinkCable::GameBoyAdvance : app::LinkCable::None;
         CHECK_MSG(g.cable == want, g.id);
         CHECK_MSG(app::link_cable_of(g.id) == want, g.id);
         CHECK_MSG(app::runtime_link_game(g.id) == in(gb, g.id) && app::gen3_link_game(g.id) == in(gba, g.id), g.id);
-        CHECK_MSG(g.cable_group == (want == app::LinkCable::GameBoy ? "gb" : want == app::LinkCable::GameBoyAdvance ? "gba" : ""), g.id);
+        // The trading card games link only with their own: TCG with TCG, TCG 2 with TCG 2.
+        const std::string group = g.id == "poketcg" || g.id == "poketcg2"     ? g.id
+                                  : want == app::LinkCable::GameBoy        ? "gb"
+                                  : want == app::LinkCable::GameBoyAdvance ? "gba"
+                                                                           : "";
+        CHECK_MSG(g.cable_group == group, g.id);
         // The Super Game Boy: the catalogue's flag and the Red and Blue rule agree for every shipped game.
         CHECK_MSG(g.super_game_boy == app::super_game_boy_game(g.id), g.id);
     }
@@ -319,7 +324,7 @@ inline void test_catalogue_cables() {
 inline void test_confirmation_and_start_agree() {
     g_test = "confirmation and start agree";
     const auto games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
-    CHECK(games.size() == 16);
+    CHECK(games.size() == 35);
     app::CableSide yellow; // a partner on Gambatte with its port
     yellow.game = 99, yellow.id = "pokeyellow", yellow.live = true, yellow.has_port = true;
     for (bool sgb_allowed : {false, true})
@@ -337,7 +342,10 @@ inline void test_confirmation_and_start_agree() {
                     side.game = 1, side.id = g.id, side.live = true, side.super_game_boy = solo.super_game_boy;
                     side.has_port = solo.link_port, side.cable_possible = solo.cable_after_restart;
                     CHECK_MSG(app::can_take_cable(side), what);
-                    const app::RelinkPlan p = app::plan_relink(side, yellow);
+                    // A partner of its own group: Yellow, or another copy of a trading card game.
+                    app::CableSide partner = yellow;
+                    if (g.cable_group != "gb") partner.id = g.id;
+                    const app::RelinkPlan p = app::plan_relink(side, partner);
                     const bool restarts = std::find(p.restart.begin(), p.restart.end(), 1u) != p.restart.end();
                     CHECK_MSG(!p.refused && restarts == cable.from_sgb && p.plug_now == !cable.from_sgb, what);
                     CHECK_MSG(app::start_connected_asks_first(side) == cable.from_sgb, what);

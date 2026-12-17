@@ -8,18 +8,19 @@ static const char* const kShippedGameIds[] = {
     "pokered",      "pokeblue",     "pokeyellow",  "pokegold",     "pokesilver",   "pokecrystal",
     "pokeruby",     "pokesapphire", "pokeemerald", "pokefirered",  "pokeleafgreen", "pokestadium",
     "pokestadium2", "pokecolosseum", "pokexd",     "pokeboxrs",
+    "poketcg",      "poketcg2",     "pokepinball", "pokepuzzlechallenge", "pokepinballrs", "pokemdred",
+    "pokesnap",     "pokepuzzleleague", "pokechannel", "pokepartymini", "pokepinballmini", "pokepuzzlemini",
+    "pokepuzzlemini2", "pokezanycards", "poketetrismini", "pokeracemini", "pokepichubros", "poketogepi",
+    "pokesodateyasan",
 };
 
 // The ids kept for the games still to come (their shelf looks are already in games.json). A game
 // that joins the catalogue keeps its id: it moves from here to the list above.
 static const char* const kReservedGameIds[] = {
-    "pokepinball",     "poketcg",       "pokepuzzlechallenge", "poketcg2",       "pokepinballrs",  "pokemdred",
-    "pokesnap",        "pokepuzzleleague", "pokechannel",      "pokepartymini",  "pokepinballmini", "pokepuzzlemini",
-    "pokezanycards",   "pokediamond",   "pokepearl",           "pokeplatinum",   "pokeheartgold",  "pokesoulsilver",
+    "pokediamond",   "pokepearl",           "pokeplatinum",   "pokeheartgold",  "pokesoulsilver",
     "pokeblack",       "pokewhite",     "pokeblack2",          "pokewhite2",     "pokedash",       "pokemdblue",
     "pokeranger",      "pokemdtime",    "pokemddarkness",      "pokerangersoa",  "poketrozei",     "pokemdsky",
-    "pokerangergs",    "pokeconquest",  "pokepuzzlemini2",     "pokeracemini",   "poketetrismini", "pokesodateyasan",
-    "pokepichubros",   "poketogepi",    "pokeasobikata",
+    "pokerangergs",    "pokeconquest",  "pokeasobikata",
 };
 
 // The ids: every shipped game is still in the catalogue under its id, every reserved id is free
@@ -88,6 +89,25 @@ inline void test_shipped_game_routes() {
         {"pokecolosseum", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
         {"pokexd", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
         {"pokeboxrs", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
+        {"poketcg", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
+        {"poketcg2", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
+        {"pokepinball", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
+        {"pokepuzzlechallenge", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
+        {"pokepinballrs", "gba", "mgba", "gba", F::Battery, ".sav", false},
+        {"pokemdred", "gba", "mgba", "gba", F::Battery, ".sav", false},
+        {"pokesnap", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true},
+        {"pokepuzzleleague", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true},
+        {"pokechannel", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
+        {"pokepartymini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokepinballmini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokepuzzlemini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokepuzzlemini2", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokezanycards", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"poketetrismini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokeracemini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokepichubros", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"poketogepi", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokesodateyasan", "mini", "pokemini", "mini", F::Battery, ".sav", false},
     };
     std::string err;
     const auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
@@ -121,11 +141,11 @@ inline void test_shipped_game_routes() {
         CHECK_MSG(g->super_game_boy == (std::string(r.id) == "pokered" || std::string(r.id) == "pokeblue"), r.id);
     }
     // The cartridges each port takes: Stadium the Gen 1 games, Stadium 2 the Gen 1 and 2 games, the
-    // GameCube games the five Game Boy Advance games.
+    // GameCube games but Channel the five Game Boy Advance games.
     for (const auto& g : catalog) {
         if (g.id == "pokestadium") CHECK(g.transfer_pak_games == (std::vector<std::string>{"pokered", "pokeblue", "pokeyellow"}));
         if (g.id == "pokestadium2") CHECK(g.transfer_pak_games.size() == 6);
-        if (g.gamecube())
+        if (g.gamecube() && g.id != "pokechannel")
             CHECK_MSG(g.gba_port_games == (std::vector<std::string>{"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"}), g.id);
     }
 }
@@ -159,10 +179,13 @@ inline void test_game_definition_checks() {
     CHECK(app::layout_format("gen9") == app::SaveFormat::Unknown && !app::known_save_layout("gen9"));
     CHECK(app::layout_format("battery") == app::SaveFormat::Battery);
     // The runtimes: one row per system and its core.
-    CHECK(app::supported_runtimes().size() == 4);
+    CHECK(app::supported_runtimes().size() == 5);
     CHECK(app::supported_runtime("gb", "gambatte") && app::supported_runtime("gba", "mgba") &&
-          app::supported_runtime("n64", "mupen64plus_next") && app::supported_runtime("gc", "dolphin"));
-    CHECK(!app::supported_runtime("gb", "mgba") && !app::supported_runtime("gbc", "gambatte") && !app::supported_runtime("mini", "pokemini"));
+          app::supported_runtime("n64", "mupen64plus_next") && app::supported_runtime("gc", "dolphin") &&
+          app::supported_runtime("mini", "pokemini"));
+    CHECK(!app::supported_runtime("gb", "mgba") && !app::supported_runtime("gbc", "gambatte") && !app::supported_runtime("mini", "gambatte") &&
+          !app::supported_runtime("nds", "melonds"));
+    CHECK(app::layout_format("n64flash") == app::SaveFormat::Stadium);
     // The ids: lower-case letters and digits, at most 24 (the hyphen is the saves' "<id>-<n>").
     CHECK(app::valid_game_id("pokered") && app::valid_game_id("pokeblack2") && app::valid_game_id(std::string(24, 'a')));
     CHECK(!app::valid_game_id("") && !app::valid_game_id("poke-red") && !app::valid_game_id("PokeRed") &&

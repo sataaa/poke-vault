@@ -136,7 +136,7 @@ void HostApp::ask_gen3_start(uint64 partner, int index) {
     }
     m_link_ask = Gen3Link{};
     m_link_ask.client = partner; // the running game restarts and joins
-    m_link_ask.start_game = index; // the cart starts on gpSP and hosts
+    m_link_ask.start_game = app::hold_game(m_games, index); // the cart starts on gpSP and hosts
     m_link_warn = catch_warnings({running_save(partner), {id, m_library ? m_library->cartridge_save(id) : std::string()}});
     for (const String& w : m_link_warn) PV_LOG("link dialog warns: %s", w.toUTF8().c_str());
     close_handheld_menu();
@@ -155,9 +155,8 @@ void HostApp::ask_gen3_start(uint64 partner, int index) {
 // partner cannot turn off now, the cart turns off again and nothing is linked.
 void HostApp::confirm_gen3_start() {
     Gen3Link l = m_link_ask;
-    const int index = l.start_game;
-    l.start_game = -1;
-    if (index < 0 || index >= (int)m_games.size()) return;
+    const int index = held_game_now(std::exchange(l.start_game, {}), "link");
+    if (index < 0) return;
     const std::string id = m_games[index].game.id;
     const app::Gen3StartPlan plan = app::plan_gen3_start(id, gen3_side(l.client), have_link_core());
     if (plan.refusal != app::Gen3Refusal::None || handheld_of_game(index) >= 0) {
@@ -270,13 +269,13 @@ void HostApp::update_gen3_links() {
     if (m_autolink_gen3.first) {
         const Handheld* a = handheld_by_serial(m_autolink_gen3.first);
         if (!a || !a->live()) {
-            m_autolink_gen3 = {0, -1};
+            m_autolink_gen3 = {0, {}};
             PV_LOG("--link: the first game is no longer running");
         } else if (a->session->phase() == app::SessionPhase::Running && cable_side(*a).cable_possible && m_modal == Modal::None) {
-            const auto pair = std::exchange(m_autolink_gen3, {0, -1});
+            const auto pair = std::exchange(m_autolink_gen3, {0, {}});
             for (int i = 0; i < (int)m_hh.size(); i++)
                 if (m_hh[i]->serial == pair.first) set_focus(i);
-            start_connected(pair.second);
+            if (const int game = held_game_now(pair.second, "--link"); game >= 0) start_connected(game);
         }
     }
     // Partners that could not start again on mGBA when their link ended: again, until they do.
@@ -382,7 +381,8 @@ void HostApp::update_gen3_links() {
 // Plugging a cable between two Game Boy Advance games: both restart, achievements off, save first.
 // A cart started connected: its partner restarts, the cart starts linked.
 void HostApp::draw_gen3_link_modal(double scale) {
-    const bool cart = m_link_ask.start_game >= 0;
+    const bool cart = m_link_ask.start_game.held();
+    const int cart_game = app::find_game(m_games, m_link_ask.start_game); // -1: it left the shelf (told at the answer)
     for (uint64 s : {m_link_ask.host, m_link_ask.client}) {
         if (s == 0 && cart) continue; // the cart, not started yet
         if (const Handheld* h = handheld_by_serial(s); !h || !h->live() || h->session->turn_off_requested()) {
@@ -391,7 +391,7 @@ void HostApp::draw_gen3_link_modal(double scale) {
             return;
         }
     }
-    if (cart && handheld_of_game(m_link_ask.start_game) >= 0) {
+    if (cart && cart_game >= 0 && handheld_of_game(cart_game) >= 0) {
         PV_LOG("link dialog closed: the cart it would start is running already");
         m_modal = Modal::None;
         return;
@@ -399,7 +399,7 @@ void HostApp::draw_gen3_link_modal(double scale) {
     const Theme& t = T();
     const double W = page_w(), H = page_h();
     std::vector<DialogLine> lines;
-    lines.push_back({cart ? format_str(tr(Str::Gen3StartLead), {handheld_name(m_link_ask.client), cart_name(m_link_ask.start_game)})
+    lines.push_back({cart ? format_str(tr(Str::Gen3StartLead), {handheld_name(m_link_ask.client), cart_name(cart_game)})
                           : format_str(tr(Str::Gen3LinkLead), {handheld_name(m_link_ask.host), handheld_name(m_link_ask.client)}),
                      26, t.ink, 0});
     lines.push_back({tr(Str::Gen3LinkNoCount), 22, t.ink, 14});
@@ -582,8 +582,8 @@ bool HostApp::ask_catch_warning(uint64 a, uint64 b, int start_index) {
     CatchAsk q;
     q.a = a;
     q.b = b;
-    q.start_index = start_index;
-    q.partner = start_index >= 0 ? a : 0;
+    q.start = app::hold_game(m_games, start_index);
+    q.partner = q.start.held() ? a : 0;
     q.lines = catch_warnings(ask);
     if (q.lines.empty()) return false;
     if (m_modal != Modal::None) { // never over another dialog: the link waits for the player to ask again
@@ -606,7 +606,7 @@ bool HostApp::ask_catch_warning(uint64 a, uint64 b, int start_index) {
 }
 
 void HostApp::clear_box_warning() {
-    m_box_start = -1;
+    m_box_start.clear();
     m_box_carts.clear();
     m_box_lines.clear();
 }
@@ -631,7 +631,7 @@ bool HostApp::ask_box_warning(int game, const std::vector<app::PakCart>& carts) 
     for (const auto& g : m_games)
         if (g.game.id == c.game_id) name = Unicode::FromUTF8(app::cart_label(g.game.title).name);
     m_box_lines = {format_str(tr(Str::BoxWarnDex), {name}), tr(Str::BoxWarnRewards)};
-    m_box_start = game;
+    m_box_start = app::hold_game(m_games, game);
     m_box_carts = carts;
     m_modal = Modal::BoxWarn;
     m_modal_t = 0;
@@ -664,11 +664,12 @@ void HostApp::draw_catch_warn_modal(double scale) {
     if (answer != A::Confirm) return;
     m_modal = Modal::None;
     if (box) {
-        const int game = std::exchange(m_box_start, -1);
+        const app::HeldGame held = std::exchange(m_box_start, {});
         std::vector<app::PakCart> carts = std::exchange(m_box_carts, {});
         clear_box_warning();
         PV_LOG("Pokémon Box warning answered: Put it in anyway");
-        start_session(game, std::move(carts));
+        const int game = held_game_now(held, "Pokémon Box warning");
+        if (game >= 0 && pak_carts_now(&carts, "Pokémon Box warning")) start_session(game, std::move(carts));
         return;
     }
     PV_LOG("catch warning answered: Link anyway");
@@ -680,16 +681,18 @@ void HostApp::draw_catch_warn_modal(double scale) {
         return h && h->live() && !h->session->turn_off_requested();
     };
     const uint64 focused = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
-    const bool still = q.start_index >= 0 ? (q.partner == focused && (!q.partner || running(q.partner)))
-                                          : (running(q.a) && running(q.b));
+    const bool still = q.start.held() ? (q.partner == focused && (!q.partner || running(q.partner)))
+                                      : (running(q.a) && running(q.b));
     if (!still) {
         PV_LOG("catch warning: the games changed meanwhile, nothing is linked");
         show_toast(tr(Str::CableFailed));
         g_ui.play(Sfx::Error);
         return;
     }
+    int start = -1;
+    if (q.start.held() && (start = held_game_now(q.start, "catch warning")) < 0) return;
     m_catch_pass = true;
-    if (q.start_index >= 0) start_connected(q.start_index);
+    if (start >= 0) start_connected(start);
     else connect_cable(q.a, q.b);
     m_catch_pass = false;
 }
@@ -706,7 +709,7 @@ void HostApp::start_gamecube_from_picker(int game, std::vector<app::PakCart> car
 }
 
 void HostApp::clear_center_reminder() {
-    m_center_start = -1;
+    m_center_start.clear();
     m_center_carts.clear();
     m_center_dont = false;
 }
@@ -715,7 +718,7 @@ bool HostApp::ask_center_reminder(int game, const std::vector<app::PakCart>& car
     if (game < 0 || game >= (int)m_games.size()) return false;
     if (!app::dolphin::center_reminder(m_games[game].game, !carts.empty(), m_cfg.center_reminder_off)) return false;
     if (m_modal != Modal::None) return false;
-    m_center_start = game;
+    m_center_start = app::hold_game(m_games, game);
     m_center_carts = carts;
     m_center_dont = false;
     m_modal = Modal::CenterNote;
@@ -730,11 +733,14 @@ bool HostApp::ask_center_reminder(int game, const std::vector<app::PakCart>& car
 void HostApp::draw_center_reminder(double scale) {
     const Theme& t = T();
     const double W = page_w(), H = page_h();
-    if (m_center_start < 0 || m_center_start >= (int)m_games.size() || m_center_carts.empty()) {
+    if (!m_center_start.held() || m_center_carts.empty()) {
         m_modal = Modal::None;
         return;
     }
-    const String gc = Unicode::FromUTF8(app::cart_label(m_games[m_center_start].game.title).name);
+    // By id: the ROMs folder may be read again while it is open (a game that left: told at the answer).
+    String gc = Unicode::FromUTF8(m_center_start.id);
+    for (const app::CatalogGame& g : m_catalog)
+        if (g.id == m_center_start.id) gc = Unicode::FromUTF8(app::cart_label(g.title).name);
     String gba = Unicode::FromUTF8(m_center_carts[0].game_id);
     for (const auto& g : m_games)
         if (g.game.id == m_center_carts[0].game_id) gba = Unicode::FromUTF8(app::cart_label(g.game.title).name);
@@ -745,7 +751,7 @@ void HostApp::draw_center_reminder(double scale) {
     card.y = std::max(px(16), H / 2 - card.h / 2);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const RectF body = card_with_header(card, tr(Str::CenterKicker), tr(Str::CenterTitle), game_color(m_games[m_center_start].game.id));
+    const RectF body = card_with_header(card, tr(Str::CenterKicker), tr(Str::CenterTitle), game_color(m_center_start.id));
     const double by = card.y + card.h - px(32 + 68);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), by - px(64 + 12));
 
@@ -773,11 +779,26 @@ void HostApp::draw_center_reminder(double scale) {
         save_config();
     }
     PV_LOG("Pokémon Center reminder answered: Start%s", m_center_dont ? " (don't show again: stored)" : "");
-    const int game = std::exchange(m_center_start, -1);
+    const app::HeldGame held = std::exchange(m_center_start, {});
     std::vector<app::PakCart> carts = std::exchange(m_center_carts, {});
     clear_center_reminder();
+    const int game = held_game_now(held, "Pokémon Center reminder");
+    if (game < 0) return;
+    if (!pak_carts_now(&carts, "Pokémon Center reminder")) return;
     if (ask_box_warning(game, carts)) return;
     start_session(game, std::move(carts));
+}
+
+// The cartridges a dialog before a start held, each found again among the games now (the ROMs
+// folder may have been read again): false, told, when one of their games left the shelf.
+bool HostApp::pak_carts_now(std::vector<app::PakCart>* carts, const char* what) {
+    if (app::pak::carts_still_there(m_games, carts)) return true;
+    for (const app::PakCart& c : *carts)
+        if (game_index(c.game_id) < 0) {
+            held_game_now(app::HeldGame{c.game_id}, what);
+            break;
+        }
+    return false;
 }
 
 void HostApp::restart_gba(Handheld& h) {

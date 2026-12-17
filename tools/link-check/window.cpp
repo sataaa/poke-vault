@@ -54,7 +54,12 @@
 //                shows exactly that catch, not saved yet, with its pop; no read while it is minimised, and at
 //                most one every 2 s while open. Turned off, Red's stored save still lacks Pikachu. With
 //                --gen2-saves DIR (gold_cable.sav and crystal_cable.sav, as link-check cable leaves them) the
-//                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060
+//                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060. With --gen3-saves DIR
+//                first the National Pokédex (scene national, no game running): a copy of emerald\emerald-center.srm
+//                owning No.252 and No.386 in Emerald's cartridge, every game of --roms on the shelf: 386 species
+//                with Emerald's pictures, RB jumps to Johto and Hoenn (lit), A opens No.252's card, B closes it,
+//                the list's end shows No.386; pictures at 1280x720 and 1910x800 (more columns). --scenes
+//                national,red,gen2 runs only those
 //   frame        the app's own title strip (--save-a, --runtime-dir, --roms): what the window answers at each point
 //                (strip, top edge and corners, the system's edges, the three buttons, the page), restored and
 //                maximised; a window asked to be smaller than the smallest; the maximised inside equal to the
@@ -125,13 +130,16 @@
 //                Yellow with A on K (from the config), Stadium with --save-a's Transfer Pak cart (the Nintendo 64
 //                controller left of the TV), Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
 //                controller and the Game Boy Advance's keys); host.log names every cap, clear of every game picture
-//   shelves      every shelf tab with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
+//   shelves      every shelf tab (the Pokémon mini's too) with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
 //                in the top row (Red running), 1280x720 and maximised, both themes, the choice kept over a
 //                restart; then made-up shelves of 2, 12 and 60 games (--catalogue: a games.json of the real
 //                looks with small made-up dumps written under --out) at 1280x720, 1366x768, 1280x1024 and
 //                maximised in both themes, and the sixty with the last game picked (its board scrolled in);
 //                --scenes a,b runs only those scenes (library-light, library-dark, top-row-light, top-row-dark,
 //                count-2, count-12, count-60)
+//   mini         a Pokémon mini game (Party mini, from --roms) on the game runtime's PokeMini (--runtime-dir with
+//                it): it boots in its own body on the stage (mini-running.png), C and the shake on S and A in its
+//                config, achievements off; its working copy is the core's own .eep file
 //   roundup      every page at 1280x720, 1366x768 and maximised in both themes: a made-up shelf of sixty
 //                games (library, Saves on the last cart, Settings, two toasts), then Red from --save-a running
 //                (the top row, its menu, the Pokédex, a toast in the fullscreen margin, two toasts on the stage,
@@ -236,7 +244,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|fixes --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -278,6 +286,7 @@ public:
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
             else if (o.what == "gba") gba();
+            else if (o.what == "mini") mini();
             else if (o.what == "looks") looks();
             else if (o.what == "controls") controls();
             else if (o.what == "shelves") shelves();
@@ -1841,6 +1850,15 @@ private:
 
     void dex() {
         m_own_appdata = true;
+        auto scene = [&](const char* what) { return o.scenes.empty() || ("," + o.scenes + ",").find("," + std::string(what) + ",") != std::string::npos; };
+        if (scene("national")) {
+            if (o.gen3_saves.empty()) say("  the National Pokédex NOT CHECKED (no --gen3-saves)");
+            else dex_national();
+        }
+        if (!scene("red") && !scene("gen2")) {
+            say("PASS window dex: the National Pokédex");
+            return;
+        }
         dex_pass("red", {{"pokered", o.save_a}}, {"pokeblue"}, 15);
         if (o.gen2_saves.empty()) {
             say("  Gold and Crystal NOT CHECKED (no --gen2-saves)");
@@ -1850,6 +1868,90 @@ private:
         dex_pass("gen2", {{"pokegold", o.gen2_saves / "gold_cable.sav"}, {"pokecrystal", o.gen2_saves / "crystal_cable.sav"}}, {},
                  15);
         say("PASS window dex: Red and Blue, Gold and Crystal");
+    }
+
+    // The National Pokédex with no game running: Emerald's save owning No.252 and No.386 (set in a copy,
+    // in both copies of the save's trainer section, resealed), every game of the ROMs folder installed.
+    void dex_national() {
+        fresh_profile(true);
+        const std::vector<uint8_t> raw = read_file(o.gen3_saves / "emerald" / "emerald-center.srm");
+        std::vector<uint8_t> sram, footer;
+        require(app::gen3::split(raw, &sram, &footer) && app::gen3::detect(sram) == app::gen3::Layout::Emerald,
+                "emerald-center.srm is not an Emerald save");
+        const int before = app::gen3::owned_count(sram);
+        for (size_t at = 0; at < app::gen3::kFlashSize; at += app::gen3::kSectorSize) {
+            uint8_t* sec = &sram[at];
+            const int id = sec[0xFF4] | sec[0xFF5] << 8;
+            const uint32_t sig = sec[0xFF8] | sec[0xFF9] << 8 | sec[0xFFA] << 16 | (uint32_t)sec[0xFFB] << 24;
+            if (id != 0 || sig != app::gen3::kSectorSignature) continue;
+            for (int n : {252, 386}) sec[0x28 + (n - 1) / 8] |= (uint8_t)(1 << ((n - 1) % 8));
+            const uint16_t sum = app::gen3::sector_checksum(sec, app::gen3::sector_size(app::gen3::Layout::Emerald, 0));
+            sec[0xFF6] = (uint8_t)sum;
+            sec[0xFF7] = (uint8_t)(sum >> 8);
+        }
+        app::gen1::Info info;
+        require(app::gen3::parse(sram, &info) && info.owned[251] && info.owned[385], "the edited copy does not own No.252 and No.386");
+        const int owned = (int)info.owned.count();
+        say("  Emerald's save: owned %d, %d after the edit (No.252 and No.386)", before, owned);
+        sram.insert(sram.end(), footer.begin(), footer.end());
+        const fs::path copy = o.data / "emerald-national.srm";
+        std::string werr;
+        require(platform::write_file_atomic(copy, sram.data(), sram.size(), &werr), "cannot write the edited copy: " + werr);
+        {
+            const auto text = read_file(o.app / "games.json");
+            std::string err;
+            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+            app::InstalledGame em;
+            for (const auto& g : catalog)
+                if (g.id == "pokeemerald") em.game = g;
+            require(em.game.id == "pokeemerald", "games.json has no Emerald");
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed({em});
+            std::string id;
+            require(library.import_save("pokeemerald", copy, &id, &err) == app::SaveEdit::Ok, "cannot import the Emerald save: " + err);
+            if (library.cartridge_save("pokeemerald") != id) library.swap("pokeemerald", id);
+        }
+        // The ROMs folder is scanned first (a fresh data folder hashes every ROM): the steps wait for it.
+        HWND w = start(L" --mute --then-open wait-scan,pokedex-open,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-3,pad-1-a,wait-3,pad-1-b,wait-1,"
+                       L"pokedex-end,wait-4,pokedex-close");
+        resize_client(w, 1280, 720);
+        const std::string loaded = wait_log("Pokedex: 386 pictures from pokeemerald", 60);
+        (void)loaded;
+        wait_log("Pokedex view: ", 30);
+        // Kanto first, then RB: Johto, RB: Hoenn.
+        wait_log("Pokedex: jumped to Johto (No.152 Chikorita) by RB", 30);
+        wait_log("Pokedex: jumped to Hoenn (No.252 Treecko) by RB", 10);
+        wait_log("Pokedex: Hoenn in view", 5);
+        Sleep(1200);
+        require(capture(w, "dex-national-hoenn-1280"), "cannot capture the Pokédex at Hoenn");
+        const std::string card = wait_log("Pokedex: card No.252 Treecko by Enter, in 1 save(s), with its picture", 10);
+        (void)card;
+        Sleep(800);
+        require(capture(w, "dex-national-card-252"), "cannot capture the card");
+        wait_log("--then-open pokedex-end: the list's last species focused", 10);
+        Sleep(1500);
+        const std::string end = log_after("--then-open pokedex-end");
+        require(end.find("to No.386 in view") != std::string::npos, "the list's end is not in view after End");
+        require(capture(w, "dex-national-end-1280"), "cannot capture the list's end");
+        // Wider: more columns.
+        resize_client(w, 1910, 800);
+        Sleep(1500);
+        require(capture(w, "dex-national-end-1910x800"), "cannot capture the Pokédex at 1910x800");
+        const std::string wide = log_after("--then-open pokedex-end");
+        const size_t cols_at = wide.rfind("Pokedex view: ");
+        require(cols_at != std::string::npos, "no view line at 1910x800");
+        const int cols_wide = std::atoi(wide.c_str() + cols_at + 14);
+        const size_t first_view = text_of(paths.host_log()).find("Pokedex view: ");
+        const int cols_first = std::atoi(text_of(paths.host_log()).c_str() + first_view + 14);
+        require(cols_wide > cols_first, "the columns did not follow the width (" + std::to_string(cols_first) + " and " +
+                                            std::to_string(cols_wide) + ")");
+        const std::string all = text_of(paths.host_log());
+        require(all.find("386 species, pictures from pokeemerald") != std::string::npos, "the Pokédex is not 386 long with Emerald's pictures");
+        say("  National Pokédex: 386 species, Emerald's pictures; RB to Johto and Hoenn, No.252's card, No.386 at the end; %d columns at "
+            "1280x720, %d at 1910x800",
+            cols_first, cols_wide);
+        close_normally(w, 45);
     }
 
     // One start: the `played` games hold their saves and are played to them, the `blank` ones stay at
@@ -1925,7 +2027,7 @@ private:
             players.emplace_back([&, game = game, seed = seed++] {
                 try {
                     linkplay::RuntimePad pad(*ch[game]);
-                    if (app::dex::game_slot(game) >= app::dex::kFirstGen2Slot) linkplay::Gen2Player(pad, game, seed).boot();
+                    if (app::dex::generation_of_game(game)->number == 2) linkplay::Gen2Player(pad, game, seed).boot();
                     else linkplay::Player(pad, game, seed).boot();
                 } catch (const std::exception& e) {
                     errors[game] = e.what();
@@ -1943,7 +2045,7 @@ private:
             const uint32_t flags = game == "pokecrystal" ? 0xDE99
                                    : game == "pokegold" || game == "pokesilver" ? 0xDBE4
                                    : game == "pokeyellow" ? 0xD2F6 : 0xD2F7;
-            const uint32_t bytes = app::dex::game_slot(game) >= app::dex::kFirstGen2Slot ? 32 : 19;
+            const uint32_t bytes = app::dex::generation_of_game(game)->number == 2 ? 32 : 19;
             std::vector<uint8_t> now;
             require(ch[game]->read(flags, bytes, &now), game + ": cannot read its owned flags");
             require(app::gen1::read_owned(now.data(), bytes == 19 ? 151 : 251) == owned_before[game],
@@ -4173,7 +4275,7 @@ private:
     void shelves() {
         m_own_appdata = true;
         int failures = 0;
-        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "n64", "gc"};
+        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "mini", "n64", "gc"};
         auto scene = [&](const std::string& what, const std::function<void()>& run) {
             // --scenes a,b: only those scenes.
             if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return;
@@ -4252,7 +4354,7 @@ private:
         scene("library-light", [&] {
             fresh_profile(true);
             const HWND w = start(L" --mute" + chain);
-            wait_new("shelves: all gb gbc gba n64 gc;", 90);
+            wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
             walk(w, "library", "light", false);
             // The chain's last token picks Game Boy Advance a second time (after the GameCube).
             for (const auto at = Clock::now();;) {
@@ -4276,7 +4378,7 @@ private:
         scene("library-dark", [&] {
             set_theme("ultraball");
             const HWND w = start(L" --mute" + chain);
-            const std::string log = wait_new("shelves: all gb gbc gba n64 gc;", 90);
+            const std::string log = wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
             const std::string first = last_line(log, "shelves: ");
             say("  after the restart: %s", first.c_str());
             if (first.find("shown gba (chosen gba)") == std::string::npos) {
@@ -4599,6 +4701,75 @@ private:
             }
             m_roms_override.clear();
         });
+        // The ROMs folder changes while a dialog is open. The Transfer Pak picker holds Stadium by its
+        // id: a game comes in (every place on the shelf after it moves) and the shelf follows at once,
+        // the picker staying on Stadium; then Stadium's dump goes, and "No thanks" is cancelled with a
+        // toast, nothing starting. --roms is a small folder holding Red, Blue, Gold and Stadium; they
+        // are copied under --out (Gold comes in later), the folder itself is only read.
+        scene("rescan-dialog", [&] {
+            const fs::path roms = o.out / "roms-rescan";
+            std::error_code ec;
+            fs::remove_all(roms, ec);
+            fs::create_directories(roms);
+            const std::string before_src = listing(o.roms);
+            // Red, Blue and Stadium (USA) from --roms (its subfolders too); Gold comes in later.
+            fs::path gold, stadium;
+            int copied = 0;
+            for (auto it = fs::recursive_directory_iterator(o.roms, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (!it->is_regular_file()) continue;
+                const std::string name = platform::path_utf8(it->path().filename());
+                if (name.rfind("Pokemon - Gold Version (USA, Europe)", 0) == 0) {
+                    gold = it->path();
+                    continue;
+                }
+                const bool stadium_dump = name.rfind("Pokemon Stadium (USA).", 0) == 0;
+                if (!stadium_dump && name.rfind("Pokemon - Red Version (USA, Europe)", 0) != 0 &&
+                    name.rfind("Pokemon - Blue Version (USA, Europe)", 0) != 0)
+                    continue;
+                if (stadium_dump) stadium = roms / it->path().filename();
+                require(CopyFileW(it->path().c_str(), (roms / it->path().filename()).c_str(), TRUE) != 0, "cannot copy " + name);
+                copied++;
+            }
+            require(copied == 3 && !gold.empty() && !stadium.empty(), "--roms needs Red, Blue, Gold and Stadium (USA)");
+            m_roms_override = roms;
+            fresh_profile(true);
+            const HWND w = start(L" --mute --then-open select-pokestadium,play-pokestadium,wait-shelf-4,mark-added,wait-shelf-3,"
+                                 L"mark-removed,pad-1-a,wait-3,mark-end");
+            std::string log = wait_new(" save(s) offered", 90);
+            say("  %s", last_line(log, "Transfer Pak: ").c_str());
+            resize_client(w, 1280, 720);
+            Sleep(800);
+            require(CopyFileW(gold.c_str(), (roms / gold.filename()).c_str(), TRUE) != 0, "cannot copy Gold in");
+            log = wait_new("--then-open mark-added", 60);
+            auto check = [&](bool ok, const std::string& what) {
+                say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+                if (!ok) failures++;
+            };
+            const size_t offered = log.find(" save(s) offered");
+            const size_t four = log.find("shelf: 4 cartridge(s)", offered);
+            check(four != std::string::npos, "Gold came in while the picker was open: the shelf followed at once (4 carts)");
+            check(log.find("held by id: Transfer Pak, pokestadium still on the shelf", offered) != std::string::npos,
+                  "the picker still holds Stadium after the places moved");
+            Sleep(900);
+            require(capture(w, "rescan-picker-game-added-1280x720"), "the picture is empty");
+            fs::remove(stadium, ec);
+            require(!ec, "cannot take Stadium's dump out of " + roms.string());
+            wait_new("is no longer on the shelf, nothing happens", 60);
+            Sleep(500); // the toast has come in
+            require(capture(w, "rescan-picker-cancelled-1280x720"), "the picture is empty");
+            log = wait_new("--then-open mark-end", 60);
+            const size_t removed = log.find("--then-open mark-removed");
+            check(log.find("held by id: Transfer Pak, pokestadium no longer on the shelf", offered) != std::string::npos,
+                  "the shelf followed Stadium's dump going (3 carts), the picker holding its id");
+            check(log.find("Transfer Pak: pokestadium is no longer on the shelf, nothing happens", removed) != std::string::npos,
+                  "No thanks after Stadium left: cancelled with the toast");
+            check(log.find("Play: pokestadium", offered) == std::string::npos && log.find("Play: ", removed) == std::string::npos,
+                  "nothing started");
+            close_normally(w, 40);
+            check(listing(o.roms) == before_src, "the small ROMs folder is unchanged");
+            m_roms_override.clear();
+            fs::remove_all(roms, ec);
+        });
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window shelves");
     }
@@ -4760,6 +4931,36 @@ private:
         no_locks_left();
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window roundup");
+    }
+
+    void mini() {
+        m_own_appdata = true;
+        fresh_profile(true);
+        const std::string roms_before = listing(o.roms), runtime_before = listing(o.runtime);
+        HWND w = start(L" --play pokepartymini --mute --turn-off-at 30");
+        std::string log = wait_log("game window shown", 40);
+        const fs::path session = paths.sessions() / "pokepartymini-1";
+        const auto config = text_of(session / "retroarch.cfg");
+        require(config.find("cheevos_enable = \"false\"") != std::string::npos, "achievements are not off in a muted run");
+        require(config.find("input_player1_r = \"s\"") != std::string::npos && config.find("input_player1_l = \"a\"") != std::string::npos,
+                "C and the shake are not on S and A");
+        Sleep(6000); // past the boot screens
+        require(capture(w, "mini-running"), "the picture is empty");
+        const std::string screens = last_line(text_of(paths.host_log()), "pokepartymini-1: screen ");
+        say("  %s", screens.c_str());
+        require(screens.find("Pok\xC3\xA9mon mini") != std::string::npos, "the game does not stand in a Pokémon mini");
+        log = wait_log("session ended", 45);
+        require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the turn off did not end clean and stored");
+        close_normally(w, 40);
+        // The working copy is the EEPROM file PokeMini reads and writes itself. A game that never wrote
+        // its EEPROM (still at its first screen) leaves none, and the library keeps no save then.
+        log = text_of(paths.host_log());
+        require(last_line(log, "[pokepartymini-1] working copy ").find(".eep") != std::string::npos, "the working copy is not the .eep file");
+        const auto save = read_file(paths.saves() / "pokepartymini.sav");
+        say("  turned off: the working copy was the .eep file; %zu bytes in the library", save.size());
+        require(listing(o.roms) == roms_before, "something was written in the ROMs folder");
+        require(listing(o.runtime) == runtime_before, "something was written in the game runtime's folder");
+        say("PASS window mini");
     }
 
     void gba() {
@@ -8588,7 +8789,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "roundup" && o.what != "fixes")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
