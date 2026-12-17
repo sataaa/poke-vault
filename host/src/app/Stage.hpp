@@ -137,32 +137,10 @@ struct RunningGames {
     int handhelds = 0;
     bool stadium = false;
     bool this_one = false;      // the picked cartridge is one of them
-    bool start_pending = false; // see PendingStart
+    bool start_pending = false; // a start waits (PendingStart, LaunchPlan.hpp)
     bool leaving = false;       // a game of the other console is off and leaving the stage
 };
 StartAction start_action(bool is_n64, const RunningGames& r);
-
-// A start that waits until every running game is off. A game that ends other
-// than cleanly cancels it.
-class PendingStart {
-public:
-    void set(int game) { m_game = game; }
-    void cancel() { m_game = -1; }
-    bool waiting() const { return m_game >= 0; }
-    void game_ended(bool cleanly) {
-        if (!cleanly) cancel();
-    }
-    // The game to start now, or -1.
-    int take(int running) {
-        if (running > 0) return -1;
-        const int game = m_game;
-        m_game = -1;
-        return game;
-    }
-
-private:
-    int m_game = -1; // index of the installed game
-};
 
 // Places a vertical volume control beside the shell or beneath its screen.
 // An empty rectangle means there is no room clear of every game picture.

@@ -26,7 +26,8 @@ enum class CartState {
 // A save that is offered, shown as a cartridge of its game.
 struct Cart {
     std::string save_id, game_id;
-    int game = -1;             // index into the installed games
+    int game = -1;             // index into the installed games given to offered() (look it up by game_id
+                               // once they may have changed)
     bool in_cartridge = false; // the save in that game's cartridge, not another one of its saves
     CartState state = CartState::Ready;
 };
@@ -88,7 +89,8 @@ public:
     // One step; false when there is nothing in that direction.
     bool move(int dx, int dy);
 
-    // What the session needs. The ROM is the save's own game's ROM in the ROMs folder.
+    // What the session needs. The ROM is the save's own game's ROM in the ROMs folder, looked up by
+    // the game's id among `games`; a cart whose game is not there is left out.
     std::vector<PakCart> session_carts(const std::vector<InstalledGame>& games) const;
 
 private:
@@ -98,6 +100,11 @@ private:
     int m_cart = -1, m_button = kNoThanks;
     int m_port_count = kPorts;
 };
+
+// Cartridges chosen in a dialog that waited for the player, found again among the games on the
+// shelf now: each ROM is its game's as it is now. False (the carts unchanged) when one of their
+// games is no longer on the shelf: the start is cancelled.
+bool carts_still_there(const std::vector<InstalledGame>& games, std::vector<PakCart>* carts);
 
 // Ports as given on the command line: save ids, "" or "-" for an empty port. False with the
 // reason when one of them is not a usable save, or a save is given for a port beyond port 1.

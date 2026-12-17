@@ -777,6 +777,7 @@ enum class Str : int {
     TcSlowDown,
     HintSection,
     HintOpenGame,
+    GameLeftShelf,
     Count
 };
 

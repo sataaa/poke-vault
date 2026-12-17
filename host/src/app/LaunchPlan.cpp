@@ -60,4 +60,29 @@ LaunchRequest launch_request(bool cable, bool link, NetplayRole role) {
 
 LaunchMode link_mode(LinkCable cable) { return cable == LinkCable::GameBoyAdvance ? LaunchMode::Gen3Link : LaunchMode::Cable; }
 
+HeldGame hold_game(const std::vector<InstalledGame>& games, int index) {
+    if (index < 0 || index >= (int)games.size()) return {};
+    return HeldGame{games[(size_t)index].game.id};
+}
+
+int find_game(const std::vector<InstalledGame>& games, const HeldGame& held) {
+    if (!held.held()) return -1;
+    for (size_t i = 0; i < games.size(); i++)
+        if (games[i].game.id == held.id) return (int)i;
+    return -1;
+}
+
+Held answer_for(const std::vector<InstalledGame>& games, const HeldGame& held) {
+    if (!held.held()) return {};
+    const int index = find_game(games, held);
+    return index >= 0 ? Held{HeldAnswer::Go, index} : Held{HeldAnswer::Gone, -1};
+}
+
+Held PendingStart::take(int running, const std::vector<InstalledGame>& games) {
+    if (running > 0 || !waiting()) return {};
+    const Held h = answer_for(games, m_game);
+    m_game.clear();
+    return h;
+}
+
 } // namespace pv::app

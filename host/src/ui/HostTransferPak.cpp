@@ -3,6 +3,7 @@
 // picked, and drop into their Transfer Paks on Start. Works by mouse, keyboard and controller.
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "../app/Catalogue.hpp"
 #include "../app/InputMap.hpp"
@@ -72,7 +73,7 @@ void HostApp::open_transfer_pak(int game) {
     m_cable_menu = 0;
     m_cart_menu = -1;
     if (m_tab != Tab::Library) switch_tab(Tab::Library);
-    m_pak_game = game;
+    m_pak_game = app::hold_game(m_games, game);
     m_pak_rev = m_library->revision();
     // The core takes one cartridge, in controller 1's Transfer Pak.
     // The games its Transfer Pak takes, from the catalogue; an entry without any offers nothing.
@@ -101,8 +102,9 @@ void HostApp::open_transfer_pak(int game) {
 
 bool HostApp::pak_holds(int game) const {
     if (m_modal != Modal::TransferPak) return false;
+    if (game < 0 || game >= (int)m_games.size()) return false;
     for (const auto& c : m_pak.carts())
-        if (c.game == game && c.in_cartridge) return true;
+        if (c.game_id == m_games[game].game.id && c.in_cartridge) return true;
     return false;
 }
 
@@ -128,7 +130,10 @@ bool HostApp::refresh_pak() {
     const app::pak::Cart* now = m_pak.cart(out[0]);
     const app::pak::Cart* was = before.cart(out[0]);
     const bool readable = now && now->state == app::pak::CartState::InUse;
-    const String name = readable || !was || was->game < 0 ? save_names({out[0]}) : u8(app::cart_label(m_games[was->game].game.title).name);
+    String name = save_names({out[0]});
+    if (!readable && was) // by its game's id: the games may have changed since the picker listed it
+        for (const app::CatalogGame& g : m_catalog)
+            if (g.id == was->game_id) name = u8(app::cart_label(g.title).name);
     show_toast(fill(tr(Str::PakTakenOut), name));
     g_ui.play(Sfx::Error);
     return false;
@@ -169,12 +174,23 @@ void HostApp::leave_transfer_pak(bool with_carts, bool start) {
 void HostApp::finish_transfer_pak() {
     const bool with_carts = m_pak_phase == PakPhase::Loading;
     m_modal = Modal::None;
-    m_selected = m_pak_game;
+    const app::HeldGame held = std::exchange(m_pak_game, {});
     m_keys_used_frame = Scene::FrameCount(); // the shelf must not act on the same press
-    if (!with_carts && !m_pak_start) return;
+    if (!with_carts && !m_pak_start) {
+        if (const int game = app::find_game(m_games, held); game >= 0) m_selected = game;
+        return;
+    }
+    // Looked up now: the ROMs folder may have been read again while the picker was open.
+    const int game = held_game_now(held, m_pak_gba ? "Game Boy Advance port" : "Transfer Pak");
+    if (game < 0) return;
+    m_selected = game;
     std::vector<app::PakCart> carts = with_carts ? m_pak.session_carts(m_games) : std::vector<app::PakCart>{};
-    if (m_pak_gba) return start_gamecube_from_picker(m_pak_game, std::move(carts));
-    start_session(m_pak_game, std::move(carts));
+    if (with_carts && carts.empty()) { // its cartridge left the shelf while loading (the picker said so)
+        PV_LOG("%s: the cartridge picked is no longer on the shelf, nothing starts", m_pak_gba ? "Game Boy Advance port" : "Transfer Pak");
+        return;
+    }
+    if (m_pak_gba) return start_gamecube_from_picker(game, std::move(carts));
+    start_session(game, std::move(carts));
 }
 
 // What a controller that may move the host UI pressed this frame, by its printed buttons, as Game
@@ -191,7 +207,7 @@ uint32 HostApp::dialog_input() {
 
 void HostApp::draw_pak_cart(const app::pak::Cart& c, const RectF& r) {
     const ScopedColorMul2D dim{ColorF{1, c.state == app::pak::CartState::Ready ? 1.0 : 0.42}};
-    draw_cartridge(r, cart_art(m_games[c.game].game), true);
+    if (c.game >= 0 && c.game < (int)m_games.size()) draw_cartridge(r, cart_art(m_games[c.game].game), true);
 }
 
 void HostApp::draw_transfer_pak() {
@@ -257,17 +273,18 @@ void HostApp::draw_transfer_pak() {
     }
     // The shelf place of a cart: of its game for the saves that are in no cartridge.
     auto home = [&](const app::pak::Cart& c) {
-        return c.game < (int)m_shelf_carts.size() && m_shelf_carts[c.game].w > 0 ? m_shelf_carts[c.game] : at[0].movedBy(0, H);
+        return c.game >= 0 && c.game < (int)m_shelf_carts.size() && m_shelf_carts[c.game].w > 0 ? m_shelf_carts[c.game] : at[0].movedBy(0, H);
     };
 
     const Rect old = Graphics2D::GetScissorRect();
     if (shown > 0) {
         const ScopedColorMul2D fade{ColorF{1, shown}};
         RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+        const int pak_game = app::find_game(m_games, m_pak_game); // -1: it left the shelf (told at the answer)
         const String kicker =
-            m_pak_game >= 0 ? fill(tr(m_pak_gba ? Str::GbaPortKicker : Str::PakKicker), u8(m_games[m_pak_game].game.title)) : String();
+            pak_game >= 0 ? fill(tr(m_pak_gba ? Str::GbaPortKicker : Str::PakKicker), u8(m_games[pak_game].game.title)) : String();
         const RectF body = card_with_header(card, kicker, tr(m_pak_gba ? Str::GbaPortTitle : Str::PakTitle),
-                                            m_pak_game >= 0 ? game_color(m_games[m_pak_game].game.id) : t.accent);
+                                            pak_game >= 0 ? game_color(m_games[pak_game].game.id) : t.accent);
         const Str nothing = m_pak_no_bios ? Str::GbaPortNoBios
                             : m_pak_gba   ? Str::GbaPortNothing
                             : app::pak::picker_shape(m_pak_takes).nothing == app::pak::NothingText::AnyGameBoy ? Str::PakNothingAny
@@ -308,8 +325,9 @@ void HostApp::draw_transfer_pak() {
         // The focused cart in full.
         if (const int f = m_pak.focused_cart(); f >= 0) {
             const app::pak::Cart& c = m_pak.carts()[f];
-            const String where = c.in_cartridge ? fill(tr(Str::PakInCartridge), u8(app::cart_label(m_games[c.game].game.title).name))
-                                                : tr(Str::PakFromSaves);
+            const String where = c.in_cartridge && c.game >= 0 && c.game < (int)m_games.size()
+                                     ? fill(tr(Str::PakInCartridge), u8(app::cart_label(m_games[c.game].game.title).name))
+                                     : tr(Str::PakFromSaves);
             const String what = c.state == CartState::NoData ? tr(Str::PakNoData) : c.state == CartState::Damaged ? tr(Str::PakDamaged) : save_line(summary(c.save_id), true);
             const String line = what + U" · " + where;
             const double w = std::min(text_width(line, 22), inner);

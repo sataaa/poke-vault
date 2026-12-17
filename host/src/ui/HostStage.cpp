@@ -87,7 +87,7 @@ void HostApp::set_focus(int index) {
 // Stadium runs alone: the confirm before the running games are turned off for it (Cancel focused).
 void HostApp::ask_turn_off_for(int index) {
     PV_LOG("Play: %s asks first to turn off the running games", m_games[index].game.id.c_str());
-    m_confirm_start = index;
+    m_confirm_start = app::hold_game(m_games, index);
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
@@ -380,8 +380,12 @@ void HostApp::update_handhelds() {
     if (m_hh.empty()) {
         // The shelf has been drawn once with the waiting cart selected: it flies from there.
         // A dialog that is open comes first: Stadium has one of its own.
-        if (m_modal == Modal::None)
-            if (const int next = m_pending.take(0); next >= 0) start_game(next);
+        if (m_modal == Modal::None && m_pending.waiting()) {
+            const std::string id = m_pending.game().id;
+            const app::Held next = m_pending.take(0, m_games);
+            if (next.answer == app::HeldAnswer::Go) start_game(next.index);
+            else held_game_now(app::HeldGame{id}, "the waiting start"); // it left the shelf: told
+        }
         if (m_hh.empty()) return;
     }
     m_stage_t += g_ui.dt;
@@ -398,7 +402,7 @@ void HostApp::update_handhelds() {
         const bool cleanly = h.ended && h.ended->end == app::SessionEnd::TurnedOff;
         if (!cleanly && m_pending.waiting()) PV_LOG("a game did not end cleanly: the waiting start is cancelled");
         m_pending.game_ended(cleanly);
-        if (h.ended && !cleanly) m_endings.emplace_back(h.game, *h.ended);
+        if (h.ended && !cleanly) m_endings.emplace_back(h.game >= 0 && h.game < (int)m_games.size() ? m_games[h.game].game.id : std::string(), *h.ended);
         else if (h.ended && !h.ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
         if (m_menu_serial == h.serial) close_handheld_menu();
         if (m_volume_serial == h.serial) close_volume();

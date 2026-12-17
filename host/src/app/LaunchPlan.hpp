@@ -12,6 +12,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "Catalogue.hpp"
 #include "Gen3Link.hpp"
@@ -67,5 +68,51 @@ LaunchPlan plan_launch(const CatalogGame& game, const LaunchRequest& request, co
 
 // The mode a link asks of a game with this cable: the Game Boy Advance link or the Game Boy cable.
 LaunchMode link_mode(LinkCable cable);
+
+// --- A game held by its id while the player answers
+//
+// A dialog that waits for the player (a start, the cable, a link, the Transfer Pak, the Pokémon Box
+// and Pokémon Center notes) and a start that waits for the running games to turn off hold their game
+// by its id, never by its place among the games: the ROMs folder can be read again meanwhile, and
+// the games move or go. At the answer the id is looked up among the games on the shelf then, and a
+// game that went cancels the answer. Places are used within one frame only.
+struct HeldGame {
+    std::string id; // empty: nothing held
+    bool held() const { return !id.empty(); }
+    void clear() { id.clear(); }
+    bool operator==(const HeldGame&) const = default;
+};
+// The game at `index` (nothing for a place that is not there).
+HeldGame hold_game(const std::vector<InstalledGame>& games, int index);
+// Where the held game is among `games` now; -1 when nothing is held or it is no longer there.
+int find_game(const std::vector<InstalledGame>& games, const HeldGame& held);
+// The answer to a dialog about a held game: go on with the game at `index`, nothing (none held), or
+// cancel because it left the shelf.
+enum class HeldAnswer { Nothing, Go, Gone };
+struct Held {
+    HeldAnswer answer = HeldAnswer::Nothing;
+    int index = -1; // Go: where it is now
+};
+Held answer_for(const std::vector<InstalledGame>& games, const HeldGame& held);
+
+// A start that waits until every running game is off (Stadium and the GameCube games run alone).
+// A game that ends other than cleanly cancels it. Its game is held by id, and looked up when it
+// starts.
+class PendingStart {
+public:
+    void set(HeldGame game) { m_game = std::move(game); }
+    void cancel() { m_game.clear(); }
+    bool waiting() const { return m_game.held(); }
+    const HeldGame& game() const { return m_game; }
+    void game_ended(bool cleanly) {
+        if (!cleanly) cancel();
+    }
+    // Once no game runs, the start is taken (only once): Go with the game's place among `games`
+    // now, or Gone when it left the shelf meanwhile. Nothing while games run or none waits.
+    Held take(int running, const std::vector<InstalledGame>& games);
+
+private:
+    HeldGame m_game;
+};
 
 } // namespace pv::app

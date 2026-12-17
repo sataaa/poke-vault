@@ -4,6 +4,7 @@
 // Four controller ports: the keyboard and the controllers find theirs by themselves.
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "../app/Catalogue.hpp"
 #include "../app/DolphinSession.hpp"
@@ -56,7 +57,7 @@ void HostApp::turn_off_and_start(int game) {
         return;
     }
     PV_LOG("Play: %s starts when every running game is off", m_games[game].game.id.c_str());
-    m_pending.set(game);
+    m_pending.set(app::hold_game(m_games, game));
     m_selected = game; // its cart flies from the shelf
     m_detail_focus = -1;
     m_shelf_snap = true;
@@ -349,14 +350,16 @@ void HostApp::draw_stadium_modal(double scale) {
     const RectF card{W / 2 - px(460), H / 2 - px(200), px(920), px(400)};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const bool known = m_confirm_start >= 0 && m_confirm_start < (int)m_games.size();
-    const RectF body = card_with_header(card, known ? u8(m_games[m_confirm_start].game.title) : String(),
-                                        tr(Str::StadiumTitle), known ? game_color(m_games[m_confirm_start].game.id) : t.accent);
+    const int shown = app::find_game(m_games, m_confirm_start); // -1: it left the shelf (told at the answer)
+    const bool known = shown >= 0;
+    const RectF body = card_with_header(card, known ? u8(m_games[shown].game.title) : String(),
+                                        tr(Str::StadiumTitle), known ? game_color(m_games[shown].game.id) : t.accent);
     Array<String> names;
     for (const auto& h : m_hh)
         if (h->off_t < 0) names << u8(app::cart_label(m_games[h->game].game.title).name);
     if (names.isEmpty()) { // the last one has just ended by itself
         m_modal = Modal::None;
+        m_confirm_start.clear();
         return;
     }
     String lead = tr(Str::StadiumLeadAll), lose = tr(Str::StadiumLoseAll);
@@ -372,10 +375,14 @@ void HostApp::draw_stadium_modal(double scale) {
 
     using A = app::nav::FooterAnswer;
     const A answer = dialog_footer(card, {tr(Str::Cancel), tr(Str::TurnOffAndContinue), ButtonKind::DangerFilled, 160, 0});
-    if (answer == A::Cancel) m_modal = Modal::None;
+    if (answer == A::Cancel) {
+        m_modal = Modal::None;
+        m_confirm_start.clear();
+    }
     if (answer == A::Confirm) {
         m_modal = Modal::None;
-        turn_off_and_start(m_confirm_start);
+        const int game = held_game_now(std::exchange(m_confirm_start, {}), "Play");
+        if (game >= 0) turn_off_and_start(game);
     }
 }
 
