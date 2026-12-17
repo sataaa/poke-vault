@@ -80,6 +80,19 @@ inline void test_request_and_replies() {
     CHECK(ok.account.user == "Red_01");
     CHECK(ok.account.token == "AbC123xyz");
     CHECK(ok.detail.find("AbC123xyz") == std::string::npos);
+    // The site's points totals are kept when given (and not when absent or odd).
+    CHECK(ok.account.score == 5 && ok.account.softcore_score == 1);
+    {
+        const auto none = cv::read_login_reply(200, R"({"Success":true,"User":"Red","Token":"abc"})");
+        CHECK(none.account.score == -1 && none.account.softcore_score == -1);
+        const auto odd = cv::read_login_reply(200, R"({"Success":true,"User":"Red","Token":"abc","Score":-4,"SoftcoreScore":"9"})");
+        CHECK(odd.result == cv::LoginResult::Ok && odd.account.score == -1 && odd.account.softcore_score == -1);
+        // The same rule reads the account file back: a damaged total is not known, never a huge or negative one.
+        for (const char* bad : {"-1", "1e12", "1e300", "3.5", "\"12\"", "null", "true"})
+            CHECK(cv::score_of(pv::app::Json::parse(bad)) == -1);
+        CHECK(cv::score_of(pv::app::Json::parse("0")) == 0 && cv::score_of(pv::app::Json::parse("4880")) == 4880 &&
+              cv::score_of(pv::app::Json::parse("999999999999")) == 999999999999LL);
+    }
 
     const std::string wrong_body = R"({"Success":false,"Error":"Invalid User/Password combination. Please try again","Code":"invalid_credentials","Status":401})";
     auto wrong = cv::read_login_reply(401, wrong_body);
@@ -353,6 +366,15 @@ inline void test_account_file() {
     CHECK(raw.find("Red_01") == std::string::npos);
     auto back = cv::load_account(file, &err);
     CHECK(back && back->user == "Red_01" && back->token == "TokenMarker42");
+    CHECK(back && back->score == -1 && back->softcore_score == -1); // none given: none kept
+    {
+        cv::Account scored = acc;
+        scored.score = 4880;
+        scored.softcore_score = 310;
+        CHECK(cv::save_account(file, scored, &err));
+        auto with = cv::load_account(file, &err);
+        CHECK(with && with->score == 4880 && with->softcore_score == 310);
+    }
     // Another Windows user's file (or a damaged one) is not an account.
     std::string broken = raw;
     broken[broken.size() / 2] ^= 0x5A;

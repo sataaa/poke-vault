@@ -143,6 +143,8 @@ const char* hint_label_name(HintLabel l) {
     case HintLabel::Shelf: return "Shelf";
     case HintLabel::Achievements: return "Achievements";
     case HintLabel::TypeJump: return "Type to jump";
+    case HintLabel::Section: return "Section";
+    case HintLabel::OpenGame: return "Open game";
     default: return "?";
     }
 }
@@ -166,6 +168,13 @@ std::vector<HintItem> hint_items(const HintPage& p) {
         return {};
     }
     std::vector<HintItem> h;
+    if (p.card) { // the Trainer Card over the page
+        // Signed in: the sections and the games; signed out: its one button (Open Settings).
+        if (p.card_games) h = {{Button::TabNext, HintLabel::Section}, {Button::Confirm, HintLabel::OpenGame}};
+        else h = {{Button::Confirm, HintLabel::Choose}};
+        h.push_back({Button::Back, HintLabel::Close});
+        return h;
+    }
     if (p.modal) {
         h = {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}};
         if (p.scroll) h.push_back({Button::Down, HintLabel::Scroll});
@@ -269,11 +278,12 @@ int next_game(const std::vector<bool>& live, int focus, int dir) {
 int tab_stop(int focus, int dir, bool mark) {
     std::vector<int> order{0, 1, 2};
     if (mark) order.push_back(kTabStopMark);
+    order.push_back(kTabStopProfile);
     order.push_back(3);
     int at = 0;
     for (int i = 0; i < (int)order.size(); i++)
         if (order[i] == focus) at = i;
-    if (focus == kTabStopMark && !mark) at = 3; // the mark went: where it stood, before the dock (Left: Settings)
+    if (focus == kTabStopMark && !mark) return dir < 0 ? 2 : kTabStopProfile; // the mark went: Left Settings, else the profile
     return order[std::clamp(at + (dir < 0 ? -1 : dir > 0 ? 1 : 0), 0, (int)order.size() - 1)];
 }
 

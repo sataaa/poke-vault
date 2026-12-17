@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../platform/Http.hpp"
+#include "Json.hpp"
 
 namespace pv::app {
 
@@ -32,6 +33,9 @@ inline constexpr size_t kUserMax = 64, kPasswordMax = 256, kTokenMax = 128;
 struct Account {
     std::string user;  // as the service spells it
     std::string token; // the service's token for this account
+    // The site's points totals, as the sign-in answered (every game the account played, not only the
+    // shelf's): kept from the sign-in, -1 when not given.
+    int64_t score = -1, softcore_score = -1;
     bool valid() const { return !user.empty() && !token.empty(); }
 };
 
@@ -70,6 +74,8 @@ struct LoginReply {
 
 // What a reply means: the HTTP status and body as the service sent them.
 LoginReply read_login_reply(int http_status, const std::string& body);
+// A points total as kept: a whole number from 0 below 1e12, else -1 (not known).
+int64_t score_of(const Json& v);
 
 // The account file: <data>\retroachievements.dat, a DPAPI blob of {"user","token"}.
 fs::path account_file(const fs::path& data_root);

@@ -94,7 +94,7 @@
 //                UTF-16 and form-encoded; pictures are not searched); session configs left by a crash (one kept
 //                with a time stamp) scrubbed at the next start and still refused by the test tools, and one left
 //                after the start scrubbed by Sign out; Sign out removes the token; the Game runtime page shows
-//                everything at 1280x720 signed in and out. The achievements view asks the pretend service (the
+//                everything at 1280x720 signed in and out. The Trainer Card asks the pretend service (the
 //                token only in the request bodies) and shows Red's list at 1280x720; an unlock line written into
 //                the running game's log comes up as a toast clear of every screen and marks the list; Sign out
 //                removes the view's file
@@ -2021,7 +2021,7 @@ private:
         }
         const std::vector<std::string> steps = {
             "pad-1-rb", "pad-1-rb", "pad-1-down", "pad-1-right", "wait-5",                   // Settings, the theme
-            "pad-1-menu", "pad-1-right", "pad-1-a", "wait-5",                                 // the Pokédex
+            "pad-1-menu", "pad-1-right", "pad-1-right", "pad-1-a", "wait-5",                  // the profile, the Pokédex
             "pad-1-b", "pad-1-b", "pad-1-lb", "pad-1-lb", "pad-1-x", "pad-1-down", "pad-1-left", "pad-1-a", "wait-4", // put in
             "pad-1-y",                                                                        // Undo
             "pad-1-down", "pad-1-right", "pad-1-right", "pad-1-right", "pad-1-a", "wait-5",   // the delete confirm
@@ -2084,6 +2084,7 @@ private:
         Sleep(500);
         pictures("settings");
         step("pad-1-menu", "zone tabs, tab focus 2", "Menu opens the tabs");
+        step("pad-1-right", "tab focus 5", "Right to the profile");
         step("pad-1-right", "tab focus 3", "Right to the Pokédex dock");
         step("pad-1-a", "Pokedex open", "A on the dock");
         Sleep(600);
@@ -4440,6 +4441,132 @@ private:
                 }
                 require(capture(w, "marks-signed-out-" + th + "-1280x720"), "empty picture");
                 after_mark("end", 30);
+                close_normally(w, 40);
+            }
+            m_roms_override.clear();
+        });
+        // The Trainer Card over the made-up shelf of sixty, from lists made up in memory dated from today
+        // (nothing is asked of any service): each section, the Earlier footer opened, the Refresh-all pill
+        // held at its 12th game, a row opening its game's panel at the achievement, and signed out, at
+        // 1280x720, 1366x768 and maximised in both themes.
+        scene("trainer", [&] {
+            const fs::path dir = o.out / "made-up-60";
+            const fs::path roms = dir / "roms", catalogue = dir / "games.json";
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+            fs::create_directories(roms);
+            made_up_shelf(60, roms, catalogue);
+            m_roms_override = roms;
+            auto check = [&](bool ok, const std::string& what) {
+                say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+                if (!ok) failures++;
+            };
+            auto after_mark = [&](const std::string& name, int seconds) {
+                const std::string m = "--then-open mark-" + name;
+                const std::string log = wait_new(m, seconds);
+                Sleep(700);
+                return log_since_start().substr(log.rfind(m));
+            };
+            auto card_line = [&] {
+                const std::string l = last_line(log_since_start(), "Trainer Card shows: ");
+                return l.empty() ? l : l.substr(std::string("Trainer Card shows: ").size());
+            };
+            auto three_sizes = [&](HWND w, const std::string& name, std::string* wide_line) {
+                resize_client(w, 1280, 720);
+                Sleep(900);
+                require(capture(w, name + "-1280x720"), "the picture " + name + " is empty");
+                resize_client(w, 1366, 768);
+                Sleep(900);
+                require(capture(w, name + "-1366x768"), "the picture " + name + " is empty");
+                PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+                for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+                Sleep(1100);
+                require(capture(w, name + "-maximised"), "the picture " + name + " is empty");
+                if (wide_line) *wide_line = card_line();
+                PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+                Sleep(500);
+                resize_client(w, 1280, 720);
+            };
+            for (const char* theme : {"light", "dark"}) {
+                const std::string th = theme;
+                fresh_profile(true);
+                set_theme(th == "dark" ? "ultraball" : "pokeball");
+                const HWND w = start(L" --mute --catalogue " + quoted(catalogue.wstring()) +
+                                     L" --then-open select-pokered,wait-2,card-fake,card-open,mark-recent,wait-7"
+                                     L",card-section-almost,mark-almost,wait-7,card-section-dont-miss,mark-miss,wait-7"
+                                     L",card-section-hall,mark-hall,wait-7,card-search-badge,mark-search,wait-7"
+                                     L",card-section-recent,card-earlier,mark-earlier,wait-7,card-earlier,card-hold-queue,mark-queue,wait-7"
+                                     L",card-release-queue,card-enter,mark-picked,wait-5"
+                                     L",badges-close,card-open,card-section-recent,card-offline,mark-offline,wait-7,card-dpi-144,mark-dpi,wait-5,card-dpi-0"
+                                     L",card-empty,mark-empty,wait-7"
+                                     L",marks-signed-out,mark-signed-out,wait-7,card-close,mark-end");
+                resize_client(w, 1280, 720);
+                std::string wide;
+                // Recent: today's unlocks first, the stars, the totals by console.
+                after_mark("recent", 90);
+                {
+                    const std::string line = card_line();
+                    say("  %s: %s", th.c_str(), line.substr(0, 400).c_str());
+                    check(line.find("recent, ") == 0 && line.find(" 0 row(s)") == std::string::npos && line.find("stars 4 (gold)") != std::string::npos &&
+                              line.find("site total shown") != std::string::npos && line.find("by console gb ") != std::string::npos,
+                          th + ": Recent with rows, four stars (one game untouched), the site total and the totals by console");
+                    check(line.find("one column") != std::string::npos && line.find("badges 48 px") != std::string::npos,
+                          th + ": one column at 1280x720, badges at 48 px");
+                }
+                three_sizes(w, "card-recent-" + th, &wide);
+                check(wide.find("two columns") != std::string::npos, th + ": two columns maximised: " + wide.substr(0, 160));
+                for (const auto& [mk, sec] : std::vector<std::pair<std::string, std::string>>{{"almost", "almost"}, {"miss", "dont-miss"}, {"hall", "hall"}}) {
+                    after_mark(mk, 30);
+                    const std::string line = card_line();
+                    check(line.find(sec + ", ") == 0 && line.find(sec + ", 0 row(s)") == std::string::npos, th + ": " + sec + ": " + line.substr(0, 120));
+                    three_sizes(w, "card-" + mk + "-" + th, nullptr);
+                }
+                after_mark("search", 30);
+                check(card_line().find("search, ") == 0 && card_line().find("search, 0 row(s)") == std::string::npos,
+                      th + ": search for \"badge\": " + card_line().substr(0, 80));
+                three_sizes(w, "card-search-" + th, nullptr);
+                after_mark("earlier", 30);
+                check(card_line().find("recent, ") == 0, th + ": Recent with Earlier opened: " + card_line().substr(0, 80));
+                resize_client(w, 1280, 720);
+                Sleep(900);
+                require(capture(w, "card-earlier-" + th + "-1280x720"), "empty picture");
+                after_mark("queue", 30);
+                check(card_line().find("checking 12 of ") != std::string::npos, th + ": the Refresh-all pill: " + card_line().substr(0, 120));
+                three_sizes(w, "card-queue-" + th, nullptr);
+                after_mark("picked", 30);
+                {
+                    const std::string since = log_after("--then-open card-enter");
+                    check(since.find("Trainer Card: ") != std::string::npos && since.find(" opened on the shelf at achievement ") != std::string::npos &&
+                              since.find("achievements panel opened (the Trainer Card)") != std::string::npos && since.find(", a row open") != std::string::npos,
+                          th + ": Enter on the newest unlock opens its game's panel at that achievement");
+                }
+                resize_client(w, 1280, 720);
+                Sleep(900);
+                require(capture(w, "card-picked-" + th + "-1280x720"), "empty picture");
+                after_mark("offline", 30);
+                check(card_line().find("recent, ") == 0 && card_line().find(", offline") != std::string::npos,
+                      th + ": offline, the lists as seen last: " + card_line().substr(0, 120));
+                three_sizes(w, "card-offline-" + th, nullptr);
+                // A 150 % display at 1280x720: larger text in the same room. The chips stay in the card,
+                // the offline pill in the header, and the side column scrolls when it must.
+                after_mark("dpi", 30);
+                {
+                    const std::string line = card_line();
+                    say("  %s at 150 %%: %s", th.c_str(), line.substr(line.find(", one column") == std::string::npos ? 0 : line.find("rows ")).c_str());
+                    check(line.find(", offline") != std::string::npos && line.find("pill in the header") != std::string::npos &&
+                              line.find("chips ") != std::string::npos && line.find("side column ") != std::string::npos,
+                          th + ": offline at 150 % (1280x720): the pill in the header");
+                }
+                require(capture(w, "card-offline-150pct-" + th + "-1280x720"), "empty picture");
+                after_mark("empty", 30);
+                check(card_line().find("never asked") != std::string::npos && card_line().find(" not asked") != std::string::npos,
+                      th + ": nothing kept yet: " + card_line().substr(0, 120));
+                three_sizes(w, "card-empty-" + th, nullptr);
+                after_mark("signed-out", 30);
+                check(card_line().rfind("signed out", 0) == 0, th + ": signed out: " + card_line());
+                three_sizes(w, "card-signed-out-" + th, nullptr);
+                after_mark("end", 30);
+                check(log_since_start().find("RedAce99") == std::string::npos, th + ": the account's name is in no log line");
                 close_normally(w, 40);
             }
             m_roms_override.clear();
@@ -7014,17 +7141,18 @@ private:
         say("  wrong password refused, card kept; the right one signed in; the account file is there");
         close_normally(w, 30);
 
-        // 1b. The achievements view: asked of the pretend service with the saved sign-in.
+        // 1b. The Trainer Card: asked of the pretend service with the saved sign-in, one game at a time.
         const fs::path progress = app::cheevos::progress_file(paths.root);
         w = start(L" --open achievement-list --mute --achievements-server " + url);
-        wait_since_start("achievements view shows: From RetroAchievements", 30);
+        wait_since_start("; pokered 2 of 3 (1 hardcore)", 30);
+        wait_since_start("; pokeblue no set", 30);
         resize_client(w, 1280, 720);
         Sleep(800);
-        require(capture(w, "ra-list-720"), "the achievements view picture is empty");
+        require(capture(w, "ra-list-720"), "the Trainer Card picture is empty");
         {
             const std::string shown = log_since_start();
-            require(shown.find("; pokered 2 of 3 (1 hardcore)") != std::string::npos, "the view does not show Red's 2 of 3 (1 hardcore)");
-            require(shown.find("; pokeblue no set") != std::string::npos, "the view does not say the service has no set for Blue's ROM");
+            require(shown.find("; pokered 2 of 3 (1 hardcore)") != std::string::npos, "the card does not show Red's 2 of 3 (1 hardcore)");
+            require(shown.find("; pokeblue no set") != std::string::npos, "the card does not say the service has no set for Blue's ROM");
             const auto all = server.requests();
             int asks = 0;
             for (size_t i = 2; i < all.size(); i++) {

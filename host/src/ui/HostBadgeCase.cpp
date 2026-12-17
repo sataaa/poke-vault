@@ -870,6 +870,17 @@ void HostApp::draw_badge_case() {
         m_bc_ask_at = Scene::Time() + (first ? 0.0 : 0.4);
         if (game >= 0) PV_LOG("achievements panel shows %s", m_games[game].game.id.c_str());
     }
+    // Opened from the Trainer Card: at that achievement (the list scrolls to it once laid out).
+    // Shown for another game (the target changed on the way): the pending row is dropped.
+    if (m_bc_expand_pending && game >= 0 && m_games[game].game.id == m_bc_expand_game) {
+        m_bc_expanded = m_bc_expand_pending;
+        m_bc_expand_pending = 0;
+        m_bc_expand_scroll = true;
+        m_bc_zone = BcZone::List;
+    } else if (m_bc_expand_pending && game >= 0) {
+        m_bc_expand_pending = 0;
+        m_bc_expand_game.clear();
+    }
     m_bc_swap_t += g_ui.dt;
     const double swap = g_ui.animations ? clamp01(m_bc_swap_t / 0.12) : 1.0;
 
@@ -885,7 +896,26 @@ void HostApp::draw_badge_case() {
     const double tx = hx + (game >= 0 ? px(38) : 0);
     const double close_d = std::min(L.header - px(14), px(52));
     const RectF close_r{head.x + head.w - px(14) - close_d, head.center().y - close_d / 2, close_d, close_d};
-    text_fit(tr(Str::BcKicker), 15, 12, Vec2{tx, head.y + L.header * 0.3}, close_r.x - tx - px(8), t.band_muted);
+    // "All games ▶": the Trainer Card, on the kicker's line (no room taken from the list).
+    double kicker_right = close_r.x - px(8);
+    bool all_games = false;
+    {
+        const String link = tr(Str::TcAllGames);
+        const double lw = text_width(link, 15);
+        const RectF lr{close_r.x - px(12) - lw, head.y + L.header * 0.3 - px(11), lw, px(22)};
+        if (lr.x > tx + px(60)) {
+            const Feel f = feel(lr.stretched(px(4)));
+            text_left_center(link, 15, Vec2{lr.x, lr.center().y}, f.over ? t.band_ink : t.band_muted);
+            if (f.over) {
+                RectF{lr.x, lr.y + lr.h - px(2), lr.w, px(1.5)}.draw(t.band_ink);
+                Cursor::RequestStyle(CursorStyle::Hand);
+                tooltip_offer(key_of(lr), lr, tr(Str::TcAllGamesTip), false);
+            }
+            all_games = f.fired;
+            kicker_right = lr.x - px(12);
+        }
+    }
+    text_fit(tr(Str::BcKicker), 15, 12, Vec2{tx, head.y + L.header * 0.3}, kicker_right - tx, t.band_muted);
     text_fit(name.isEmpty() ? tr(Str::BcKicker) : name, 24, 14, Vec2{tx, head.y + L.header * 0.66}, close_r.x - tx - px(8), t.band_ink);
     int pressed = -1;
     {
@@ -902,6 +932,12 @@ void HostApp::draw_badge_case() {
         if (f.fired) pressed = kCloseStop;
     }
 
+    if (all_games) {
+        done();
+        close_badge_case("All games");
+        open_trainer_card("the panel's All games", RectF{});
+        return;
+    }
     const RectF body{panel.x, head.y + head.h, panel.w, panel.h - head.h};
     const GameProgress* p = m_ra && game >= 0 ? bc_progress(game) : nullptr;
     const bool asking = m_rp_job && game >= 0 &&
@@ -1192,6 +1228,14 @@ void HostApp::draw_badge_case() {
     for (auto it = m_bc_turn.begin(); it != m_bc_turn.end();)
         it = g_ui.clock - it->second.at > 2.0 ? m_bc_turn.erase(it) : std::next(it);
     const double max_ref = std::max(0.0, (ys.back() - view.h) / px(1));
+    if (m_bc_expand_scroll) { // opened at an achievement: its row focused and in view
+        m_bc_expand_scroll = false;
+        for (size_t i = 0; i < rows.size(); i++)
+            if (rows[i].index >= 0 && p->achievements[(size_t)rows[i].index].id == m_bc_expanded) {
+                m_bc_row = (int)i;
+                m_bc_sc.s.jump(std::min(max_ref, std::max(0.0, ys[i] / px(1) - 12)));
+            }
+    }
     // Keys before drawing: the row moves and the list follows it.
     bool close = false;
     bc_list_keys(*p, rows, ys, view, pressed, jump_next, next, sort, sorts, close);

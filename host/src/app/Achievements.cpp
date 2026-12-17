@@ -1,3 +1,4 @@
+#include <cmath>
 #include "Achievements.hpp"
 
 #include <cstdio>
@@ -177,6 +178,12 @@ bool name_ok(const std::string& user) {
     return true;
 }
 
+int64_t score_of(const Json& v) {
+    if (!v.is_number()) return -1;
+    const double d = v.as_number(-1);
+    return d >= 0 && d < 1e12 && d == std::floor(d) ? (int64_t)d : -1;
+}
+
 LoginReply read_login_reply(int status, const std::string& body) {
     LoginReply r;
     std::string err;
@@ -203,6 +210,9 @@ LoginReply read_login_reply(int status, const std::string& body) {
     }
     r.result = LoginResult::Ok;
     r.account = {user, token};
+    // Optional points totals; only whole numbers that make sense are kept.
+    r.account.score = score_of(j["Score"]);
+    r.account.softcore_score = score_of(j["SoftcoreScore"]);
     r.detail = "HTTP " + std::to_string(status);
     return r;
 }
@@ -246,6 +256,8 @@ bool save_account(const fs::path& file, const Account& a, std::string* err) {
     Json j = Json::object();
     j.set("user", a.user);
     j.set("token", a.token);
+    if (a.score >= 0) j.set("score", a.score);
+    if (a.softcore_score >= 0) j.set("softcoreScore", a.softcore_score);
     std::string text = j.dump(0);
     std::vector<uint8_t> plain(text.begin(), text.end()), sealed;
     wipe(text);
@@ -276,6 +288,8 @@ std::optional<Account> load_account(const fs::path& file, std::string* err) {
     const Json j = Json::parse(text, &perr);
     wipe(text);
     Account a{j["user"].as_string(""), j["token"].as_string("")};
+    a.score = score_of(j["score"]);
+    a.softcore_score = score_of(j["softcoreScore"]);
     if (!perr.empty() || !name_ok(a.user) || !plain_word(a.token, kTokenMax)) {
         if (err) *err = "the account file holds no account";
         return std::nullopt;

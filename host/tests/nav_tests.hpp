@@ -163,6 +163,13 @@ inline void test_nav_hints() {
     CHECK(app::nav::hint_items(row)[2].button == app::nav::Button::Menu);
     row.modal = true;
     CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back}));
+    // The Trainer Card, on the stage or the shelf: LB/RB (Tab) the sections, Enter opens a game, Esc closes;
+    // signed out only its button and Close.
+    row.card = true;
+    CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Close}));
+    row.card_games = true;
+    CHECK((labels(row) == std::vector<HintLabel>{HintLabel::Section, HintLabel::OpenGame, HintLabel::Close}));
+    CHECK(app::nav::hint_items(row)[0].button == app::nav::Button::TabNext && app::nav::hint_items(row)[2].button == app::nav::Button::Back);
 
     // The keys on the shelf tabs (-2) go back to the carts once they leave the library page's
     // content (another zone or page, a game started) or the tabs are gone; other places pass.
@@ -340,15 +347,17 @@ inline void test_nav_gate() {
 
 inline void test_tab_stops() {
     using app::nav::kTabStopMark;
+    using app::nav::kTabStopProfile;
     using app::nav::tab_stop;
-    // Without the mark: the tabs, then the dock.
-    CHECK(tab_stop(0, 1, false) == 1 && tab_stop(2, 1, false) == 3 && tab_stop(3, 1, false) == 3 && tab_stop(0, -1, false) == 0);
-    CHECK(tab_stop(3, -1, false) == 2);
-    // With it: right of Settings, before the dock.
-    CHECK(tab_stop(2, 1, true) == kTabStopMark && tab_stop(kTabStopMark, 1, true) == 3);
-    CHECK(tab_stop(3, -1, true) == kTabStopMark && tab_stop(kTabStopMark, -1, true) == 2);
-    // The mark gone while focused: Left goes to Settings, Right to the dock.
-    CHECK(tab_stop(kTabStopMark, -1, false) == 2 && tab_stop(kTabStopMark, 1, false) == 3);
+    // Without the mark: the tabs, the profile badge, then the dock.
+    CHECK(tab_stop(0, 1, false) == 1 && tab_stop(2, 1, false) == kTabStopProfile && tab_stop(kTabStopProfile, 1, false) == 3);
+    CHECK(tab_stop(3, 1, false) == 3 && tab_stop(0, -1, false) == 0);
+    CHECK(tab_stop(3, -1, false) == kTabStopProfile && tab_stop(kTabStopProfile, -1, false) == 2);
+    // With it: right of Settings, then the profile, then the dock.
+    CHECK(tab_stop(2, 1, true) == kTabStopMark && tab_stop(kTabStopMark, 1, true) == kTabStopProfile);
+    CHECK(tab_stop(kTabStopProfile, -1, true) == kTabStopMark && tab_stop(kTabStopMark, -1, true) == 2);
+    // The mark gone while focused: Left goes to Settings, Right to the profile.
+    CHECK(tab_stop(kTabStopMark, -1, false) == 2 && tab_stop(kTabStopMark, 1, false) == kTabStopProfile);
 }
 
 // Ctrl+Tab and Ctrl+Shift+Tab go round the running games.
