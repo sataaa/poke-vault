@@ -575,7 +575,7 @@ app::nav::TabAxis HostApp::tab_axis() const {
     // typing and binding, and a game with the keyboard: Tab is theirs.
     if (m_onboarding || m_edit != Edit::None || m_capture_row >= 0 || game_has_keyboard()) return A::None;
     if (m_modal == Modal::TrainerCard || m_modal == Modal::SignIn || m_modal == Modal::TransferPak) return A::None;
-    if (m_modal == Modal::Backups || m_modal == Modal::NotRecognised) return A::Down; // a list: down its rows to the button
+    if (m_modal == Modal::Backups || m_modal == Modal::NotRecognised || m_modal == Modal::SecondCopy) return A::Down; // a list: down its rows to the button
     if (m_modal != Modal::None) return A::Across; // a dialog's buttons
     if (m_menu_open || m_cart_menu >= 0 || m_cable_menu != 0) return A::Down;
     if (m_dex_open) return A::None;
@@ -846,6 +846,23 @@ void HostApp::run_then_open(bool setup) {
         } else {
             PV_LOG("--then-open %s: no such handheld", tab.c_str());
         }
+    } else if (test && tab.rfind("second-copy-", 0) == 0) {
+        // Handheld N's (1-based) Play a second copy, as its menu item does (only when the menu offers it).
+        const int n = std::atoi(tab.c_str() + 12) - 1;
+        if (n >= 0 && n < (int)m_hh.size()) open_second_copy(*m_hh[n], "--then-open");
+        else PV_LOG("--then-open %s: no such handheld", tab.c_str());
+    } else if (test && tab.rfind("copy-pick-", 0) == 0) {
+        // The second copy's picker: row R (0 the new empty save), as a click on it picks it.
+        const int r = std::atoi(tab.c_str() + 10);
+        if (m_modal == Modal::SecondCopy && app::copies::can_pick(m_copy_rows, r)) {
+            m_copy_row = r;
+            PV_LOG("--then-open %s: row %d picked (%s)", tab.c_str(), r, r == 0 ? "a new empty save" : m_copy_rows[(size_t)r].save_id.c_str());
+        } else {
+            PV_LOG("--then-open %s: no picker open, or that row cannot be picked", tab.c_str());
+        }
+    } else if (test && (tab == "copy-start" || tab == "copy-start-connected")) {
+        if (m_modal == Modal::SecondCopy) m_copy_test = tab == "copy-start" ? 1 : 2;
+        else PV_LOG("--then-open %s: no picker open", tab.c_str());
     } else if (test && tab.rfind("plug-", 0) == 0) {
         // A cable between handhelds N and M (1-based), as their menu's Connect does.
         const size_t dash = tab.find('-', 5);
@@ -1686,11 +1703,13 @@ void HostApp::open_error(const std::string& game_id, const app::SessionOutcome& 
         if (!rec || !app::has_own_save(rec->game_id)) kept.push_back(s.save_id); // Stadium's own is not in the Saves tab
     }
     const bool together = o.paks > 0 && !kept.empty();
-    // The game that ended, by its id: still named after it left the shelf.
+    // The game that ended, by its session id: still named after it left the shelf; a second copy as such.
+    const std::string id = app::copies::game_of_session(game_id);
     String game = tr(Str::TheGame);
     for (const app::CatalogGame& c : m_catalog)
-        if (c.id == game_id) game = u8(c.title);
-    if (const int gi = game_index(game_id); gi >= 0) game = u8(m_games[gi].game.title);
+        if (c.id == id) game = u8(c.title);
+    if (const int gi = game_index(id); gi >= 0) game = u8(m_games[gi].game.title);
+    game = copy_name(game, app::copies::copy_of_session(game_id));
     switch (o.end) {
     case app::SessionEnd::BootFailed:
         m_err_title = fill(tr(Str::BootFailedTitle), game);
@@ -1857,13 +1876,14 @@ void HostApp::handle_global_keys() {
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
             m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn ||
-            m_modal == Modal::CenterNote) { // Esc = Cancel
+            m_modal == Modal::CenterNote || m_modal == Modal::SecondCopy) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
             if (m_modal == Modal::CatchWarn) PV_LOG("catch warning answered: Cancel (Esc)");
             if (m_modal == Modal::BoxWarn) PV_LOG("Pokémon Box warning answered: Cancel (Esc)");
             if (m_modal == Modal::CenterNote) PV_LOG("Pokémon Center reminder answered: Cancel (Esc)");
+            if (m_modal == Modal::SecondCopy) PV_LOG("second copy: Cancel (Esc)");
             clear_box_warning();
             clear_center_reminder();
             if (m_modal == Modal::SgbOffer) decline_sgb_offer(" (Esc)");
@@ -2380,6 +2400,8 @@ void HostApp::draw_top_row(double reveal) {
                 const Circle led{cr.center().x, cr.y - px(9), std::max(px(5), 3.5 * g_ui.display)};
                 led.drawShadow(Vec2{0, 0}, led.r * 1.6, 0, t.power_led);
                 led.draw(t.power_led);
+                // Two copies of it run: the second's number on the cart's corner.
+                if (const int copies = copies_running((int)i); copies > 1) draw_copy_mark(Vec2{cr.x + cr.w - px(4), cr.y + px(4)}, px(10), copies);
             } else if (port > 0) {
                 text_center(fill(tr(Str::PakTag), Format(port)), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
             }
@@ -3282,6 +3304,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::Gen3Unplug) return draw_gen3_unplug_modal(scale);
     if (m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn) return draw_catch_warn_modal(scale);
     if (m_modal == Modal::CenterNote) return draw_center_reminder(scale);
+    if (m_modal == Modal::SecondCopy) return draw_second_copy_modal(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);
@@ -3294,7 +3317,7 @@ void HostApp::draw_modal() {
         // The kicker names the game the warning is about (several may be running).
         String kicker = tr(Str::MidSaveKicker);
         if (Handheld* h = handheld_by_serial(m_midsave_serial); h && h->game >= 0)
-            kicker = u8(m_games[h->game].game.title);
+            kicker = copy_name(u8(m_games[h->game].game.title), h->copy);
         const RectF body = card_with_header(card, kicker, tr(Str::MidSaveTitle), t.accent);
         text_box(tr(Str::MidSaveBody), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
         using A = app::nav::FooterAnswer;

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <set>
 #include <mutex>
 
 #include "Json.hpp"
@@ -236,6 +237,20 @@ CatalogueRead read_catalogue(const std::string& text, std::string* err) {
                 it = list->erase(it);
             }
         }
+    // The cable groups whose games also link with a second copy of themselves.
+    if (j["cableGroups"].is_object()) {
+        for (const auto& [group, v] : j["cableGroups"].members()) {
+            if (!(v["selfLink"].is_bool() && v["selfLink"].as_bool())) continue;
+            bool used = false;
+            for (CatalogGame& c : out) {
+                if (c.cable_group != group) continue;
+                used = true;
+                if (c.cable == LinkCable::GameBoy) c.self_link = true;
+                else read.notes.push_back({c.id, "its cable group '" + group + "' links a game with itself only on the Game Boy cable: it does not"});
+            }
+            if (!used) read.notes.push_back({group, "the cable group '" + group + "' has no game: its selfLink is not used"});
+        }
+    }
     // Each game's look, with its console's plastic where the game's own is not known.
     const std::vector<ConsoleInfo> consoles = parse_consoles(text);
     const auto looks = parse_looks(text);
@@ -259,14 +274,24 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
 namespace {
 std::mutex g_cables_mutex;
 std::map<std::string, std::pair<LinkCable, std::string>> g_cables; // the cable and its group, by game id
+std::set<std::string> g_self_link;                                 // the games that link with a copy of themselves
 } // namespace
 
 void use_link_cables(const std::vector<CatalogGame>& games) {
     std::map<std::string, std::pair<LinkCable, std::string>> cables;
-    for (const CatalogGame& g : games)
+    std::set<std::string> self;
+    for (const CatalogGame& g : games) {
         if (g.cable != LinkCable::None) cables[g.id] = {g.cable, g.cable_group};
+        if (g.cable == LinkCable::GameBoy && g.self_link) self.insert(g.id);
+    }
     std::lock_guard<std::mutex> lock(g_cables_mutex);
     g_cables = std::move(cables);
+    g_self_link = std::move(self);
+}
+
+bool link_self(const std::string& game_id) {
+    std::lock_guard<std::mutex> lock(g_cables_mutex);
+    return g_self_link.count(game_id) > 0;
 }
 
 LinkCable link_cable_of(const std::string& game_id) {

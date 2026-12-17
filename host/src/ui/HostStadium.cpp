@@ -356,7 +356,7 @@ void HostApp::draw_stadium_modal(double scale) {
                                         tr(Str::StadiumTitle), known ? game_color(m_games[shown].game.id) : t.accent);
     Array<String> names;
     for (const auto& h : m_hh)
-        if (h->off_t < 0) names << u8(app::cart_label(m_games[h->game].game.title).name);
+        if (h->off_t < 0) names << copy_name(u8(app::cart_label(m_games[h->game].game.title).name), h->copy);
     if (names.isEmpty()) { // the last one has just ended by itself
         m_modal = Modal::None;
         m_confirm_start.clear();

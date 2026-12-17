@@ -59,9 +59,18 @@ bool HostApp::Handheld::live() const {
 }
 
 int HostApp::handheld_of_game(int game) const {
-    for (size_t i = 0; i < m_hh.size(); i++)
-        if (m_hh[i]->game == game) return (int)i;
-    return -1;
+    int live = -1, leaving = -1;
+    for (int i = 0; i < (int)m_hh.size(); i++) {
+        if (m_hh[(size_t)i]->game != game) continue;
+        if (m_hh[(size_t)i]->off_t >= 0) {
+            if (leaving < 0) leaving = i;
+        } else if (i == m_focus) {
+            return i;
+        } else if (live < 0) {
+            live = i;
+        }
+    }
+    return live >= 0 ? live : leaving;
 }
 
 HostApp::Handheld* HostApp::handheld_by_serial(uint64 serial) {
@@ -160,7 +169,7 @@ bool HostApp::start_game(int index, bool cable, const LinkStart* link) {
     return start_session(index, {}, cable, link);
 }
 
-bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cable, const LinkStart* link) {
+bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cable, const LinkStart* link, const CopyStart* copy) {
     const app::InstalledGame& g = m_games[index];
     if (!runtime_ready()) { // before any handheld is made
         show_toast(play_block_reason());
@@ -185,11 +194,12 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
     for (const auto& h : m_hh) taken.push_back(h->controller_index);
     const int slot = app::free_controller_slot(taken);
     app::LaunchPlan chosen;
-    auto session = make_session(index, std::move(paks), cable, place, slot, m_next_serial, &chosen, link);
+    auto session = make_session(index, std::move(paks), cable, place, slot, m_next_serial, &chosen, link, copy);
     if (!session) return false;
     auto h = std::make_unique<Handheld>();
     h->serial = m_next_serial++;
     h->game = index;
+    h->copy = copy ? copy->copy : 1;
     h->sgb = h->drawn_sgb = chosen.super_game_boy;
     h->sgb_border = m_cfg.sgb_border; // as it starts; a change in Settings reaches the next start
     // Started connected on Gambatte, where it would otherwise be a Super Game Boy: an unplug offers it
@@ -215,16 +225,20 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
-    PV_LOG("Play: %s (save %s) on %s%s, %zu running", g.game.id.c_str(), m_hh.back()->session->save_id().c_str(),
-           chosen.core.c_str(), chosen.super_game_boy ? " as a Super Game Boy" : "", m_hh.size());
+    PV_LOG("Play: %s (save %s) on %s%s, %zu running", app::copies::session_id(g.game.id, m_hh.back()->copy).c_str(),
+           m_hh.back()->session->save_id().c_str(), chosen.core.c_str(), chosen.super_game_boy ? " as a Super Game Boy" : "",
+           m_hh.size());
     return true;
 }
 
 std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::PakCart> paks, bool cable, app::StageSlot place,
                                                     int controller_index, uint64 link_id, app::LaunchPlan* chosen,
-                                                    const LinkStart* link) {
+                                                    const LinkStart* link, const CopyStart* copy) {
     const app::InstalledGame& g = m_games[index];
-    const std::string save_id = m_library->cartridge_save(g.game.id);
+    // A second copy plays the save it was given (picked by the player, kept across a restart); the
+    // first copy plays the cartridge's.
+    const std::string save_id = app::copies::save_to_play(copy, m_library->cartridge_save(g.game.id));
+    const int copy_no = copy ? copy->copy : 1;
     if (m_library->is_locked(save_id)) {
         show_toast(tr(Str::SvLockedToast));
         g_ui.play(Sfx::Error);
@@ -322,7 +336,11 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
         rt.controller_index = controller_index;
         rt.force_mute = m_opts.mute;
         rt.test_channel = m_opts.test_pads && m_opts.mute;
-        rt.account = session_account(); // none in muted runs (an inert one for the checks)
+        // None in muted runs (an inert one for the checks), and none for a second copy: one account
+        // never runs one game twice at once, and an unlock is never counted twice.
+        rt.account = app::copies::account_for_copy(copy_no, session_account());
+        if (!app::copies::copy_gets_account(copy_no)) PV_LOG("Play: %s plays without achievements: they count in one copy at a time",
+                    app::copies::session_id(g.game.id, copy_no).c_str());
         rt.account_live = m_ra_live;
         // Never hardcore on the link core (achievements are off there); a save that was played
         // linked plays in hardcore on mGBA again, as the player chose.
@@ -404,7 +422,9 @@ void HostApp::update_handhelds() {
         const bool cleanly = h.ended && h.ended->end == app::SessionEnd::TurnedOff;
         if (!cleanly && m_pending.waiting()) PV_LOG("a game did not end cleanly: the waiting start is cancelled");
         m_pending.game_ended(cleanly);
-        if (h.ended && !cleanly) m_endings.emplace_back(h.game >= 0 && h.game < (int)m_games.size() ? m_games[h.game].game.id : std::string(), *h.ended);
+        if (h.ended && !cleanly)
+            m_endings.emplace_back(h.game >= 0 && h.game < (int)m_games.size() ? app::copies::session_id(m_games[h.game].game.id, h.copy) : std::string(),
+                                   *h.ended);
         else if (h.ended && !h.ended->backup_error.empty()) show_toast(tr(Str::BackupFailedToast));
         if (m_menu_serial == h.serial) close_handheld_menu();
         if (m_volume_serial == h.serial) close_volume();
@@ -945,6 +965,8 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered,
         lab.rounded(6 * u).draw(game_color(g.game.id));
         const ArtText art_text;
         text_center(u8(app::cart_label(g.game.title).name).uppercased(), 17 * u / g_ui.u, lab.center(), game_label_ink(g.game.id));
+        // A second copy: its number on the label's end, so the two copies are told apart at a glance.
+        if (h.copy >= 2) draw_copy_mark(Vec2{lab.x + lab.w - 13 * u, lab.center().y}, 11 * u, h.copy);
     }
 
     const double r = 24 * u, rb = 72 * u;
@@ -1463,8 +1485,9 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
     if (solo() != &h) out.push_back(screen);
     // A cable that cannot work is shown turned off and says why (its target: the reason): a Game Boy
     // Advance game without gpSP in the runtime, or a link game running without the firewall rule.
-    // A game no other game links with (Trading Card Game: only another copy of itself) has no cable item.
-    const bool has_partner_game = h.game >= 0 && app::link_partner_exists(m_games[h.game].game.id);
+    // A game no other game links with, and that does not link with a copy of itself, has no cable item.
+    const bool has_partner_game =
+        h.game >= 0 && (app::link_partner_exists(m_games[h.game].game.id) || app::link_self(m_games[h.game].game.id));
     if (!has_partner_game) {
     } else if (const app::CableOff off = app::cable_item_off(cable_side(h), have_link_core()); off != app::CableOff::None) {
         out.push_back({MenuItem::CableUnavailable, -1, (uint64)off, tr(off == app::CableOff::NeedsLinkCore ? Str::CableUnavailable : Str::ConnectCable)});
@@ -1478,6 +1501,10 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
                 for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
         }
     }
+    // The Trading Card Games: a second copy, with a save of its own, to duel and trade with over the cable.
+    // With the first copy ended, the one left offers "another" (it would be the first again).
+    if (second_copy_offered(h))
+        out.push_back({MenuItem::SecondCopy, -1, 0, tr(next_copy_of(h.game) == 2 ? Str::CopyItem : Str::CopyItemAnother)});
     out.push_back({MenuItem::Achievements, -1, 0, tr(Str::BcMenuItem)});
     out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
     return out;
@@ -1491,12 +1518,19 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     // The widest label whole: the item inset (12 each side), the icon (12 + 46) and its right padding (12).
     for (const MenuEntry& e : items) w = std::max(w, text_width(e.label, 20) + px(12 + 46 + 12 + 24));
     double item_h = px(52), off_h = px(60), gap = px(10), pad = px(12), sep = px(10);
-    double h_menu = pad * 2 + (items.size() - 1) * (item_h + gap) + sep + off_h;
+    // Two copies of its game run: its name heads the menu ("Trading Card Game (2)"), so the menu says
+    // which copy it belongs to.
+    const bool titled = h.game >= 0 && copies_running(h.game) > 1;
+    const String title = titled ? handheld_name(h.serial) : String();
+    if (titled) w = std::max(w, text_width(title, 20) + px(12 + 34 + 12 + 24));
+    if (h.copy >= 2) w = std::max(w, text_width(tr(Str::CopyAchievementsOff), 14) + px(12 + 46 + 12 + 24));
+    double title_h = titled ? px(44) : 0;
+    double h_menu = pad * 2 + title_h + (items.size() - 1) * (item_h + gap) + sep + off_h;
     // Taller than the page under the top row (many controllers, a small window): its rows shrink to fit.
     const double room = page_h() - px(124) - px(12);
     if (h_menu > room && room > 0) {
         const double k = room / h_menu;
-        item_h *= k, off_h *= k, gap *= k, pad *= k, sep *= k;
+        item_h *= k, off_h *= k, gap *= k, pad *= k, sep *= k, title_h *= k;
         h_menu = room;
     }
     // On the handheld's outer side; it may overlap the shell when space is tight.
@@ -1536,6 +1570,12 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     };
     if (log_now) PV_LOG("menu: %d items, focus on item %d", count, m_menu_item + 1);
     double y = menu.y + pad;
+    if (titled) {
+        if (h.game < (int)m_games.size()) ball_icon(Vec2{menu.x + pad + px(29), y + title_h / 2}, px(10), game_color(m_games[h.game].game.id));
+        const double tx = menu.x + pad + px(46 + 12);
+        log_label(title, text_fit(title, 20, 15, Vec2{tx, y + title_h / 2}, menu.x + menu.w - pad - px(12) - tx, t.ink_muted), open);
+        y += title_h;
+    }
     auto is_own = [&](const DetectedController& c) {
         return h.pad && h.pad->kind == c.kind && h.pad->index == c.index;
     };
@@ -1593,6 +1633,14 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
                     const Vec2 dx{-sx * l * in, 0}, dy{0, -sy * l * in};
                     LineString{corner + dx, corner, corner + dy}.draw(LineStyle::RoundCap, px(2.4), t.ink_muted);
                 }
+        } else if (e.kind == MenuItem::SecondCopy) {
+            // Two cartridges, one behind the other.
+            const Vec2 c{tx + px(17), ir.center().y};
+            for (const double d : {-px(5), px(5)}) {
+                const RectF cart{c.x - px(8) + d, c.y - px(10) - d * 0.4, px(16), px(19)};
+                cart.rounded(px(2.5)).draw(t.surface);
+                cart.rounded(px(2.5)).drawFrame(px(2), t.ink_muted);
+            }
         } else if (e.kind == MenuItem::Achievements) {
             // A medal: a ring with a star.
             const Vec2 c{tx + px(17), ir.center().y};
@@ -1618,7 +1666,13 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             Circle{ir.x + px(28), ir.center().y, px(6)}.draw(t.accent);
         }
         tx += px(46);
-        if (off && item_h >= px(46)) { // greyed, its reason on a small line under the label (the tooltip and toast carry it too)
+        if (e.kind == MenuItem::Achievements && h.copy >= 2 && item_h >= px(46)) {
+            // A second copy plays without achievements: why, on a small line under the item.
+            log_label(e.label, text_fit(e.label, 18, 14, Vec2{tx, ir.center().y - px(10)}, ir.x + ir.w - px(12) - tx, t.ink), open);
+            const String why = tr(Str::CopyAchievementsOff);
+            const RectF wr = text_fit(why, 14, 11, Vec2{tx, ir.center().y + px(12)}, ir.x + ir.w - px(12) - tx, t.ink_muted);
+            if (log_now) PV_LOG("menu item '%s': '%s' under it at %.0f,%.0f,%.0fx%.0f", e.label.toUTF8().c_str(), why.toUTF8().c_str(), wr.x, wr.y, wr.w, wr.h);
+        } else if (off && item_h >= px(46)) { // greyed, its reason on a small line under the label (the tooltip and toast carry it too)
             const String why = tr(e.target == (uint64)app::CableOff::NeedsLinkCore ? Str::CableOffCoreShort : Str::CableOffRuleShort);
             log_label(e.label, text_fit(e.label, 18, 14, Vec2{tx, ir.center().y - px(10)}, ir.x + ir.w - px(12) - tx, t.ink), open);
             dim.reset();
@@ -1652,6 +1706,10 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             g_ui.play(Sfx::Tick);
             break;
         case MenuItem::GbaRestart: restart_gba(h); break;
+        case MenuItem::SecondCopy:
+            close_handheld_menu();
+            open_second_copy(h, "its menu");
+            break;
         case MenuItem::Achievements:
             // The panel shows this game: it becomes the focused one (a fullscreen view goes back to the stage).
             for (int i = 0; i < (int)m_hh.size(); i++)
@@ -1759,7 +1817,7 @@ String HostApp::cable_off_reason(uint64 off) const {
 
 String HostApp::handheld_name(uint64 serial) const {
     for (const auto& h : m_hh)
-        if (h->serial == serial && h->game >= 0) return u8(app::cart_label(m_games[h->game].game.title).name);
+        if (h->serial == serial && h->game >= 0) return copy_name(u8(app::cart_label(m_games[h->game].game.title).name), h->copy);
     return String();
 }
 
@@ -2058,9 +2116,19 @@ void HostApp::draw_cable_menu() {
 
 void HostApp::open_cart_menu(int game) {
     if (game < 0 || game >= (int)m_games.size()) return;
-    // A playing cart focuses its handheld.
-    if (const int h = handheld_of_game(game); h >= 0) {
+    // A playing cart focuses its handheld. One cart stands for both copies of a game: while one of
+    // them has the focus on the stage, the cart passes it to the other (so copy 2 is reached from the
+    // row too); from another page it brings back the copy that had it.
+    if (int h = handheld_of_game(game); h >= 0) {
         if (m_hh[h]->off_t >= 0) return;
+        if (h == m_focus && m_tab == Tab::Library)
+            for (int i = 1; i < (int)m_hh.size(); i++) {
+                const int j = (h + i) % (int)m_hh.size();
+                if (m_hh[(size_t)j]->game == game && m_hh[(size_t)j]->off_t < 0) {
+                    h = j;
+                    break;
+                }
+            }
         if (m_tab != Tab::Library) switch_tab(Tab::Library);
         m_cart_menu = -1;
         close_handheld_menu();

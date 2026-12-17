@@ -216,6 +216,13 @@ public:
     // A new, empty save that goes straight into the game's cartridge. The save
     // that was in it stays in the library.
     SaveEdit create_save(const std::string& game_id, std::string* new_id, std::string* err);
+    // A new, empty save of the game in no cartridge (a second copy of a running game starts on it:
+    // the cartridge keeps the save the first copy is using).
+    SaveEdit create_loose_save(const std::string& game_id, std::string* new_id, std::string* err);
+    // Takes back a save just made that never ran: gone from the library with no trace (no deleted
+    // entry). Refused once it holds bytes or has backups (WrongGame, `err` says so), or is in use or
+    // in a cartridge.
+    SaveEdit discard_new_save(const std::string& save_id, std::string* err);
     // A copy of `file` as a new save in the game's cartridge. It must be a save
     // in the game's format with a good checksum: 32 KiB, and for Gen 2 also with
     // the clock block emulators append (44 or 48 bytes, stored as 48); for Gen 3

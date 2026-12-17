@@ -530,7 +530,7 @@ void HostApp::poll_progress() {
         if (finished && !h->ra_end_seen) {
             changed = take_session_unlocks(*h) || changed; // the last ones, written as it ended
             h->ra_end_seen = true;
-            if (m_ra) m_rp_ran[h->session->game_id()] = ++m_rp_seq;
+            if (m_ra && app::copies::copy_gets_account(h->copy)) m_rp_ran[h->session->game_id()] = ++m_rp_seq; // a second copy played without
             m_played_rev++; // its saves' last play moved (the Trainer Card's Recent)
         }
     }

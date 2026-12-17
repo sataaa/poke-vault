@@ -342,9 +342,11 @@ inline void test_confirmation_and_start_agree() {
                     side.game = 1, side.id = g.id, side.live = true, side.super_game_boy = solo.super_game_boy;
                     side.has_port = solo.link_port, side.cable_possible = solo.cable_after_restart;
                     CHECK_MSG(app::can_take_cable(side), what);
-                    // A partner of its own group: Yellow, or another copy of a trading card game.
+                    // A partner of its own group: Yellow (Gold for Yellow itself: a game whose group does not
+                    // link it with itself never joins a copy of itself), or another copy of a trading card game.
                     app::CableSide partner = yellow;
                     if (g.cable_group != "gb") partner.id = g.id;
+                    else if (g.id == yellow.id) partner.id = "pokegold";
                     const app::RelinkPlan p = app::plan_relink(side, partner);
                     const bool restarts = std::find(p.restart.begin(), p.restart.end(), 1u) != p.restart.end();
                     CHECK_MSG(!p.refused && restarts == cable.from_sgb && p.plug_now == !cable.from_sgb, what);
