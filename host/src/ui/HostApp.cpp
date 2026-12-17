@@ -649,7 +649,7 @@ void HostApp::run_frame() {
     m_tab_t += dt;
     m_modal_t += dt;
     m_menu_t += dt;
-    for (const uint64 id : m_toasts.step(m_toast_hold >= 0 ? 0.0 : dt, m_toast_places))
+    for (const uint64 id : m_toasts.step(m_toast_hold >= 0 ? 0.0 : dt, m_toast_placed))
         if (id == m_undo_toast) m_undo = UndoKind::None, m_undo_toast = 0; // its Undo goes with it
     play_unlock_cues();
     if (m_copied_t >= 0) m_copied_t += dt;
@@ -1219,6 +1219,11 @@ void HostApp::run_then_open(bool setup) {
         // The unlock toasts shown stop at that moment of their motion (ms), for pictures of it.
         m_toast_hold = std::max(0.0, std::atof(tab.c_str() + 11) / 1000.0);
         PV_LOG("--then-open %s: unlock toasts held at %.0f ms", tab.c_str(), m_toast_hold * 1000);
+    } else if (test && tab.rfind("toast-margin-", 0) == 0) {
+        // The fullscreen margin taken as this many px a side (-1: as the screen leaves it), for pictures
+        // of the forms a thinner screen gets.
+        m_toast_margin_px = tab == "toast-margin-off" ? -1 : std::atof(tab.c_str() + 13);
+        PV_LOG("--then-open %s: the fullscreen margin taken as %.0f px a side", tab.c_str(), m_toast_margin_px);
     } else if (test && tab == "toast-run") {
         m_toast_hold = -1;
         m_toast_hold_logged = -2;
@@ -3280,7 +3285,7 @@ void HostApp::draw_modal() {
 
 namespace {
 
-// An unlock's toast that plays its moment: one with its badge, or a celebration.
+// An unlock's toast that plays its moment: one with its badge, or a celebration (else a star).
 bool plays_moment(const app::toast::Toast& t) {
     return t.kind == app::toast::Kind::Unlock && !t.summary && (!t.badge.empty() || t.celebration);
 }
@@ -3291,6 +3296,7 @@ MomentToast moment_words(const app::toast::Toast& t) {
     m.detail = Unicode::FromUTF8(t.detail);
     m.message2 = Unicode::FromUTF8(t.message2);
     m.detail2 = Unicode::FromUTF8(t.detail2);
+    m.description = Unicode::FromUTF8(t.description);
     m.to = t.total > 0 ? (double)t.of / t.total : 0;
     m.from = t.total > 0 ? (double)std::max(0, t.of - 1) / t.total : 0;
     m.pin = t.moment == (int)app::moments::Moment::Beaten;
@@ -3301,11 +3307,16 @@ MomentToast moment_words(const app::toast::Toast& t) {
 // Its moment's clock: from the end of its fade-in.
 double moment_t(const app::toast::Toast& t) { return t.t - app::toast::kFadeIn; }
 
+ToastForm form_of(const app::toast::Level& lv, double room) {
+    return ToastForm{room, lv.narrow, lv.small_desc, lv.wide_column, lv.terse, lv.thin};
+}
+
 } // namespace
 
 void HostApp::play_unlock_cues() {
     namespace mo = app::moments;
-    for (int i = 0; i < (int)m_toasts.shown.size() && i < m_toast_places; i++) {
+    for (int i = 0; i < (int)m_toasts.shown.size() && i < (int)m_toast_placed.size(); i++) {
+        if (!m_toast_placed[(size_t)i]) continue;
         app::toast::Toast& tt = m_toasts.shown[(size_t)i];
         if (tt.kind != app::toast::Kind::Unlock) continue;
         if (m_toast_hold >= 0) tt.t = std::min(tt.len - 0.01, app::toast::kFadeIn + m_toast_hold); // checks: pinned
@@ -3334,14 +3345,15 @@ app::toast::Toast HostApp::fullscreen_summary(int count) const {
 }
 
 // Where the shown toasts go: stacked at the top of the stage (under it the game pictures stay
-// clear) or above the hint band of a page; in one game's fullscreen view, smaller, in the black
-// margin beside the picture. With no margin, unlocks are held (never over the picture) and summed
-// up in one toast back on the stage; other toasts wait for it.
+// clear) or above the hint band of a page; in one game's fullscreen view, in the black margin beside
+// the picture, the largest form that fits (full size, smaller, then narrow with the picture on top).
+// Each toast is as tall as its words need. With no margin, unlocks are held (never over the
+// picture) and summed up in one toast back on the stage; other toasts wait for it.
 void HostApp::lay_out_toasts() {
     using app::toast::Kind;
     m_toast_at.clear();
-    m_toast_scale = 1;
-    m_toast_cap = 0;
+    m_toast_level = {};
+    m_toast_room = 0;
     const Handheld* sh = m_onboarding ? nullptr : solo();
     if (!sh && m_toasts.holding()) {
         // Back on the stage: one held unlock as it was, more summed up (and the celebrations among them).
@@ -3351,24 +3363,24 @@ void HostApp::lay_out_toasts() {
         PV_LOG("toasts: %d unlock(s) held in fullscreen, back on the stage %s", n, toasts == 1 ? "as it was" : "summed up in one toast");
         m_toasts_held_logged = false;
     }
-    // Their sizes as drawn at layout scale k (the text keeps its floor).
+    // Their sizes in a form (the text keeps its floor; a toast with no such form is 0 wide).
     // `unlocks`: only the unlocks shown (not a summary), measured by themselves.
-    auto sizes_at = [&](double k, bool unlocks = false) {
-        const ScopedLayoutScale scale{k};
+    auto sizes_at = [&](const app::toast::Level& lv, double room, bool unlocks = false) {
+        const ScopedLayoutScale scale{lv.k};
+        const ScopedToastForm form{form_of(lv, room)};
         std::vector<std::pair<double, double>> sizes;
         for (const app::toast::Toast& tt : m_toasts.shown) {
             if (unlocks && (tt.kind != Kind::Unlock || tt.summary)) continue;
             const String msg = u8(tt.message), det = u8(tt.detail);
             SizeF sz = tt.kind == Kind::Undo     ? action_toast_size(msg, tr(Str::Undo))
                        : tt.kind == Kind::Plain  ? toast_size(msg)
-                       : plays_moment(tt)        ? moment_toast_size(moment_words(tt))
-                       : tt.kind == Kind::Unlock ? unlock_toast_size(msg, det, false)
+                       : tt.kind == Kind::Unlock ? moment_toast_size(moment_words(tt))
                                                  : link_toast_size(msg, det);
+            if (lv.thin && (tt.kind != Kind::Unlock || tt.summary)) sz = {0, 0}; // only an unlock has a thin form
             sizes.push_back({sz.x, sz.y});
         }
         return sizes;
     };
-    const std::vector<std::pair<double, double>> sizes = sizes_at(1);
     // The game pictures drawn now (in one game's fullscreen view, only that one).
     std::vector<app::toast::Box> avoid;
     for (const auto& h : m_hh) {
@@ -3380,81 +3392,113 @@ void HostApp::lay_out_toasts() {
     }
     const double W = page_w(), H = page_h(), gap = px(10);
     std::vector<app::toast::Box> at;
+    std::vector<bool> placed;                                    // set when only some of them show
+    std::vector<app::toast::Box> aligned(m_toasts.shown.size()); // their places, by index
+    std::vector<std::pair<double, double>> sizes = sizes_at({}, 0);
     if (sh) {
-        // Fullscreen: the black margin beside the picture, laid out smaller (the text no smaller than
-        // the floor), or none at all when even that does not fit.
+        // Fullscreen: the black margin beside the picture, or none at all when even the narrow form
+        // does not fit.
         const RectF scr = sh->last_screen;
         if (scr.w > 0) {
-            const app::toast::Box pic{scr.x, scr.y, scr.w, scr.h};
-            // An unlock's words may be cut to the margin's width (its badge and title still show): sized
-            // for the widest side band at about 70 %, then kept within the band chosen.
-            const double band = std::max(scr.x, W - scr.x - scr.w) - 2 * px(12);
-            struct Fit {
-                std::vector<app::toast::Box> at;
-                double k = 1, cap = 0;
-                app::toast::Margin mg;
-                std::vector<std::pair<double, double>> wanted;
-            };
-            auto in_margin = [&](bool unlocks) {
-                Fit f;
-                {
-                    const ScopedToastCap cap{band / 0.7};
-                    f.wanted = sizes_at(1, unlocks);
+            app::toast::Box pic{scr.x, scr.y, scr.w, scr.h};
+            if (m_toast_margin_px >= 0 && pic.x > m_toast_margin_px) {
+                // Checks: a thinner margin than this screen leaves (the picture taken as wider).
+                pic.w += 2 * (pic.x - m_toast_margin_px);
+                pic.x = m_toast_margin_px;
+            }
+            const double narrow_least = app::toastlayout::kNarrowLeast * std::max(1.0, g_ui.display);
+            // The form is worked out again only when the toasts, the page or the picture change.
+            auto fit_for = [&](bool unlocks) -> const app::toast::MarginFit& {
+                char nums[160];
+                snprintf(nums, sizeof nums, "%d|%.1f,%.1f|%.4f,%.4f|%.1f,%.1f,%.1f,%.1f|", unlocks, W, H, g_ui.u, g_ui.display, pic.x, pic.y, pic.w, pic.h);
+                std::string sig = nums;
+                for (const auto& t : m_toasts.shown) sig += std::to_string(t.id) + (t.summary ? "s," : ",");
+                FitMemo& memo = unlocks ? m_fit_unlocks : m_fit_all;
+                if (memo.sig != sig) {
+                    memo.sig = sig;
+                    memo.fit = app::toast::margin_fit([&](const app::toast::Level& lv, double room) { return sizes_at(lv, room, unlocks); }, {0, 0, W, H},
+                                                      pic, px(12), std::max(4.0, px(4)), narrow_least, px(app::toastlayout::kNarrowMost));
                 }
-                if (f.wanted.empty()) return f;
-                f.mg = app::toast::fullscreen_margin(f.wanted, {0, 0, W, H}, pic, px(12));
-                // The text does not shrink exactly with the boxes (its pixel sizes round): measured
-                // again at the scale, and a little smaller until it fits, never below the least scale.
-                const ScopedToastCap cap{f.mg.inner.w};
-                for (double k = f.mg.scale; k >= app::toast::kMinMarginScale && f.at.empty();) {
-                    const auto scaled = sizes_at(k, unlocks);
-                    f.at = app::toast::stack(scaled, f.mg.inner.x + f.mg.inner.w / 2, f.mg.inner.y, 1, gap * k, avoid, f.mg.inner);
-                    if (!f.at.empty()) {
-                        f.k = k;
-                        f.cap = f.mg.inner.w;
-                        break;
+                return memo.fit;
+            };
+            static const app::toast::MarginFit none;
+            const app::toast::MarginFit& all = m_toasts.shown.empty() ? none : fit_for(false);
+            if (all.ok) {
+                sizes = sizes_at(all.level, all.room);
+                at = app::toast::stack(sizes, all.inner.x + all.inner.w / 2, all.inner.y, 1, gap * all.level.k, avoid, all.inner);
+                if (!at.empty()) {
+                    m_toast_level = all.level;
+                    m_toast_room = all.room;
+                }
+            }
+            if (at.empty() && !m_toasts.shown.empty()) {
+                // Not all of them fit (a plain or Undo toast has no narrow form): the unlocks alone, the
+                // others wait for the stage (an Undo's offer still runs out).
+                const app::toast::MarginFit& unl = fit_for(true);
+                if (unl.ok) {
+                    const auto usizes = sizes_at(unl.level, unl.room, true);
+                    const auto uat = app::toast::stack(usizes, unl.inner.x + unl.inner.w / 2, unl.inner.y, 1, gap * unl.level.k, avoid, unl.inner);
+                    if (!uat.empty()) {
+                        m_toast_level = unl.level;
+                        m_toast_room = unl.room;
+                        placed = app::toast::placed_toasts(m_toasts.shown, false, true);
+                        // Each unlock in turn takes the next place; past the column's end they wait.
+                        size_t k = 0;
+                        for (size_t i = 0; i < placed.size(); i++) {
+                            if (!placed[i]) continue;
+                            if (k < uat.size()) aligned[i] = uat[k++];
+                            else placed[i] = false;
+                        }
                     }
-                    double w = 0, h = 0;
-                    for (const auto& [sw, sh2] : scaled) w = std::max(w, sw), h = std::max(h, sh2);
-                    const double fit = std::min(f.mg.inner.w / std::max(w, 1.0), f.mg.inner.h / std::max(h, 1.0));
-                    k = fit < 1 ? k * fit * 0.99 : k * 0.95;
                 }
-                return f;
-            };
-            const Fit all = in_margin(false);
-            at = all.at;
-            if (!at.empty()) {
-                m_toast_scale = all.k;
-                m_toast_cap = all.cap;
             }
             // Held only when an unlock shown, measured by itself, finds no margin (a link or Undo
             // toast with no room never holds them). One queued this frame is measured next frame.
-            const Fit unl = at.empty() ? in_margin(true) : Fit{};
-            const auto& wanted = unl.wanted;
-            const auto& mg = unl.mg;
-            if (at.empty() && app::toast::hold_wanted(m_toasts.shown, !unl.at.empty())) {
+            const bool unlocks_fit = !at.empty() || fit_for(true).ok;
+            if (at.empty() && !unlocks_fit && app::toast::hold_wanted(m_toasts.shown, unlocks_fit)) {
                 // No margin holds them: the unlocks are held for the stage (the tab counts them).
+                const auto wanted = sizes_at({app::toast::kMinMarginScale, true, true}, narrow_least, true);
                 const int n = m_toasts.hold_unlocks();
                 if (n > 0 || (m_toasts.holding() && !m_toasts_held_logged)) {
                     double w0 = 0, h0 = 0;
                     for (const auto& [sw, sh2] : wanted) w0 = std::max(w0, sw), h0 = std::max(h0, sh2);
                     PV_LOG("toasts: %d unlock(s) held while one game fills the screen with no margin (%d held in all; picture %.0f,%.0f,%.0fx%.0f, "
-                           "widest band %.0f px, toast %.0fx%.0f, margin scale %.2f)",
-                           n, m_toasts.held_count(), scr.x, scr.y, scr.w, scr.h, band, w0, h0, mg.scale);
+                           "widest band %.0f px, the narrow toast %.0fx%.0f needs %.0f px)",
+                           n, m_toasts.held_count(), scr.x, scr.y, scr.w, scr.h, std::max(scr.x, W - scr.x - scr.w), w0, h0, narrow_least);
                     m_toasts_held_logged = true;
                 }
             }
         }
-    } else if (running() && !m_onboarding) {
-        at = app::toast::stack(sizes, W / 2, px(16), 1, gap, avoid, {0, 0, W, H});
     } else {
-        const double bottom = m_onboarding ? H - px(46) : content_bottom() - px(16);
-        at = app::toast::stack(sizes, W / 2, bottom, -1, gap, avoid, {0, 0, W, H});
+        // The stage (from the top) or a page (from above the hint band): as they are, else with the
+        // words' column as wide as the page (fewer lines), so the first one always finds a place.
+        const bool top = running() && !m_onboarding;
+        const double first = top ? px(16) : m_onboarding ? H - px(46) : content_bottom() - px(16);
+        for (const app::toast::Level& lv : app::toast::stage_levels()) {
+            if (!(lv == app::toast::Level{})) sizes = sizes_at(lv, 0);
+            at = app::toast::stack(sizes, W / 2, first, top ? 1 : -1, gap, avoid, {0, 0, W, H});
+            if (!at.empty() || m_toasts.shown.empty()) {
+                m_toast_level = lv;
+                break;
+            }
+        }
+        if (at.empty()) m_toast_level = {};
     }
-    for (const auto& b : at) m_toast_at.push_back(RectF{b.x, b.y, b.w, b.h});
-    m_toast_places = (int)m_toast_at.size();
+    // Where each shown toast goes (an empty place: it waits).
+    if (placed.empty()) {
+        placed.assign(m_toasts.shown.size(), false);
+        for (size_t i = 0; i < at.size() && i < placed.size(); i++) placed[i] = true, aligned[i] = at[i];
+    }
+    if (sh && m_toast_level.thin)
+        for (size_t i = 0; i < placed.size() && i < m_toasts.shown.size(); i++)
+            if (placed[i] && m_toasts.keep_for_stage(m_toasts.shown[i]))
+                PV_LOG("toasts: an unlock shown thin in the fullscreen margin is kept for the stage, whole (%d kept)", m_toasts.held_count());
+    m_toast_at.assign(m_toasts.shown.size(), RectF{});
+    for (size_t i = 0; i < placed.size() && i < m_toast_at.size(); i++)
+        if (placed[i]) m_toast_at[i] = RectF{aligned[i].x, aligned[i].y, aligned[i].w, aligned[i].h};
+    m_toast_placed = placed;
     // For the checks: toasts that wait (no place clear of the game pictures, or no margin holds them).
-    const bool waits = !m_toasts.shown.empty() && at.empty();
+    const bool waits = !m_toasts.shown.empty() && std::none_of(placed.begin(), placed.end(), [](bool b) { return b; });
     if (waits && !m_toast_wait_logged) {
         double w = 0, h = 0;
         for (const auto& [sw, sh2] : sizes) w = std::max(w, sw), h = std::max(h, sh2);
@@ -3469,9 +3513,9 @@ void HostApp::lay_out_toasts() {
 RectF HostApp::undo_button_rect() const {
     for (size_t i = 0; i < m_toasts.shown.size() && i < m_toast_at.size(); i++) {
         const app::toast::Toast& tt = m_toasts.shown[i];
-        if (tt.kind != app::toast::Kind::Undo) continue;
+        if (tt.kind != app::toast::Kind::Undo || m_toast_at[i].w <= 0) continue;
         const RectF& r = m_toast_at[i];
-        const ScopedLayoutScale scale{m_toast_scale};
+        const ScopedLayoutScale scale{m_toast_level.k};
         return action_toast_button(u8(tt.message), tr(Str::Undo), Vec2{r.center().x, r.y});
     }
     return {};
@@ -3479,7 +3523,7 @@ RectF HostApp::undo_button_rect() const {
 
 RectF HostApp::summary_toast_rect() const {
     for (size_t i = 0; i < m_toasts.shown.size() && i < m_toast_at.size(); i++)
-        if (m_toasts.shown[i].summary) return m_toast_at[i];
+        if (m_toasts.shown[i].summary && m_toast_at[i].w > 0) return m_toast_at[i];
     return {};
 }
 
@@ -3488,8 +3532,8 @@ void HostApp::draw_toast() {
     namespace mo = app::moments;
     bool undo_now = false; // the Undo pill pressed: undone once every toast of the frame is drawn
     bool open_now = false; // the fullscreen summary pressed: the panel opens once they are drawn
-    const ScopedLayoutScale scale{m_toast_scale};
-    const ScopedToastCap cap{m_toast_cap};
+    const ScopedLayoutScale scale{m_toast_level.k};
+    const ScopedToastForm form{form_of(m_toast_level, m_toast_room)};
     // Drawing clipped to a toast (the pin dropping in, the stars), where it shows on the page.
     auto clipped = [](const RectF& r, const auto& draw) {
         const Rect old = Graphics2D::GetScissorRect();
@@ -3502,6 +3546,7 @@ void HostApp::draw_toast() {
     for (size_t i = 0; i < m_toasts.shown.size() && i < m_toast_at.size(); i++) {
         app::toast::Toast& tt = m_toasts.shown[i];
         const RectF& place = m_toast_at[i];
+        if (place.w <= 0) continue; // it waits (a thin margin holds only the unlocks)
         const Vec2 top{place.center().x, place.y};
         // Checks: a moment pinned this frame shows (and is described) at once.
         if (m_toast_hold >= 0 && tt.kind == Kind::Unlock) tt.t = std::min(tt.len - 0.01, app::toast::kFadeIn + m_toast_hold);
@@ -3531,39 +3576,43 @@ void HostApp::draw_toast() {
             const RectF r = moment_toast(moment_words(tt), a, top, look.line, look.bar, [&](const RectF& pic, const RectF& whole) {
                 draw_badge_moment(pic, b, look, tt.game);
                 const Theme& th = T();
+                // The pin and the stars scale with the picture (smaller in a narrow margin).
+                const double q = pic.w / px(64);
+                auto qx = [&](double v) { return px(v) * q; };
                 if (look.pin >= 0) {
                     // The pin drops in at the top right corner and lands with the seat click.
                     clipped(whole, [&] {
-                        const Vec2 rest{whole.x + whole.w - px(36), whole.y + px(34)};
-                        const Vec2 head = rest.movedBy(0, -px(48) * (1 - ease_out(look.pin)));
-                        Line{head, head.movedBy(-px(6), px(18))}.draw(LineStyle::RoundCap, px(3), th.toast_muted);
-                        Circle{head.movedBy(px(1), px(3)), px(10)}.draw(ColorF{0, 0, 0, 0.3});
-                        Circle{head, px(10)}.draw(th.accent);
-                        Circle{head.movedBy(-px(3), -px(3)), px(3)}.draw(ColorF{1, 1, 1, 0.7});
+                        const Vec2 rest{whole.x + whole.w - qx(36), whole.y + qx(34)};
+                        const Vec2 head = rest.movedBy(0, -qx(48) * (1 - ease_out(look.pin)));
+                        Line{head, head.movedBy(-qx(6), qx(18))}.draw(LineStyle::RoundCap, qx(3), th.toast_muted);
+                        Circle{head.movedBy(qx(1), qx(3)), qx(10)}.draw(ColorF{0, 0, 0, 0.3});
+                        Circle{head, qx(10)}.draw(th.accent);
+                        Circle{head.movedBy(-qx(3), -qx(3)), qx(3)}.draw(ColorF{1, 1, 1, 0.7});
                     });
                 }
                 if (look.stars >= 0) {
                     // Six small stars out of the ball, inside the toast.
                     clipped(whole, [&] {
                         const double p = look.stars, d = pic.w * (0.5 + 0.8 * ease_out(p));
-                        const RectF room = whole.stretched(-px(8));
+                        const RectF room = whole.stretched(-qx(8));
                         for (int s2 = 0; s2 < 6; s2++) {
                             const double ang = (-75.0 + s2 * 60.0) * Math::Pi / 180.0;
                             Vec2 c = pic.center() + Vec2{std::cos(ang), std::sin(ang)} * d;
                             c.x = std::clamp(c.x, room.x, room.x + room.w);
                             c.y = std::clamp(c.y, room.y, room.y + room.h);
-                            Shape2D::Star(px(8) * (1 - 0.4 * p), c, p * 1.5).draw(with_alpha(s2 % 2 ? th.focus : th.toast_ink, 1 - p));
+                            Shape2D::Star(qx(8) * (1 - 0.4 * p), c, p * 1.5).draw(with_alpha(s2 % 2 ? th.focus : th.toast_ink, 1 - p));
                         }
                     });
                 }
             });
             (void)r;
         } else if (tt.kind == Kind::Unlock) {
-            unlock_toast(msg, det, a, top);
+            // No badge to turn over (several in one, a summary, no list yet): a star.
+            moment_toast(moment_words(tt), a, top, 0, 0, [](const RectF& pic, const RectF&) { unlock_star(pic); });
             if (tt.summary) {
                 // Unlocks held in fullscreen, summed up: a press opens the panel.
                 const Feel& f = m_summary_feel;
-                if (f.hover > 0) place.rounded(place.h / 2).drawFrame(px(2), 0, with_alpha(T().toast_ink, 0.5 * f.hover * a));
+                if (f.hover > 0) place.rounded(moment_toast_layout(moment_words(tt)).corner).drawFrame(px(2), 0, with_alpha(T().toast_ink, 0.5 * f.hover * a));
                 if (f.over) {
                     Cursor::RequestStyle(CursorStyle::Hand);
                     tooltip_offer(tipkey::kSummaryToast, place, tr(Str::RaFsSummaryTip), false);
@@ -3590,8 +3639,22 @@ void HostApp::draw_toast() {
                                : tt.kind == Kind::Unlock && !tt.badge.empty() ? (tt.hardcore ? "achievement toast (hardcore, with its badge)" : "achievement toast (softcore, with its badge)")
                                : tt.kind == Kind::Unlock                      ? "achievement toast"
                                                                               : "toast";
-            char size[64] = "";
-            if (m_toast_scale < 1) snprintf(size, sizeof size, ", fullscreen margin at %.0f %%, text %.1f px", m_toast_scale * 100, text_px(20));
+            char size[256] = "";
+            if (solo())
+                snprintf(size, sizeof size, ", fullscreen margin at %.0f %% (%s form%s), text %.1f px", m_toast_level.k * 100,
+                         m_toast_level.thin ? "thin" : m_toast_level.narrow ? "narrow" : "wide", m_toast_level.small_desc ? ", description smaller" : "", text_px(20));
+            else if (!(m_toast_level == app::toast::Level{}))
+                snprintf(size, sizeof size, ", %s", m_toast_level.terse ? "description left out" : "words in a wider column");
+            if (tt.kind == Kind::Unlock) {
+                // How its words show: whole (wrapped, never cut).
+                const app::toastlayout::Layout l = moment_toast_layout(moment_words(tt));
+                const size_t lines = std::max(l.title.lines.size(), l.title.lines2.size()) + l.desc.lines.size() + std::max(l.note.lines.size(), l.note.lines2.size());
+                const size_t n = strlen(size);
+                const bool dropped = m_toast_level.terse && !tt.description.empty();
+                const bool thin = m_toast_level.thin && solo();
+                snprintf(size + n, sizeof size - n, "; %zu line(s) of words%s, %s", lines, tt.description.empty() || dropped || thin ? "" : " with its description",
+                         thin ? "title's start only, whole back on the stage" : dropped ? "DESCRIPTION LEFT OUT" : moment_toast_whole(moment_words(tt)) ? "all whole" : "WORDS CUT");
+            }
             const std::string moment = tt.kind == Kind::Unlock && !tt.summary ? std::string("; moment ") + app::moments::moment_name((app::moments::Moment)tt.moment) : "";
             PV_LOG("%s '%s' at %.0f,%.0f,%.0fx%.0f (place %zu of %zu%s); game screens%s; %s%s%s", kind, tt.quiet ? "(not logged)" : tt.message.c_str(), place.x, place.y,
                    place.w, place.h, i + 1, m_toasts.shown.size(), size, screens.empty() ? " none" : screens.c_str(),

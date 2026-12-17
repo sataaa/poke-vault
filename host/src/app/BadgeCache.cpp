@@ -18,6 +18,16 @@ std::string badge_key(const std::string& name) {
     return name;
 }
 
+std::vector<std::pair<std::string, std::string>> merge_wants(const std::vector<std::pair<std::string, std::string>>& first,
+                                                             const std::vector<std::pair<std::string, std::string>>& then) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::set<std::string> seen;
+    for (const auto* v : {&first, &then})
+        for (const auto& w : *v)
+            if (!w.first.empty() && !w.second.empty() && seen.insert(w.first).second) out.push_back(w);
+    return out;
+}
+
 std::string badge_url(const cheevos::Achievement& a, bool loopback_ok) {
     const std::string& u = a.badge_url;
     if (u.rfind("https://media.retroachievements.org/", 0) == 0) return u;

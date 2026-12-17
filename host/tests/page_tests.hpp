@@ -71,7 +71,7 @@ inline void test_toast_queue() {
     q.show({0, Kind::Link, "Link cable connected", "Red ⇄ Blue", 2.6});
     // An unlock waits: both places are taken.
     auto many = [](int n) { return std::to_string(n) + " achievements unlocked"; };
-    q.queue_unlock({0, Kind::Unlock, "Achievement unlocked: First", "Red", 4}, many);
+    q.queue_unlock({0, Kind::Unlock, "First", "Red", 4}, many);
     q.step(0.1, 2);
     CHECK(q.shown.size() == 2 && q.waiting.size() == 1 && q.undo());
     // The link toast ends: the unlock comes in; the Undo stays.
@@ -88,7 +88,7 @@ inline void test_toast_queue() {
     Queue w;
     w.show({0, Kind::Undo, "a", "", 6});
     w.show({0, Kind::Plain, "b", "", 6});
-    for (int i = 0; i < 6; i++) w.queue_unlock({0, Kind::Unlock, "Achievement unlocked: " + std::to_string(i), "Red", 4}, many);
+    for (int i = 0; i < 6; i++) w.queue_unlock({0, Kind::Unlock, "" + std::to_string(i), "Red", 4}, many);
     CHECK(w.waiting.size() == 3 && w.waiting.back().message == "4 achievements unlocked");
     // Held (no place now: fullscreen without a margin, a place over a game picture): no ageing.
     Queue h;
@@ -110,14 +110,14 @@ inline void test_toast_queue() {
     // An unlock pushed back out of its place keeps the waiting list at kMaxWaiting: it is counted.
     Queue e;
     e.show({0, Kind::Plain, "x", "", 6});
-    e.queue_unlock({0, Kind::Unlock, "Achievement unlocked: A", "Red", 4}, many);
+    e.queue_unlock({0, Kind::Unlock, "A", "Red", 4}, many);
     e.step(0.1, 2); // A shows beside x
     CHECK(e.shown.size() == 2 && e.shown[1].kind == Kind::Unlock && e.waiting.empty());
-    for (int i = 0; i < 3; i++) e.queue_unlock({0, Kind::Unlock, "Achievement unlocked: " + std::to_string(i), "Red", 4}, many);
+    for (int i = 0; i < 3; i++) e.queue_unlock({0, Kind::Unlock, "" + std::to_string(i), "Red", 4}, many);
     CHECK(e.waiting.size() == 3);
     e.show({0, Kind::Plain, "y", "", 6}); // takes the place of x (the oldest)... then of A
     e.show({0, Kind::Plain, "z", "", 6});
-    CHECK((int)e.waiting.size() == app::toast::kMaxWaiting && e.waiting.front().message == "Achievement unlocked: A");
+    CHECK((int)e.waiting.size() == app::toast::kMaxWaiting && e.waiting.front().message == "A");
     int counted = 0;
     for (const Toast& w2 : e.waiting) counted += w2.count;
     CHECK(counted == 4 && e.waiting.back().message == "2 achievements unlocked");
@@ -154,17 +154,27 @@ inline void test_toast_places() {
     // A page: from above the hint band up.
     at = app::toast::stack(two, 640, 670, -1, 7, {}, page);
     CHECK(at.size() == 2 && at[0].y == 670 - 59 && at[1].y == 670 - 59 - 7 - 43);
-    // A game alone in fullscreen: the widest black margin, the toasts smaller when they must be.
+    // A game alone in fullscreen: the widest black margin, the toasts smaller when they must be
+    // (their sizes scale with the form's k here).
     const Box screen{0, 0, 1920, 1080};
-    auto mg = app::toast::fullscreen_margin(two, screen, {240, 0, 1440, 1080}, 12); // 4:3 picture, 240 px each side:
-    CHECK(mg.scale == 0);                                                          // 54 %, too small: they wait
-    mg = app::toast::fullscreen_margin(two, screen, {320, 0, 1280, 1080}, 12); // 320 px each side: 74 %
-    CHECK(std::abs(mg.scale - 296.0 / 400) < 1e-9 && mg.inner.x == 12 && mg.inner.y == 12);
-    mg = app::toast::fullscreen_margin(two, screen, {0, 0, 1920, 1080}, 12); // the picture fills the screen: they wait
-    CHECK(mg.scale == 0);
-    mg = app::toast::fullscreen_margin(two, screen, {420, 140, 1080, 800}, 12); // room above it: full size
-    CHECK(mg.scale == 1 && mg.inner.y == 12);
-    CHECK(app::toast::fullscreen_margin({}, screen, {420, 140, 1080, 800}, 12).scale == 0);
+    auto scaled = [&](const app::toast::Level& lv, double) {
+        std::vector<std::pair<double, double>> v;
+        if (lv.thin) return std::vector<std::pair<double, double>>{}; // this test's toasts have no thin form
+        for (const auto& [w, h] : two) v.push_back({lv.narrow ? 0.0 : w * lv.k, h * lv.k});
+        return v;
+    };
+    auto mg = app::toast::margin_fit(scaled, screen, {240, 0, 1440, 1080}, 12, 4, 48, 220); // 240 px each side: 54 %, too small
+    CHECK(!mg.ok);
+    mg = app::toast::margin_fit(scaled, screen, {250, 0, 1420, 1080}, 12, 4, 48, 220); // 250 px each side: 55 %
+    CHECK(mg.ok && mg.level.k == app::toast::kMinMarginScale && mg.inner.x == 12 && mg.inner.y == 12);
+    mg = app::toast::margin_fit(scaled, screen, {320, 0, 1280, 1080}, 12, 4, 48, 220); // 320 px each side: 70 %
+    CHECK(mg.ok && mg.level.k == 0.7);
+    mg = app::toast::margin_fit(scaled, screen, {0, 0, 1920, 1080}, 12, 4, 48, 220); // the picture fills the screen: they wait
+    CHECK(!mg.ok);
+    mg = app::toast::margin_fit(scaled, screen, {420, 140, 1080, 800}, 12, 4, 48, 220); // room beside it: full size
+    CHECK(mg.ok && mg.level.k == 1 && mg.inner.y == 12);
+    mg = app::toast::margin_fit(scaled, screen, {150, 0, 1620, 1080}, 12, 4, 48, 220); // 150 px: no narrow form, none
+    CHECK(!mg.ok);
     // In the margin the toasts are laid out at scale k: the boxes shrink with k, the text never
     // below the floor (a toast's 20 px text at 1280x720 and 55 %: 14 px, not 7.3).
     for (double k : {app::toast::kMinMarginScale, 0.7, 1.0})

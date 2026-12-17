@@ -1128,12 +1128,128 @@ namespace {
 double two_line_h() { return std::max(px(88), line_height(24) + line_height(20) + px(24)); }
 } // namespace
 
+namespace {
+
+// The toast words' layout as the font measures them, kept for the frames that ask again (the same
+// words at the same form are laid out once).
+const app::toastlayout::Layout& laid_out(const app::toastlayout::Words& w) {
+    namespace tl = app::toastlayout;
+    tl::Shape sh;
+    sh.u = g_ui.u;
+    sh.display = g_ui.display;
+    sh.room = g_toast_form.room > 0 ? g_toast_form.room : page_w() - px(48);
+    sh.narrow = g_toast_form.narrow;
+    sh.small_desc = g_toast_form.small_desc;
+    sh.terse = g_toast_form.terse;
+    sh.thin = g_toast_form.thin;
+    if (g_toast_form.wide_column) sh.column_most = 1e6;
+    std::string key;
+    for (const std::string* t : {&w.title, &w.title2, &w.description, &w.note, &w.note2}) key += *t + '\x1f';
+    char nums[160];
+    snprintf(nums, sizeof nums, "%d%d%d|%.4f|%.4f|%.2f|%d%d%d|%.1f|%.2f", w.bar, w.pin, w.burst, sh.u, sh.display, sh.room, sh.narrow, sh.small_desc,
+             sh.thin, sh.column_most, sh.terse ? 1.0 : 0.0);
+    key += nums;
+    // The font and the words' language are part of it (a layout is only good for the font that measured it).
+    snprintf(nums, sizeof nums, "|%p|%p|", (const void*)g_ui.font_ptr.get(), (const void*)g_ui.fallback_ptr.get());
+    key += nums + tr(Str::BcToastAll).toUTF8();
+    static std::unordered_map<std::string, tl::Layout> kept;
+    static uint64 frame = ~uint64{0};
+    if (const auto it = kept.find(key); it != kept.end()) return it->second;
+    // Emptied at most once a frame, so a layout handed out this frame stays good until the next.
+    if (kept.size() > 256 && frame != Scene::FrameCount()) kept.clear();
+    frame = Scene::FrameCount();
+    tl::Measure m;
+    m.width = [](const std::string& t, double size) { return glyphs(Unicode::FromUTF8(t)).region(size).w; };
+    m.line = [](double size) { return g_ui.font().height(size); };
+    return kept[key] = tl::lay_out(w, sh, m);
+}
+
+app::toastlayout::Words words_of(const MomentToast& m) {
+    app::toastlayout::Words w;
+    w.title = m.message.toUTF8();
+    w.title2 = m.message2 == m.message ? std::string() : m.message2.toUTF8();
+    w.description = m.description.toUTF8();
+    w.note = m.detail.toUTF8();
+    w.note2 = m.detail2.toUTF8();
+    w.bar = m.to > 0;
+    w.pin = m.pin;
+    w.burst = m.burst;
+    return w;
+}
+
+// A laid-out toast drawn with its top centre at `at`: the band, the picture, the words (a
+// celebration's crossfading in as `line` goes 0..1), the bar.
+RectF draw_laid(const app::toastlayout::Layout& l, double alpha, const Vec2& at, double line, double from, double to, double bar,
+                const std::function<void(const RectF&, const RectF&)>& picture) {
+    const RectF r{at.x - l.w / 2, at.y, l.w, l.h};
+    if (alpha <= 0) return r;
+    const Theme& th = T();
+    RoundRect rr = r.rounded(l.corner);
+    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(th.shadow, alpha));
+    rr.draw(with_alpha(th.toast_bg, alpha));
+    const RectF pic{r.x + l.pic_x, r.y + l.pic_y, l.pic, l.pic};
+    const double x = r.x + l.text_x;
+    auto lines = [&](const std::vector<std::string>& v, const app::toastlayout::Block& b, double dy, const ColorF& c) {
+        for (size_t i = 0; i < v.size(); i++) {
+            const String t = Unicode::FromUTF8(v[i]);
+            const double y = r.y + b.y + b.line * (double)i + dy;
+            if (l.centred) glyphs(t).draw(b.px, Arg::topCenter = Vec2{x + l.text_w / 2, y}, c);
+            else glyphs(t).draw(b.px, Vec2{x, y}, c);
+        }
+    };
+    const double k = clamp01(line);
+    auto block = [&](const app::toastlayout::Block& b, const ColorF& c) {
+        if (b.lines2.empty() || k <= 0) lines(b.lines, b, 0, with_alpha(c, alpha));
+        else if (k >= 1) lines(b.lines2, b, 0, with_alpha(c, alpha));
+        else {
+            lines(b.lines, b, -px(6) * k, with_alpha(c, alpha * (1 - k)));
+            lines(b.lines2, b, px(6) * (1 - k), with_alpha(c, alpha * k));
+        }
+    };
+    block(l.title, th.toast_ink);
+    block(l.desc, l.narrow ? th.toast_muted : th.toast_ink); // narrow: the title stands apart in ink
+    block(l.note, th.toast_muted);
+    if (l.bar_y >= 0 && to > 0) {
+        // The game's bar: it ticks forward from the count before to the count after.
+        const RectF b{x, r.y + l.bar_y, l.text_w, l.bar_h};
+        b.rounded(l.bar_h / 2).draw(with_alpha(th.toast_muted, 0.3 * alpha));
+        const double f = from + (to - from) * clamp01(bar);
+        if (f > 0) RectF{b.x, b.y, b.w * std::min(1.0, f), l.bar_h}.rounded(l.bar_h / 2).draw(with_alpha(th.focus, alpha));
+    }
+    if (picture) {
+        const ScopedColorMul2D fade{ColorF{1, alpha}};
+        picture(pic, r);
+    }
+    return r;
+}
+
+app::toastlayout::Words link_words(const String& message, const String& games) {
+    app::toastlayout::Words w;
+    w.title = message.toUTF8();
+    w.note = games.toUTF8();
+    return w;
+}
+
+} // namespace
+
 SizeF link_toast_size(const String& message, const String& games) {
+    if (g_toast_form.narrow) {
+        // A thin margin: the cable on top, the words wrapped under it.
+        const app::toastlayout::Layout& l = laid_out(link_words(message, games));
+        return {l.fits ? l.w : 0.0, l.h};
+    }
     const double tw = std::max(text_width(message, 24), text_width(games, 20));
     return {px(14 + 44 + 14 + 34) + tw, two_line_h()};
 }
 
 RectF link_toast(const String& message, const String& games, double alpha, const Vec2& at) {
+    if (g_toast_form.narrow) {
+        const Theme& t = T();
+        return draw_laid(laid_out(link_words(message, games)), alpha, at, 0, 0, 0, 0, [&](const RectF& pic, const RectF&) {
+            Circle{pic.center(), pic.w * 0.34}.draw(with_alpha(t.toast_link, 0.22));
+            cable_icon(pic.center(), pic.w / 64, t.toast_link);
+        });
+    }
     const SizeF sz = link_toast_size(message, games);
     const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
     if (alpha <= 0) return r;
@@ -1151,114 +1267,27 @@ RectF link_toast(const String& message, const String& games, double alpha, const
     return r;
 }
 
-SizeF unlock_toast_size(const String& message, const String& detail, bool badge) {
-    if (badge) {
-        const double frame = px(16 + 64 + 18 + 34);
-        double tw = std::min(std::max({text_width(message, 24), text_width(detail, 20), px(240)}), page_w() - px(48) - frame);
-        if (g_toast_cap > 0) tw = std::max(px(120), std::min(tw, g_toast_cap - frame));
-        return {frame + tw, std::max(px(96), line_height(24) + line_height(20) + px(6 + 8 + 28))};
-    }
-    // As wide as its text, never wider than the page (a long name is shrunk, then cut).
-    const double frame = px(14 + 44 + 14 + 34);
-    const double tw = std::min(std::max(text_width(message, 24), text_width(detail, 20)), page_w() - px(48) - frame);
-    return {frame + tw, two_line_h()};
-}
-
-RectF unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at) {
-    const SizeF sz = unlock_toast_size(message, detail);
-    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
-    if (alpha <= 0) return r;
+void unlock_star(const RectF& square) {
     const Theme& t = T();
-    const double h = sz.y, tw = sz.x - px(14 + 44 + 14 + 34), half = (line_height(24) + line_height(20)) / 4 + px(2);
-    RoundRect rr = r.rounded(h / 2);
-    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
-    rr.draw(with_alpha(t.toast_bg, alpha));
-    const Vec2 disc{r.x + px(20 + 22), r.center().y};
-    Circle{disc, px(22)}.draw(with_alpha(t.focus, 0.22 * alpha));
-    Shape2D::Star(px(14), disc).draw(with_alpha(t.focus, alpha));
-    const double x = disc.x + px(22 + 14);
-    text_fit(message, 24, 16, Vec2{x, r.center().y - half}, tw, with_alpha(t.toast_ink, alpha));
-    text_fit(detail, 20, 14, Vec2{x, r.center().y + half}, tw, with_alpha(t.toast_muted, alpha));
-    return r;
+    Circle{square.center(), square.w * 0.34}.draw(with_alpha(t.focus, 0.22));
+    Shape2D::Star(square.w * 0.22, square.center()).draw(t.focus);
 }
 
-RectF badge_unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at,
-                         const std::function<void(const RectF&)>& badge, double from, double to, double t) {
-    const SizeF sz = unlock_toast_size(message, detail, true);
-    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
-    if (alpha <= 0) return r;
-    const Theme& th = T();
-    RoundRect rr = r.rounded(px(24));
-    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(th.shadow, alpha));
-    rr.draw(with_alpha(th.toast_bg, alpha));
-    const RectF pic{r.x + px(16), r.center().y - px(32), px(64), px(64)};
-    {
-        const ScopedColorMul2D fade{ColorF{1, alpha}};
-        if (badge) badge(pic);
-    }
-    const double x = pic.x + pic.w + px(18), tw = r.x + r.w - px(28) - x;
-    const double l1 = line_height(24), l2 = line_height(20), bar_h = px(6);
-    const double top = r.center().y - (l1 + l2 + px(8) + bar_h) / 2;
-    text_fit(message, 24, 16, Vec2{x, top + l1 / 2}, tw, with_alpha(th.toast_ink, alpha));
-    text_fit(detail, 20, 14, Vec2{x, top + l1 + l2 / 2}, tw, with_alpha(th.toast_muted, alpha));
-    if (to > 0) {
-        // The game's bar: it ticks forward from the count before to the count after.
-        const RectF bar{x, top + l1 + l2 + px(8), tw, bar_h};
-        bar.rounded(bar_h / 2).draw(with_alpha(th.toast_muted, 0.3 * alpha));
-        const double k = from + (to - from) * clamp01(t);
-        if (k > 0) RectF{bar.x, bar.y, bar.w * std::min(1.0, k), bar_h}.rounded(bar_h / 2).draw(with_alpha(th.focus, alpha));
-    }
-    return r;
+const app::toastlayout::Layout& moment_toast_layout(const MomentToast& m) { return laid_out(words_of(m)); }
+
+bool moment_toast_whole(const MomentToast& m) {
+    const app::toastlayout::Words w = words_of(m);
+    return app::toastlayout::whole(w, laid_out(w));
 }
 
 SizeF moment_toast_size(const MomentToast& m) {
-    const double frame = px(16 + 64 + 18 + 28) + (m.pin ? px(40) : 0);
-    double tw = std::max({text_width(m.message, 24), text_width(m.detail, 20), text_width(m.message2, 24), text_width(m.detail2, 20),
-                          m.burst ? px(300) : px(240)});
-    tw = std::min(tw, page_w() - px(48) - frame);
-    if (g_toast_cap > 0) tw = std::max(px(120), std::min(tw, g_toast_cap - frame));
-    return {frame + tw, std::max(px(96), line_height(24) + line_height(20) + px(6 + 8 + 28))};
+    const app::toastlayout::Layout& l = moment_toast_layout(m);
+    return {l.fits ? l.w : 0.0, l.h};
 }
 
 RectF moment_toast(const MomentToast& m, double alpha, const Vec2& at, double line, double bar,
                    const std::function<void(const RectF&, const RectF&)>& picture) {
-    const SizeF sz = moment_toast_size(m);
-    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
-    if (alpha <= 0) return r;
-    const Theme& th = T();
-    RoundRect rr = r.rounded(px(24));
-    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(th.shadow, alpha));
-    rr.draw(with_alpha(th.toast_bg, alpha));
-    const RectF pic{r.x + px(16), r.center().y - px(32), px(64), px(64)};
-    const double x = pic.x + pic.w + px(18), tw = r.x + r.w - px(28) - (m.pin ? px(40) : 0) - x;
-    const double l1 = line_height(24), l2 = line_height(20), bar_h = px(6);
-    const double top = r.center().y - (l1 + l2 + px(8) + bar_h) / 2;
-    // The words: the unlock's, then (a celebration) its own, crossfading.
-    const bool two = !m.message2.isEmpty() || !m.detail2.isEmpty();
-    const double k = two ? clamp01(line) : 0.0;
-    auto words = [&](const String& a, const String& b, double y, int size, int least, const ColorF& c) {
-        const String& b2 = b.isEmpty() ? a : b;
-        if (a == b2 || k <= 0) text_fit(k >= 1 ? b2 : a, size, least, Vec2{x, y}, tw, with_alpha(c, alpha));
-        else if (k >= 1) text_fit(b2, size, least, Vec2{x, y}, tw, with_alpha(c, alpha));
-        else {
-            text_fit(a, size, least, Vec2{x, y - px(6) * k}, tw, with_alpha(c, alpha * (1 - k)));
-            text_fit(b2, size, least, Vec2{x, y + px(6) * (1 - k)}, tw, with_alpha(c, alpha * k));
-        }
-    };
-    words(m.message, m.message2, top + l1 / 2, 24, 16, th.toast_ink);
-    words(m.detail, m.detail2, top + l1 + l2 / 2, 20, 14, th.toast_muted);
-    if (m.to > 0) {
-        // The game's bar: it ticks forward from the count before to the count after.
-        const RectF b{x, top + l1 + l2 + px(8), tw, bar_h};
-        b.rounded(bar_h / 2).draw(with_alpha(th.toast_muted, 0.3 * alpha));
-        const double f = m.from + (m.to - m.from) * clamp01(bar);
-        if (f > 0) RectF{b.x, b.y, b.w * std::min(1.0, f), bar_h}.rounded(bar_h / 2).draw(with_alpha(th.focus, alpha));
-    }
-    if (picture) {
-        const ScopedColorMul2D fade{ColorF{1, alpha}};
-        picture(pic, r);
-    }
-    return r;
+    return draw_laid(moment_toast_layout(m), alpha, at, line, m.from, m.to, bar, picture);
 }
 
 void catch_ball(const Vec2& c, double r, const ColorF& top, double tilt, double turn, double glow) {

@@ -352,14 +352,40 @@ void HostApp::bc_want_pictures(const GameProgress& g, const std::vector<int>& or
         want.push_back({key, url});
         sig += key + ",";
     }
+    (void)sig;
+    m_bc_panel_wants = std::move(want);
+    bc_send_wants();
+}
+
+void HostApp::bc_send_wants() {
+    // The unlock toasts' badges first (shown or waiting: each shows only a few seconds, and its game
+    // may never have been listed in the panel), then the panel's.
+    if (!bc_may_fetch()) return;
+    std::vector<std::pair<std::string, std::string>> toasts;
+    auto add = [&](const app::toast::Toast& t) {
+        if (t.kind != app::toast::Kind::Unlock || t.badge.empty() || t.badge_url.empty()) return;
+        const std::string key = bc::badge_key(t.badge);
+        if (key.empty()) return;
+        const auto it = m_bc_pics.find(key);
+        if (it != m_bc_pics.end() && (it->second.colour || it->second.failed)) return;
+        if (m_opts.mute && t.badge_url.rfind("http://127.0.0.1:", 0) != 0) return; // checks: never the real host
+        toasts.push_back({key, t.badge_url});
+    };
+    for (const auto& t : m_toasts.shown) add(t);
+    for (const auto& t : m_toasts.waiting) add(t);
+    const auto want = bc::merge_wants(toasts, m_bc_panel_wants);
+    std::string sig;
+    for (const auto& w : want) sig += w.first + ",";
     if (sig == m_bc_want_sig) return;
     m_bc_want_sig = sig;
     if (want.empty()) return;
     if (!m_bc_fetch) m_bc_fetch = std::make_unique<bc::Fetcher>(bc::cache_dir(m_paths.root));
+    if (!toasts.empty()) PV_LOG("badge pictures: %zu for the unlock toasts asked first", toasts.size());
     m_bc_fetch->want(want);
 }
 
 void HostApp::poll_badge_case() {
+    bc_send_wants();
     if (m_bc_fetch) {
         for (const std::string& key : m_bc_fetch->take_done()) {
             auto it = m_bc_pics.find(key);
@@ -385,6 +411,7 @@ void HostApp::forget_badge_case() {
     m_bc_fetch.reset();
     m_bc_pics.clear();
     m_bc_want_sig.clear();
+    m_bc_panel_wants.clear();
     m_bc_unseen = 0;
     bc::Cache cache(bc::cache_dir(m_paths.root));
     if (!cache.forget_all()) PV_LOG("achievements panel: the badge pictures could not all be removed");

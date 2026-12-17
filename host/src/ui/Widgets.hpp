@@ -12,6 +12,7 @@
 
 #include "../app/Catalogue.hpp"
 #include "../app/HostNav.hpp"
+#include "../app/ToastLayout.hpp"
 #include "Interaction.hpp"
 #include "Theme.hpp"
 
@@ -107,15 +108,21 @@ double line_height(double size);
 // drawing and keeps no floor of the page's (the drawings keep their own, kTextFloorPx).
 // While it lives, everything is laid out `k` times its size (a toast in a fullscreen game's
 // margin): the boxes shrink, the text too but never below the floor.
-// While it lives, an unlock toast is at most `w` px wide (a fullscreen game's narrow margin): its
-// words shrink to the floor, then are cut.
-inline double g_toast_cap = 0;
-struct ScopedToastCap {
-    double was;
-    explicit ScopedToastCap(double w) : was(g_toast_cap) { g_toast_cap = w; }
-    ~ScopedToastCap() { g_toast_cap = was; }
-    ScopedToastCap(const ScopedToastCap&) = delete;
-    ScopedToastCap& operator=(const ScopedToastCap&) = delete;
+// While it lives, the toasts take the form a fullscreen game's margin (or a crowded stage) leaves
+// room for: at most `room` px wide (0: the page), the narrow form (picture on top), the description
+// one size smaller, the words' column as wide as the page, or the description left out.
+struct ToastForm {
+    double room = 0;
+    bool narrow = false, small_desc = false, wide_column = false, terse = false;
+    bool thin = false; // a margin too thin for the narrow form: the badge and the title's start
+};
+inline ToastForm g_toast_form;
+struct ScopedToastForm {
+    ToastForm was;
+    explicit ScopedToastForm(const ToastForm& f) : was(g_toast_form) { g_toast_form = f; }
+    ~ScopedToastForm() { g_toast_form = was; }
+    ScopedToastForm(const ScopedToastForm&) = delete;
+    ScopedToastForm& operator=(const ScopedToastForm&) = delete;
 };
 struct ScopedLayoutScale {
     double was;
@@ -340,7 +347,6 @@ void pokedex_dock(int owned, int total, bool focused);
 // Toasts, drawn with their top centre at `at`; their sizes (physical px) for laying them out first.
 SizeF toast_size(const String& message);
 SizeF link_toast_size(const String& message, const String& games);
-SizeF unlock_toast_size(const String& message, const String& detail, bool badge = false);
 SizeF action_toast_size(const String& message, const String& action);
 RectF toast(const String& message, double alpha, const Vec2& at);
 // A toast with an action at its right end ("Undo"). Returns the action's rectangle (its pill).
@@ -366,29 +372,33 @@ double hint_band_h();
 // Bottom-left in the hint band, for the device used last. Returns its rectangle (empty when
 // nothing was drawn); `measure`: only where it would be, nothing drawn.
 RectF hint_bar(const std::vector<Hint>& hints, bool measure = false);
-// Link cable toast: an icon disc, the message and the two games in muted text.
+// Link cable toast: an icon disc, the message and the two games in muted text (in the narrow form
+// of g_toast_form: the cable on top, the words wrapped under it; 0 wide when it has no room).
 // Returns where it is drawn.
 RectF link_toast(const String& message, const String& games, double alpha, const Vec2& at);
-// Achievement toast: a star disc, the message and a muted line under it. Returns where it is drawn.
-RectF unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at);
-// The same with the achievement's badge (drawn by `badge` into its square) and a small bar that
-// moves from `from` to `to` (shares of the game's set, 0..1) as `t` goes 0..1.
-RectF badge_unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at,
-                         const std::function<void(const RectF&)>& badge, double from, double to, double t);
-// An unlock's toast as its moment plays: the picture square on the left (drawn by `picture`, given
-// the square and the whole toast), the unlock's words crossfading to a celebration's (`line` 0..1),
-// and the game's bar ticking from `from` to `to` as `bar` goes 0..1. Sized for its widest words
-// from the start, so it never changes width (and never moves over a game) as it plays.
+// An unlock's toast (also a folded or summed-up one): the picture square (drawn by `picture`, given
+// the square and the whole toast: its badge as its moment plays, or a star), its title, the
+// achievement's description wrapped whole under it, a small line (the game), and the game's bar
+// ticking from `from` to `to` as `bar` goes 0..1. A celebration's words crossfade in (`line` 0..1).
+// Sized for all its words from the start (both sets), so it never changes size (and never moves
+// over a game) as it plays; it grows taller rather than cutting a word. The form follows
+// g_toast_form (the narrow form: the picture on top, the words centred under it).
 struct MomentToast {
-    String message, detail;   // the unlock's words
+    String message, detail;   // the title and the small line (the game; "" none)
     String message2, detail2; // a celebration's words (empty: none)
+    String description;       // the achievement's description ("" none)
     double from = 0, to = 0;  // the bar's shares of the set (to 0: no bar)
     bool pin = false;         // room on the right for the pin (beaten)
     bool burst = false;       // room for the stars (completed, mastered)
 };
+// Its layout, kept until the next frame at least (do not hold it longer).
+const app::toastlayout::Layout& moment_toast_layout(const MomentToast& m);
 SizeF moment_toast_size(const MomentToast& m);
+bool moment_toast_whole(const MomentToast& m); // every word shows (for the checks)
 RectF moment_toast(const MomentToast& m, double alpha, const Vec2& at, double line, double bar,
                    const std::function<void(const RectF& picture, const RectF& toast)>& picture);
+// The star disc of an unlock toast without a badge, in its picture square.
+void unlock_star(const RectF& square);
 // A Poké Ball as the app draws it, tipped by `tilt` radians about its bottom, `turn` wide (1 flat),
 // its button lit by `glow` (0..1) as it clicks shut.
 void catch_ball(const Vec2& c, double r, const ColorF& top, double tilt, double turn, double glow);

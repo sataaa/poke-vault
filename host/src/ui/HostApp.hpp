@@ -474,6 +474,7 @@ private:
     bool bc_may_fetch() const;
     const Texture* bc_picture(const app::cheevos::Achievement& a, bool grey);
     void bc_want_pictures(const app::cheevos::GameProgress& g, const std::vector<int>& order);
+    void bc_send_wants(); // the toasts' badge pictures first, then the panel's
     void poll_badge_case();
     void forget_badge_case(); // signed out: the pictures and the panel's state go
     void draw_badge(const RectF& r, const app::cheevos::Achievement& a, double frame_k = 1, double gold = -1, double sweep = -1);
@@ -960,9 +961,15 @@ private:
     app::toast::Queue m_toasts;      // at most two shown, unlocks waiting
     uint64 m_undo_toast = 0;         // the id of the toast that offers Undo
     std::vector<RectF> m_toast_at;   // this frame: where each toast that shows goes (the first of m_toasts.shown...)
-    double m_toast_cap = 0;          // fullscreen: the margin's width an unlock toast keeps within
-    double m_toast_scale = 1;        // fullscreen: drawn smaller in the black margin
-    int m_toast_places = app::toast::kMaxShown; // how many can show now
+    app::toast::Level m_toast_level; // the form the toasts take this frame (fullscreen margin: smaller, narrow)
+    double m_toast_room = 0;         // fullscreen: the margin's width they were sized for (0: the page)
+    std::vector<bool> m_toast_placed; // which shown toasts take a place now (the others wait, unaged)
+    struct FitMemo {
+        std::string sig; // the toasts, the page and the picture it was worked out for
+        app::toast::MarginFit fit;
+    };
+    FitMemo m_fit_all, m_fit_unlocks; // fullscreen: the margin's form, kept while nothing changes
+    double m_toast_margin_px = -1;  // checks: the fullscreen margin taken as this many px a side (-1: as it is)
     double m_toast_hold = -1;        // checks: the shown unlocks' motion pinned at this moment (-1: they run)
     Feel m_summary_feel;             // the fullscreen summary toast this frame (a press opens the panel)
     double m_toast_hold_logged = -2; // checks: the pinned moment host.log has described
@@ -1155,6 +1162,7 @@ private:
     bool m_bc_had_ra = false;                   // signed in when the panel last looked (a sign-in asks again)
     mutable bool m_bc_medal_only = false;       // on the stage, only the medal shows (no gutter for the whole tab)
     std::string m_bc_tab_logged, m_bc_logged, m_bc_want_sig;
+    std::vector<std::pair<std::string, std::string>> m_bc_panel_wants; // the panel's badge pictures in order of need
     std::unique_ptr<app::badges::Cache> m_bc_cache;
     std::unique_ptr<app::badges::Fetcher> m_bc_fetch;
     std::map<std::string, BadgePic> m_bc_pics;

@@ -104,8 +104,11 @@
 //                the stage (muted): the catch of a mastered game at 0, 480, 700, 1100 and 1400 ms, a softcore unlock at
 //                1280x720 and maximised, the panel beside Red when maximised (no scrim, the game keeps the keys) with
 //                an unlock turning its row over, a toast in the black margin of Red's whole-number fullscreen, and
-//                Emerald fullscreen with Fit (no margin): Red's unlocks held, then summed up in one toast back on the
-//                stage with the tab's +n. Every toast clear of every game screen; the moments from host.log
+//                Emerald fullscreen with Fit (a thin margin): Red's unlocks in the narrow form (the badge on top, the
+//                words under it), two at once, none held, then a margin taken as 48 px: the thin toast (the badge
+//                and the title's start), shown whole with its description back on the stage; the tab's +n. The last four achievements
+//                have long titles and descriptions: every toast shows them whole (wrapped, taller, never cut). Every
+//                toast clear of every game screen; the moments from host.log
 //   gamecube     Colosseum in Dolphin (--runtime-dir with Dolphin in its dolphin folder, --roms with the discs):
 //                muted, achievements off, hotkeys unbound; the TV window owned, borderless, 4:3 on the TV, only ever
 //                seen there, hidden under the host menu; closing the app leaves no process or lock and stores the
@@ -6704,7 +6707,7 @@ private:
             }
             mark("toasts", 20);
             for (const char* mode : {"softcore", "hardcore"}) {
-                const std::string want = std::string("achievement toast (") + mode + ", with its badge) 'Achievement unlocked: " +
+                const std::string want = std::string("achievement toast (") + mode + ", with its badge) '" +
                                          (std::string(mode) == "softcore" ? "Rainbow Badge'" : "Champion'");
                 bool seen = false;
                 for (const auto at = Clock::now(); !seen && seconds_since(at) < 12; Sleep(100)) seen = log_since_start().find(want) != std::string::npos;
@@ -6817,24 +6820,34 @@ private:
         }
         uint16_t port = 0;
         auto set_json = [&]() {
-            struct A { int id; const char* title; int points; const char* type; };
+            // The last four have long titles and descriptions: the toasts show them whole, wrapped.
+            struct A { int id; const char* title; int points; const char* type; const char* description; };
+            const char* plain = "A made-up achievement";
             const std::vector<A> list = {
-                {9001, "Boulder Badge", 10, "progression"}, {9002, "Cascade Badge", 10, "progression"}, {9003, "Thunder Badge", 10, "progression"},
-                {9004, "Rainbow Badge", 10, "progression"}, {9005, "Champion", 50, "win_condition"},   {9006, "Old Amber", 5, "missable"},
-                {9007, "Lapras Gift", 5, "missable"},       {9008, "Eevee Gift", 5, "missable"},       {9009, "Bike Ride", 3, ""},
-                {9010, "Bug Catcher", 2, ""},               {9011, "Mew Rumour", 1, ""},               {9012, "Safari Trip", 5, ""},
-                {9013, "Fossil Fan", 10, ""},               {9014, "Full Box", 25, ""},
+                {9001, "Boulder Badge", 10, "progression", plain}, {9002, "Cascade Badge", 10, "progression", plain},
+                {9003, "Thunder Badge", 10, "progression", plain}, {9004, "Rainbow Badge", 10, "progression", plain},
+                {9005, "Champion", 50, "win_condition", plain},    {9006, "Old Amber", 5, "missable", plain},
+                {9007, "Lapras Gift", 5, "missable", plain},       {9008, "Eevee Gift", 5, "missable", plain},
+                {9009, "Bike Ride", 3, "", plain},                 {9010, "Bug Catcher", 2, "", plain},
+                {9011, "The Rumour of Mew Under the Truck by the S.S. Anne", 1, "",
+                 "Check the truck by the dock after the S.S. Anne has sailed, then tell the old man in Vermilion City what you found there, "
+                 "before the Elite Four and without trading for any Pok\\u00e9mon from another cartridge on the way."},
+                {9012, "Safari Trip", 5, "", "Catch a Pok\\u00e9mon in the Safari Zone with nothing but the thirty Safari Balls the warden hands you at the gate."},
+                {9013, "Fossil Fan of Mt. Moon and the Cinnabar Island Laboratory", 10, "",
+                 "Pick a fossil in Mt. Moon, carry it all the way to the laboratory on Cinnabar Island and bring the revived Pok\\u00e9mon home to your team."},
+                {9014, "Every Box in Bill's PC Full to the Last Slot", 25, "",
+                 "Fill every box in the PC with Pok\\u00e9mon you caught yourself, from the first Pidgey on Route 1 to the last one you find."},
             };
             std::string out = R"({"Success":true,"GameId":515,"Title":"Check Red","ConsoleId":4,"ImageIconUrl":"","Sets":[{"AchievementSetId":1,"GameId":515,"Title":null,"Type":"core","ImageIconUrl":"","Achievements":[)";
             for (size_t i = 0; i < list.size(); i++) {
                 const A& a = list[i];
                 const std::string badge = std::to_string(90000 + (a.id - 9000));
-                char b[900];
-                snprintf(b, sizeof b,
-                         R"(%s{"ID":%d,"MemAddr":"0=1","Title":"%s","Description":"A made-up achievement","Points":%d,"Author":"","Modified":1,"Created":1,"BadgeName":"%s","Flags":3,"Type":%s,"Rarity":40.0,"RarityHardcore":20.0,"BadgeURL":"http://127.0.0.1:%u/Badge/%s.png","BadgeLockedURL":""})",
-                         i ? "," : "", a.id, a.title, a.points, badge.c_str(), *a.type ? ("\"" + std::string(a.type) + "\"").c_str() : "null",
-                         (unsigned)port, badge.c_str());
-                out += b;
+                out += std::string(i ? "," : "") + R"({"ID":)" + std::to_string(a.id) + R"(,"MemAddr":"0=1","Title":")" + a.title +
+                       R"(","Description":")" + a.description + R"(","Points":)" + std::to_string(a.points) +
+                       R"(,"Author":"","Modified":1,"Created":1,"BadgeName":")" + badge + R"(","Flags":3,"Type":)" +
+                       (*a.type ? "\"" + std::string(a.type) + "\"" : std::string("null")) +
+                       R"(,"Rarity":40.0,"RarityHardcore":20.0,"BadgeURL":"http://127.0.0.1:)" + std::to_string(port) + "/Badge/" + badge +
+                       R"(.png","BadgeLockedURL":""})";
             }
             return out + R"(],"Leaderboards":[]}]})";
         };
@@ -6891,6 +6904,9 @@ private:
             bool clear = !v.empty();
             for (const auto& l : v) clear = clear && l.find("COVERS A SCREEN") == std::string::npos;
             check(clear, what + ": every toast clear of every screen (" + std::to_string(v.size()) + " toast line(s))" + (v.empty() ? "" : ": " + v.back()));
+            bool whole = !v.empty();
+            for (const auto& l : v) whole = whole && l.find("all whole") != std::string::npos;
+            check(whole, what + ": every toast's words whole (wrapped, none cut)");
         };
         auto shoot_both = [&](HWND w, const std::string& name, bool games) {
             for (const bool max : {false, true}) {
@@ -6911,10 +6927,11 @@ private:
             Sleep(500);
         };
 
-        // --mode fullscreen: only Red's fullscreen margin and Emerald's held unlocks, in the light theme.
-        const bool quick = o.mode == "fullscreen";
+        // --mode fullscreen: only the fullscreen parts (Red's margin, Emerald's narrow and thin toasts), in the light theme;
+        // --mode fullscreen-both: the same in both themes.
+        const bool quick = o.mode == "fullscreen" || o.mode == "fullscreen-both";
         for (const char* theme : {"light", "dark"}) {
-            if (quick && std::string(theme) == "dark") break;
+            if (o.mode == "fullscreen" && std::string(theme) == "dark") break;
             const std::string th = theme;
             const std::string tok = th == "dark" ? "theme-ultraball" : "theme-pokeball";
             std::error_code ec;
@@ -6960,10 +6977,15 @@ private:
             const std::wstring fullscreen =
                 // Red alone, whole-number: a toast in the black margin.
                 L",menu-1,pick-fullscreen,wait-3,badges-lock-9014,toast-hold-1100,badges-unlock-9014-hard,mark-margin,wait-6,toasts-clear,toast-run,key-esc,wait-3"
-                // Emerald alone with Fit (no margin): Red's unlocks held, then summed up on the stage.
-                L",picture-fit,play-pokeemerald,wait-25,menu-2,pick-fullscreen,wait-3"
-                L",badges-unlock-9011-soft-for-pokered,badges-unlock-9012-soft-for-pokered,badges-unlock-9013-hard-for-pokered,mark-held,wait-5"
-                L",key-esc,wait-1,toast-hold-1000,mark-summary,wait-6,toast-run,picture-whole,mark-end";
+                // Emerald alone with Fit (a thin margin): Red's unlocks in the narrow form, two at once, with Red's name.
+                L",picture-fit,play-pokeemerald,wait-25,menu-2,pick-fullscreen,wait-3,badges-lock-9011,badges-lock-9012,badges-lock-9013,toast-hold-1000"
+                L",badges-unlock-9011-soft-for-pokered,badges-unlock-9012-soft-for-pokered,badges-unlock-9013-hard-for-pokered,mark-narrow,wait-5"
+                // A margin taken as 48 px a side (thinner than any 16:9 screen leaves): the thin toast, kept
+                // for the stage, where it shows whole.
+                L",toasts-clear,toast-run,toast-margin-48,badges-lock-9011,toast-hold-1000,badges-unlock-9011-soft-for-pokered,mark-thin,wait-5"
+                // Back on the stage the whole one stops at 1000 ms of its motion for the picture (an unlock
+                // shows only a few seconds and a busy check desktop may take that long to get there).
+                L",toast-margin-off,key-esc,wait-2,mark-back,wait-3,toast-run,picture-whole,mark-end";
             const std::wstring chain = quick ? setup + boot + L",badges-fill-hard-but-9014,badges-unlock-9014-hard,wait-8,toasts-clear,toast-run" + fullscreen
                                              : setup + library + boot + stage + fullscreen;
             const HWND w = start(L" --mute --achievements-server " + wide(server.url()) + chain);
@@ -7055,29 +7077,52 @@ private:
             {
                 const auto v = toast_lines("--then-open badges-lock-9014");
                 const std::string l = v.empty() ? std::string("(none)") : v.front();
-                check(l.find("fullscreen margin at") != std::string::npos && l.find("clear of every screen") != std::string::npos && l.find("in fullscreen") != std::string::npos,
-                      th + ": the toast in the black margin of Red's whole-number fullscreen: " + l);
+                check(l.find("fullscreen margin at") != std::string::npos && l.find("clear of every screen") != std::string::npos && l.find("in fullscreen") != std::string::npos &&
+                          l.find("with its description, all whole") != std::string::npos && l.find("narrow form") == std::string::npos,
+                      th + ": the toast in the black margin of Red's whole-number fullscreen, title and description whole: " + l);
+                check(log_since_start().find("for the unlock toasts asked first") != std::string::npos,
+                      th + ": the unlock toasts' badge pictures are asked for first (the toast shows the badge, not a placeholder)");
                 picture_with_games(w, base + "-fullscreen-margin");
             }
-            mark("held", 90);
+            mark("narrow", 90);
             Sleep(800);
             {
+                // Emerald with Fit leaves a thin side margin: the narrow form, the words whole, never held.
                 const std::string t = since("badges-unlock-9011-soft-for-pokered");
-                check(t.find("held while one game fills the screen with no margin") != std::string::npos && toast_lines("badges-unlock-9011-soft-for-pokered").empty(),
-                      th + ": Emerald fullscreen with Fit: Red's unlocks held, none shown: " + last_line(t, "toasts: "));
-                picture_with_games(w, base + "-fit-held");
+                const auto v = toast_lines("badges-unlock-9011-soft-for-pokered");
+                bool narrow = v.size() >= 2;
+                for (const auto& l : v)
+                    narrow = narrow && l.find("narrow form") != std::string::npos && l.find("clear of every screen") != std::string::npos &&
+                             l.find("with its description, all whole") != std::string::npos && l.find("in fullscreen") != std::string::npos;
+                check(narrow && t.find("held while one game fills the screen") == std::string::npos,
+                      th + ": Emerald fullscreen with Fit: Red's unlocks in the narrow form beside it, two at once, none held: " +
+                          (v.empty() ? std::string("(no toast line)") : v.front()));
+                picture_with_games(w, base + "-fit-narrow");
             }
-            mark("summary", 30);
+            mark("thin", 60);
             Sleep(800);
             {
-                const std::string l = last_line(since("summed up in one toast"), "achievement summary toast");
-                check(since("badges-unlock-9011-soft-for-pokered").find("3 unlock(s) held in fullscreen, back on the stage summed up in one toast") != std::string::npos,
-                      th + ": back on the stage, the three summed up");
-                check(l.find("'3 achievements unlocked while in fullscreen'") != std::string::npos && l.find("clear of every screen") != std::string::npos,
-                      th + ": the summary toast: " + l);
+                // Too thin for the narrow form: the badge and the title's start, kept for the stage.
+                const std::string t = since("toast-margin-48");
+                const auto v = toast_lines("toast-margin-48");
+                const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
+                check(l.find("thin form") != std::string::npos && l.find("clear of every screen") != std::string::npos &&
+                          l.find("whole back on the stage") != std::string::npos && t.find("held while one game fills the screen") == std::string::npos &&
+                          t.find("kept for the stage") != std::string::npos,
+                      th + ": a 48 px margin: the thin toast, kept for the stage, none held: " + l);
+                picture_with_games(w, base + "-fit-thin");
+            }
+            mark("back", 30);
+            Sleep(600);
+            {
+                const std::string back = since("toast-margin-off");
+                const auto v = toast_lines("toast-margin-off");
+                bool whole = back.find("1 unlock(s) held in fullscreen, back on the stage as it was") != std::string::npos && !v.empty();
+                for (const auto& l : v) whole = whole && l.find("in fullscreen") == std::string::npos && l.find("with its description, all whole") != std::string::npos;
+                check(whole, th + ": back on the stage the thin one shows whole, with its description: " + (v.empty() ? std::string("(no toast line)") : v.front()));
                 const std::string tab = last_line(log_since_start(), "achievements tab: ");
                 check(tab.find("flag +") != std::string::npos, th + ": the tab counts them: " + tab);
-                picture_with_games(w, base + "-fit-summary-1280x720");
+                picture_with_games(w, base + "-fit-back-1280x720");
             }
             mark("end", 30);
             close_normally(w, 60);
@@ -7229,10 +7274,10 @@ private:
         std::ofstream(paths.sessions() / "pokered-1" / "logs" / "retroarch.log", std::ios::binary | std::ios::app)
             << "[check] token " << token << "\n[INFO] [RCHEEVOS] Awarding achievement 7003: Third Check\n";
         wait_since_start("] achievement unlocked: 7003", 6);
-        wait_since_start("'Achievement unlocked: Third Check' at ", 6);
+        wait_since_start("'Third Check' at ", 6);
         {
             const std::string l = log_since_start();
-            const size_t at = l.find("'Achievement unlocked: Third Check' at ");
+            const size_t at = l.find("'Third Check' at ");
             const std::string toast_line = l.substr(at, l.find('\n', at) - at);
             require(toast_line.find("clear of every screen") != std::string::npos, "the achievement toast covers a game screen: " + toast_line);
         }

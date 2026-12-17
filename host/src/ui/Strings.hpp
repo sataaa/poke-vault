@@ -697,8 +697,6 @@ enum class Str : int {
     BcNotAsked,
     BcEmptyFilter,
     BcCloseTip,
-    BcToastDetail,
-    BcToastDetailOne,
     BcMenuItem,
     BcOffForGame,
     BcNotRead,
