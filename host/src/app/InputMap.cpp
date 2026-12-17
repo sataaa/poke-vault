@@ -97,6 +97,21 @@ HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pre
         return HostKeyRoute::Take;
     }
     const unsigned bit = 1u << index;
+    // Pressed in the app's own window: its repeats are the app's even if a game comes to the front
+    // while it is held down (Esc giving the keys back to a game beside the achievements panel), so
+    // they reach neither the game nor the app as a new press; its release passes as it is.
+    const unsigned app_bit = 1u << (24 + index);
+    if (held & app_bit) {
+        if (!e.down) {
+            held &= ~app_bit;
+            return HostKeyRoute::Pass;
+        }
+        return e.game_in_front ? HostKeyRoute::Take : HostKeyRoute::Pass;
+    }
+    if (e.down && e.host_in_front && !e.ctrl && !e.alt && !e.win && !(held & bit)) {
+        held |= app_bit;
+        return HostKeyRoute::Pass;
+    }
     if (held & bit) { // its release, or a repeat while it is held
         if (!e.down) held &= ~bit;
         return e.game_in_front || e.host_in_front ? HostKeyRoute::Take : HostKeyRoute::Pass;

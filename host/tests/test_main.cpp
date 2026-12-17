@@ -2547,6 +2547,7 @@ static void test_json() {
 #include "achievements_tests.hpp"
 #include "achievement_progress_tests.hpp"
 #include "badge_case_tests.hpp"
+#include "unlock_moments_tests.hpp"
 
 static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
@@ -5952,6 +5953,16 @@ int main(int argc, char** argv) {
         {"achievement_merge_progress", achievement_progress_tests::test_merge_progress},
         {"achievement_progress_asks", achievement_progress_tests::test_progress_asks},
         {"achievement_progress_file", achievement_progress_tests::test_progress_file},
+        {"unlock_moment_of", unlock_moments_tests::test_moment_of},
+        {"unlock_moment_lengths", unlock_moments_tests::test_lengths},
+        {"unlock_moment_look", unlock_moments_tests::test_look_over_time},
+        {"unlock_moment_animations_off", unlock_moments_tests::test_animations_off},
+        {"unlock_moment_cues", unlock_moments_tests::test_cues},
+        {"unlock_moment_beside", unlock_moments_tests::test_beside},
+        {"unlock_moment_fullscreen", unlock_moments_tests::test_fullscreen_hold_and_summary},
+        {"unlock_moment_held_bounded", unlock_moments_tests::test_held_bounded},
+        {"unlock_moment_panel_keys", unlock_moments_tests::test_panel_keys},
+        {"unlock_moment_esc_repeat", unlock_moments_tests::test_esc_repeat_after_hand_over},
         {"badge_case_answer_fields", badge_case_tests::test_answer_fields},
         {"badge_case_file_versions", badge_case_tests::test_file_versions},
         {"badge_case_diary", badge_case_tests::test_diary},

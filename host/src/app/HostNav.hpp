@@ -103,6 +103,7 @@ struct HintPage {
     bool frame = false;  // the keys are on the title strip's buttons: Choose, Back, Down to the tabs
     bool badges = false;        // the achievements panel has the keys
     bool badges_docked = false; // ... docked beside the shelf (Right goes to it)
+    bool badges_beside = false; // ... open beside the games (Esc gives the game its keys back)
 };
 std::vector<HintItem> hint_items(const HintPage& p);
 // Tab and Shift+Tab move as the arrows do: across a row of stops (the tabs, the top row, a

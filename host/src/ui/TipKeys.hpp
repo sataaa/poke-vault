@@ -17,6 +17,7 @@ constexpr uint64_t kSignInMark = 0xAB26ull << 48; // the top bar's RetroAchievem
 constexpr uint64_t kProfile = 0xAB27ull << 48;    // the profile badge showing its avatar alone (its name in the tip)
 constexpr uint64_t kBadgeTab = 0xAB28ull << 48;  // the achievements tab on the left edge; also its press key
 constexpr uint64_t kBadgeCtl = 0xAB29ull << 48;  // | the achievements panel's control (its stop number)
+constexpr uint64_t kSummaryToast = 0xAB2Aull << 48; // the toast summing up unlocks held in fullscreen; also its press key
 
 constexpr bool same_kind(uint64_t a, uint64_t b) { return (a >> 48) == (b >> 48); }
 

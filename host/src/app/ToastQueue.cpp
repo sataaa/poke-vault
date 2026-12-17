@@ -36,7 +36,7 @@ uint64_t Queue::show(Toast t) {
             if (shown[i].kind == Kind::Unlock) {
                 Toast back = shown[i];
                 back.t = 0;
-                back.announced = false;
+                back.cued = -1;
                 waiting.push_front(back);
                 cap_waiting();
             }
@@ -57,15 +57,23 @@ void Queue::queue_unlock(Toast t, const std::function<std::string(int)>& many_un
 }
 
 void Queue::cap_waiting() {
+    // A celebration or a summary is never folded: the last two plain unlocks waiting become one.
+    auto foldable = [](const Toast& t) { return !t.celebration && !t.summary; };
     while ((int)waiting.size() > kMaxWaiting) {
-        Toast last = std::move(waiting.back());
-        waiting.pop_back();
-        Toast& into = waiting.back();
-        into.count += last.count;
+        int last = -1, before = -1;
+        for (int i = (int)waiting.size() - 1; i >= 0 && before < 0; i--)
+            if (foldable(waiting[(size_t)i])) (last < 0 ? last : before) = i;
+        if (before < 0) return; // nothing left to fold: they all show in turn
+        Toast gone = std::move(waiting[(size_t)last]);
+        waiting.erase(waiting.begin() + last);
+        Toast& into = waiting[(size_t)before];
+        into.count += gone.count;
         if (many) into.message = many(into.count);
-        into.detail = last.detail;
+        into.detail = gone.detail;
         into.badge.clear(); // several unlocks in one: no one badge
         into.of = into.total = 0;
+        into.moment = 0;
+        into.hardcore = false;
     }
 }
 
@@ -103,7 +111,83 @@ void Queue::drop(uint64_t id) {
 
 void Queue::clear_unlocks() {
     waiting.clear();
+    held.clear();
+    held_folded = 0;
+    held_games.clear();
     shown.erase(std::remove_if(shown.begin(), shown.end(), [](const Toast& s) { return s.kind == Kind::Unlock; }), shown.end());
+}
+
+int Queue::hold_unlocks() {
+    int n = 0;
+    for (auto it = shown.begin(); it != shown.end();) {
+        if (it->kind == Kind::Unlock && !it->summary) {
+            n += it->count;
+            held.push_back(std::move(*it));
+            it = shown.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::deque<Toast> kept; // a summary not shown yet goes on waiting for the stage
+    for (Toast& t : waiting) {
+        if (t.summary) {
+            kept.push_back(std::move(t));
+            continue;
+        }
+        n += t.count;
+        held.push_back(std::move(t));
+    }
+    waiting = std::move(kept);
+    if ((int)held.size() > kMaxHeld) {
+        std::deque<Toast> left;
+        for (Toast& t : held) {
+            if (t.celebration) {
+                left.push_back(std::move(t));
+                continue;
+            }
+            held_folded += t.count;
+            if (!t.game.empty() && std::find(held_games.begin(), held_games.end(), t.game) == held_games.end()) held_games.push_back(t.game);
+        }
+        held = std::move(left);
+    }
+    return n;
+}
+
+bool hold_wanted(const std::vector<Toast>& shown, bool unlocks_fit) {
+    if (unlocks_fit) return false;
+    return std::any_of(shown.begin(), shown.end(), [](const Toast& t) { return t.kind == Kind::Unlock && !t.summary; });
+}
+
+int Queue::held_count() const {
+    int n = held_folded;
+    for (const Toast& t : held) n += t.count;
+    return n;
+}
+
+void Queue::release_held(const std::function<Toast(int)>& summary) {
+    if (!holding()) return;
+    std::vector<Toast> back;
+    if (held.size() == 1 && held_folded == 0) {
+        back.push_back(std::move(held.front()));
+    } else {
+        Toast s = summary(held_count());
+        s.kind = Kind::Unlock;
+        s.summary = true;
+        s.count = held_count();
+        back.push_back(std::move(s));
+        for (Toast& t : held)
+            if (t.celebration) back.push_back(std::move(t));
+    }
+    held.clear();
+    held_folded = 0;
+    held_games.clear();
+    for (auto it = back.rbegin(); it != back.rend(); ++it) {
+        it->t = 0;
+        it->cued = -1;
+        it->logged = false;
+        waiting.push_front(std::move(*it));
+    }
+    cap_waiting();
 }
 
 std::vector<Box> stack(const std::vector<std::pair<double, double>>& sizes, double cx, double first_y, int dir, double gap,

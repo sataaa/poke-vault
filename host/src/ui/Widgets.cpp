@@ -1154,7 +1154,8 @@ RectF link_toast(const String& message, const String& games, double alpha, const
 SizeF unlock_toast_size(const String& message, const String& detail, bool badge) {
     if (badge) {
         const double frame = px(16 + 64 + 18 + 34);
-        const double tw = std::min(std::max({text_width(message, 24), text_width(detail, 20), px(240)}), page_w() - px(48) - frame);
+        double tw = std::min(std::max({text_width(message, 24), text_width(detail, 20), px(240)}), page_w() - px(48) - frame);
+        if (g_toast_cap > 0) tw = std::max(px(120), std::min(tw, g_toast_cap - frame));
         return {frame + tw, std::max(px(96), line_height(24) + line_height(20) + px(6 + 8 + 28))};
     }
     // As wide as its text, never wider than the page (a long name is shrunk, then cut).
@@ -1208,6 +1209,67 @@ RectF badge_unlock_toast(const String& message, const String& detail, double alp
         if (k > 0) RectF{bar.x, bar.y, bar.w * std::min(1.0, k), bar_h}.rounded(bar_h / 2).draw(with_alpha(th.focus, alpha));
     }
     return r;
+}
+
+SizeF moment_toast_size(const MomentToast& m) {
+    const double frame = px(16 + 64 + 18 + 28) + (m.pin ? px(40) : 0);
+    double tw = std::max({text_width(m.message, 24), text_width(m.detail, 20), text_width(m.message2, 24), text_width(m.detail2, 20),
+                          m.burst ? px(300) : px(240)});
+    tw = std::min(tw, page_w() - px(48) - frame);
+    if (g_toast_cap > 0) tw = std::max(px(120), std::min(tw, g_toast_cap - frame));
+    return {frame + tw, std::max(px(96), line_height(24) + line_height(20) + px(6 + 8 + 28))};
+}
+
+RectF moment_toast(const MomentToast& m, double alpha, const Vec2& at, double line, double bar,
+                   const std::function<void(const RectF&, const RectF&)>& picture) {
+    const SizeF sz = moment_toast_size(m);
+    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
+    if (alpha <= 0) return r;
+    const Theme& th = T();
+    RoundRect rr = r.rounded(px(24));
+    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(th.shadow, alpha));
+    rr.draw(with_alpha(th.toast_bg, alpha));
+    const RectF pic{r.x + px(16), r.center().y - px(32), px(64), px(64)};
+    const double x = pic.x + pic.w + px(18), tw = r.x + r.w - px(28) - (m.pin ? px(40) : 0) - x;
+    const double l1 = line_height(24), l2 = line_height(20), bar_h = px(6);
+    const double top = r.center().y - (l1 + l2 + px(8) + bar_h) / 2;
+    // The words: the unlock's, then (a celebration) its own, crossfading.
+    const bool two = !m.message2.isEmpty() || !m.detail2.isEmpty();
+    const double k = two ? clamp01(line) : 0.0;
+    auto words = [&](const String& a, const String& b, double y, int size, int least, const ColorF& c) {
+        const String& b2 = b.isEmpty() ? a : b;
+        if (a == b2 || k <= 0) text_fit(k >= 1 ? b2 : a, size, least, Vec2{x, y}, tw, with_alpha(c, alpha));
+        else if (k >= 1) text_fit(b2, size, least, Vec2{x, y}, tw, with_alpha(c, alpha));
+        else {
+            text_fit(a, size, least, Vec2{x, y - px(6) * k}, tw, with_alpha(c, alpha * (1 - k)));
+            text_fit(b2, size, least, Vec2{x, y + px(6) * (1 - k)}, tw, with_alpha(c, alpha * k));
+        }
+    };
+    words(m.message, m.message2, top + l1 / 2, 24, 16, th.toast_ink);
+    words(m.detail, m.detail2, top + l1 + l2 / 2, 20, 14, th.toast_muted);
+    if (m.to > 0) {
+        // The game's bar: it ticks forward from the count before to the count after.
+        const RectF b{x, top + l1 + l2 + px(8), tw, bar_h};
+        b.rounded(bar_h / 2).draw(with_alpha(th.toast_muted, 0.3 * alpha));
+        const double f = m.from + (m.to - m.from) * clamp01(bar);
+        if (f > 0) RectF{b.x, b.y, b.w * std::min(1.0, f), bar_h}.rounded(bar_h / 2).draw(with_alpha(th.focus, alpha));
+    }
+    if (picture) {
+        const ScopedColorMul2D fade{ColorF{1, alpha}};
+        picture(pic, r);
+    }
+    return r;
+}
+
+void catch_ball(const Vec2& c, double r, const ColorF& top, double tilt, double turn, double glow) {
+    const Vec2 foot = c.movedBy(0, r);
+    const Transformer2D tip{Mat3x2::Scale(std::max(0.001, turn), 1.0, c) * Mat3x2::Rotate(tilt, foot)};
+    Circle{c.movedBy(0, r * 0.08), r}.draw(ColorF{0, 0, 0, 0.25}); // its shadow on the toast
+    ball_icon(c, r, top);
+    if (glow > 0) {
+        Circle{c, r * 0.34}.draw(with_alpha(T().focus, 0.85 * glow));
+        Circle{c, r * 0.34 + r * 0.25 * glow}.drawFrame(std::max(1.0, r * 0.06), with_alpha(T().focus, 0.6 * glow));
+    }
 }
 
 namespace {

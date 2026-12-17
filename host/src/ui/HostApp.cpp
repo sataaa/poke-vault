@@ -240,6 +240,16 @@ void HostApp::follow_game_foreground() {
         // A game started again in the background never takes the focus by showing its window.
         if (!foreground || (window != foreground && gba != foreground) || !handheld.live() || handheld.restarting) continue;
         if (m_pending_game_focus == handheld.serial) m_pending_game_focus = 0;
+        // Beside the games with the panel's keys: a click on this game's own window gives it the
+        // keys (and the app does not take the front back).
+        if (!m_pending_game_focus && m_bc_open) {
+            app::panelkeys::State s = bc_keys_state();
+            if (app::panelkeys::game_front(s)) {
+                bc_keys_apply(s);
+                m_focus = (int)i;
+                PV_LOG("achievements panel: %s's window in front: the keys go to it", handheld.session->instance_id().c_str());
+            }
+        }
         if (!m_pending_game_focus && game_has_keyboard()) m_focus = (int)i;
     }
 }
@@ -628,13 +638,9 @@ void HostApp::run_frame() {
     m_tab_t += dt;
     m_modal_t += dt;
     m_menu_t += dt;
-    for (const uint64 id : m_toasts.step(dt, m_toast_places))
+    for (const uint64 id : m_toasts.step(m_toast_hold >= 0 ? 0.0 : dt, m_toast_places))
         if (id == m_undo_toast) m_undo = UndoKind::None, m_undo_toast = 0; // its Undo goes with it
-    for (int i = 0; i < (int)m_toasts.shown.size() && i < m_toast_places; i++) // only one that shows: its chime with it
-        if (app::toast::Toast& tt = m_toasts.shown[(size_t)i]; tt.kind == app::toast::Kind::Unlock && !tt.announced) {
-            tt.announced = true;
-            g_ui.play(Sfx::Chime);
-        }
+    play_unlock_cues();
     if (m_copied_t >= 0) m_copied_t += dt;
     if (m_rt_copied_t >= 0) m_rt_copied_t += dt;
     poll_runtime();
@@ -696,10 +702,12 @@ void HostApp::run_frame() {
     run_then_open();
     handle_pad_menu();
     update_solo();
+    update_bc_beside();
 
     refresh_dex();
     const bool modal = m_modal != Modal::None;
     m_undo_feel = Feel{};
+    m_summary_feel = Feel{};
     lay_out_toasts();
     const RectF undo_pill = undo_button_rect();
     if (!modal && !m_dex_open && m_dex_k <= 0 && undo_acts() && toast_alpha() >= 1.0 && undo_pill.w > 0) note_clickable(undo_pill);
@@ -710,6 +718,11 @@ void HostApp::run_frame() {
         // The toast's Undo lies above the page, so it takes the click first (asked once a frame),
         // only while it is fully shown (not as it fades in or out).
         m_undo_feel = feel(key_of(ar), true);
+        g_ui.mouse_consumed = true;
+    } else if (const RectF sr = summary_toast_rect(); sr.w > 0 && sr.mouseOver() && !modal && !m_dex_open) {
+        // The fullscreen summary toast lies above the page: a press on it opens the panel.
+        m_summary_feel = feel(tipkey::kSummaryToast, true);
+        note_clickable(sr);
         g_ui.mouse_consumed = true;
     } else if (badge_case_takes_pointer()) {
         // The achievements tab and panel lie above the page.
@@ -935,13 +948,43 @@ void HostApp::run_then_open(bool setup) {
         else if (w == "refresh") bc_ask(bc_target(), true);
         else if (w.rfind("expand-", 0) == 0) m_bc_expanded = (uint32_t)std::strtoul(w.c_str() + 7, nullptr, 10);
         else if (w == "shelf-keys") m_bc_keys = false;
-        else if (w.rfind("unlock-", 0) == 0) {
-            // badges-unlock-<id>-soft|hard: an unlock as a game's log reports it, for the shown game.
-            const size_t dash = w.rfind('-');
-            app::cheevos::Unlock u;
-            u.id = (uint32_t)std::strtoul(w.c_str() + 7, nullptr, 10);
-            u.hardcore = w.substr(dash + 1) == "hard";
+        else if (w == "fill-progression" || w.rfind("fill-hard-but-", 0) == 0) {
+            // The shown game's list as a check needs it for a moment: every progression achievement
+            // unlocked in softcore, or every achievement but one unlocked in hardcore (that one locked).
             const int gi = bc_target();
+            const uint32_t keep = w == "fill-progression" ? 0 : (uint32_t)std::strtoul(w.c_str() + 14, nullptr, 10);
+            for (auto& g : m_rp)
+                if (gi >= 0 && g.game == m_games[gi].game.id)
+                    for (auto& a : g.achievements) {
+                        if (keep == 0 && a.type == app::cheevos::AchType::Progression && !a.unlocked) a.unlocked = true;
+                        if (keep != 0) a.unlocked = a.hardcore = a.id != keep, a.pending = false;
+                    }
+        }
+        else if (w.rfind("lock-", 0) == 0) {
+            // badges-lock-<id>: that achievement of the shown game locked again, for a moment a check needs.
+            const uint32_t id = (uint32_t)std::strtoul(w.c_str() + 5, nullptr, 10);
+            const int gi = bc_target();
+            for (auto& g : m_rp)
+                if (gi >= 0 && g.game == m_games[gi].game.id)
+                    for (auto& a : g.achievements)
+                        if (a.id == id) a.unlocked = a.hardcore = a.pending = false;
+        }
+        else if (w.rfind("unlock-", 0) == 0) {
+            // badges-unlock-<id>-soft|hard[-for-<game>]: an unlock as a game's log reports it, for the
+            // shown game (or that one).
+            std::string v = w;
+            int gi = bc_target();
+            if (const size_t f = v.find("-for-"); f != std::string::npos) {
+                const std::string id = v.substr(f + 5);
+                v = v.substr(0, f);
+                gi = -1;
+                for (int i = 0; i < (int)m_games.size(); i++)
+                    if (m_games[i].game.id == id) gi = i;
+            }
+            const size_t dash = v.rfind('-');
+            app::cheevos::Unlock u;
+            u.id = (uint32_t)std::strtoul(v.c_str() + 7, nullptr, 10);
+            u.hardcore = v.substr(dash + 1) == "hard";
             if (gi >= 0)
                 for (const auto& g : m_rp)
                     if (g.game == m_games[gi].game.id)
@@ -950,6 +993,18 @@ void HostApp::run_then_open(bool setup) {
             if (gi >= 0) note_unlock(m_games[gi].game.id, gi, u);
         }
         PV_LOG("--then-open %s", tab.c_str());
+    } else if (test && tab.rfind("toast-hold-", 0) == 0) {
+        // The unlock toasts shown stop at that moment of their motion (ms), for pictures of it.
+        m_toast_hold = std::max(0.0, std::atof(tab.c_str() + 11) / 1000.0);
+        PV_LOG("--then-open %s: unlock toasts held at %.0f ms", tab.c_str(), m_toast_hold * 1000);
+    } else if (test && tab == "toast-run") {
+        m_toast_hold = -1;
+        m_toast_hold_logged = -2;
+        PV_LOG("--then-open toast-run");
+    } else if (test && tab == "toasts-clear") {
+        m_toasts.clear_unlocks();
+        m_toast_hold_logged = -2;
+        PV_LOG("--then-open toasts-clear: the unlock toasts gone");
     } else if (test && tab == "pick-fullscreen") {
         // The open handheld menu's Fullscreen (or Back to the stage) item, moved to and picked as Down and Enter do.
         Handheld* mh = m_menu_open ? handheld_by_serial(m_menu_serial) : nullptr;
@@ -1474,7 +1529,13 @@ void HostApp::handle_global_keys() {
             close_volume();
         } else if (m_bc_open && m_modal == Modal::None && !m_dex_open && (m_bc_keys || bc_overlay())) {
             if (m_bc_sort_open) m_bc_sort_open = false;
-            else close_badge_case(esc ? "Esc" : "B");
+            else if (app::panelkeys::State s = bc_keys_state(); app::panelkeys::esc(s)) {
+                // Beside the games: Esc gives the keys back to the game; the panel stays.
+                bc_keys_apply(s);
+                bc_keys_to_game();
+                g_ui.play(Sfx::Tick);
+                PV_LOG("achievements panel: %s gives the keys back to the game", esc ? "Esc" : "B");
+            } else close_badge_case(esc ? "Esc" : "B");
             m_keys_used_frame = Scene::FrameCount();
         } else if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
@@ -2735,22 +2796,91 @@ void HostApp::draw_modal() {
     if (ok_hit) m_modal = Modal::None;
 }
 
+namespace {
+
+// An unlock's toast that plays its moment: one with its badge, or a celebration.
+bool plays_moment(const app::toast::Toast& t) {
+    return t.kind == app::toast::Kind::Unlock && !t.summary && (!t.badge.empty() || t.celebration);
+}
+
+MomentToast moment_words(const app::toast::Toast& t) {
+    MomentToast m;
+    m.message = Unicode::FromUTF8(t.message);
+    m.detail = Unicode::FromUTF8(t.detail);
+    m.message2 = Unicode::FromUTF8(t.message2);
+    m.detail2 = Unicode::FromUTF8(t.detail2);
+    m.to = t.total > 0 ? (double)t.of / t.total : 0;
+    m.from = t.total > 0 ? (double)std::max(0, t.of - 1) / t.total : 0;
+    m.pin = t.moment == (int)app::moments::Moment::Beaten;
+    m.burst = t.moment == (int)app::moments::Moment::Completed || t.moment == (int)app::moments::Moment::Mastered;
+    return m;
+}
+
+// Its moment's clock: from the end of its fade-in.
+double moment_t(const app::toast::Toast& t) { return t.t - app::toast::kFadeIn; }
+
+} // namespace
+
+void HostApp::play_unlock_cues() {
+    namespace mo = app::moments;
+    for (int i = 0; i < (int)m_toasts.shown.size() && i < m_toast_places; i++) {
+        app::toast::Toast& tt = m_toasts.shown[(size_t)i];
+        if (tt.kind != app::toast::Kind::Unlock) continue;
+        if (m_toast_hold >= 0) tt.t = std::min(tt.len - 0.01, app::toast::kFadeIn + m_toast_hold); // checks: pinned
+        const double m = std::max(0.0, moment_t(tt));
+        if (tt.cued >= m) continue;
+        for (const mo::Cue c : mo::cues_between((mo::Moment)tt.moment, tt.hardcore, g_ui.animations, g_ui.sounds, tt.cued, m))
+            g_ui.play(c == mo::Cue::Tick ? Sfx::Tick : c == mo::Cue::Seat ? Sfx::Seat : Sfx::Chime);
+        tt.cued = m;
+    }
+}
+
+app::toast::Toast HostApp::fullscreen_summary(int count) const {
+    // "3 achievements unlocked while in fullscreen", and the games they came from.
+    String games;
+    std::vector<std::string> seen, ids = m_toasts.held_games; // the ones kept only as a count, then the rest
+    for (const app::toast::Toast& t : m_toasts.held) ids.push_back(t.game);
+    for (const std::string& id : ids) {
+        if (id.empty() || std::find(seen.begin(), seen.end(), id) != seen.end()) continue;
+        seen.push_back(id);
+        for (const auto& g : m_games)
+            if (g.game.id == id) games += (games.isEmpty() ? U"" : U" · ") + u8(g.game.title);
+    }
+    app::toast::Toast s{0, app::toast::Kind::Unlock, format_str(tr(Str::RaFsSummary), {Format(count)}).toUTF8(),
+                        format_str(tr(Str::RaFsSummaryDetail), {games.isEmpty() ? tr(Str::BcKicker) : games}).toUTF8(), 6.0};
+    return s;
+}
+
 // Where the shown toasts go: stacked at the top of the stage (under it the game pictures stay
 // clear) or above the hint band of a page; in one game's fullscreen view, smaller, in the black
-// margin beside the picture, or not at all (they wait) when there is none.
+// margin beside the picture. With no margin, unlocks are held (never over the picture) and summed
+// up in one toast back on the stage; other toasts wait for it.
 void HostApp::lay_out_toasts() {
     using app::toast::Kind;
     m_toast_at.clear();
     m_toast_scale = 1;
+    m_toast_cap = 0;
+    const Handheld* sh = m_onboarding ? nullptr : solo();
+    if (!sh && m_toasts.holding()) {
+        // Back on the stage: one held unlock as it was, more summed up (and the celebrations among them).
+        const int n = m_toasts.held_count();
+        const size_t toasts = m_toasts.held.size() + (m_toasts.held_folded > 0 ? 1 : 0);
+        m_toasts.release_held([&](int count) { return fullscreen_summary(count); });
+        PV_LOG("toasts: %d unlock(s) held in fullscreen, back on the stage %s", n, toasts == 1 ? "as it was" : "summed up in one toast");
+        m_toasts_held_logged = false;
+    }
     // Their sizes as drawn at layout scale k (the text keeps its floor).
-    auto sizes_at = [&](double k) {
+    // `unlocks`: only the unlocks shown (not a summary), measured by themselves.
+    auto sizes_at = [&](double k, bool unlocks = false) {
         const ScopedLayoutScale scale{k};
         std::vector<std::pair<double, double>> sizes;
         for (const app::toast::Toast& tt : m_toasts.shown) {
+            if (unlocks && (tt.kind != Kind::Unlock || tt.summary)) continue;
             const String msg = u8(tt.message), det = u8(tt.detail);
             SizeF sz = tt.kind == Kind::Undo     ? action_toast_size(msg, tr(Str::Undo))
                        : tt.kind == Kind::Plain  ? toast_size(msg)
-                       : tt.kind == Kind::Unlock ? unlock_toast_size(msg, det, !tt.badge.empty())
+                       : plays_moment(tt)        ? moment_toast_size(moment_words(tt))
+                       : tt.kind == Kind::Unlock ? unlock_toast_size(msg, det, false)
                                                  : link_toast_size(msg, det);
             sizes.push_back({sz.x, sz.y});
         }
@@ -2758,7 +2888,6 @@ void HostApp::lay_out_toasts() {
     };
     const std::vector<std::pair<double, double>> sizes = sizes_at(1);
     // The game pictures drawn now (in one game's fullscreen view, only that one).
-    const Handheld* sh = m_onboarding ? nullptr : solo();
     std::vector<app::toast::Box> avoid;
     for (const auto& h : m_hh) {
         if (sh && h.get() != sh) continue;
@@ -2771,24 +2900,67 @@ void HostApp::lay_out_toasts() {
     std::vector<app::toast::Box> at;
     if (sh) {
         // Fullscreen: the black margin beside the picture, laid out smaller (the text no smaller than
-        // the floor), or none at all when even that does not fit (they wait for the stage).
+        // the floor), or none at all when even that does not fit.
         const RectF scr = sh->last_screen;
         if (scr.w > 0) {
             const app::toast::Box pic{scr.x, scr.y, scr.w, scr.h};
-            const app::toast::Margin mg = app::toast::fullscreen_margin(sizes, {0, 0, W, H}, pic, px(12));
-            // The text does not shrink exactly with the boxes (its pixel sizes round): measured again
-            // at the scale, and a little smaller until it fits, never below the least scale.
-            for (double k = mg.scale; k >= app::toast::kMinMarginScale && at.empty();) {
-                const auto scaled = sizes_at(k);
-                at = app::toast::stack(scaled, mg.inner.x + mg.inner.w / 2, mg.inner.y, 1, gap * k, avoid, mg.inner);
-                if (!at.empty()) {
-                    m_toast_scale = k;
-                    break;
+            // An unlock's words may be cut to the margin's width (its badge and title still show): sized
+            // for the widest side band at about 70 %, then kept within the band chosen.
+            const double band = std::max(scr.x, W - scr.x - scr.w) - 2 * px(12);
+            struct Fit {
+                std::vector<app::toast::Box> at;
+                double k = 1, cap = 0;
+                app::toast::Margin mg;
+                std::vector<std::pair<double, double>> wanted;
+            };
+            auto in_margin = [&](bool unlocks) {
+                Fit f;
+                {
+                    const ScopedToastCap cap{band / 0.7};
+                    f.wanted = sizes_at(1, unlocks);
                 }
-                double w = 0, h = 0;
-                for (const auto& [sw, sh2] : scaled) w = std::max(w, sw), h = std::max(h, sh2);
-                const double fit = std::min(mg.inner.w / std::max(w, 1.0), mg.inner.h / std::max(h, 1.0));
-                k = fit < 1 ? k * fit * 0.99 : k * 0.95;
+                if (f.wanted.empty()) return f;
+                f.mg = app::toast::fullscreen_margin(f.wanted, {0, 0, W, H}, pic, px(12));
+                // The text does not shrink exactly with the boxes (its pixel sizes round): measured
+                // again at the scale, and a little smaller until it fits, never below the least scale.
+                const ScopedToastCap cap{f.mg.inner.w};
+                for (double k = f.mg.scale; k >= app::toast::kMinMarginScale && f.at.empty();) {
+                    const auto scaled = sizes_at(k, unlocks);
+                    f.at = app::toast::stack(scaled, f.mg.inner.x + f.mg.inner.w / 2, f.mg.inner.y, 1, gap * k, avoid, f.mg.inner);
+                    if (!f.at.empty()) {
+                        f.k = k;
+                        f.cap = f.mg.inner.w;
+                        break;
+                    }
+                    double w = 0, h = 0;
+                    for (const auto& [sw, sh2] : scaled) w = std::max(w, sw), h = std::max(h, sh2);
+                    const double fit = std::min(f.mg.inner.w / std::max(w, 1.0), f.mg.inner.h / std::max(h, 1.0));
+                    k = fit < 1 ? k * fit * 0.99 : k * 0.95;
+                }
+                return f;
+            };
+            const Fit all = in_margin(false);
+            at = all.at;
+            if (!at.empty()) {
+                m_toast_scale = all.k;
+                m_toast_cap = all.cap;
+            }
+            // Held only when an unlock shown, measured by itself, finds no margin (a link or Undo
+            // toast with no room never holds them). One queued this frame is measured next frame.
+            const Fit unl = at.empty() ? in_margin(true) : Fit{};
+            const auto& wanted = unl.wanted;
+            const auto& mg = unl.mg;
+            if (at.empty() && app::toast::hold_wanted(m_toasts.shown, !unl.at.empty())) {
+                // No margin holds them: the unlocks are held for the stage (the tab counts them).
+                const int n = m_toasts.hold_unlocks();
+                if (n > 0 || (m_toasts.holding() && !m_toasts_held_logged)) {
+                    double w0 = 0, h0 = 0;
+                    for (const auto& [sw, sh2] : wanted) w0 = std::max(w0, sw), h0 = std::max(h0, sh2);
+                    PV_LOG("toasts: %d unlock(s) held while one game fills the screen with no margin (%d held in all; picture %.0f,%.0f,%.0fx%.0f, "
+                           "widest band %.0f px, toast %.0fx%.0f, margin scale %.2f)",
+                           n, m_toasts.held_count(), scr.x, scr.y, scr.w, scr.h, band, w0, h0, mg.scale);
+                    m_toasts_held_logged = true;
+                }
             }
         }
     } else if (running() && !m_onboarding) {
@@ -2823,16 +2995,37 @@ RectF HostApp::undo_button_rect() const {
     return {};
 }
 
+RectF HostApp::summary_toast_rect() const {
+    for (size_t i = 0; i < m_toasts.shown.size() && i < m_toast_at.size(); i++)
+        if (m_toasts.shown[i].summary) return m_toast_at[i];
+    return {};
+}
+
 void HostApp::draw_toast() {
     using app::toast::Kind;
+    namespace mo = app::moments;
     bool undo_now = false; // the Undo pill pressed: undone once every toast of the frame is drawn
+    bool open_now = false; // the fullscreen summary pressed: the panel opens once they are drawn
     const ScopedLayoutScale scale{m_toast_scale};
+    const ScopedToastCap cap{m_toast_cap};
+    // Drawing clipped to a toast (the pin dropping in, the stars), where it shows on the page.
+    auto clipped = [](const RectF& r, const auto& draw) {
+        const Rect old = Graphics2D::GetScissorRect();
+        const ScopedRenderStates2D clip{RasterizerState::SolidCullNoneScissor};
+        const Mat3x2 m = Graphics2D::GetLocalTransform();
+        Graphics2D::SetScissorRect(RectF{r.x + m._31, r.y + m._32, r.w, r.h}.asRect());
+        draw();
+        Graphics2D::SetScissorRect(old);
+    };
     for (size_t i = 0; i < m_toasts.shown.size() && i < m_toast_at.size(); i++) {
         app::toast::Toast& tt = m_toasts.shown[i];
         const RectF& place = m_toast_at[i];
         const Vec2 top{place.center().x, place.y};
+        // Checks: a moment pinned this frame shows (and is described) at once.
+        if (m_toast_hold >= 0 && tt.kind == Kind::Unlock) tt.t = std::min(tt.len - 0.01, app::toast::kFadeIn + m_toast_hold);
         const double a = app::toast::alpha(tt);
         const String msg = u8(tt.message), det = u8(tt.detail);
+        std::string phase;
         if (tt.kind == Kind::Undo && undo_acts()) {
             // "RED is now in Pokémon Red · Undo": the Undo pill answers a click, Ctrl+Z and Y. Under a
             // dialog the toast shows without it.
@@ -2842,17 +3035,59 @@ void HostApp::draw_toast() {
             if (f.fired) undo_now = true;
         } else if (tt.kind == Kind::Plain || tt.kind == Kind::Undo) {
             toast(msg, a, top);
-        } else if (tt.kind == Kind::Unlock && !tt.badge.empty()) {
-            // Its badge in the frame of the mode it was earned in, and the game's bar ticking forward.
+        } else if (plays_moment(tt)) {
+            // Its moment: the badge turns over to colour as its frame draws on, a light across a gold
+            // frame, an upgrade's silver turning gold, the pin of a beaten game, the catch of a mastered one.
+            const mo::Moment moment = (mo::Moment)tt.moment;
+            const double mt = std::max(0.0, moment_t(tt));
+            const mo::Look look = mo::look_at(moment, tt.hardcore, mt, g_ui.animations);
+            phase = mo::phase_name(moment, tt.hardcore, mt, g_ui.animations);
             app::cheevos::Achievement b;
             b.badge = tt.badge;
             b.unlocked = true;
             b.hardcore = tt.hardcore;
-            const double to = tt.total > 0 ? (double)tt.of / tt.total : 0, from = tt.total > 0 ? (double)std::max(0, tt.of - 1) / tt.total : 0;
-            badge_unlock_toast(msg, det, a, top, [&](const RectF& r) { draw_badge(r, b); }, from, to,
-                               g_ui.animations ? (tt.t - app::toast::kFadeIn) / 0.6 : 1.0);
+            const RectF r = moment_toast(moment_words(tt), a, top, look.line, look.bar, [&](const RectF& pic, const RectF& whole) {
+                draw_badge_moment(pic, b, look, tt.game);
+                const Theme& th = T();
+                if (look.pin >= 0) {
+                    // The pin drops in at the top right corner and lands with the seat click.
+                    clipped(whole, [&] {
+                        const Vec2 rest{whole.x + whole.w - px(36), whole.y + px(34)};
+                        const Vec2 head = rest.movedBy(0, -px(48) * (1 - ease_out(look.pin)));
+                        Line{head, head.movedBy(-px(6), px(18))}.draw(LineStyle::RoundCap, px(3), th.toast_muted);
+                        Circle{head.movedBy(px(1), px(3)), px(10)}.draw(ColorF{0, 0, 0, 0.3});
+                        Circle{head, px(10)}.draw(th.accent);
+                        Circle{head.movedBy(-px(3), -px(3)), px(3)}.draw(ColorF{1, 1, 1, 0.7});
+                    });
+                }
+                if (look.stars >= 0) {
+                    // Six small stars out of the ball, inside the toast.
+                    clipped(whole, [&] {
+                        const double p = look.stars, d = pic.w * (0.5 + 0.8 * ease_out(p));
+                        const RectF room = whole.stretched(-px(8));
+                        for (int s2 = 0; s2 < 6; s2++) {
+                            const double ang = (-75.0 + s2 * 60.0) * Math::Pi / 180.0;
+                            Vec2 c = pic.center() + Vec2{std::cos(ang), std::sin(ang)} * d;
+                            c.x = std::clamp(c.x, room.x, room.x + room.w);
+                            c.y = std::clamp(c.y, room.y, room.y + room.h);
+                            Shape2D::Star(px(8) * (1 - 0.4 * p), c, p * 1.5).draw(with_alpha(s2 % 2 ? th.focus : th.toast_ink, 1 - p));
+                        }
+                    });
+                }
+            });
+            (void)r;
         } else if (tt.kind == Kind::Unlock) {
             unlock_toast(msg, det, a, top);
+            if (tt.summary) {
+                // Unlocks held in fullscreen, summed up: a press opens the panel.
+                const Feel& f = m_summary_feel;
+                if (f.hover > 0) place.rounded(place.h / 2).drawFrame(px(2), 0, with_alpha(T().toast_ink, 0.5 * f.hover * a));
+                if (f.over) {
+                    Cursor::RequestStyle(CursorStyle::Hand);
+                    tooltip_offer(tipkey::kSummaryToast, place, tr(Str::RaFsSummaryTip), false);
+                }
+                if (f.fired) open_now = true;
+            }
         } else {
             link_toast(msg, det, a, top);
         }
@@ -2869,17 +3104,26 @@ void HostApp::draw_toast() {
                 covers = covers || place.intersects(h->screen);
             }
             const char* kind = tt.kind == Kind::Link             ? "link toast"
+                               : tt.summary                      ? "achievement summary toast"
                                : tt.kind == Kind::Unlock && !tt.badge.empty() ? (tt.hardcore ? "achievement toast (hardcore, with its badge)" : "achievement toast (softcore, with its badge)")
                                : tt.kind == Kind::Unlock                      ? "achievement toast"
                                                                               : "toast";
             char size[64] = "";
             if (m_toast_scale < 1) snprintf(size, sizeof size, ", fullscreen margin at %.0f %%, text %.1f px", m_toast_scale * 100, text_px(20));
-            PV_LOG("%s '%s' at %.0f,%.0f,%.0fx%.0f (place %zu of %zu%s); game screens%s; %s", kind, tt.quiet ? "(not logged)" : tt.message.c_str(), place.x, place.y,
+            const std::string moment = tt.kind == Kind::Unlock && !tt.summary ? std::string("; moment ") + app::moments::moment_name((app::moments::Moment)tt.moment) : "";
+            PV_LOG("%s '%s' at %.0f,%.0f,%.0fx%.0f (place %zu of %zu%s); game screens%s; %s%s%s", kind, tt.quiet ? "(not logged)" : tt.message.c_str(), place.x, place.y,
                    place.w, place.h, i + 1, m_toasts.shown.size(), size, screens.empty() ? " none" : screens.c_str(),
-                   covers ? "COVERS A SCREEN" : "clear of every screen");
+                   covers ? "COVERS A SCREEN" : "clear of every screen", moment.c_str(), solo() ? "; in fullscreen" : "");
+        }
+        if (m_toast_hold >= 0 && m_toast_hold != m_toast_hold_logged && !phase.empty() && i == 0) {
+            // Checks: the moment pinned for a picture, and what it shows then.
+            m_toast_hold_logged = m_toast_hold;
+            PV_LOG("toast moment %s at %.0f ms: %s (%s)", app::moments::moment_name((app::moments::Moment)tt.moment), m_toast_hold * 1000,
+                   phase.c_str(), g_ui.animations ? "animations on" : "animations off");
         }
     }
     if (undo_now) undo_last();
+    if (open_now) open_badge_case("the fullscreen summary toast");
 }
 
 } // namespace pv::ui

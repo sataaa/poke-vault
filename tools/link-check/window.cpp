@@ -98,6 +98,14 @@
 //                token only in the request bodies) and shows Red's list at 1280x720; an unlock line written into
 //                the running game's log comes up as a toast clear of every screen and marks the list; Sign out
 //                removes the view's file
+//   unlock-moments the unlock toasts' moments from a pretend service on 127.0.0.1 (never the real one), both themes:
+//                the badge turning over at 0, 120, 240 and 360 ms, the light across a hardcore frame, a softcore
+//                unlock earned again in hardcore, the game beaten, several at once on the Library at 1280x720; Red on
+//                the stage (muted): the catch of a mastered game at 0, 480, 700, 1100 and 1400 ms, a softcore unlock at
+//                1280x720 and maximised, the panel beside Red when maximised (no scrim, the game keeps the keys) with
+//                an unlock turning its row over, a toast in the black margin of Red's whole-number fullscreen, and
+//                Emerald fullscreen with Fit (no margin): Red's unlocks held, then summed up in one toast back on the
+//                stage with the tab's +n. Every toast clear of every game screen; the moments from host.log
 //   gamecube     Colosseum in Dolphin (--runtime-dir with Dolphin in its dolphin folder, --roms with the discs):
 //                muted, achievements off, hotkeys unbound; the TV window owned, borderless, 4:3 on the TV, only ever
 //                seen there, hidden under the host menu; closing the app leaves no process or lock and stores the
@@ -224,7 +232,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|fixes --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|fixes --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -284,6 +292,7 @@ public:
             else if (o.what == "n64-2") n64_2();
             else if (o.what == "achievements") achievements();
             else if (o.what == "badge-case") badge_case();
+            else if (o.what == "unlock-moments") unlock_moments();
             else if (o.what == "journey") journey();
             else if (o.what == "gen2-link") gen2_link();
             else if (o.what == "gen3") gen3();
@@ -6526,6 +6535,309 @@ private:
         require(failures == 0, std::to_string(failures) + " check(s) failed");
     }
 
+    void unlock_moments() {
+        m_own_appdata = true;
+        int failures = 0;
+        auto check = [&](bool ok, const std::string& what) {
+            say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+            if (!ok) failures++;
+        };
+        const std::string red_md5 = "3d45c1ee9abd5738df46d2bdda8b57dc";
+        // Badge pictures: 64 x 64, a coloured disc on a soft ground, one colour per badge (made here).
+        std::map<std::string, std::string> pngs;
+        const fs::path pic_dir = o.out / "badge-pictures";
+        fs::create_directories(pic_dir);
+        for (int i = 1; i <= 14; i++) {
+            const std::string name = std::to_string(90000 + i);
+            std::vector<uint8_t> px(64 * 64 * 4);
+            const int r = 60 + (i * 53) % 190, g = 60 + (i * 97) % 190, b = 60 + (i * 31) % 190;
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) {
+                    const double d = std::hypot(x - 31.5, y - 31.5);
+                    uint8_t* q = &px[(y * 64 + x) * 4];
+                    const bool in = d < 24, ring = d >= 24 && d < 28;
+                    q[0] = (uint8_t)(in ? b : ring ? 250 : 40 + y);
+                    q[1] = (uint8_t)(in ? g : ring ? 250 : 40 + y / 2);
+                    q[2] = (uint8_t)(in ? r : ring ? 250 : 60);
+                    q[3] = 255;
+                }
+            const fs::path f = pic_dir / (name + ".png");
+            pictures::write_png_bgra(f, px.data(), 64, 64, 64 * 4);
+            pngs[name] = text_of(f);
+        }
+        uint16_t port = 0;
+        auto set_json = [&]() {
+            struct A { int id; const char* title; int points; const char* type; };
+            const std::vector<A> list = {
+                {9001, "Boulder Badge", 10, "progression"}, {9002, "Cascade Badge", 10, "progression"}, {9003, "Thunder Badge", 10, "progression"},
+                {9004, "Rainbow Badge", 10, "progression"}, {9005, "Champion", 50, "win_condition"},   {9006, "Old Amber", 5, "missable"},
+                {9007, "Lapras Gift", 5, "missable"},       {9008, "Eevee Gift", 5, "missable"},       {9009, "Bike Ride", 3, ""},
+                {9010, "Bug Catcher", 2, ""},               {9011, "Mew Rumour", 1, ""},               {9012, "Safari Trip", 5, ""},
+                {9013, "Fossil Fan", 10, ""},               {9014, "Full Box", 25, ""},
+            };
+            std::string out = R"({"Success":true,"GameId":515,"Title":"Check Red","ConsoleId":4,"ImageIconUrl":"","Sets":[{"AchievementSetId":1,"GameId":515,"Title":null,"Type":"core","ImageIconUrl":"","Achievements":[)";
+            for (size_t i = 0; i < list.size(); i++) {
+                const A& a = list[i];
+                const std::string badge = std::to_string(90000 + (a.id - 9000));
+                char b[900];
+                snprintf(b, sizeof b,
+                         R"(%s{"ID":%d,"MemAddr":"0=1","Title":"%s","Description":"A made-up achievement","Points":%d,"Author":"","Modified":1,"Created":1,"BadgeName":"%s","Flags":3,"Type":%s,"Rarity":40.0,"RarityHardcore":20.0,"BadgeURL":"http://127.0.0.1:%u/Badge/%s.png","BadgeLockedURL":""})",
+                         i ? "," : "", a.id, a.title, a.points, badge.c_str(), *a.type ? ("\"" + std::string(a.type) + "\"").c_str() : "null",
+                         (unsigned)port, badge.c_str());
+                out += b;
+            }
+            return out + R"(],"Leaderboards":[]}]})";
+        };
+
+        // The library from the ROMs folder.
+        fresh_profile(true);
+        {
+            const HWND scan = start(L" --mute");
+            wait_log("cartridge(s) from ", 30);
+            close_normally(scan, 40);
+        }
+        auto mark = [&](const std::string& name, int seconds) {
+            // The whole line (mark-beside is not mark-beside-max).
+            const std::string m = "--then-open mark-" + name;
+            auto there = [&] {
+                const std::string t = log_since_start();
+                for (size_t at = t.find(m); at != std::string::npos; at = t.find(m, at + 1))
+                    if (at + m.size() >= t.size() || t[at + m.size()] == '\r' || t[at + m.size()] == '\n') return true;
+                return false;
+            };
+            for (const auto at = Clock::now(); !there(); Sleep(200)) {
+                require_app_running();
+                require(seconds_since(at) < seconds, "host.log does not say \"" + m + "\" after " + std::to_string(seconds) + " s");
+            }
+            Sleep(700);
+        };
+        // host.log from the last `marker` of this start on ("" when not there yet).
+        auto since = [&](const std::string& marker) {
+            const std::string t = log_since_start();
+            const size_t at = t.rfind(marker);
+            return at == std::string::npos ? std::string() : t.substr(at);
+        };
+        // The moment pinned for a picture, as host.log describes it after `name`'s hold.
+        auto moment_line = [&](const std::string& hold_from) {
+            std::string line;
+            for (const auto at = Clock::now(); line.empty() && seconds_since(at) < 5; Sleep(150))
+                line = last_line(since(hold_from), "toast moment ");
+            return line;
+        };
+        auto toast_lines = [&](const std::string& from) {
+            std::vector<std::string> v;
+            const std::string t = since(from);
+            for (size_t at = t.find("achievement "); at != std::string::npos; at = t.find("achievement ", at + 1)) {
+                const size_t bol = t.rfind('\n', at);
+                const std::string l = t.substr(at, t.find('\n', at) - at);
+                if ((l.rfind("achievement toast", 0) == 0 || l.rfind("achievement summary toast", 0) == 0) && l.find(" queued") == std::string::npos &&
+                    (bol == std::string::npos || at - bol < 40))
+                    v.push_back(l.substr(0, l.find_last_not_of("\r") + 1));
+            }
+            return v;
+        };
+        auto clear_of_screens = [&](const std::string& from, const std::string& what) {
+            const auto v = toast_lines(from);
+            bool clear = !v.empty();
+            for (const auto& l : v) clear = clear && l.find("COVERS A SCREEN") == std::string::npos;
+            check(clear, what + ": every toast clear of every screen (" + std::to_string(v.size()) + " toast line(s))" + (v.empty() ? "" : ": " + v.back()));
+        };
+        auto shoot_both = [&](HWND w, const std::string& name, bool games) {
+            for (const bool max : {false, true}) {
+                if (max) {
+                    PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+                    for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+                } else {
+                    resize_client(w, 1280, 720);
+                }
+                Sleep(1200);
+                const std::string n = name + (max ? "-maximised" : "-1280x720");
+                if (games) picture_with_games(w, n);
+                else require(capture(w, n), "the picture " + n + " is empty");
+            }
+            PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+            Sleep(300);
+            resize_client(w, 1280, 720);
+            Sleep(500);
+        };
+
+        // --mode fullscreen: only Red's fullscreen margin and Emerald's held unlocks, in the light theme.
+        const bool quick = o.mode == "fullscreen";
+        for (const char* theme : {"light", "dark"}) {
+            if (quick && std::string(theme) == "dark") break;
+            const std::string th = theme;
+            const std::string tok = th == "dark" ? "theme-ultraball" : "theme-pokeball";
+            std::error_code ec;
+            fs::remove(app::cheevos::progress_file(paths.root), ec);
+            fs::remove_all(paths.root / "badges", ec);
+            fake_account::Server server([&](const fake_account::Request& r) -> fake_account::Answer {
+                if (r.method == "GET" && r.path.rfind("/Badge/", 0) == 0) {
+                    const std::string name = r.path.substr(7, r.path.find(".png") - 7);
+                    const auto it = pngs.find(name);
+                    if (it == pngs.end()) return {404, "", "text/plain"};
+                    return {200, it->second, "image/png"};
+                }
+                if (r.body.rfind("r=unlocks&", 0) == 0)
+                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009]})"
+                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010]})"};
+                if (r.body.rfind("r=achievementsets&", 0) == 0) {
+                    if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, set_json()};
+                    return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
+                }
+                return {401, R"({"Success":false,"Code":"invalid_credentials","Error":"No."})"};
+            });
+            port = server.start();
+            require(port != 0, "the pretend service could not listen on 127.0.0.1");
+            say("pretend service on 127.0.0.1:%u: the set, the unlocks and the badge pictures (nothing goes to the real service)", (unsigned)port);
+            const std::wstring setup = L" --then-open " + wide(tok) + L",select-pokered,ra-mark-signed,badges-open,mark-look,wait-14,badges-close,wait-2";
+            const std::wstring library =
+                // The badge turning over, on the Library.
+                L",toast-hold-0,badges-unlock-9004-soft,mark-flip-0,wait-3,toast-hold-120,mark-flip-120,wait-3"
+                L",toast-hold-240,mark-flip-240,wait-3,toast-hold-360,mark-flip-360,wait-3,toasts-clear"
+                L",toast-hold-460,badges-unlock-9007-hard,mark-hard,wait-3,toasts-clear"
+                L",toast-hold-240,badges-unlock-9002-hard,mark-upgrade,wait-3,toasts-clear"
+                L",badges-fill-progression,toast-hold-480,badges-unlock-9005-soft,mark-beaten,wait-3,toast-hold-1000,mark-beaten-end,wait-3,toasts-clear"
+                L",toast-hold-1000,badges-unlock-9008-soft,badges-unlock-9011-soft,badges-unlock-9012-soft,badges-unlock-9013-soft,badges-unlock-9001-hard"
+                L",mark-several,wait-3,toasts-clear,toast-run";
+            const std::wstring boot = L",play-pokered,mark-boot,wait-20";
+            const std::wstring stage =
+                // Red on the stage: the catch, a softcore unlock, the panel beside Red.
+                L",badges-fill-hard-but-9014,toast-hold-0,badges-unlock-9014-hard,mark-master-0,wait-3,toast-hold-480,mark-master-480,wait-3"
+                L",toast-hold-700,mark-master-700,wait-3,toast-hold-1100,mark-master-1100,wait-8,toast-hold-1400,mark-master-1400,wait-3,toasts-clear"
+                L",badges-lock-9012,badges-lock-9013,toast-hold-480,badges-unlock-9013-soft,mark-stage-soft,wait-8,toasts-clear,toast-run"
+                L",mark-beside-max,wait-5,badges-open,mark-beside,wait-6,toast-hold-1000,badges-unlock-9012-hard,mark-beside-unlock,wait-6"
+                L",badges-close,toasts-clear,toast-run,mark-restore,wait-4";
+            const std::wstring fullscreen =
+                // Red alone, whole-number: a toast in the black margin.
+                L",menu-1,pick-fullscreen,wait-3,badges-lock-9014,toast-hold-1100,badges-unlock-9014-hard,mark-margin,wait-6,toasts-clear,toast-run,key-esc,wait-3"
+                // Emerald alone with Fit (no margin): Red's unlocks held, then summed up on the stage.
+                L",picture-fit,play-pokeemerald,wait-25,menu-2,pick-fullscreen,wait-3"
+                L",badges-unlock-9011-soft-for-pokered,badges-unlock-9012-soft-for-pokered,badges-unlock-9013-hard-for-pokered,mark-held,wait-5"
+                L",key-esc,wait-1,toast-hold-1000,mark-summary,wait-6,toast-run,picture-whole,mark-end";
+            const std::wstring chain = quick ? setup + boot + L",badges-fill-hard-but-9014,badges-unlock-9014-hard,wait-8,toasts-clear,toast-run" + fullscreen
+                                             : setup + library + boot + stage + fullscreen;
+            const HWND w = start(L" --mute --achievements-server " + wide(server.url()) + chain);
+            resize_client(w, 1280, 720);
+            const std::string base = "unlock-" + th;
+
+            mark("look", 60);
+            {
+                std::string line;
+                for (const auto at = Clock::now(); seconds_since(at) < 20 && line.find("pokered 6 of 14") == std::string::npos; Sleep(250))
+                    line = last_line(log_since_start(), "achievements panel: pokered");
+                check(line.find("pokered 6 of 14") != std::string::npos, th + ": Red's list from the pretend service: " + line);
+            }
+            if (!quick) {
+            // The turn: grey with its padlock, starting to turn, edge on with colour coming round, in colour.
+            const std::pair<const char*, const char*> flips[] = {{"0", "grey"}, {"120", "turning"}, {"240", "turning"}, {"360", "still"}};
+            for (const auto& [ms, phase] : flips) {
+                mark(std::string("flip-") + ms, 40);
+                const std::string line = moment_line(std::string("toast-hold-") + ms + ":");
+                check(line.find("toast moment plain at " + std::string(ms) + " ms") != std::string::npos &&
+                          (line.find(std::string(": ") + phase) != std::string::npos || (std::string(ms) == "360" && line.find(": colour") != std::string::npos)),
+                      th + ": the turn at " + ms + " ms: " + line);
+                require(capture(w, base + "-flip-" + ms + "ms-1280x720"), "empty picture");
+            }
+            const std::pair<const char*, const char*> library[] = {{"hard", "moment hardcore"}, {"upgrade", "moment upgrade"}, {"beaten", "moment beaten"}};
+            for (const auto& [m, want] : library) {
+                mark(m, 30);
+                Sleep(300);
+                const std::string from = std::string(m) == "hard" ? "badges-unlock-9007-hard" : std::string(m) == "upgrade" ? "badges-unlock-9002-hard" : "badges-unlock-9005-soft";
+                const auto v = toast_lines(from);
+                const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
+                check(l.find(want) != std::string::npos, th + ": " + m + ": " + l);
+                require(capture(w, base + "-" + m + "-1280x720"), "empty picture");
+            }
+            mark("beaten-end", 30);
+            {
+                const std::string line = moment_line("toast-hold-1000:");
+                check(line.find("toast moment beaten at 1000 ms: still") != std::string::npos, th + ": the pin has dropped in: " + line);
+            }
+            require(capture(w, base + "-beaten-end-1280x720"), "empty picture");
+            mark("several", 30);
+            Sleep(600);
+            {
+                const std::string from = since("badges-unlock-9008-soft");
+                check(from.find("(place 2 of 2") != std::string::npos, th + ": several at once: two shown, the rest waiting");
+                require(capture(w, base + "-several-1280x720"), "empty picture");
+            }
+            clear_of_screens("--then-open select-pokered", th + ": the Library toasts");
+            }
+
+            mark("boot", 30);
+            wait_live_games(w, 1, 90);
+            if (!quick) {
+            const std::pair<const char*, const char*> master[] = {{"0", "grey"}, {"480", "wobble"}, {"700", "wobble"}, {"1100", "stars"}, {"1400", "still"}};
+            for (const auto& [ms, phase] : master) {
+                mark(std::string("master-") + ms, 60);
+                const std::string line = moment_line(std::string("toast-hold-") + ms + ":");
+                check(line.find("toast moment mastered at " + std::string(ms) + " ms: " + phase) != std::string::npos, th + ": the catch at " + ms + " ms: " + line);
+                if (std::string(ms) == "1100") shoot_both(w, base + "-stage-master-1100ms", true);
+                else picture_with_games(w, base + "-stage-master-" + ms + "ms-1280x720");
+            }
+            mark("stage-soft", 30);
+            shoot_both(w, base + "-stage-soft", true);
+            clear_of_screens("--then-open mark-boot", th + ": the stage toasts");
+            // Beside Red, maximised: no scrim, the game keeps the keys; an unlock turns its row over.
+            mark("beside-max", 30);
+            PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+            mark("beside", 30);
+            {
+                const std::string t = since("--then-open mark-beside-max");
+                check(t.find("achievements panel: beside the games") != std::string::npos,
+                      th + ": maximised, the panel beside Red: " + last_line(t, "achievements panel opened"));
+                check(t.find("game windows covered by host overlay") == std::string::npos, th + ": Red's window not covered by the panel");
+                picture_with_games(w, base + "-beside-maximised");
+            }
+            mark("beside-unlock", 30);
+            Sleep(400);
+            check(since("--then-open badges-open").find("turns over in place (beside the games)") != std::string::npos,
+                  th + ": an unlock beside the game turns its row over");
+            picture_with_games(w, base + "-beside-unlock-maximised");
+            mark("restore", 30);
+            PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+            Sleep(300);
+            resize_client(w, 1280, 720);
+            }
+            mark("margin", 120);
+            Sleep(800);
+            {
+                const auto v = toast_lines("--then-open badges-lock-9014");
+                const std::string l = v.empty() ? std::string("(none)") : v.front();
+                check(l.find("fullscreen margin at") != std::string::npos && l.find("clear of every screen") != std::string::npos && l.find("in fullscreen") != std::string::npos,
+                      th + ": the toast in the black margin of Red's whole-number fullscreen: " + l);
+                picture_with_games(w, base + "-fullscreen-margin");
+            }
+            mark("held", 90);
+            Sleep(800);
+            {
+                const std::string t = since("badges-unlock-9011-soft-for-pokered");
+                check(t.find("held while one game fills the screen with no margin") != std::string::npos && toast_lines("badges-unlock-9011-soft-for-pokered").empty(),
+                      th + ": Emerald fullscreen with Fit: Red's unlocks held, none shown: " + last_line(t, "toasts: "));
+                picture_with_games(w, base + "-fit-held");
+            }
+            mark("summary", 30);
+            Sleep(800);
+            {
+                const std::string l = last_line(since("summed up in one toast"), "achievement summary toast");
+                check(since("badges-unlock-9011-soft-for-pokered").find("3 unlock(s) held in fullscreen, back on the stage summed up in one toast") != std::string::npos,
+                      th + ": back on the stage, the three summed up");
+                check(l.find("'3 achievements unlocked while in fullscreen'") != std::string::npos && l.find("clear of every screen") != std::string::npos,
+                      th + ": the summary toast: " + l);
+                const std::string tab = last_line(log_since_start(), "achievements tab: ");
+                check(tab.find("flag +") != std::string::npos, th + ": the tab counts them: " + tab);
+                picture_with_games(w, base + "-fit-summary-1280x720");
+            }
+            mark("end", 30);
+            close_normally(w, 60);
+            server.stop();
+        }
+        no_locks_left();
+        if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
+        say("PASS window unlock-moments");
+    }
+
     void achievements() {
         m_own_appdata = true;
         // A profile that knows the ROMs, with Red's cartridge holding --save-a.
@@ -7915,7 +8227,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "roundup" && o.what != "fixes")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "roundup" && o.what != "fixes")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

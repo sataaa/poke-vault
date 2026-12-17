@@ -38,6 +38,8 @@
 #include "../app/Session.hpp"
 #include "../app/Stage.hpp"
 #include "../app/ToastQueue.hpp"
+#include "../app/UnlockMoments.hpp"
+#include "../app/PanelKeys.hpp"
 #include "../app/TransferPak.hpp"
 #include "../app/WindowFrame.hpp"
 #include "Strings.hpp"
@@ -411,7 +413,7 @@ private:
     void forget_progress();               // signed out: the view's file and the waiting toasts go
     const std::vector<app::cheevos::GameAsk>& progress_asks(); // the shelf's games and their ROMs' hashes (kept until the shelf changes)
     void draw_achievement_list_modal(double scale);
-    void queue_unlock_toast(const String& message, const String& detail, const std::string& badge = {}, bool hardcore = false, int of = 0, int total = 0);
+    void queue_unlock_toast(app::toast::Toast tt);
     void firewall_page_press(int id);
     void finish_onboarding();
     void draw_dock();
@@ -426,6 +428,11 @@ private:
     };
     bool bc_docked() const;     // the panel docks beside the shelf (the Library, no game running)
     bool bc_overlay() const;    // open over the page
+    app::panelkeys::Place bc_place() const; // where the panel may go this frame (beside the games or over the stage)
+    app::panelkeys::State bc_keys_state() const { return {m_bc_beside, m_bc_beside_w, m_bc_keys}; }
+    void bc_keys_apply(const app::panelkeys::State& s) { m_bc_beside = s.beside, m_bc_beside_w = s.w, m_bc_keys = s.keys; }
+    void bc_keys_to_game(); // the focused game gets the keyboard back
+    void update_bc_beside();     // each frame: beside the games, or over the stage
     bool bc_panel_keys() const; // the panel takes the keys
     int bc_target() const;      // the game it shows: the selection, the open cart, the focused game (-1 none)
     bool bc_tab_shown() const;
@@ -445,7 +452,9 @@ private:
     void bc_want_pictures(const app::cheevos::GameProgress& g, const std::vector<int>& order);
     void poll_badge_case();
     void forget_badge_case(); // signed out: the pictures and the panel's state go
-    void draw_badge(const RectF& r, const app::cheevos::Achievement& a);
+    void draw_badge(const RectF& r, const app::cheevos::Achievement& a, double frame_k = 1, double gold = -1, double sweep = -1);
+    // A badge as its unlock's moment shows it at `look` (turning, its frame drawing on, or the ball in its place).
+    void draw_badge_moment(const RectF& r, const app::cheevos::Achievement& a, const app::moments::Look& look, const std::string& game);
     void draw_badge_case_tab();
     bool badge_case_takes_pointer(); // before the page: the tab or the panel under the pointer takes its press
     void draw_badge_case();
@@ -458,8 +467,11 @@ private:
     app::cheevos::Achievement* bc_achievement(int game, int index);
     void draw_modal();
     void draw_toast();
+    void play_unlock_cues(); // the sounds of the unlock moments that show, each at its time
+    app::toast::Toast fullscreen_summary(int count) const; // the unlocks held in fullscreen, summed up
     void lay_out_toasts(); // where the shown toasts go this frame (m_toast_at), before input
     RectF undo_button_rect() const; // the Undo pill of the toast that offers it, where it shows (empty: none)
+    RectF summary_toast_rect() const; // the fullscreen summary toast, where it shows (empty: none)
 
     // --- actions
     // `link`: a Game Boy Advance game on the link core, as that part of the link (the client gets
@@ -645,7 +657,7 @@ private:
     void draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest);
     double dex_max_scroll() const;
     // No dialog or Pokédex over the page, so the page (or the focused game) may use the keyboard.
-    bool page_has_keys() const { return m_modal == Modal::None && !m_dex_open && !(m_bc_open && (m_bc_keys || !bc_docked())); }
+    bool page_has_keys() const { return m_modal == Modal::None && !m_dex_open && !(m_bc_open && (m_bc_keys || bc_overlay())); }
     bool game_has_keyboard() const;
     bool running() const { return !m_hh.empty(); }
     int handheld_of_game(int game) const;     // -1 when that cart is not playing
@@ -909,8 +921,13 @@ private:
     app::toast::Queue m_toasts;      // at most two shown, unlocks waiting
     uint64 m_undo_toast = 0;         // the id of the toast that offers Undo
     std::vector<RectF> m_toast_at;   // this frame: where each toast that shows goes (the first of m_toasts.shown...)
+    double m_toast_cap = 0;          // fullscreen: the margin's width an unlock toast keeps within
     double m_toast_scale = 1;        // fullscreen: drawn smaller in the black margin
     int m_toast_places = app::toast::kMaxShown; // how many can show now
+    double m_toast_hold = -1;        // checks: the shown unlocks' motion pinned at this moment (-1: they run)
+    Feel m_summary_feel;             // the fullscreen summary toast this frame (a press opens the panel)
+    double m_toast_hold_logged = -2; // checks: the pinned moment host.log has described
+    bool m_toasts_held_logged = false;
     bool m_toast_wait_logged = false;
 
     // game runtime
@@ -1039,7 +1056,8 @@ private:
     // The achievements panel
     bool m_bc_open = false, m_bc_keys = false;  // open; it has the keys (docked, the shelf may have them)
     double m_bc_k = 0;                          // 0 closed .. 1 out
-    int32 m_bc_open_frame = -1;                 // the press that opened it is not a press beside it
+    int32 m_bc_open_frame = -1;
+    int32 m_bc_press_frame = -1000;             // the last press in the panel (beside the games: its keys stay)                 // the press that opened it is not a press beside it
     int m_bc_shown_game = -2;                   // the game it shows (-2: follow from scratch)
     double m_bc_swap_t = 1;                     // since the game changed (the crossfade)
     BcZone m_bc_zone = BcZone::List;
@@ -1054,6 +1072,16 @@ private:
     std::string m_bc_jump;                      // type to jump: the letters typed
     double m_bc_jump_t = 0;
     int m_bc_unseen = 0;                        // unlocks since the panel was last open (the tab's +n)
+    struct BcTurn {
+        double at = 0;        // g_ui.clock
+        bool upgrade = false; // earned again in hardcore: silver to gold
+    };
+    std::map<uint32_t, BcTurn> m_bc_turn;       // a new unlock (or an upgrade): its row's badge turns over in place
+    std::map<uint32_t, double> m_bc_row_y;      // each achievement row's place in the list, as last drawn
+    std::map<uint32_t, double> m_bc_slide_from; // the places before an unlock moved the rows (Newest first)
+    double m_bc_slide_t = 1;                    // since then (the rows slide 160 ms)
+    double m_bc_beside_w = 0;                   // the panel's width beside the games
+    bool m_bc_beside = false;                   // open beside the games on the stage: no scrim, the game keeps the keys
     int m_bc_ask_game = -1;                     // the game to ask about once m_bc_ask_at has passed (shelf walking)
     double m_bc_ask_at = 0;
     int m_bc_ask_wait = -1;                     // a look waiting for the one on its way (game; <= -2 forced)

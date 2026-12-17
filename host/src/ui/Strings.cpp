@@ -756,6 +756,14 @@ constexpr const char32_t* kEnglish[] = {
     U"Progression: {}", // BcProgressionTip
     U"Win conditions: {}", // BcWinTip
     U"{} pts", // BcPointsShort
+    U"Now in hardcore · {0}", // BcToastUpgrade
+    U"Game beaten · {0}", // BcToastBeaten
+    U"Completed! {0}", // BcToastCompleted
+    U"Mastered! {0}", // BcToastMastered
+    U"{0}/{1} · {2} points", // BcToastAll
+    U"{0} achievements unlocked while in fullscreen", // RaFsSummary
+    U"{0} · Click or press Ctrl+A to see them", // RaFsSummaryDetail
+    U"Open the achievements panel", // RaFsSummaryTip
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

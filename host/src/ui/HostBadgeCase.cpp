@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "../app/BadgeCase.hpp"
+#include "../app/UnlockMoments.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -92,7 +93,45 @@ constexpr double kTitle = bc::kTitleRef, kDesc = bc::kDescRef;
 
 bool HostApp::bc_docked() const { return m_tab == Tab::Library && !running() && !m_games.empty(); }
 
-bool HostApp::bc_overlay() const { return m_bc_open && !bc_docked(); }
+bool HostApp::bc_overlay() const { return m_bc_open && !bc_docked() && !m_bc_beside; }
+
+app::panelkeys::Place HostApp::bc_place() const {
+    app::panelkeys::Place p;
+    p.open = m_bc_open;
+    p.shown = m_bc_k > 0;
+    p.pressed_recently = Scene::FrameCount() - m_bc_press_frame < 30;
+    p.hysteresis = px(16);
+    // Only on the stage of handhelds (a TV and console never), at the places they are going to.
+    if (!running() || m_tab != Tab::Library || solo() || stadium() || m_onboarding) {
+        p.slots_known = true; // over the page: never beside
+        return p;
+    }
+    const auto& c = m_stage_cache[0];
+    if (c.slots.empty() || c.slots.size() != m_hh.size()) return p; // a handheld starting or ending: as it was
+    p.slots_known = true;
+    const double top = px(124), bottom = page_h() - hint_band_h();
+    const bc::PanelLayout L = bc::panel_layout(page_w(), top, bottom, g_ui.u, g_ui.display);
+    std::vector<app::StageRect> devices;
+    for (const app::StageSlot& sl : c.slots) devices.push_back({sl.x, sl.y, sl.w, sl.h});
+    // Narrowed a little when a handheld is close (never below the panel's smallest width).
+    p.full_w = L.w;
+    p.min_w = std::min(L.w, 440.0);
+    p.room = app::moments::beside_room({0, top, L.w, bottom - top}, devices, px(16));
+    return p;
+}
+
+void HostApp::bc_keys_to_game() {
+    if (m_focus >= 0 && m_focus < (int)m_hh.size() && m_hh[m_focus]->live()) m_pending_game_focus = m_hh[m_focus]->serial;
+}
+
+void HostApp::update_bc_beside() {
+    app::panelkeys::State s = bc_keys_state();
+    const app::panelkeys::Change ch = app::panelkeys::place(s, bc_place());
+    bc_keys_apply(s);
+    if (ch == app::panelkeys::Change::None) return;
+    if (ch == app::panelkeys::Change::ToBeside && !m_bc_keys) bc_keys_to_game(); // nothing of a game is covered
+    PV_LOG("achievements panel: %s", ch == app::panelkeys::Change::ToBeside ? "beside the games (no scrim; the game keeps the keys)" : "over the stage");
+}
 
 bool HostApp::bc_panel_keys() const { return m_bc_open && (bc_overlay() || m_bc_keys) && m_modal == Modal::None && !m_dex_open; }
 
@@ -153,7 +192,9 @@ void HostApp::open_badge_case(const char* how) {
     m_cart_menu = -1;
     close_volume();
     m_bc_open = true;
-    m_bc_keys = true;
+    // Opened again while it was still closing beside the games: it stays there, the game's keys too.
+    m_bc_keys = !(m_bc_beside && m_bc_k > 0);
+    if (m_bc_k <= 0) m_bc_beside = false;
     m_bc_open_frame = Scene::FrameCount();
     m_bc_zone = BcZone::List;
     m_bc_sort_open = false;
@@ -163,6 +204,7 @@ void HostApp::open_badge_case(const char* how) {
     m_keys_used_frame = Scene::FrameCount();
     g_ui.play(Sfx::Seat);
     PV_LOG("achievements panel opened (%s): %s", how, bc_docked() ? "docked beside the shelf" : "over the page");
+    update_bc_beside(); // on the stage, beside the games when it touches none
 }
 
 void HostApp::close_badge_case(const char* how) {
@@ -170,6 +212,8 @@ void HostApp::close_badge_case(const char* how) {
     m_bc_open = false;
     m_bc_keys = false;
     m_bc_sort_open = false;
+    // Beside the games it stays beside them (no scrim) until it has gone.
+    if (m_bc_beside) bc_keys_to_game();
     m_keys_used_frame = Scene::FrameCount();
     g_ui.play(Sfx::Seat);
     bc_seen(m_bc_shown_game);
@@ -347,12 +391,14 @@ void HostApp::forget_badge_case() {
 }
 
 // A badge in its frame: the picture (or a same-size placeholder), the frame its unlock earned, and
-// the mark that tells the frames apart without colour (padlock, star notch, clock).
-void HostApp::draw_badge(const RectF& r, const Achievement& a) {
+// the mark that tells the frames apart without colour (padlock, star notch, clock). As an unlock
+// plays: the frame drawn `frame_k` of the way on, its metal `gold` of the way from silver to gold
+// (-1: the mode's), and a light `sweep` of the way across it (-1: none).
+void HostApp::draw_badge(const RectF& r, const Achievement& a, double frame_k, double gold, double sweep) {
     const Theme& t = T();
     const bc::Frame fr = bc::frame_of(a);
     const bool locked = fr == bc::Frame::Locked;
-    const bool hard = fr == bc::Frame::Hardcore || fr == bc::Frame::PendingHardcore;
+    const bool hard = gold >= 0 ? gold >= 0.5 : fr == bc::Frame::Hardcore || fr == bc::Frame::PendingHardcore;
     const bool pending = fr == bc::Frame::PendingSoftcore || fr == bc::Frame::PendingHardcore;
     const double rad = r.w * 0.16;
     const Texture* tex = bc_picture(a, locked);
@@ -375,12 +421,48 @@ void HostApp::draw_badge(const RectF& r, const Achievement& a) {
         clock_mark(Vec2{r.x + r.w * 0.82, r.y + r.h * 0.82}, r.w * 0.13, t.surface, t.ink);
         return;
     }
-    r.rounded(rad).drawFrame(fw, 0, metal(t, hard));
-    r.stretched(px(0.5)).rounded(rad).drawFrame(std::max(1.0, fw * 0.3), 0, metal_edge(t, hard));
+    if (frame_k <= 0) return;
+    const ColorF face = gold >= 0 ? t.medal_silver.lerp(t.medal_gold, clamp01(gold)) : metal(t, hard);
+    const ColorF edge = gold >= 0 ? t.medal_silver_edge.lerp(t.medal_gold_edge, clamp01(gold)) : metal_edge(t, hard);
+    const double k = clamp01(frame_k);
+    r.rounded(rad).drawFrame(fw * (0.4 + 0.6 * k), 0, with_alpha(face, k));
+    r.stretched(px(0.5)).rounded(rad).drawFrame(std::max(1.0, fw * 0.3), 0, with_alpha(edge, k));
     if (hard) { // the star notch on the frame's top edge
         const Vec2 c{r.center().x, r.y + fw * 0.4};
-        Circle{c, r.w * 0.12}.draw(metal(t, true));
-        Shape2D::Star(r.w * 0.1, c).draw(metal_edge(t, true));
+        Circle{c, r.w * 0.12 * k}.draw(with_alpha(face, k));
+        Shape2D::Star(r.w * 0.1 * k, c).draw(with_alpha(edge, k));
+    }
+    if (sweep >= 0 && sweep <= 1) {
+        // One light across the frame, left to right, slanted.
+        const double x = r.x - r.w * 0.35 + sweep * r.w * 1.7, w = r.w * 0.22;
+        const Rect old = Graphics2D::GetScissorRect();
+        const ScopedRenderStates2D clip{RasterizerState::SolidCullNoneScissor};
+        const Mat3x2 m = Graphics2D::GetLocalTransform();
+        const RectF on = RectF{r.x + m._31, r.y + m._32, r.w, r.h};
+        Graphics2D::SetScissorRect(on.asRect());
+        Quad{Vec2{x, r.y}, Vec2{x + w, r.y}, Vec2{x + w - r.w * 0.3, r.y + r.h}, Vec2{x - r.w * 0.3, r.y + r.h}}.draw(
+            ColorF{1, 1, 1, 0.55 * std::sin(sweep * 3.14159265)});
+        Graphics2D::SetScissorRect(old);
+    }
+}
+
+void HostApp::draw_badge_moment(const RectF& r, const Achievement& a, const app::moments::Look& l, const std::string& game) {
+    if (l.ball > 0) {
+        // The catch: the app's own ball in the badge's place, in the game's colour.
+        catch_ball(r.center(), r.w * 0.4, game_color(game), l.tilt, l.ball_turn, l.stars >= 0 ? 1 - l.stars : 0.0);
+        return;
+    }
+    // It turns on its upright axis: grey with its padlock, then in colour as its frame draws on.
+    const Transformer2D turn{Mat3x2::Scale(std::max(0.001, l.flip), 1.0, r.center())};
+    Achievement grey = a, on = a;
+    grey.unlocked = grey.hardcore = grey.pending = false;
+    on.unlocked = true;
+    on.pending = false;
+    if (l.colour < 1) draw_badge(r, grey);
+    if (l.colour > 0) {
+        const Float4 was = Graphics2D::GetColorMul();
+        const ScopedColorMul2D fade{ColorF{was.x, was.y, was.z, was.w * clamp01(l.colour)}};
+        draw_badge(r, on, l.frame, l.gold, l.sweep);
     }
 }
 
@@ -452,9 +534,19 @@ void HostApp::draw_badge_case_tab() {
 
 bool HostApp::badge_case_takes_pointer() {
     if (m_onboarding) return false;
+    // Beside the games: a press beside the panel leaves the keys to the page (a game picked by it).
+    if (m_bc_open && m_bc_beside && m_bc_k > 0 && mouse_down()) {
+        app::panelkeys::State s = bc_keys_state();
+        if (app::panelkeys::press(s, m_bc_rect.mouseOver())) PV_LOG("achievements panel: a press in it, the keys to it (Esc gives them back to the game)");
+        bc_keys_apply(s);
+        if (m_bc_rect.mouseOver()) m_bc_press_frame = Scene::FrameCount();
+    }
     if (m_bc_k > 0 && (bc_overlay() || m_bc_rect.mouseOver())) {
         // A press in the docked panel gives it the keys.
-        if (mouse_down() && m_bc_rect.mouseOver()) m_bc_keys = true;
+        if (mouse_down() && m_bc_rect.mouseOver()) {
+            m_bc_keys = true;
+            m_bc_press_frame = Scene::FrameCount();
+        }
         return true;
     }
     return bc_tab_shown() && m_bc_k <= 0 && bc_tab_rect().mouseOver();
@@ -725,11 +817,15 @@ void HostApp::draw_badge_case() {
     const bool docked = bc_docked();
     const double top = running() && !docked ? px(124) : px(72);
     const double bottom = running() && m_tab == Tab::Library ? page_h() - hint_band_h() : content_bottom();
-    const bc::PanelLayout L = bc::panel_layout(page_w(), top, bottom, g_ui.u, g_ui.display);
+    bc::PanelLayout L = bc::panel_layout(page_w(), top, bottom, g_ui.u, g_ui.display);
+    if (m_bc_beside && m_bc_beside_w > 0) {
+        L.w = m_bc_beside_w;
+        L.chip_words = L.w >= 560;
+    }
     const double k = ease_out(m_bc_k);
     const bool live = m_bc_open && m_bc_k >= 1 && m_modal == Modal::None && !m_dex_open;
     const bool modal = g_ui.mouse_consumed;
-    if (!docked) {
+    if (!docked && !m_bc_beside) {
         // Over the page (Saves, the stage): a scrim; a press beside the panel closes it.
         RectF{0, 0, (double)page_w(), (double)page_h()}.draw(with_alpha(t.scrim, k));
         if (live && !modal && mouse_down() && Cursor::PosF().x > L.w && Scene::FrameCount() != m_bc_open_frame && !m_bc_sort_open) {
@@ -750,7 +846,7 @@ void HostApp::draw_badge_case() {
     Graphics2D::SetScissorRect(RectF{0, panel.y, panel.x + panel.w, panel.h}.asRect());
     auto done = [&] {
         Graphics2D::SetScissorRect(old_clip);
-        g_ui.mouse_consumed = modal || (live && (over_panel || !docked));
+        g_ui.mouse_consumed = modal || (live && (over_panel || (!docked && !m_bc_beside)));
     };
 
     // Which game: it follows the selection, the open cart, the focused game (asked again after a sign-in).
@@ -1086,6 +1182,15 @@ void HostApp::draw_badge_case() {
         }
         ys[i + 1] = ys[i] + h;
     }
+    // An unlock while open: the rows slide from where they were to their new places (160 ms).
+    m_bc_slide_t += g_ui.dt;
+    const double slide = g_ui.animations ? ease_out(clamp01(m_bc_slide_t / 0.16)) : 1.0;
+    if (slide >= 1) m_bc_slide_from.clear();
+    m_bc_row_y.clear();
+    for (size_t i = 0; i < rows.size(); i++)
+        if (rows[i].index >= 0) m_bc_row_y[p->achievements[(size_t)rows[i].index].id] = ys[i];
+    for (auto it = m_bc_turn.begin(); it != m_bc_turn.end();)
+        it = g_ui.clock - it->second.at > 2.0 ? m_bc_turn.erase(it) : std::next(it);
     const double max_ref = std::max(0.0, (ys.back() - view.h) / px(1));
     // Keys before drawing: the row moves and the list follows it.
     bool close = false;
@@ -1101,7 +1206,11 @@ void HostApp::draw_badge_case() {
     {
         Graphics2D::SetScissorRect(view.asRect());
         for (size_t i = 0; i < rows.size(); i++) {
-            const double y = view.y + ys[i] - off, h = ys[i + 1] - ys[i];
+            double y = view.y + ys[i] - off;
+            const double h = ys[i + 1] - ys[i];
+            if (rows[i].index >= 0 && slide < 1)
+                if (const auto from = m_bc_slide_from.find(p->achievements[(size_t)rows[i].index].id); from != m_bc_slide_from.end())
+                    y = view.y + from->second + (ys[i] - from->second) * slide - off;
             if (y > view.y + view.h * 2 || y + h < view.y) continue;
             const bool in_view = y < view.y + view.h && y + h > view.y;
             if (rows[i].index < 0) {
@@ -1130,7 +1239,14 @@ void HostApp::draw_badge_case() {
             if (f.hover > 0 || a.id == m_bc_expanded) rr.rounded(px(14)).draw(with_alpha(t.surface_alt, a.id == m_bc_expanded ? 1.0 : f.hover));
             draw_pressed(rr.rounded(px(14)), f);
             const RectF br{view.x + pad, y + (L.row - L.badge) / 2, L.badge, L.badge};
-            draw_badge(br, a);
+            namespace mo = app::moments;
+            const auto turning = m_bc_turn.find(a.id);
+            const bool up = turning != m_bc_turn.end() && turning->second.upgrade;
+            const mo::Moment rm = up ? mo::Moment::Upgrade : a.hardcore ? mo::Moment::Hardcore : mo::Moment::Plain;
+            const double age = turning != m_bc_turn.end() ? g_ui.clock - turning->second.at : 1e9;
+            if (a.unlocked && age < mo::motion_end(rm, a.hardcore, g_ui.animations))
+                draw_badge_moment(br, a, mo::look_at(rm, a.hardcore, age, g_ui.animations), m_games[game].game.id);
+            else draw_badge(br, a);
             const double tx2 = view.x + text_x;
             // The points pill and the type mark on the right.
             const String pts = Format(a.points);

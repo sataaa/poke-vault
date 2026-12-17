@@ -817,7 +817,7 @@ void HostApp::click_running_game(int index, double boot_animation) {
 bool HostApp::game_windows_covered() const {
     return m_tab != Tab::Library || m_modal != Modal::None || m_dex_open || m_dex_k > 0 || m_menu_open || m_cart_menu >= 0 ||
            m_cable_menu != 0 || m_page_t >= 0 || m_drag_cart >= 0 ||
-           m_drag_back >= 0 || m_bc_k > 0; // the achievements panel opens over the stage
+           m_drag_back >= 0 || (m_bc_k > 0 && !m_bc_beside); // the achievements panel opens over the stage (unless beside the games)
 }
 
 // A game shows its own window exactly over its drawn screen, only when the
