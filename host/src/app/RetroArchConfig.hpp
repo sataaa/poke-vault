@@ -76,7 +76,9 @@ fs::path session_config_file(const fs::path& dir); // <dir>\retroarch.cfg
 fs::path session_core_options_file(const fs::path& dir);
 fs::path session_log_file(const fs::path& dir);
 // RetroArch names a game's save after its content file: <dir>\saves\<content stem>.srm.
-fs::path session_save_file(const fs::path& dir, const fs::path& content);
+fs::path session_save_file(const fs::path& dir, const fs::path& content, const std::string& core = {});
+// The save file a core writes: ".srm" (RetroArch's), ".eep" for PokeMini (its own EEPROM file).
+const char* save_file_extension(const std::string& core);
 // The file the save is named after: for "game.zip#folder/Red.gb" RetroArch takes the file inside
 // the zip (measured with 1.22.2: outer.zip#inner.gb saves inner.srm), otherwise the ROM itself.
 fs::path save_content_name(const fs::path& rom_file, const fs::path& inner);

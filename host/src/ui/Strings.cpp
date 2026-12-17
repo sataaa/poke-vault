@@ -448,7 +448,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Poke Vault will read your games from {}. Nothing there is copied or changed.",
     U"Use this folder",
     U"Where are your games?",
-    U"Poke Vault reads the Pokémon games from a folder of your own ROM dumps (.gb, .gbc, .z64 or .zip). Nothing is copied: the files stay where they are.",
+    U"Poke Vault reads the Pokémon games from a folder of your own ROM dumps (.gb, .gbc, .gba, .min, .z64, GameCube discs or .zip). Nothing is copied: the files stay where they are.",
     U"You can also choose it later in Settings.",
     U"Folder: {}",
     U"ROMs folder",
@@ -807,6 +807,21 @@ constexpr const char32_t* kEnglish[] = {
     U"Section", // HintSection
     U"Open game", // HintOpenGame
     U"That game is no longer on the shelf.", // GameLeftShelf
+    U"C", // BtnC
+    U"Shake", // BtnShake
+    U"Power", // BtnPower
+    U"Another version of a game", // RomsGroupOtherVersion
+    U"Not a supported game", // RomsGroupNotSupported
+    U"Event distribution carts", // RomsGroupEventCart
+    U"Can't be played", // RomsGroupNotPlayable
+    U"Waiting for the game runtime", // RomsGroupNeedsRuntime
+    U"Can't be read", // RomsGroupCannotRead
+    U"An event distribution cart, not a game: {}", // RomsEventCart
+    U"{} needs the Voice Recognition Unit, which no emulator has, so it can't be played", // RomsNeedsVoiceUnit
+    U"Looks like {0}, but untranslated or another version. Poke Vault reads {2}; a translation patch is yours to apply.", // RomsNeedsPatch
+    U"No achievements for this version", // PlayNoAchievementsVersion
+    U"This game is already running. A cable joins two different games.", // LinkSameGame
+    U"These two Game Boy games can't trade or battle with each other.", // GbOtherFamily
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

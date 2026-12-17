@@ -25,6 +25,7 @@ CORES = {
     "mupen64plus_next": "cores/mupen64plus_next_libretro.dll",
     "mgba": "cores/mgba_libretro.dll",
     "gpsp": "cores/gpsp_libretro.dll",
+    "pokemini": "cores/pokemini_libretro.dll",
 }
 DOLPHIN_VERSION = "2609b"
 DOLPHIN_BASE = f"https://dl.dolphin-emu.org/releases/{DOLPHIN_VERSION}/"
@@ -37,6 +38,7 @@ CREDITS = [
     {"name": "Mupen64Plus-Next", "licence": "GPL-2.0", "source": "https://github.com/libretro/mupen64plus-libretro-nx/tree/680e033"},
     {"name": "mGBA", "licence": "MPL-2.0", "source": "https://github.com/libretro/mgba/tree/c758314"},
     {"name": "gpSP", "licence": "GPL-2.0", "source": "https://github.com/libretro/gpsp/tree/74db5e5"},
+    {"name": "PokeMini", "licence": "GPL-3.0", "source": "https://github.com/libretro/PokeMini"},
     {"name": f"Dolphin {DOLPHIN_VERSION}", "licence": "GPL-2.0-or-later",
      "source": f"https://github.com/dolphin-emu/dolphin/tree/{DOLPHIN_VERSION}"},
 ]

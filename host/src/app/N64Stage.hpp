@@ -41,6 +41,9 @@ constexpr size_t kCartSaveSize = 0x8000;
 std::vector<uint8_t> srm_from_flash(const std::vector<uint8_t>& flash);
 // The library's form of the FlashRAM in a .srm. False when it is not one.
 bool flash_from_srm(const std::vector<uint8_t>& srm, std::vector<uint8_t>* flash);
+// A .srm whose FlashRAM is still erased while its EEPROM, Controller Paks or SRAM differ from how the
+// core leaves them unused: the game saved somewhere other than the FlashRAM the library keeps.
+bool saved_outside_flash(const std::vector<uint8_t>& srm);
 
 // Whether Stadium changed a Game Boy save: any byte other than its boot scratch bytes. That is
 // every checksummed part of a Gen 1 save (the main data and both box banks) and the Hall of Fame,

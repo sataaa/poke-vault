@@ -95,6 +95,22 @@ std::vector<ControlCap> control_caps(ControlSet set, const std::array<int, kGbBu
         }
         return out;
     }
+    case ControlSet::PokemonMini: {
+        // PokeMini on the RetroPad: A and B as on a Game Boy, C its R, the shake its L, the power
+        // button its Select (the keys of the Game Boy Advance's shoulders for C and the shake).
+        const auto [l, r] = gba_shoulder_keys(keys);
+        return {
+            one(Control::A, k(GbButton::A), PadPart::B),
+            one(Control::B, k(GbButton::B), PadPart::A),
+            one(Control::C, r, PadPart::RB),
+            one(Control::Shake, l, PadPart::LB),
+            one(Control::Power, k(GbButton::Select), PadPart::View),
+            one(Control::Up, k(GbButton::Up), PadPart::Dpad),
+            one(Control::Down, k(GbButton::Down), PadPart::Dpad),
+            one(Control::Left, k(GbButton::Left), PadPart::Dpad),
+            one(Control::Right, k(GbButton::Right), PadPart::Dpad),
+        };
+    }
     case ControlSet::N64: {
         // Mupen64Plus-Next on the RetroPad: A the bottom face button, B the left one, Z the left
         // trigger, the C buttons the right stick.
@@ -141,7 +157,8 @@ const char* pad_part_name(PadPart p) {
 
 const char* control_name(Control c) {
     static const char* names[] = {"A", "B", "X", "Y", "Z", "L", "R", "Start", "Select", "Up", "Down", "Left", "Right",
-                                  "D-pad", "Stick", "C-stick", "C-up", "C-down", "C-left", "C-right"};
+                                  "D-pad", "Stick", "C-stick", "C-up", "C-down", "C-left", "C-right", "C",
+                                  "Shake", "Power"};
     const int i = (int)c;
     return i >= 0 && i < (int)(sizeof names / sizeof names[0]) ? names[i] : "?";
 }

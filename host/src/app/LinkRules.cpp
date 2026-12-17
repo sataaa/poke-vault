@@ -24,6 +24,7 @@ bool same_link_family(const std::string& a, const std::string& b) {
 LinkRefusal start_connected_refusal(const std::string& new_id, const LinkGame* focused,
                                     const std::vector<Cable>& cables, bool at_cap) {
     if (!runtime_link_game(new_id) && !gen3_link_game(new_id)) return LinkRefusal::NotLinkable;
+    if (focused && focused->id == new_id) return LinkRefusal::SameGame;
     if (at_cap) return LinkRefusal::Cap;
     const bool focus_links = focused && (runtime_link_game(focused->id) || gen3_link_game(focused->id));
     if (focus_links && !same_link_family(new_id, focused->id)) return LinkRefusal::OtherFamily;

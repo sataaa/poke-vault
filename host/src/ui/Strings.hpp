@@ -778,6 +778,21 @@ enum class Str : int {
     HintSection,
     HintOpenGame,
     GameLeftShelf,
+    BtnC,
+    BtnShake,
+    BtnPower,
+    RomsGroupOtherVersion,
+    RomsGroupNotSupported,
+    RomsGroupEventCart,
+    RomsGroupNotPlayable,
+    RomsGroupNeedsRuntime,
+    RomsGroupCannotRead,
+    RomsEventCart,
+    RomsNeedsVoiceUnit,
+    RomsNeedsPatch,
+    PlayNoAchievementsVersion,
+    LinkSameGame,
+    GbOtherFamily,
     Count
 };
 

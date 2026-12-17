@@ -5,6 +5,7 @@
       "id": "pokered",
       "title": "Pokémon Red Version",
       "system": "gb",
+      "header": "POKEMON RED",
       "core": "gambatte",
       "save": "gen1",
       "cable": "gb",
@@ -28,6 +29,7 @@
       "id": "pokeblue",
       "title": "Pokémon Blue Version",
       "system": "gb",
+      "header": "POKEMON BLUE",
       "core": "gambatte",
       "save": "gen1",
       "cable": "gb",
@@ -51,6 +53,7 @@
       "id": "pokeyellow",
       "title": "Pokémon Yellow Version: Special Pikachu Edition",
       "system": "gb",
+      "header": "POKEMON YELLOW",
       "core": "gambatte",
       "save": "gen1",
       "cable": "gb",
@@ -74,6 +77,7 @@
       "title": "Pokémon Gold Version",
       "system": "gb",
       "console": "gbc",
+      "header": "POKEMON_GLD",
       "core": "gambatte",
       "save": "goldsilver",
       "cable": "gb",
@@ -97,6 +101,7 @@
       "title": "Pokémon Silver Version",
       "system": "gb",
       "console": "gbc",
+      "header": "POKEMON_SLV",
       "core": "gambatte",
       "save": "goldsilver",
       "cable": "gb",
@@ -120,6 +125,7 @@
       "title": "Pokémon Crystal Version",
       "system": "gb",
       "console": "gbc",
+      "header": "PM_CRYSTAL",
       "core": "gambatte",
       "save": "crystal",
       "cable": "gb",
@@ -142,6 +148,7 @@
       "id": "pokeruby",
       "title": "Pokémon Ruby Version",
       "system": "gba",
+      "header": "AXV",
       "core": "mgba",
       "save": "rubysapphire",
       "cable": "gba",
@@ -164,6 +171,7 @@
       "id": "pokesapphire",
       "title": "Pokémon Sapphire Version",
       "system": "gba",
+      "header": "AXP",
       "core": "mgba",
       "save": "rubysapphire",
       "cable": "gba",
@@ -186,6 +194,7 @@
       "id": "pokeemerald",
       "title": "Pokémon Emerald Version",
       "system": "gba",
+      "header": "BPE",
       "core": "mgba",
       "save": "emerald",
       "cable": "gba",
@@ -208,6 +217,7 @@
       "id": "pokefirered",
       "title": "Pokémon FireRed Version",
       "system": "gba",
+      "header": "BPR",
       "core": "mgba",
       "save": "fireredleafgreen",
       "cable": "gba",
@@ -230,6 +240,7 @@
       "id": "pokeleafgreen",
       "title": "Pokémon LeafGreen Version",
       "system": "gba",
+      "header": "BPG",
       "core": "mgba",
       "save": "fireredleafgreen",
       "cable": "gba",
@@ -252,6 +263,7 @@
       "id": "pokestadium",
       "title": "Pokémon Stadium",
       "system": "n64",
+      "header": "POKEMON STADIUM",
       "core": "mupen64plus_next",
       "save": "stadium",
       "coreOptions": {},
@@ -271,6 +283,22 @@
           "romSha1": "ed7bef5a306f88c0a6e96b15e71fee2ef32058f3",
           "romSha256": "502f6082a6436012a8b61419435dec1388869a90ed870e87e2d7bee88f831519",
           "romMd5": "ed1378bc12115f71209a77844965ba50"
+        },
+        {
+          "label": "Pokemon Stadium (USA) (Rev A)",
+          "zipName": "Pokemon Stadium (USA) (Rev A).zip",
+          "zipSha256": "e412facd72aa360e047cecd37a2e349a1c8d3bab0d417a9c2003fa701d6c06a0",
+          "romSize": 33554432,
+          "romSha1": "488bb6d112427823d77fcecdd9297fd86875263d",
+          "romSha256": "290ccf333af450af59487563c1050c831cc9316975d5e0c7bac2e56a74732c53"
+        },
+        {
+          "label": "Pokemon Stadium (USA) (Rev B)",
+          "zipName": "Pokemon Stadium (USA) (Rev B).zip",
+          "zipSha256": "19bc00dad4e7c4a571d0f741cef1cd34bf8deedd97d75b6b1410e427f41d5b4c",
+          "romSize": 33554432,
+          "romSha1": "0d3b1d740c6ee6da6923550bf24ad827262fd8c0",
+          "romSha256": "a2dc9d14bae5035bda8a7ca05b9c16e61bb5a19be5e707dd6f6e1fe98ceba4ea"
         }
       ]
     },
@@ -278,6 +306,7 @@
       "id": "pokestadium2",
       "title": "Pokémon Stadium 2",
       "system": "n64",
+      "header": "POKEMON STADIUM 2",
       "core": "mupen64plus_next",
       "save": "stadium",
       "coreOptions": {},
@@ -397,6 +426,445 @@
           "discId": "GPXE01"
         }
       ]
+    },
+    {
+      "id": "poketcg",
+      "title": "Pokémon Trading Card Game",
+      "short": "TCG",
+      "system": "gb",
+      "console": "gbc",
+      "core": "gambatte",
+      "save": "battery",
+      "cable": "gb",
+      "cableGroup": "poketcg",
+      "header": "POKECARD",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gb",
+      "accepted": [
+        {
+          "label": "Pokemon Trading Card Game (USA, Australia) (SGB Enhanced) (GB Compatible)",
+          "zipName": "Pokemon Trading Card Game (USA) (SGB Enhanced) (GB Compatible).zip",
+          "zipSha256": "aaddb2207eb0c34bf1a309fe950d9322934cc7baa76b42af1bd8630e5a9cd28a",
+          "romSize": 1048576,
+          "romSha1": "0f8670a583255cff3e5b7ca71b5d7454d928fc48",
+          "romSha256": "a54515bb6b3e364964d3c0226f5a6b0c8c0f7318c9296ef2e321df0bbb8541ce",
+          "romMd5": "219b2cc64e5a052003015d4bd4c622cd"
+        }
+      ]
+    },
+    {
+      "id": "poketcg2",
+      "title": "Pokémon Trading Card Game 2: The Invasion of Team GR!",
+      "short": "TCG 2",
+      "system": "gb",
+      "console": "gbc",
+      "core": "gambatte",
+      "save": "battery",
+      "cable": "gb",
+      "cableGroup": "poketcg2",
+      "header": "POKEMON-CG2",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gb",
+      "accepted": [
+        {
+          "label": "Pokemon Trading Card Game 2 - The Invasion of Team GR! (Japan) (En) (v1.0) (Artemis251)",
+          "zipName": "Pokemon Trading Card Game 2 - The Invasion of Team GR (Japan) (T-En by Artemis251 and Jazz v1.0) (n).zip",
+          "zipSha256": "16b5a911f3bc3b8c4396576c62825353c84c9e69cf4e28a959d11fa74d1b300b",
+          "romSize": 4194304,
+          "romSha1": "34ca3f54ea2dbec907a4d9af92befe2771f7649c",
+          "romSha256": "6d17e05ed9b509de201915e3245cccdc522a59792e22564bb05a1de2ba16ac3a",
+          "romMd5": "b881fe7a48a4d6deb2e41ffd930712fd"
+        }
+      ],
+      "playerPatched": true
+    },
+    {
+      "id": "pokepinball",
+      "title": "Pokémon Pinball",
+      "short": "Pinball",
+      "system": "gb",
+      "console": "gbc",
+      "core": "gambatte",
+      "save": "battery",
+      "header": "POKEPINBALL",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gb",
+      "accepted": [
+        {
+          "label": "Pokemon Pinball (USA, Australia) (Rumble Version) (SGB Enhanced) (GB Compatible)",
+          "zipName": "Pokemon Pinball (USA) (Rumble Version) (SGB Enhanced) (GB Compatible).zip",
+          "zipSha256": "b7f6a071a422ef6846ef081e8fdb960b29a13886a3873dcf4a238a5c22963520",
+          "romSize": 1048576,
+          "romSha1": "9402014d14969432142abfde728c6f1a10ee4dac",
+          "romSha256": "7672001d4710272009df6a41e3cbada65decd56e0eb2f185cb3d59c08d33ea0e",
+          "romMd5": "fbe20570c2e52c937a9395024069ba3c"
+        }
+      ]
+    },
+    {
+      "id": "pokepuzzlechallenge",
+      "title": "Pokémon Puzzle Challenge",
+      "short": "Puzzle Ch",
+      "system": "gb",
+      "console": "gbc",
+      "core": "gambatte",
+      "save": "battery",
+      "header": "POKEMONPC",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gb",
+      "accepted": [
+        {
+          "label": "Pokemon Puzzle Challenge (USA, Australia)",
+          "zipName": "Pokemon Puzzle Challenge (USA).zip",
+          "zipSha256": "b9f698522a3861df077f13507925a8dd651b9bff5177e94f33ee8cb9f1de6cce",
+          "romSize": 2097152,
+          "romSha1": "bbf952412250ae511b3b862566e424ce6a672f99",
+          "romSha256": "42e6bf3b26f186f1ddf23d2ab0e78dea423c55562119f1988ffab906e8f86fe6",
+          "romMd5": "f9ec4cc3c9df3887dc731ccf53663ffb"
+        }
+      ]
+    },
+    {
+      "id": "pokepinballrs",
+      "title": "Pokémon Pinball: Ruby & Sapphire",
+      "short": "Pinb. RS",
+      "system": "gba",
+      "core": "mgba",
+      "save": "battery",
+      "header": "BPP",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gba",
+      "accepted": [
+        {
+          "label": "Pokemon Pinball - Ruby & Sapphire (USA)",
+          "zipName": "Pokemon Pinball - Ruby & Sapphire (USA).zip",
+          "zipSha256": "51ac85f7720b94e4bbdd1ad3a3fe020fcddfe62bf851bbe308e158eb1524d57b",
+          "romSize": 8388608,
+          "romSha1": "9fec81ce2c5df589e0371a0bf2f92a5fe8db730b",
+          "romSha256": "1a2bbb845456873de0e50ba01383977d7b3500f85dceac929c5fb0111389d9a1",
+          "romMd5": "ba6d0fbff297b8937d3c8e7f2c25fa0f"
+        }
+      ]
+    },
+    {
+      "id": "pokemdred",
+      "title": "Pokémon Mystery Dungeon: Red Rescue Team",
+      "short": "MD Red",
+      "system": "gba",
+      "core": "mgba",
+      "save": "battery",
+      "header": "B24",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gba",
+      "accepted": [
+        {
+          "label": "Pokemon Mystery Dungeon - Red Rescue Team (USA, Australia)",
+          "zipName": "Pokemon Mystery Dungeon - Red Rescue Team (USA, Australia).zip",
+          "zipSha256": "225ece3f682bfbde39c1f2c44e3c5ee458363eea310c35ab19e343fa551b0167",
+          "romSize": 33554432,
+          "romSha1": "9f4cfc5b5f4859d17169a485462e977c7aac2b89",
+          "romSha256": "ad316814c77ed083734d816ebcde2ece390efae8d15bcb6c66d7c2862d82eb68",
+          "romMd5": "2100cf6f17e12cd34f1513647dfa506b"
+        }
+      ]
+    },
+    {
+      "id": "pokesnap",
+      "title": "Pokémon Snap",
+      "short": "Snap",
+      "system": "n64",
+      "core": "mupen64plus_next",
+      "save": "n64flash",
+      "ownSaveSize": 131072,
+      "header": "POKEMON SNAP",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "n64",
+      "accepted": [
+        {
+          "label": "Pokemon Snap (USA)",
+          "zipName": "Pokemon Snap (USA).zip",
+          "zipSha256": "b24c354c1a0ca21868960cacce9e94f7df5482c7370aa52545586866040d28ad",
+          "romSize": 16777216,
+          "romSha1": "edc7c49cc568c045fe48be0d18011c30f393cbaf",
+          "romSha256": "a1d5d816db7f8557ee04c35a011326d058b2c1fbca76b57b352b1d705a1ec1cc",
+          "romMd5": "fc3c9329b7cdd67cf7650abf63b9a580"
+        }
+      ]
+    },
+    {
+      "id": "pokepuzzleleague",
+      "title": "Pokémon Puzzle League",
+      "short": "P. League",
+      "system": "n64",
+      "core": "mupen64plus_next",
+      "save": "n64flash",
+      "ownSaveSize": 131072,
+      "header": "PUZZLE LEAGUE N64",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "n64",
+      "accepted": [
+        {
+          "label": "Pokemon Puzzle League (USA)",
+          "zipName": "Pokemon Puzzle League (USA).zip",
+          "zipSha256": "b62bae6bde440f59462e685b1c4873091a9229c9b1b9f6ceac5eb0f78e572872",
+          "romSize": 33554432,
+          "romSha1": "8173866fc8c7652abd44c48efcab85441c6806a1",
+          "romSha256": "2987fb9d618305319809f4d5125eacc4ec8787a743712f526b022ec94a5d2bc4",
+          "romMd5": "e722576a15182cfed6782379ce4bc8be"
+        }
+      ]
+    },
+    {
+      "id": "pokepartymini",
+      "title": "Pokémon Party mini",
+      "short": "Party",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MPT",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Party Mini (USA)",
+          "zipName": "Pokemon Party Mini (USA).zip",
+          "zipSha256": "46053701910f4daa85ba5a61b3fdb39a9d3d50140316a32974960bba38f6ec79",
+          "romSize": 524288,
+          "romSha1": "ac94ed80d6f857e9530d17cc77c43aa809bf0415",
+          "romSha256": "9c6619a683f76dcb63957d02ac4e812f9148b85e05cc6705b24a8a4e6080b221",
+          "romMd5": "e0a064e6d758f958752a49c0ce798388"
+        }
+      ]
+    },
+    {
+      "id": "pokepinballmini",
+      "title": "Pokémon Pinball mini",
+      "short": "Pin. mini",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MPB",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Pinball Mini (USA, Europe)",
+          "zipName": "Pokemon Pinball Mini (USA, Europe).zip",
+          "zipSha256": "56bf3e0f35beefecae9c8efb68fc37d68285b42a8da1e08a3f3c3603e6a2e47f",
+          "romSize": 524288,
+          "romSha1": "3ec1e04de413c22e9034074789ff2c45646ec0ac",
+          "romSha256": "5ac75fd2b6d5dea85e17e5e6131339e0e19eefe978a6f4b7f8700fb28c89cc23",
+          "romMd5": "086ec88930aa624a09d470858ccc9911"
+        }
+      ]
+    },
+    {
+      "id": "pokepuzzlemini",
+      "title": "Pokémon Puzzle Collection",
+      "short": "Puz. mini",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MPZ",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Puzzle Collection (USA, Europe)",
+          "zipName": "Pokemon Puzzle Collection (USA, Europe).zip",
+          "zipSha256": "cacbc0acc1abf12d4ac24961d48ee6840d0713720cb882e0fcca704cf7c4f365",
+          "romSize": 524288,
+          "romSha1": "9c5fa07cc9f93874b297f759a6c6fd98f6ec6f47",
+          "romSha256": "6c473867e9bad1883307d5372dedfa9443a620423d82ae83b6171fcaaffc291e",
+          "romMd5": "1bb47758e8ea1c5ba39acf4a1d10c78e"
+        }
+      ]
+    },
+    {
+      "id": "pokepuzzlemini2",
+      "title": "Pokémon Puzzle Collection Vol. 2",
+      "short": "Puz mini2",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MZ2",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Puzzle Collection Vol. 2 (Japan) (En) (Mr. Blinky) (1.2)",
+          "romSize": 524288,
+          "romSha1": "8e7cbae48ffc2e91baa339cf9fcb4b0983aca6c1",
+          "romSha256": "e303afb55f858b284029abe69a7f96d58bf46956cd3e12cc3c1134e171ffae25",
+          "romMd5": "302c418edc3e9d4ff8430b9662a11d1b"
+        }
+      ]
+    },
+    {
+      "id": "pokezanycards",
+      "title": "Pokémon Zany Cards",
+      "short": "Zany",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MAC",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Zany Cards (USA, Europe)",
+          "zipName": "Pokemon Zany Cards (USA, Europe).zip",
+          "zipSha256": "5be693f8306f0b02238a82f396efb2b70191d509ee998012595a2b08252d4fd5",
+          "romSize": 524288,
+          "romSha1": "f34909ed7d1c1d432819ff774c0767ebfa42fb84",
+          "romSha256": "dc96d606ed54be035e8c3139a0b20d462b7622b15f617ccc6be411dcbd68c921",
+          "romMd5": "28ddb09ed326df90b706aa61a851c732"
+        }
+      ]
+    },
+    {
+      "id": "poketetrismini",
+      "title": "Pokémon Shock Tetris",
+      "short": "Tetris",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MST",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Tetris (Europe) (En,Ja,Fr)",
+          "zipName": "Pokemon Tetris (Europe) (En,Ja,Fr).zip",
+          "zipSha256": "e995e2bdf739ac109eb468d5226ba8efca07dd546e667193e5a17e552ab4e6d9",
+          "romSize": 524288,
+          "romSha1": "5fd1198a4725e21629edd4869535b70edfe165d4",
+          "romSha256": "b54fc57472d363111eb0b229b5e26d3eb653c1b85f211501beab640530d19805",
+          "romMd5": "f100caf74574aeabe5084f3b5c9e03d2"
+        }
+      ]
+    },
+    {
+      "id": "pokeracemini",
+      "title": "Pokémon Race mini",
+      "short": "Race",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MRC",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Race Mini (Japan) (En) (Mr. Blinky) (1.0)",
+          "romSize": 524288,
+          "romSha1": "b5b4b7137de1808ccabbf479529a7dd65eaa0a51",
+          "romSha256": "bcb37caafc76fcfce5bb0c7f19d6e7a8ceb93bb38cf6884e89009f77fa00a836",
+          "romMd5": "1ee515c92cda64696b5085f19c752b57"
+        }
+      ]
+    },
+    {
+      "id": "pokepichubros",
+      "title": "Pichu Bros. mini",
+      "short": "Pichu",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MBR",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pichu Bros. Mini (Japan) (En) (NikcDC) (1.0)",
+          "romSize": 524288,
+          "romSha1": "e1e3ec1baf61bb637767122dbf8d8333a7f05fa7",
+          "romSha256": "a0627bc9d474cf6a07a5b36b8df7c1033c149b8febfc02b47d4a4955831f549c",
+          "romMd5": "8a7ef76eacdeec95cee4f5e5939ccd17"
+        }
+      ]
+    },
+    {
+      "id": "poketogepi",
+      "title": "Togepi no Daibouken",
+      "short": "Togepi",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MTA",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Togepi no Daibouken (Japan) (En) (translation)",
+          "romSize": 524288,
+          "romSha1": "7f2de7dfabc1b52c916567a33d7bed1d655a5d44",
+          "romSha256": "19265776c8aa438a20a18064fa4097c33ba8edf9d4b712c73e3fd431bd724187"
+        }
+      ]
+    },
+    {
+      "id": "pokesodateyasan",
+      "title": "Pokémon Breeder mini",
+      "short": "Breeder",
+      "system": "mini",
+      "core": "pokemini",
+      "save": "battery",
+      "header": "MSD",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "mini",
+      "accepted": [
+        {
+          "label": "Pokemon Sodateyasan Mini (Japan) (En) (Mr. Blinky) (1.0)",
+          "romSize": 524288,
+          "romSha1": "f357875eb5a16dd7d8f883f1e6a12500c0f391e6",
+          "romSha256": "7914ae74c227dd29c93fc9ee23f16da4489396cfa160d034c2394f4bcd3d06e3",
+          "romMd5": "0f78ee2c193fc8d0c129f051f262dcdf"
+        }
+      ]
+    },
+    {
+      "id": "pokechannel",
+      "title": "Pokémon Channel",
+      "short": "Channel",
+      "system": "gc",
+      "core": "dolphin",
+      "save": "gamecube",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "gc",
+      "discs": [
+        {
+          "label": "Pokemon Channel (Europe) (En,Fr,De,Es,It)",
+          "discId": "GPAP01",
+          "revision": 0,
+          "raHash": "136d9d4ac673d75d0fc51407186b9e73",
+          "raGame": 3781
+        },
+        {
+          "label": "Pokemon Channel (USA)",
+          "discId": "GPAE01"
+        }
+      ],
+      "accepted": []
     }
   ],
   "gbaBios": {
@@ -1106,7 +1574,7 @@
       "release": "1999-06-28",
       "series": "side",
       "shell": "#303341",
-      "band": "",
+      "band": "#F2C230",
       "name": "Pokémon Pinball",
       "short": "Pinball",
       "console": "gbc",
@@ -1137,7 +1605,7 @@
       "release": "2000-04-10",
       "series": "side",
       "shell": "#1B1F22",
-      "band": "",
+      "band": "#E8483C",
       "name": "Pokémon Trading Card Game",
       "short": "TCG",
       "console": "gbc",
@@ -1171,9 +1639,9 @@
       "release": "2000-09-25",
       "series": "side",
       "shell": "#8A8C8E",
-      "band": "",
+      "band": "#E86AA8",
       "name": "Pokémon Puzzle Challenge",
-      "short": "Puzzle",
+      "short": "Puzzle Ch",
       "console": "gbc",
       "clear": true,
       "label": [
@@ -1209,7 +1677,7 @@
       "release": "2001-03-28",
       "series": "side",
       "shell": "#797978",
-      "band": "",
+      "band": "#3C8CE8",
       "name": "Pokémon Card GB2",
       "short": "Card GB2",
       "console": "gbc",
@@ -1247,9 +1715,9 @@
       "release": "2003-08-25",
       "series": "side",
       "shell": "#3D4548",
-      "band": "",
+      "band": "#D8433A",
       "name": "Pokémon Pinball: Ruby & Sapphire",
-      "short": "Pinball",
+      "short": "Pinb. RS",
       "console": "gba",
       "clear": false,
       "label": [
@@ -1280,7 +1748,7 @@
       "release": "2006-09-18",
       "series": "side",
       "shell": "#2D2C32",
-      "band": "",
+      "band": "#E0603C",
       "name": "Pokémon Mystery Dungeon: Red Rescue Team",
       "short": "MD Red",
       "console": "gba",
@@ -1306,7 +1774,7 @@
       "release": "1999-06-30",
       "series": "side",
       "shell": "#9B9D9D",
-      "band": "",
+      "band": "#E8783A",
       "name": "Pokémon Snap",
       "short": "Snap",
       "console": "n64",
@@ -1355,9 +1823,9 @@
       "release": "2000-09-25",
       "series": "side",
       "shell": "#A0A4AC",
-      "band": "",
+      "band": "#7A5CE0",
       "name": "Pokémon Puzzle League",
-      "short": "Puzzle",
+      "short": "P. League",
       "console": "n64",
       "clear": false,
       "label": [
@@ -1399,7 +1867,7 @@
       "release": "2003-07-18",
       "series": "side",
       "shell": "",
-      "band": "",
+      "band": "#3F78B3",
       "name": "Pokémon Channel",
       "short": "Channel",
       "console": "gc",
@@ -1453,7 +1921,7 @@
       "release": "2001-11-16",
       "series": "side",
       "shell": "#8A8486",
-      "band": "",
+      "band": "#E03C78",
       "name": "Pokémon Party mini",
       "short": "Party",
       "console": "mini",
@@ -1486,9 +1954,9 @@
       "release": "2001-11-16",
       "series": "side",
       "shell": "#8A8486",
-      "band": "",
+      "band": "#3CB8E0",
       "name": "Pokémon Pinball mini",
-      "short": "Pinball",
+      "short": "Pin. mini",
       "console": "mini",
       "clear": true,
       "label": [
@@ -1519,9 +1987,9 @@
       "release": "2001-11-16",
       "series": "side",
       "shell": "#8A8486",
-      "band": "",
+      "band": "#5CC060",
       "name": "Pokémon Puzzle Collection",
-      "short": "Puzzle",
+      "short": "Puz. mini",
       "console": "mini",
       "clear": true,
       "label": [
@@ -1552,7 +2020,7 @@
       "release": "2002-01-01",
       "series": "side",
       "shell": "#8A8486",
-      "band": "",
+      "band": "#C8503C",
       "name": "Pokémon Zany Cards",
       "short": "Zany",
       "console": "mini",
@@ -2359,9 +2827,9 @@
     "pokepuzzlemini2": {
       "release": "2002-04-26",
       "series": "side",
-      "band": "",
+      "band": "#40A8A0",
       "name": "Pokémon Puzzle Collection Vol. 2",
-      "short": "Puz. 2",
+      "short": "Puz mini2",
       "console": "mini",
       "shell": "#8A8486",
       "clear": true,
@@ -2392,7 +2860,7 @@
     "pokeracemini": {
       "release": "2002-07-19",
       "series": "side",
-      "band": "",
+      "band": "#E89A30",
       "name": "Pokémon Race mini",
       "short": "Race",
       "console": "mini",
@@ -2430,7 +2898,7 @@
     "poketetrismini": {
       "release": "2002-12-14",
       "series": "side",
-      "band": "",
+      "band": "#8C64D8",
       "name": "Pokémon Shock Tetris",
       "short": "Tetris",
       "console": "mini",
@@ -2473,7 +2941,7 @@
     "pokesodateyasan": {
       "release": "2002-08-02",
       "series": "side",
-      "band": "",
+      "band": "#78B848",
       "name": "Pokémon Sodateyasan mini",
       "short": "Sodate",
       "console": "mini",
@@ -2499,7 +2967,7 @@
     "pokepichubros": {
       "release": "2002-03-21",
       "series": "side",
-      "band": "",
+      "band": "#E8C83A",
       "name": "Pichu Bros. mini",
       "short": "Pichu",
       "console": "mini",
@@ -2532,7 +3000,7 @@
     "poketogepi": {
       "release": "2002-10-18",
       "series": "side",
-      "band": "",
+      "band": "#E0A8C0",
       "name": "Togepi no Daibouken",
       "short": "Togepi",
       "console": "mini",
@@ -2611,5 +3079,37 @@
       "confidence": "low",
       "source": "Bulbagarden Archives box art"
     }
-  }
+  },
+  "notGames": [
+    {
+      "label": "Pokemon - 10th Anniversary Distribution (Europe)",
+      "reason": "event",
+      "romSize": 4194304,
+      "romSha1": "1e47989071da83f250fab6c20caba96e5d15a732"
+    },
+    {
+      "label": "Pokemon - Aura Mew Distribution (Europe)",
+      "reason": "event",
+      "romSize": 4194304,
+      "romSha1": "2ebe313b8dd20cbc0f45b0f403688b82ebf623d9"
+    },
+    {
+      "label": "Pokemon - Aurora Ticket Distribution (USA)",
+      "reason": "event",
+      "romSize": 4194304,
+      "romSha1": "d744e9edf0753ff23be162a6724d577b32fb54e1"
+    },
+    {
+      "label": "Pokemon - Liechi Berry Glitch Fix & Shiny Zigzagoon Distribution (Europe)",
+      "reason": "event",
+      "romSize": 4194304,
+      "romSha1": "9dedae5bc6edafdaf61056acf3aedbffecb837dc"
+    },
+    {
+      "label": "Hey You, Pikachu!",
+      "reason": "voice",
+      "system": "n64",
+      "header": "HEYYOU|PIKACHUGENKI"
+    }
+  ]
 }

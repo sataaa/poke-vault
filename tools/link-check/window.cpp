@@ -125,13 +125,16 @@
 //                Yellow with A on K (from the config), Stadium with --save-a's Transfer Pak cart (the Nintendo 64
 //                controller left of the TV), Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
 //                controller and the Game Boy Advance's keys); host.log names every cap, clear of every game picture
-//   shelves      every shelf tab with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
+//   shelves      every shelf tab (the Pokémon mini's too) with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
 //                in the top row (Red running), 1280x720 and maximised, both themes, the choice kept over a
 //                restart; then made-up shelves of 2, 12 and 60 games (--catalogue: a games.json of the real
 //                looks with small made-up dumps written under --out) at 1280x720, 1366x768, 1280x1024 and
 //                maximised in both themes, and the sixty with the last game picked (its board scrolled in);
 //                --scenes a,b runs only those scenes (library-light, library-dark, top-row-light, top-row-dark,
 //                count-2, count-12, count-60)
+//   mini         a Pokémon mini game (Party mini, from --roms) on the game runtime's PokeMini (--runtime-dir with
+//                it): it boots in its own body on the stage (mini-running.png), C and the shake on S and A in its
+//                config, achievements off; its working copy is the core's own .eep file
 //   roundup      every page at 1280x720, 1366x768 and maximised in both themes: a made-up shelf of sixty
 //                games (library, Saves on the last cart, Settings, two toasts), then Red from --save-a running
 //                (the top row, its menu, the Pokédex, a toast in the fullscreen margin, two toasts on the stage,
@@ -236,7 +239,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|fixes --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -278,6 +281,7 @@ public:
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
             else if (o.what == "gba") gba();
+            else if (o.what == "mini") mini();
             else if (o.what == "looks") looks();
             else if (o.what == "controls") controls();
             else if (o.what == "shelves") shelves();
@@ -4173,7 +4177,7 @@ private:
     void shelves() {
         m_own_appdata = true;
         int failures = 0;
-        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "n64", "gc"};
+        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "mini", "n64", "gc"};
         auto scene = [&](const std::string& what, const std::function<void()>& run) {
             // --scenes a,b: only those scenes.
             if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return;
@@ -4252,7 +4256,7 @@ private:
         scene("library-light", [&] {
             fresh_profile(true);
             const HWND w = start(L" --mute" + chain);
-            wait_new("shelves: all gb gbc gba n64 gc;", 90);
+            wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
             walk(w, "library", "light", false);
             // The chain's last token picks Game Boy Advance a second time (after the GameCube).
             for (const auto at = Clock::now();;) {
@@ -4276,7 +4280,7 @@ private:
         scene("library-dark", [&] {
             set_theme("ultraball");
             const HWND w = start(L" --mute" + chain);
-            const std::string log = wait_new("shelves: all gb gbc gba n64 gc;", 90);
+            const std::string log = wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
             const std::string first = last_line(log, "shelves: ");
             say("  after the restart: %s", first.c_str());
             if (first.find("shown gba (chosen gba)") == std::string::npos) {
@@ -4829,6 +4833,36 @@ private:
         no_locks_left();
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window roundup");
+    }
+
+    void mini() {
+        m_own_appdata = true;
+        fresh_profile(true);
+        const std::string roms_before = listing(o.roms), runtime_before = listing(o.runtime);
+        HWND w = start(L" --play pokepartymini --mute --turn-off-at 30");
+        std::string log = wait_log("game window shown", 40);
+        const fs::path session = paths.sessions() / "pokepartymini-1";
+        const auto config = text_of(session / "retroarch.cfg");
+        require(config.find("cheevos_enable = \"false\"") != std::string::npos, "achievements are not off in a muted run");
+        require(config.find("input_player1_r = \"s\"") != std::string::npos && config.find("input_player1_l = \"a\"") != std::string::npos,
+                "C and the shake are not on S and A");
+        Sleep(6000); // past the boot screens
+        require(capture(w, "mini-running"), "the picture is empty");
+        const std::string screens = last_line(text_of(paths.host_log()), "pokepartymini-1: screen ");
+        say("  %s", screens.c_str());
+        require(screens.find("Pok\xC3\xA9mon mini") != std::string::npos, "the game does not stand in a Pokémon mini");
+        log = wait_log("session ended", 45);
+        require(log.find("session ended (1, problem 0), committed=1") != std::string::npos, "the turn off did not end clean and stored");
+        close_normally(w, 40);
+        // The working copy is the EEPROM file PokeMini reads and writes itself. A game that never wrote
+        // its EEPROM (still at its first screen) leaves none, and the library keeps no save then.
+        log = text_of(paths.host_log());
+        require(last_line(log, "[pokepartymini-1] working copy ").find(".eep") != std::string::npos, "the working copy is not the .eep file");
+        const auto save = read_file(paths.saves() / "pokepartymini.sav");
+        say("  turned off: the working copy was the .eep file; %zu bytes in the library", save.size());
+        require(listing(o.roms) == roms_before, "something was written in the ROMs folder");
+        require(listing(o.runtime) == runtime_before, "something was written in the game runtime's folder");
+        say("PASS window mini");
     }
 
     void gba() {
@@ -8657,7 +8691,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "roundup" && o.what != "fixes")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

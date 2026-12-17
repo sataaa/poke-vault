@@ -483,6 +483,7 @@ void HostApp::load_catalogue() {
         set_game_colours(bands);
     }
     m_gba_bios = app::parse_gba_bios(catalog_text);
+    m_not_games = app::parse_not_games(catalog_text);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
 }
 
@@ -3129,7 +3130,12 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     {
         const double line_y = card.y + px(gb ? 34 + 48 + 40 + 50 : 34 + 52 + 50);
         const double line_end = (gb ? manage_r.x : play_r.x) - px(24);
-        if (draw_detail_line(Vec2{tx, line_y}, line_end - tx, keys && m_detail_focus == app::nav::kDetailLine)) open_detail_line("a click on the card's line");
+        if (!app::dump_has_achievements(g)) {
+            // A version RetroAchievements has no set for: it plays, and the card says so.
+            status_pill(Vec2{tx, line_y}, false, Tone::Off, PillIcon::StarCrossed, tr(Str::PlayNoAchievementsVersion), px(40), 18);
+        } else if (draw_detail_line(Vec2{tx, line_y}, line_end - tx, keys && m_detail_focus == app::nav::kDetailLine)) {
+            open_detail_line("a click on the card's line");
+        }
     }
     if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
     const String blocked = cart_block_reason(m_selected);

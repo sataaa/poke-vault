@@ -506,7 +506,7 @@ void Session::runtime_worker() {
         content = stage.content.wstring();
         content_name = stage.content;
     }
-    const fs::path working = session_save_file(session_dir, content_name);
+    const fs::path working = session_save_file(session_dir, content_name, g.game.core);
     PV_LOG("[%s] working copy %s", instance.c_str(), path_utf8(working).c_str());
     {
         std::lock_guard<std::mutex> lock(m_mutex);

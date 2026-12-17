@@ -30,7 +30,7 @@ fs::path rtc_companion(const fs::path& save_file) {
 
 namespace {
 // The ROM scan's layout in library.json: 2 tells GameCube discs and the Game Boy Advance BIOS apart.
-constexpr int kRomScanVersion = 2;
+constexpr int kRomScanVersion = 3;
 bool game_has_clock(const std::string& game_id) {
     const SaveFormat f = format_for_game(game_id);
     return f == SaveFormat::GoldSilver || f == SaveFormat::Crystal;
@@ -165,7 +165,7 @@ SaveFormat detect_format(const std::vector<uint8_t>& file) {
 SaveFormat layout_format(const std::string& layout) {
     static const std::pair<const char*, SaveFormat> kLayouts[] = {
         {"gen1", SaveFormat::Gen1},         {"goldsilver", SaveFormat::GoldSilver},
-        {"crystal", SaveFormat::Crystal},   {"stadium", SaveFormat::Stadium},
+        {"crystal", SaveFormat::Crystal},   {"stadium", SaveFormat::Stadium}, {"n64flash", SaveFormat::Stadium},
         {"rubysapphire", SaveFormat::RubySapphire}, {"emerald", SaveFormat::Emerald},
         {"fireredleafgreen", SaveFormat::FireRedLeafGreen}, {"gamecube", SaveFormat::GameCube},
         {"battery", SaveFormat::Battery},   {"none", SaveFormat::Unknown}};
@@ -299,6 +299,8 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         e.disc_revision = f["discRevision"].is_number() ? f["discRevision"].as_int(-1) : -1;
         e.ra_hash = f["raHash"].as_string("");
         e.bios = f["bios"].is_bool() && f["bios"].as_bool();
+        e.not_game = f["notGame"].as_string("");
+        e.not_game_label = f["notGameLabel"].as_string("");
         if (old_scan && !e.recognised()) continue;
         if (!e.path.empty() && !e.mtime.empty()) m_rom_files.push_back(std::move(e));
     }
@@ -707,6 +709,13 @@ bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, boo
                std::to_string(n64::kSrmSize);
         return false;
     }
+    if (srm_working_copy(r.game_id, use.working) && n64::saved_outside_flash(*data)) {
+        // Kept from the library: a save there would be lost, as the library keeps the FlashRAM only.
+        PV_LOG("warning: save '%s': the game saved outside its FlashRAM (EEPROM, SRAM or Controller Pak), which is not "
+               "kept; the library's save is left as it was", r.id.c_str());
+        data->clear();
+        return true;
+    }
     library_form(r.game_id, data);
     if (!check_size(r, use.working, data->size(), err)) return false;
     if (format_for_game(r.game_id) == SaveFormat::GameCube && !gci_blocks_ok(*data)) {
@@ -718,6 +727,11 @@ bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, boo
                                              ? " has " + std::to_string(data->size()) + " bytes instead of " + std::to_string(gen1::kSramSize)
                                              : std::string(" is no whole save: its checksum is wrong"));
         return false;
+    }
+    if (data->empty() && platform::path_utf8(use.working.extension()) == ".eep") {
+        // PokeMini's EEPROM file, written empty: nothing to store, the library's save stays.
+        PV_LOG("save '%s': the core left an empty EEPROM file; the library's save is left as it was", r.id.c_str());
+        return true;
     }
     if (data->empty()) {
         *err = "the working copy " + path_utf8(use.working) + " is empty";
@@ -756,7 +770,10 @@ CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const pla
         platform::FileChange c{canonical, {}};
         std::string why;
         if (!read_working_copy(*rec, u, must_exist, &c.data, &why)) return fail(u.save_id, why);
-        if (c.data.empty()) continue; // the game never saved in this session
+        if (c.data.empty()) { // the game never saved in this session
+            PV_LOG("save '%s': nothing to store from the session, the library's save is left as it was", u.save_id.c_str());
+            continue;
+        }
         // A Transfer Pak cartridge is stored only when Stadium changed more than what it writes on
         // every boot, a Nintendo 64 game's own save only when it changed at all: a look at the
         // game makes no new version.
@@ -1866,6 +1883,8 @@ bool SaveLibrary::persist_locked(std::string* err) {
             if (e.disc_revision >= 0) f.set("discRevision", e.disc_revision);
             if (!e.ra_hash.empty()) f.set("raHash", e.ra_hash);
             if (e.bios) f.set("bios", true);
+            if (!e.not_game.empty()) f.set("notGame", e.not_game);
+            if (!e.not_game_label.empty()) f.set("notGameLabel", e.not_game_label);
             files.push_back(f);
         }
         scan.set("files", files);
