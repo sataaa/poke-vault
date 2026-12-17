@@ -31,7 +31,7 @@ void HostApp::init_achievements() {
     if (!err.empty()) PV_LOG("RetroAchievements: %s (signed out)", err.c_str());
     m_ra_live = std::make_shared<std::atomic<bool>>(m_ra.has_value());
     // The view's file belongs to the signed-in account; without one it goes.
-    if (m_ra) m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated);
+    if (m_ra) m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated, &m_rp_early);
     else forget_progress();
     // A session that ended without its clean-up (the app or the PC stopped) may have left the
     // account in its folder: it goes before anything else starts (with the token known, from
@@ -158,6 +158,7 @@ void HostApp::sign_out() {
     if (m_ra) app::cheevos::wipe(m_ra->token);
     m_ra.reset();
     forget_progress();
+    forget_badge_case();
     if (m_modal == Modal::Achievements) m_modal = Modal::None;
     m_ra_signing_out = false;
     m_ra_refused = false;
@@ -231,7 +232,8 @@ void HostApp::poll_achievements() {
             // The same account keeps what the view held; another account's goes.
             m_rp.clear();
             m_rp_updated.clear();
-            m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated);
+            m_rp_early.clear();
+            m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated, &m_rp_early);
             app::cheevos::wipe(r.account.token);
             m_ra_refused = false;
             m_ra_live = std::make_shared<std::atomic<bool>>(true);
@@ -307,7 +309,7 @@ double HostApp::draw_achievements_row(double x0, double y, double cw, std::vecto
     text_center(pill, 18, p.center(), tone > 0 ? t.success_text : t.ink_muted);
     y += row_h + px(10);
     String line = tr(Str::RaOffLine);
-    if (m_ra) line = games_on ? tr(Str::RtGamesRunning) : m_cfg.achievements_hardcore ? tr(Str::RaHardcoreLine) : tr(Str::RaCasualLine);
+    if (m_ra) line = games_on ? tr(Str::RtGamesRunning) : m_cfg.achievements_hardcore ? tr(Str::RaHardcoreLine) : tr(Str::RaSoftcoreLine);
     if (m_ra && m_ra_refused) line = tr(Str::RaRefusedLine);
     if (m_ra_signing_out) line = tr(Str::RaErrForget);
     text_left_center(line, 18, Vec2{x0 + px(8), y + px(16)}, t.ink_muted);
@@ -361,8 +363,10 @@ void HostApp::forget_progress() {
     m_rp_asked_at.clear();
     m_rp_ran.clear();
     m_rp_seen.clear();
+    m_rp_early.clear();
     m_rp_job_games.clear();
     m_toasts.clear_unlocks();
+    m_bc_unseen = 0;
     if (!app::cheevos::forget_progress(app::cheevos::progress_file(m_paths.root)))
         PV_LOG("achievements view: its file could not be removed");
 }
@@ -434,34 +438,54 @@ void HostApp::refresh_progress(bool all) {
     m_rp_job = std::make_unique<app::cheevos::ProgressJob>(url, *m_ra, std::move(want));
 }
 
-void HostApp::queue_unlock_toast(const String& message, const String& detail) {
+void HostApp::queue_unlock_toast(const String& message, const String& detail, const std::string& badge, bool hardcore, int of, int total) {
     // Longer than other toasts (a name to read); it waits for a free place, never takes one.
-    m_toasts.queue_unlock({0, app::toast::Kind::Unlock, message.toUTF8(), detail.toUTF8(), 4.0},
-                          [](int n) { return format_str(tr(Str::RaUnlockMany), {Format(n)}).toUTF8(); });
+    app::toast::Toast tt{0, app::toast::Kind::Unlock, message.toUTF8(), detail.toUTF8(), 4.0};
+    tt.badge = badge;
+    tt.hardcore = hardcore;
+    tt.of = of;
+    tt.total = total;
+    m_toasts.queue_unlock(std::move(tt), [](int n) { return format_str(tr(Str::RaUnlockMany), {Format(n)}).toUTF8(); });
 }
 
 // The unlocks a game's session reported since the last look: a toast each, and the view's list.
 // True when the list changed.
 bool HostApp::take_session_unlocks(Handheld& hh) {
-    Handheld* h = &hh;
     bool changed = false;
-    const std::string game = h->session->game_id();
-    for (const app::cheevos::Unlock& u : h->session->take_unlocks()) {
-        if (!m_ra) continue; // signed out since: nothing of it is shown or kept
-        const uint64 seq = ++m_rp_seq;
-        m_rp_seen.push_back({seq, {game, u}});
-        m_rp_ran[game] = seq;
-        changed = app::cheevos::apply_unlock(m_rp, game, u) || changed;
-        String detail = h->game >= 0 && h->game < (int)m_games.size() ? u8(m_games[h->game].game.title) : String();
-        for (const auto& g : m_rp)
-            if (g.game == game)
-                for (const auto& a : g.achievements)
-                    if (a.id == u.id)
-                        detail = a.points == 1 ? format_str(tr(Str::RaUnlockPoint), {detail})
-                                               : format_str(tr(Str::RaUnlockPoints), {detail, Format(a.points)});
-        queue_unlock_toast(format_str(tr(Str::RaUnlockToast), {u8(u.title)}), detail);
-        PV_LOG("achievement toast queued: %u (%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "casual");
-    }
+    const std::string game = hh.session->game_id();
+    for (const app::cheevos::Unlock& u : hh.session->take_unlocks()) changed = note_unlock(game, hh.game, u) || changed;
+    return changed;
+}
+
+// One unlock a game reported: kept in the list (dated now) and a toast with its badge.
+bool HostApp::note_unlock(const std::string& game, int game_index, const app::cheevos::Unlock& u) {
+    if (!m_ra) return false; // signed out since: nothing of it is shown or kept
+    const uint64 seq = ++m_rp_seq;
+    m_rp_seen.push_back({seq, {game, u}});
+    m_rp_ran[game] = seq;
+    const std::string now = platform::timestamp_human();
+    bool changed = app::cheevos::apply_unlock(m_rp, game, u, now);
+    // No list of the game yet (before its first look): the moment is kept and dated once it comes.
+    if (!changed && app::cheevos::keep_early(m_rp_early, m_rp, game, u, now)) changed = true;
+    const String title = game_index >= 0 && game_index < (int)m_games.size() ? u8(m_games[game_index].game.title) : String();
+    const String mode = tr(u.hardcore ? Str::BcHardcore : Str::BcSoftcore);
+    String detail = format_str(U"{0} · {1}", {title, mode});
+    std::string badge;
+    int of = 0, total = 0;
+    for (const auto& g : m_rp)
+        if (g.game == game) {
+            of = g.unlocked();
+            total = (int)g.achievements.size();
+            for (const auto& a : g.achievements)
+                if (a.id == u.id) {
+                    detail = a.points == 1 ? format_str(tr(Str::BcToastDetailOne), {title, mode})
+                                           : format_str(tr(Str::BcToastDetail), {title, Format(a.points), mode});
+                    badge = a.badge;
+                }
+        }
+    queue_unlock_toast(format_str(tr(Str::RaUnlockToast), {u8(u.title)}), detail, badge, u.hardcore, of, total);
+    if (!m_bc_open) m_bc_unseen++;
+    PV_LOG("achievement toast queued: %u (%s%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "softcore", badge.empty() ? "" : ", with its badge");
     return changed;
 }
 
@@ -481,7 +505,7 @@ void HostApp::poll_progress() {
     }
     if (changed && m_ra) {
         std::string err;
-        if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err))
+        if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err, &m_rp_early))
             PV_LOG("achievements view: its file not written: %s", err.c_str());
     }
     // The waiting unlocks show as places free up (m_toasts.step), each with its chime.
@@ -518,7 +542,16 @@ void HostApp::poll_progress() {
     for (const auto& g : r.games)
         if (!g.failed)
             if (const auto it = m_rp_ran.find(g.game); it != m_rp_ran.end() && it->second <= m_rp_job_seq) m_rp_ran.erase(it);
-    app::cheevos::merge_progress(m_rp, std::move(r.games), since);
+    const std::string now = platform::timestamp_human();
+    app::cheevos::merge_progress(m_rp, std::move(r.games), since, now);
+    app::cheevos::apply_early(m_rp_early, m_rp, now);
+    // A look that took too long or was asked to slow down is not offline.
+    const bool was_offline = m_bc_offline;
+    m_bc_offline = r.result == FetchResult::Offline || r.result == FetchResult::Secure;
+    if (was_offline && !m_bc_offline && m_bc_fetch) { // reached again: the pictures that failed are asked again
+        m_bc_fetch->forget_failures();
+        m_bc_want_sig.clear();
+    }
     m_rp_seen.erase(std::remove_if(m_rp_seen.begin(), m_rp_seen.end(), [&](const auto& e) { return e.first <= m_rp_job_seq; }), m_rp_seen.end());
     if (read_ok > 0) m_rp_updated = platform::timestamp_human();
     m_rp_line.clear();
@@ -534,7 +567,7 @@ void HostApp::poll_progress() {
     default: m_rp_line = tr(Str::RaListServer); break;
     }
     std::string err;
-    if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err))
+    if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err, &m_rp_early))
         PV_LOG("achievements view: its file not written: %s", err.c_str());
 }
 
@@ -715,7 +748,7 @@ void HostApp::draw_achievement_list_modal(double scale) {
         for (int hc = 1; hc >= 0; hc--) {
             const Vec2 c{lx + px(10), by + px(34)};
             Circle{c, px(9)}.draw(hc ? t.focus : t.success);
-            const String label = tr(hc ? Str::RaListLegendHardcore : Str::RaListLegendCasual);
+            const String label = tr(hc ? Str::RaListLegendHardcore : Str::RaListLegendSoftcore);
             text_left_center(label, 16, Vec2{c.x + px(16), c.y}, t.ink_muted);
             lx = c.x + px(16) + text_width(label, 16) + px(24);
         }

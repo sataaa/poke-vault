@@ -1,6 +1,7 @@
 #include "AchievementProgress.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <fstream>
 #include <random>
@@ -220,6 +221,29 @@ std::string LogTail::read_new(const fs::path& file, bool last) {
 
 // --- the service's lists -------------------------------------------------------------------
 
+AchType ach_type_of(const std::string& s) {
+    const std::string l = lower(s);
+    if (l == "progression") return AchType::Progression;
+    if (l == "win_condition" || l == "win") return AchType::Win;
+    if (l == "missable") return AchType::Missable;
+    return AchType::Standard;
+}
+
+const char* ach_type_name(AchType t) {
+    switch (t) {
+    case AchType::Progression: return "progression";
+    case AchType::Win: return "win_condition";
+    case AchType::Missable: return "missable";
+    default: return "";
+    }
+}
+
+std::string set_ids_hash(const std::vector<Achievement>& list) {
+    std::string text;
+    for (const Achievement& a : list) text += std::to_string(a.id) + ",";
+    return platform::sha256_hex(text.data(), text.size()).substr(0, 16);
+}
+
 int GameProgress::unlocked() const {
     int n = 0;
     for (const Achievement& a : achievements) n += a.unlocked ? 1 : 0;
@@ -273,6 +297,10 @@ std::string unlocks_form(const Account& a, uint32_t ra_id, bool hardcore) {
 FetchResult fetch_result_of(const platform::HttpReply& h, std::string* detail) {
     if (detail) *detail = h.detail;
     if (h.result == platform::HttpResult::Cancelled) return FetchResult::Cancelled;
+    if (h.status == 429) {
+        if (detail) *detail = "HTTP 429: the service asked to slow down";
+        return FetchResult::Busy;
+    }
     if (h.too_long) return FetchResult::TooLong;
     if (h.secure_failure) return FetchResult::Secure;
     if (h.result == platform::HttpResult::Offline || h.result == platform::HttpResult::Unsupported) return FetchResult::Offline;
@@ -319,6 +347,19 @@ FetchResult read_sets_reply(int status, const std::string& body, GameProgress& g
             x.title = one_line(a["Title"].as_string(""), 200);
             x.description = one_line(a["Description"].as_string(""), 400);
             x.points = whole(a["Points"]);
+            x.type = ach_type_of(a["Type"].as_string(""));
+            // The badge's name is its picture's key: digits (and "_lock"-free); anything else is dropped.
+            const std::string badge = a["BadgeName"].is_number() ? std::to_string(whole(a["BadgeName"])) : a["BadgeName"].as_string("");
+            if (!badge.empty() && badge.size() <= 32 &&
+                std::all_of(badge.begin(), badge.end(), [](char c) { return std::isalnum((unsigned char)c) || c == '_' || c == '-'; }))
+                x.badge = badge;
+            const std::string url = a["BadgeURL"].as_string("");
+            if (url.size() <= 300 && (url.rfind("https://", 0) == 0 || url.rfind("http://127.0.0.1:", 0) == 0) &&
+                url.find_first_of(" \"\\<>") == std::string::npos)
+                x.badge_url = url;
+            auto pct = [](const Json& v) { return v.is_number() && v.as_number() >= 0 && v.as_number() <= 100 ? v.as_number() : -1.0; };
+            x.rarity = pct(a["Rarity"]);
+            x.rarity_hc = pct(a["RarityHardcore"]);
             g.achievements.push_back(std::move(x));
         }
     }
@@ -359,7 +400,8 @@ ProgressReply fetch_progress(const Poster& post, const Account& a, const std::ve
     };
     // These end the whole look; any other failure is the one game's.
     auto ends_look = [](FetchResult f) {
-        return f == FetchResult::Refused || f == FetchResult::Offline || f == FetchResult::Secure || f == FetchResult::Cancelled;
+        return f == FetchResult::Refused || f == FetchResult::Offline || f == FetchResult::Secure || f == FetchResult::Cancelled ||
+               f == FetchResult::Busy;
     };
     auto finish = [&](FetchResult res, const std::string& why) {
         r.result = res;
@@ -373,9 +415,18 @@ ProgressReply fetch_progress(const Poster& post, const Account& a, const std::ve
         g.game = want.game;
         g.md5 = want.md5;
         std::string detail;
-        FetchResult res = ask(sets_form(a, want.md5), [&](const platform::HttpReply& h, std::string* d) {
-            return read_sets_reply(h.status, h.body, g, d);
-        }, &detail);
+        FetchResult res = FetchResult::Ok;
+        if (!want.set.empty() && want.ra_id != 0) { // the set was read today: its unlocks only
+            g.ra_id = want.ra_id;
+            g.title = want.title;
+            g.achievements = want.set;
+            g.set_ids = "";
+        } else {
+            res = ask(sets_form(a, want.md5), [&](const platform::HttpReply& h, std::string* d) {
+                return read_sets_reply(h.status, h.body, g, d);
+            }, &detail);
+            if (res == FetchResult::Ok) g.set_fetched = "fresh";
+        }
         if (res == FetchResult::Ok && g.ra_id != 0 && !g.achievements.empty()) {
             std::vector<uint32_t> casual, hardcore;
             for (bool hc : {false, true}) {
@@ -389,6 +440,7 @@ ProgressReply fetch_progress(const Poster& post, const Account& a, const std::ve
                 for (Achievement& x : g.achievements) {
                     x.hardcore = hard.count(x.id) > 0;
                     x.unlocked = x.hardcore || soft.count(x.id) > 0;
+                    x.pending = false; // the service has spoken (a held list may carry a log's unlock)
                 }
             }
         }
@@ -408,7 +460,7 @@ ProgressReply fetch_progress(const Poster& post, const Account& a, const std::ve
     return finish(FetchResult::Ok, std::to_string(r.games.size()) + " game(s), " + std::to_string(failed) + " not read" + notes);
 }
 
-bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u) {
+bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u, const std::string& now) {
     for (GameProgress& g : games) {
         if (g.game != game) continue;
         for (Achievement& a : g.achievements) {
@@ -418,6 +470,9 @@ bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, con
             a.hardcore = a.hardcore || u.hardcore;
             if (a.unlocked != was_unlocked || a.hardcore != was_hardcore) {
                 a.pending = true;
+                // The diary: seen as it happened.
+                if (!was_unlocked && !now.empty()) a.unlocked_at = now, a.unlocked_src = DateSource::Seen;
+                if (a.hardcore && !was_hardcore && !now.empty()) a.hc_at = now;
                 return true;
             }
             return false;
@@ -426,12 +481,40 @@ bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, con
     return false;
 }
 
-bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> fresh, const std::vector<SeenUnlock>& since) {
+bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> fresh, const std::vector<SeenUnlock>& since,
+                    const std::string& now) {
+    const std::string today = now.substr(0, 10);
     for (GameProgress& f : fresh) {
         auto it = std::find_if(held.begin(), held.end(), [&](const GameProgress& h) { return h.game == f.game; });
         if (f.failed && it != held.end() && it->md5 == f.md5) {
             it->failed = true; // its older list stays, marked
             continue;
+        }
+        const bool fresh_set = f.set_fetched == "fresh";
+        if (fresh_set) f.set_fetched = today;
+        if (!f.failed && f.ra_id != 0) f.set_ids = set_ids_hash(f.achievements);
+        // The same ROM seen before: the diary and the set's day carry over, new unlocks are noticed now
+        // (only when its unlocks were known: a first look stamps nothing), new ids are a set update.
+        const bool same = it != held.end() && it->md5 == f.md5 && it->ra_id == f.ra_id && it->ra_id != 0;
+        if (same) {
+            if (!fresh_set) f.set_fetched = it->set_fetched;
+            const bool known = it->unlocks_known && !it->achievements.empty();
+            int added = 0;
+            for (Achievement& a : f.achievements) {
+                const auto old = std::find_if(it->achievements.begin(), it->achievements.end(), [&](const Achievement& o) { return o.id == a.id; });
+                if (old == it->achievements.end()) {
+                    if (known) a.is_new = true, added++;
+                    continue;
+                }
+                a.unlocked_at = old->unlocked_at;
+                a.unlocked_src = old->unlocked_src;
+                a.hc_at = old->hc_at;
+                a.is_new = old->is_new;
+                if (!f.unlocks_known || !known || now.empty()) continue;
+                if (a.unlocked && !old->unlocked && a.unlocked_at.empty()) a.unlocked_at = now, a.unlocked_src = DateSource::Noticed;
+                if (a.hardcore && !old->hardcore && a.hc_at.empty()) a.hc_at = now;
+            }
+            f.set_added = added > 0 ? added : (it->set_ids == f.set_ids ? it->set_added : 0);
         }
         if (it != held.end()) *it = std::move(f);
         else held.push_back(std::move(f));
@@ -441,14 +524,53 @@ bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> f
     return again;
 }
 
+static const GameProgress* list_of(const std::vector<GameProgress>& games, const std::string& game) {
+    for (const GameProgress& g : games)
+        if (g.game == game && !g.achievements.empty()) return &g;
+    return nullptr;
+}
+
+bool keep_early(std::vector<EarlySeen>& early, const std::vector<GameProgress>& games, const std::string& game, const Unlock& u,
+                const std::string& now) {
+    if (game.empty() || u.id == 0 || now.empty() || list_of(games, game)) return false;
+    for (EarlySeen& e : early)
+        if (e.game == game && e.id == u.id) {
+            e.hardcore = e.hardcore || u.hardcore;
+            return true; // the first moment stays
+        }
+    early.push_back({game, u.id, u.hardcore, now});
+    return true;
+}
+
+bool apply_early(std::vector<EarlySeen>& early, std::vector<GameProgress>& games, const std::string& now) {
+    const std::string today = now.substr(0, 10);
+    bool changed = false;
+    early.erase(std::remove_if(early.begin(), early.end(), [&](const EarlySeen& e) {
+        const bool old = e.at.substr(0, 10) != today;
+        GameProgress* g = nullptr;
+        for (GameProgress& x : games)
+            if (x.game == e.game && !x.achievements.empty()) g = &x;
+        if (!g) return old; // no list yet: kept for the day
+        for (Achievement& a : g->achievements) {
+            if (a.id != e.id) continue;
+            if (!a.unlocked) return old; // the service has not counted it yet
+            if (a.unlocked_src != DateSource::Seen) a.unlocked_at = e.at, a.unlocked_src = DateSource::Seen, changed = true;
+            if (e.hardcore && a.hardcore && a.hc_at.empty()) a.hc_at = e.at, changed = true;
+            return true;
+        }
+        return true; // the list does not have it
+    }), early.end());
+    return changed;
+}
+
 // --- the view's file -----------------------------------------------------------------------
 
 fs::path progress_file(const fs::path& data_root) { return data_root / "achievements.json"; }
 
 bool save_progress(const fs::path& file, const std::vector<GameProgress>& games, const std::string& updated,
-                   const std::string& user, std::string* err) {
+                   const std::string& user, std::string* err, const std::vector<EarlySeen>* early) {
     Json root = Json::object();
-    root.set("version", 2);
+    root.set("version", 3);
     const std::string salt = random_hex(16);
     root.set("salt", salt);
     root.set("account", account_hash(salt, user));
@@ -462,6 +584,9 @@ bool save_progress(const fs::path& file, const std::vector<GameProgress>& games,
         o.set("title", g.title);
         o.set("unlocksKnown", g.unlocks_known);
         o.set("failed", g.failed);
+        o.set("setIds", g.set_ids);
+        o.set("setFetched", g.set_fetched);
+        o.set("setAdded", (int64_t)g.set_added);
         Json as = Json::array();
         for (const Achievement& a : g.achievements) {
             Json x = Json::object();
@@ -472,30 +597,57 @@ bool save_progress(const fs::path& file, const std::vector<GameProgress>& games,
             x.set("unlocked", a.unlocked);
             x.set("hardcore", a.hardcore);
             x.set("pending", a.pending);
+            if (a.type != AchType::Standard) x.set("type", ach_type_name(a.type));
+            if (!a.badge.empty()) x.set("badge", a.badge);
+            if (!a.badge_url.empty()) x.set("badgeUrl", a.badge_url);
+            if (a.rarity >= 0) x.set("rarity", a.rarity);
+            if (a.rarity_hc >= 0) x.set("rarityHc", a.rarity_hc);
+            if (!a.unlocked_at.empty()) x.set("unlockedAt", a.unlocked_at);
+            if (a.unlocked_src != DateSource::None) x.set("unlockedSrc", a.unlocked_src == DateSource::Seen ? "seen" : "noticed");
+            if (!a.hc_at.empty()) x.set("hcAt", a.hc_at);
+            if (a.is_new) x.set("new", true);
             as.push_back(std::move(x));
         }
         o.set("achievements", std::move(as));
         list.push_back(std::move(o));
     }
     root.set("games", std::move(list));
+    if (early && !early->empty()) {
+        Json es = Json::array();
+        for (const EarlySeen& e : *early) {
+            Json x = Json::object();
+            x.set("game", e.game);
+            x.set("id", (int64_t)e.id);
+            x.set("hardcore", e.hardcore);
+            x.set("at", e.at);
+            es.push_back(std::move(x));
+        }
+        root.set("early", std::move(es));
+    }
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
     return platform::write_text_atomic(file, root.dump(1), err);
 }
 
-std::vector<GameProgress> load_progress(const fs::path& file, const std::string& user, std::string* updated) {
+std::vector<GameProgress> load_progress(const fs::path& file, const std::string& user, std::string* updated,
+                                        std::vector<EarlySeen>* early) {
     std::vector<GameProgress> out;
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) return out;
     std::string err;
     const Json root = Json::parse(platform::read_text(file), &err);
-    if (!err.empty() || !root.is_object() || root["version"].as_int(0) != 2 || !root["games"].is_array()) return out;
+    if (!err.empty() || !root.is_object() || (root["version"].as_int(0) != 2 && root["version"].as_int(0) != 3) || !root["games"].is_array()) return out;
     // Another account's (or no account's) progress is not this one's: it goes.
     if (user.empty() || root["account"].as_string("") != account_hash(root["salt"].as_string(""), user)) {
         forget_progress(file);
         return out;
     }
     if (updated) *updated = root["updated"].as_string("");
+    if (early && root["early"].is_array())
+        for (const Json& x : root["early"].items()) {
+            EarlySeen e{x["game"].as_string(""), whole(x["id"]), x["hardcore"].as_bool(false), x["at"].as_string("")};
+            if (!e.game.empty() && e.id != 0 && !e.at.empty()) early->push_back(std::move(e));
+        }
     for (const Json& o : root["games"].items()) {
         GameProgress g;
         g.game = o["game"].as_string("");
@@ -504,6 +656,9 @@ std::vector<GameProgress> load_progress(const fs::path& file, const std::string&
         g.title = o["title"].as_string("");
         g.unlocks_known = o["unlocksKnown"].as_bool(false);
         g.failed = o["failed"].as_bool(false);
+        g.set_ids = o["setIds"].as_string("");
+        g.set_fetched = o["setFetched"].as_string("");
+        g.set_added = (int)whole(o["setAdded"]);
         if (g.game.empty()) continue;
         if (o["achievements"].is_array())
             for (const Json& x : o["achievements"].items()) {
@@ -516,6 +671,16 @@ std::vector<GameProgress> load_progress(const fs::path& file, const std::string&
                 a.unlocked = x["unlocked"].as_bool(false);
                 a.hardcore = x["hardcore"].as_bool(false);
                 a.pending = x["pending"].as_bool(false);
+                a.type = ach_type_of(x["type"].as_string(""));
+                a.badge = x["badge"].as_string("");
+                a.badge_url = x["badgeUrl"].as_string("");
+                a.rarity = x["rarity"].is_number() ? x["rarity"].as_number() : -1;
+                a.rarity_hc = x["rarityHc"].is_number() ? x["rarityHc"].as_number() : -1;
+                a.unlocked_at = x["unlockedAt"].as_string("");
+                const std::string src = x["unlockedSrc"].as_string("");
+                a.unlocked_src = src == "seen" ? DateSource::Seen : src == "noticed" ? DateSource::Noticed : DateSource::None;
+                a.hc_at = x["hcAt"].as_string("");
+                a.is_new = x["new"].as_bool(false);
                 g.achievements.push_back(std::move(a));
             }
         out.push_back(std::move(g));
@@ -530,6 +695,42 @@ bool forget_progress(const fs::path& file) {
 }
 
 // --- the job -------------------------------------------------------------------------------
+
+namespace {
+std::mutex g_gap_mutex;                                 // one request at a time app-wide
+std::chrono::steady_clock::time_point g_last_request{};
+std::mutex g_pause_mutex;
+std::chrono::steady_clock::time_point g_pause_until{};  // after a 429
+} // namespace
+
+void pause_requests(int seconds) {
+    std::lock_guard<std::mutex> lock(g_pause_mutex);
+    g_pause_until = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(0, seconds));
+}
+
+int busy_pause_seconds(const platform::HttpReply& h) {
+    if (h.status != 429) return 0;
+    return h.retry_after >= 1 && h.retry_after <= 3600 ? h.retry_after : kBusyPauseSeconds;
+}
+
+double request_pause_left() {
+    std::lock_guard<std::mutex> lock(g_pause_mutex);
+    const double s = std::chrono::duration<double>(g_pause_until - std::chrono::steady_clock::now()).count();
+    return s > 0 ? s : 0;
+}
+
+void request_gap(const platform::HttpAbort& abort, int gap_ms) {
+    // One request at a time app-wide, at least `gap_ms` apart, and none while the service asked to slow down.
+    std::unique_lock<std::mutex> lock(g_gap_mutex);
+    std::chrono::steady_clock::time_point pause;
+    {
+        std::lock_guard<std::mutex> p(g_pause_mutex);
+        pause = g_pause_until;
+    }
+    const auto due = std::max(g_last_request + std::chrono::milliseconds(gap_ms), pause);
+    while (std::chrono::steady_clock::now() < due && !abort.aborted()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    g_last_request = std::chrono::steady_clock::now();
+}
 
 struct ProgressJob::State {
     std::string url;
@@ -554,7 +755,10 @@ ProgressJob::ProgressJob(std::string url, const Account& account, std::vector<Ga
     std::thread([state = m_state]() {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(state->limit_ms);
         const Poster post = [&](const std::string& form) {
-            return platform::http_post_form(state->url, form, kUserAgent, state->abort, 15000, kAnswerMax);
+            request_gap(state->abort);
+            platform::HttpReply h = platform::http_post_form(state->url, form, kUserAgent, state->abort, 15000, kAnswerMax);
+            if (const int pause = busy_pause_seconds(h); pause > 0) pause_requests(pause);
+            return h;
         };
         ProgressReply r = fetch_progress(post, state->account, state->games, [&] { return std::chrono::steady_clock::now() > until; });
         if (state->abort.aborted()) r.result = FetchResult::Cancelled;

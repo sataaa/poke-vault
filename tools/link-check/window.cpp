@@ -283,6 +283,7 @@ public:
             else if (o.what == "n64-interrupt") n64_interrupt();
             else if (o.what == "n64-2") n64_2();
             else if (o.what == "achievements") achievements();
+            else if (o.what == "badge-case") badge_case();
             else if (o.what == "journey") journey();
             else if (o.what == "gen2-link") gen2_link();
             else if (o.what == "gen3") gen3();
@@ -6214,6 +6215,317 @@ private:
         }
     }
 
+    // The achievements panel: a pretend service with a typed set, badge pictures served on this PC,
+    // the panel docked on the Library and over Saves and the stage, its states, sorts and filters, a
+    // set update, the service gone, and unlock toasts with their badges. Both themes.
+    void badge_case() {
+        m_own_appdata = true;
+        int failures = 0;
+        auto check = [&](bool ok, const std::string& what) {
+            say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+            if (!ok) failures++;
+        };
+        const std::string red_md5 = "3d45c1ee9abd5738df46d2bdda8b57dc";
+        std::atomic<int> version{1};
+        std::atomic<int> badge_gets{0};
+        // Badge pictures: 64 x 64, a coloured disc on a soft ground, one colour per badge.
+        std::map<std::string, std::string> pngs;
+        const fs::path pic_dir = o.out / "badge-pictures";
+        fs::create_directories(pic_dir);
+        for (int i = 1; i <= 16; i++) {
+            const std::string name = std::to_string(90000 + i);
+            std::vector<uint8_t> px(64 * 64 * 4);
+            const int r = 60 + (i * 53) % 190, g = 60 + (i * 97) % 190, b = 60 + (i * 31) % 190;
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++) {
+                    const double d = std::hypot(x - 31.5, y - 31.5);
+                    uint8_t* q = &px[(y * 64 + x) * 4];
+                    const bool in = d < 24, ring = d >= 24 && d < 28;
+                    q[0] = (uint8_t)(in ? b : ring ? 250 : 40 + y);
+                    q[1] = (uint8_t)(in ? g : ring ? 250 : 40 + y / 2);
+                    q[2] = (uint8_t)(in ? r : ring ? 250 : 60);
+                    q[3] = 255;
+                }
+            const fs::path f = pic_dir / (name + ".png");
+            pictures::write_png_bgra(f, px.data(), 64, 64, 64 * 4);
+            pngs[name] = text_of(f);
+        }
+        uint16_t port = 0;
+        auto set_json = [&](int v) {
+            struct A { int id; const char* title; const char* desc; int points; const char* type; double rarity; };
+            std::vector<A> list = {
+                {9001, "Boulder Badge", "Beat Brock in Pewter City", 10, "progression", 61.2},
+                {9002, "Cascade Badge", "Beat Misty in Cerulean City", 10, "progression", 52.4},
+                {9003, "Thunder Badge", "Beat Lt. Surge in Vermilion City", 10, "progression", 44.0},
+                {9004, "Rainbow Badge", "Beat Erika in Celadon City", 10, "progression", 38.9},
+                {9005, "Champion", "Become the Pokemon League Champion", 50, "win_condition", 21.3},
+                {9006, "Old Amber", "Take the Old Amber in the Museum", 5, "missable", 47.7},
+                {9007, "Lapras Gift", "Take the Lapras in Silph Co.", 5, "missable", 33.1},
+                {9008, "Eevee Gift", "Take the Eevee in Celadon Mansion", 5, "missable", 35.6},
+                {9009, "Bike Ride", "Ride the Bicycle", 3, "", 70.5},
+                {9010, "Bug Catcher", "Catch a Caterpie in Viridian Forest", 2, "", 81.0},
+                {9011, "Mew Rumour", "Look at the truck by the S.S. Anne", 1, "", 12.4},
+                {9012, "Safari Trip", "Catch a Pokemon in the Safari Zone", 5, "", 29.9},
+                {9013, "Fossil Fan", "Revive a fossil on Cinnabar Island", 10, "", 26.2},
+                {9014, "Full Box", "Fill a box in the PC", 25, "", 4.6},
+            };
+            if (v >= 2) {
+                list.push_back({9015, "Silph Scope", "Find the Silph Scope", 5, "progression", 40.0});
+                list.push_back({9016, "Strength", "Move a boulder with Strength", 5, "", 36.0});
+            }
+            std::string out = R"({"Success":true,"GameId":515,"Title":"Check Red","ConsoleId":4,"ImageIconUrl":"","Sets":[{"AchievementSetId":1,"GameId":515,"Title":null,"Type":"core","ImageIconUrl":"","Achievements":[)";
+            for (size_t i = 0; i < list.size(); i++) {
+                const A& a = list[i];
+                const std::string badge = std::to_string(90000 + (a.id - 9000));
+                char b[900];
+                snprintf(b, sizeof b,
+                         R"(%s{"ID":%d,"MemAddr":"0=1","Title":"%s","Description":"%s","Points":%d,"Author":"","Modified":1,"Created":1,"BadgeName":"%s","Flags":3,"Type":%s,"Rarity":%.2f,"RarityHardcore":%.2f,"BadgeURL":"http://127.0.0.1:%u/Badge/%s.png","BadgeLockedURL":"http://127.0.0.1:%u/Badge/%s_lock.png"})",
+                         i ? "," : "", a.id, a.title, a.desc, a.points, badge.c_str(), *a.type ? ("\"" + std::string(a.type) + "\"").c_str() : "null",
+                         a.rarity, a.rarity / 2, (unsigned)port, badge.c_str(), (unsigned)port, badge.c_str());
+                out += b;
+            }
+            return out + R"(],"Leaderboards":[]}]})";
+        };
+
+        // The library from the ROMs folder.
+        fresh_profile(true);
+        {
+            const HWND scan = start(L" --mute");
+            wait_log("cartridge(s) from ", 30);
+            close_normally(scan, 40);
+        }
+        auto shoot = [&](HWND w, const std::string& name, bool games) {
+            for (const auto& [cw, ch] : std::vector<std::pair<int, int>>{{1280, 720}, {1366, 768}, {0, 0}}) {
+                const std::string size = cw ? std::to_string(cw) + "x" + std::to_string(ch) : "maximised";
+                if (cw) {
+                    resize_client(w, cw, ch);
+                } else {
+                    PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+                    for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+                }
+                Sleep(1300);
+                if (games) picture_with_games(w, name + "-" + size);
+                else require(capture(w, name + "-" + size), "the picture " + name + "-" + size + " is empty");
+                if (!cw) PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+            }
+            resize_client(w, 1280, 720);
+            Sleep(600);
+        };
+        auto mark = [&](const std::string& name, int seconds) {
+            // In this start's part of host.log (the first theme's marks are there too).
+            const std::string m = "--then-open mark-" + name;
+            for (const auto at = Clock::now(); log_since_start().find(m) == std::string::npos; Sleep(250)) {
+                require_app_running();
+                require(seconds_since(at) < seconds, "host.log does not say \"" + m + "\" after " + std::to_string(seconds) + " s");
+            }
+            Sleep(900);
+        };
+        // What the panel shows now: its last state line since this start (it says each change once;
+        // its other lines, such as what it asks, end otherwise).
+        auto state_line = [&]() {
+            const std::string log = log_since_start();
+            std::string found;
+            for (size_t at = log.find("achievements panel: "); at != std::string::npos; at = log.find("achievements panel: ", at + 1)) {
+                const std::string l = log.substr(at, log.find('\n', at) - at);
+                const std::string t = l.substr(0, l.find_last_not_of("\r") + 1);
+                auto ends = [&](const std::string& e) { return t.size() >= e.size() && t.compare(t.size() - e.size(), e.size(), e) == 0; };
+                if (ends(", docked") || ends(", over the page") || ends(", a row open")) found = t;
+            }
+            return found;
+        };
+        auto panel_line = [&](const std::string&) { return state_line(); };
+        auto wait_panel = [&](const std::string&, const std::string& part, int seconds) {
+            std::string line;
+            for (const auto at = Clock::now(); seconds_since(at) < seconds; Sleep(250)) {
+                line = state_line();
+                if (line.find(part) != std::string::npos) break;
+            }
+            return line;
+        };
+
+        for (const char* theme : {"light", "dark"}) {
+            const std::string th = theme;
+            const std::string tok = th == "dark" ? "theme-ultraball" : "theme-pokeball";
+            version = 1;
+            std::error_code ec;
+            fs::remove(app::cheevos::progress_file(paths.root), ec);
+            fs::remove_all(paths.root / "badges", ec);
+            auto server_ptr = std::make_unique<fake_account::Server>([&](const fake_account::Request& r) -> fake_account::Answer {
+                if (r.method == "GET" && r.path.rfind("/Badge/", 0) == 0) {
+                    badge_gets++;
+                    const std::string name = r.path.substr(7, r.path.find(".png") - 7);
+                    const auto it = pngs.find(name);
+                    if (it == pngs.end()) return {404, "", "text/plain"};
+                    return {200, it->second, "image/png"};
+                }
+                if (r.body.rfind("r=unlocks&", 0) == 0)
+                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009]})"
+                                                                         : (version >= 2 ? R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9015]})"
+                                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010]})")};
+                if (r.body.rfind("r=achievementsets&", 0) == 0) {
+                    if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, set_json(version)};
+                    return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
+                }
+                return {401, R"({"Success":false,"Code":"invalid_credentials","Error":"No."})"};
+            });
+            fake_account::Server& server = *server_ptr;
+            port = server.start();
+            require(port != 0, "the pretend service could not listen on 127.0.0.1");
+            say("pretend service on 127.0.0.1:%u: the set, the unlocks and the badge pictures (nothing goes to the real service)", (unsigned)port);
+            const std::wstring url = wide(server.url());
+            const std::wstring chain =
+                L" --then-open " + wide(tok) +
+                L",select-pokered,badges-open,mark-signed-out,wait-6"
+                L",ra-mark-signed,mark-docked,wait-50"
+                L",select-pokeblue,mark-no-set,wait-6"
+                L",select-pokered,badges-show-missing,mark-missing,wait-5,badges-show-unlocked,mark-unlocked,wait-5,badges-show-all"
+                L",badges-type-missable,mark-missable,wait-5,badges-types-off,badges-type-progression,mark-progression,wait-5,badges-types-off"
+                L",mark-toasts,badges-unlock-9004-soft,wait-6,badges-unlock-9005-hard,wait-6"
+                L",badges-sort-unlocked,mark-sort-unlocked,wait-5,badges-sort-newest,mark-sort-newest,wait-5,badges-sort-points,mark-sort-points,wait-5"
+                L",badges-sort-rarest,mark-sort-rarest,wait-5,badges-sort-type,mark-sort-type,wait-5,badges-sort-set,badges-sort-menu,mark-sort-menu,wait-5"
+                L",badges-sort-set,badges-expand-9005,mark-expanded,wait-5,badges-expand-0"
+                L",mark-set-update,wait-4,badges-refresh,mark-set-updated,wait-8"
+                L",mark-offline,wait-4,badges-refresh,mark-offline-shown,wait-8"
+                L",badges-close,saves,badges-open,mark-saves,wait-25,badges-close,library"
+                L",play-pokered,wait-4,play-pokeblue,wait-25,badges-open,mark-stage,wait-25,badges-close,mark-stage-tab,wait-8"
+                L",key-ctrl-shift-tab,wait-4,badges-unlock-9007-soft,wait-6,mark-stage-tab-plus,wait-6"
+                L",badges-open,mark-stage-red,wait-25,badges-close,mark-end";
+            const HWND w = start(L" --mute --achievements-server " + url + chain);
+            resize_client(w, 1280, 720);
+            const std::string base = "badges-" + th;
+
+            mark("signed-out", 60);
+            {
+                const std::string line = wait_panel("--then-open mark-signed-out", "signed out", 5);
+                check(line.find("signed out") != std::string::npos, th + ": signed out, the panel invites to sign in: " + line);
+                require(capture(w, base + "-signed-out-1280x720"), "empty picture");
+            }
+            mark("docked", 30);
+            {
+                std::string line;
+                for (const auto at = Clock::now(); seconds_since(at) < 25; Sleep(250)) {
+                    line = panel_line("--then-open mark-docked");
+                    if (line.find("16 of 16 badge") != std::string::npos || line.find("14 of 14 badge") != std::string::npos) break;
+                    if (line.find("badge picture") != std::string::npos) {
+                        const size_t of = line.find(" of ", line.find("online, "));
+                        if (of != std::string::npos) {
+                            const int a = std::atoi(line.c_str() + line.rfind(", ", of) + 2), b = std::atoi(line.c_str() + of + 4);
+                            if (a > 0 && a == b) break;
+                        }
+                    }
+                }
+                check(line.find("pokered 6 of 14 (2 hardcore)") != std::string::npos && line.find("docked") != std::string::npos,
+                      th + ": docked on the Library, Red 6 of 14 (2 hardcore): " + line);
+                const size_t on = line.find("online, ");
+                const int a = on == std::string::npos ? -1 : std::atoi(line.c_str() + on + 8);
+                const size_t of = on == std::string::npos ? std::string::npos : line.find(" of ", on);
+                const int b = of == std::string::npos ? -2 : std::atoi(line.c_str() + of + 4);
+                check(a > 0 && a == b, th + ": every badge in view has its picture (" + std::to_string(a) + " of " + std::to_string(b) + ")");
+                check(line.find("frames locked 8 softcore 4 hardcore 2") != std::string::npos, th + ": frames: 8 locked, 4 softcore, 2 hardcore");
+                shoot(w, base + "-docked", false);
+                const std::string tab = last_line(log_since_start(), "achievements tab: ");
+                say("  %s", tab.c_str());
+            }
+            mark("no-set", 70);
+            {
+                const std::string line = wait_panel("--then-open mark-no-set", "no set", 5);
+                check(line.find("no set") != std::string::npos, th + ": Blue, no set: " + line);
+                require(capture(w, base + "-no-set-1280x720"), "empty picture");
+            }
+            for (const char* m : {"missing", "unlocked", "missable", "progression"}) {
+                mark(m, 20);
+                wait_panel("", std::string(m) == "missing" ? "show missing" : std::string(m) == "unlocked" ? "show unlocked" : std::string(m) == "missable" ? "types 1," : "types 2,", 5);
+                const std::string line = panel_line(std::string("--then-open mark-") + m);
+                say("  %s: %s", m, line.c_str());
+                require(capture(w, base + "-" + m + "-1280x720"), "empty picture");
+            }
+            {
+                const std::string l = log_since_start();
+                check(l.find("6 row(s), show unlocked") != std::string::npos || l.find("show unlocked") != std::string::npos, th + ": Show Unlocked shown");
+            }
+            mark("toasts", 20);
+            for (const char* mode : {"softcore", "hardcore"}) {
+                const std::string want = std::string("achievement toast (") + mode + ", with its badge) 'Achievement unlocked: " +
+                                         (std::string(mode) == "softcore" ? "Rainbow Badge'" : "Champion'");
+                bool seen = false;
+                for (const auto at = Clock::now(); !seen && seconds_since(at) < 12; Sleep(100)) seen = log_since_start().find(want) != std::string::npos;
+                Sleep(300);
+                require(capture(w, base + "-toast-" + (std::string(mode) == "softcore" ? "soft" : "hard") + "-1280x720"), "empty picture");
+                check(seen, th + ": a " + mode + " unlock toast with its badge");
+            }
+            for (const char* m : {"sort-unlocked", "sort-newest", "sort-points", "sort-rarest", "sort-type", "sort-menu", "expanded"}) {
+                mark(m, 20);
+                say("  %s: %s", m, panel_line(std::string("--then-open mark-") + m).c_str());
+                require(capture(w, base + "-" + m + "-1280x720"), "empty picture");
+            }
+            check(log_since_start().find(", sort newest, ") != std::string::npos, th + ": Newest first sorted");
+            // The set grows by two: the next look marks them new.
+            mark("set-update", 20);
+            version = 2;
+            mark("set-updated", 20);
+            {
+                const std::string line = wait_panel("--then-open mark-set-updated", "set update 2", 8);
+                check(line.find("set update 2") != std::string::npos && line.find("of 16") != std::string::npos, th + ": the set update shows (2 new): " + line);
+                require(capture(w, base + "-set-updated-1280x720"), "empty picture");
+            }
+            // The service gone: the panel keeps what it saw and says it is offline.
+            mark("offline", 20);
+            server.stop();
+            mark("offline-shown", 20);
+            {
+                const std::string line = wait_panel("--then-open mark-offline-shown", "offline", 8);
+                check(line.find("offline") != std::string::npos && line.find("of 16") != std::string::npos, th + ": offline, the list as seen last: " + line);
+                require(capture(w, base + "-offline-1280x720"), "empty picture");
+            }
+            mark("saves", 30);
+            {
+                const std::string line = wait_panel("--then-open mark-saves", "over the page", 6);
+                check(line.find("over the page") != std::string::npos, th + ": over Saves: " + line);
+                shoot(w, base + "-saves", false);
+            }
+            mark("stage", 90);
+            {
+                const std::string line = wait_panel("--then-open mark-stage", "over the page", 6);
+                check(line.find("over the page") != std::string::npos, th + ": over the stage: " + line);
+                shoot(w, base + "-stage", true);
+            }
+            mark("stage-tab", 30);
+            {
+                const std::string tab = last_line(log_after("--then-open mark-stage-tab"), "achievements tab: ");
+                const std::string any = last_line(log_since_start(), "achievements tab: ");
+                say("  stage tab: %s", (tab.empty() ? any : tab).c_str());
+                picture_with_games(w, base + "-stage-tab-1280x720");
+            }
+            // Red focused, an unlock seen while the panel is closed: the tab counts it.
+            mark("stage-tab-plus", 30);
+            {
+                const std::string tab = last_line(log_since_start(), "achievements tab: ");
+                check(tab.find("flag +1") != std::string::npos, th + ": the tab counts an unlock seen while closed: " + tab);
+                picture_with_games(w, base + "-stage-tab-plus-1280x720");
+            }
+            mark("stage-red", 60);
+            {
+                const std::string line = wait_panel("--then-open mark-stage-red", "pokered", 6);
+                check(line.find("pokered") != std::string::npos && line.find("over the page") != std::string::npos,
+                      th + ": over the stage, Red with its set: " + line);
+                shoot(w, base + "-stage-red", true);
+            }
+            mark("end", 30);
+            close_normally(w, 60);
+            {
+                // Nothing of the account in the requests' paths; pictures kept under the data folder.
+                bool clean = true;
+                for (const auto& r : server.requests()) clean = clean && r.path.find("made-up") == std::string::npos && r.path.find("Tester") == std::string::npos;
+                check(clean, th + ": no token or account name in any request's path");
+                int kept = 0;
+                for (const auto& e : fs::directory_iterator(paths.root / "badges", ec)) kept += e.path().extension() == ".png";
+                check(kept >= 12, th + ": " + std::to_string(kept) + " badge pictures kept under the data folder");
+            }
+        }
+        say("badge pictures served: %d", badge_gets.load());
+        require(failures == 0, std::to_string(failures) + " check(s) failed");
+    }
+
     void achievements() {
         m_own_appdata = true;
         // A profile that knows the ROMs, with Red's cartridge holding --save-a.
@@ -6354,10 +6666,10 @@ private:
         std::ofstream(paths.sessions() / "pokered-1" / "logs" / "retroarch.log", std::ios::binary | std::ios::app)
             << "[check] token " << token << "\n[INFO] [RCHEEVOS] Awarding achievement 7003: Third Check\n";
         wait_since_start("] achievement unlocked: 7003", 6);
-        wait_since_start("achievement toast 'Achievement unlocked: Third Check'", 6);
+        wait_since_start("'Achievement unlocked: Third Check' at ", 6);
         {
             const std::string l = log_since_start();
-            const size_t at = l.find("achievement toast 'Achievement unlocked: Third Check'");
+            const size_t at = l.find("'Achievement unlocked: Third Check' at ");
             const std::string toast_line = l.substr(at, l.find('\n', at) - at);
             require(toast_line.find("clear of every screen") != std::string::npos, "the achievement toast covers a game screen: " + toast_line);
         }
@@ -7603,7 +7915,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "roundup" && o.what != "fixes")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "roundup" && o.what != "fixes")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

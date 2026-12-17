@@ -24,6 +24,11 @@ struct Toast {
     bool quiet = false;          // host.log leaves its words out (they name the account)
     bool announced = false;      // its sound has played
     int count = 1;               // an unlock: how many unlocks it stands for
+    // An unlock: its badge (the picture's key, "" none), the mode it was earned in, and the game's
+    // count after it (`of` of `total`; 0: not known).
+    std::string badge;
+    bool hardcore = false;
+    int of = 0, total = 0;
 };
 
 constexpr int kMaxShown = 2;

@@ -1151,7 +1151,12 @@ RectF link_toast(const String& message, const String& games, double alpha, const
     return r;
 }
 
-SizeF unlock_toast_size(const String& message, const String& detail) {
+SizeF unlock_toast_size(const String& message, const String& detail, bool badge) {
+    if (badge) {
+        const double frame = px(16 + 64 + 18 + 34);
+        const double tw = std::min(std::max({text_width(message, 24), text_width(detail, 20), px(240)}), page_w() - px(48) - frame);
+        return {frame + tw, std::max(px(96), line_height(24) + line_height(20) + px(6 + 8 + 28))};
+    }
     // As wide as its text, never wider than the page (a long name is shrunk, then cut).
     const double frame = px(14 + 44 + 14 + 34);
     const double tw = std::min(std::max(text_width(message, 24), text_width(detail, 20)), page_w() - px(48) - frame);
@@ -1173,6 +1178,35 @@ RectF unlock_toast(const String& message, const String& detail, double alpha, co
     const double x = disc.x + px(22 + 14);
     text_fit(message, 24, 16, Vec2{x, r.center().y - half}, tw, with_alpha(t.toast_ink, alpha));
     text_fit(detail, 20, 14, Vec2{x, r.center().y + half}, tw, with_alpha(t.toast_muted, alpha));
+    return r;
+}
+
+RectF badge_unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at,
+                         const std::function<void(const RectF&)>& badge, double from, double to, double t) {
+    const SizeF sz = unlock_toast_size(message, detail, true);
+    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
+    if (alpha <= 0) return r;
+    const Theme& th = T();
+    RoundRect rr = r.rounded(px(24));
+    rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(th.shadow, alpha));
+    rr.draw(with_alpha(th.toast_bg, alpha));
+    const RectF pic{r.x + px(16), r.center().y - px(32), px(64), px(64)};
+    {
+        const ScopedColorMul2D fade{ColorF{1, alpha}};
+        if (badge) badge(pic);
+    }
+    const double x = pic.x + pic.w + px(18), tw = r.x + r.w - px(28) - x;
+    const double l1 = line_height(24), l2 = line_height(20), bar_h = px(6);
+    const double top = r.center().y - (l1 + l2 + px(8) + bar_h) / 2;
+    text_fit(message, 24, 16, Vec2{x, top + l1 / 2}, tw, with_alpha(th.toast_ink, alpha));
+    text_fit(detail, 20, 14, Vec2{x, top + l1 + l2 / 2}, tw, with_alpha(th.toast_muted, alpha));
+    if (to > 0) {
+        // The game's bar: it ticks forward from the count before to the count after.
+        const RectF bar{x, top + l1 + l2 + px(8), tw, bar_h};
+        bar.rounded(bar_h / 2).draw(with_alpha(th.toast_muted, 0.3 * alpha));
+        const double k = from + (to - from) * clamp01(t);
+        if (k > 0) RectF{bar.x, bar.y, bar.w * std::min(1.0, k), bar_h}.rounded(bar_h / 2).draw(with_alpha(th.focus, alpha));
+    }
     return r;
 }
 
@@ -1220,7 +1254,9 @@ void tooltip_offer(uint64 key, const RectF& anchor, const String& text, bool foc
     if (!key || text.isEmpty()) return;
     // The pointer's control wins over a focused one; otherwise the last offer of the frame.
     if (g_ui.tip.key && !g_ui.tip.focused && focused) return;
-    g_ui.tip = {key, anchor, text, focused, delay};
+    // Where it shows on the page, through a shift in force (the library beside the docked panel).
+    const Mat3x2 m = Graphics2D::GetLocalTransform();
+    g_ui.tip = {key, anchor.movedBy(m._31, m._32), text, focused, delay};
 }
 
 bool draw_tooltip(const std::vector<RectF>& avoid) {
@@ -1261,7 +1297,7 @@ RectF hint_bar(const std::vector<Hint>& hints, bool measure) {
     const bool pad = g_ui.pad_last;
     const double band = hint_band_h();
     const double h = std::max(px(32), line_height(15) + px(10)), y = page_h() - band + (band - h) / 2;
-    double x = px(24);
+    double x = g_ui.hint_left >= 0 ? g_ui.hint_left : px(24);
     const double x0 = x;
     bool any = false;
     for (const Hint& hint : hints) {

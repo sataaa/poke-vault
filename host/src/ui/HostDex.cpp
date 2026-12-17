@@ -168,6 +168,7 @@ void HostApp::pop_dex_tile(int number) {
 
 void HostApp::open_dex() {
     if (m_dex_open) return;
+    close_badge_case("the Pokédex opened");
     m_dex_open = true;
     m_dex_open_frame = Scene::FrameCount();
     m_dex_focus = (DexFocus)m_dex_filter;

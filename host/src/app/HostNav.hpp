@@ -17,7 +17,8 @@ namespace pv::app::nav {
 
 // What a press means in the host UI. Buttons are named as they are printed on an
 // Xbox-style controller: A confirms, B goes back, LB/RB change tabs, Menu opens the tabs.
-enum class Button : int { Up, Down, Left, Right, Confirm, Back, TabPrev, TabNext, Menu, Extra, Undo, Count };
+// View (the small button left of the guide button) opens the achievements panel; LT/RT page a list.
+enum class Button : int { Up, Down, Left, Right, Confirm, Back, TabPrev, TabNext, Menu, Extra, Undo, View, PagePrev, PageNext, Count };
 constexpr uint32_t bit(Button b) { return 1u << (int)b; }
 constexpr uint32_t kDirections = bit(Button::Up) | bit(Button::Down) | bit(Button::Left) | bit(Button::Right);
 
@@ -28,7 +29,9 @@ constexpr double kStickPress = 0.5, kStickRelease = 0.35;
 // What an XInput controller holds, by its printed buttons (`held`: XInput button codes).
 // Stick: x right-positive, y down-positive, -1..1. `stick` keeps the stick's directions
 // between frames, for the release threshold.
-uint32_t from_xinput(const std::vector<int>& held, double x, double y, uint32_t& stick);
+// The triggers count as pressed beyond kTriggerPress (LT: PagePrev, RT: PageNext).
+constexpr double kTriggerPress = 0.5;
+uint32_t from_xinput(const std::vector<int>& held, double x, double y, uint32_t& stick, double lt = 0, double rt = 0);
 // A generic controller has no known printed names: its Game Boy A, B and Start buttons as the
 // player bound them confirm, go back and open the tabs; the hat or stick moves.
 uint32_t from_generic(const Bindings& b, const std::vector<int>& held, double x, double y, uint32_t hat_gb_bits,
@@ -75,7 +78,10 @@ uint32_t dialog_gb_buttons(uint32_t nav);
 // --- the hint bar
 // Tabs: Esc or Menu, to the tab pill; ChangeTab: LB/RB, the next tab; ChooseGame: F1-F4 on the stage;
 // ToGame: Esc or B on the stage, the keys back to the focused game. (Menu: no longer shown.)
-enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves, ChangeTab, ChooseGame, ToGame, Count };
+// The achievements panel: Expand (Enter), Show (LB/RB), Sort (X), Refresh (Y), Shelf (Right, docked),
+// Achievements (Ctrl+A / View: open or close it), TypeJump (letters: no button).
+enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves, ChangeTab, ChooseGame, ToGame,
+                       Expand, Show, Sort, Refresh, Shelf, Achievements, TypeJump, Count };
 const char* hint_label_name(HintLabel l); // for host.log
 struct HintItem {
     Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, Count: F1-F4, others none) or printed button
@@ -95,6 +101,8 @@ struct HintPage {
     bool manage = false; // X opens the selected cart's saves (a Game Boy cart on the shelf)
     bool undo = false;   // Undo is offered and acts (no dialog open)
     bool frame = false;  // the keys are on the title strip's buttons: Choose, Back, Down to the tabs
+    bool badges = false;        // the achievements panel has the keys
+    bool badges_docked = false; // ... docked beside the shelf (Right goes to it)
 };
 std::vector<HintItem> hint_items(const HintPage& p);
 // Tab and Shift+Tab move as the arrows do: across a row of stops (the tabs, the top row, a

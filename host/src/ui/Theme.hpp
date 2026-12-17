@@ -30,6 +30,9 @@ struct Theme {
     ColorF tab_on_bg, tab_on_ink, tab_underline;
     ColorF toast_bg, toast_ink, toast_muted, toast_link;
     ColorF shell, shell_edge, screen_off, shadow, scrim, modal_shadow;
+    // An unlock's metal: silver for softcore, gold for hardcore (never the games' ball colours).
+    ColorF medal_silver = hex6(0xB8BEC8), medal_silver_edge = hex6(0x8A909B), medal_gold = hex6(0xE0A526), medal_gold_edge = hex6(0x9C6F0E);
+    ColorF badge_case = hex6(0x3A2A31); // the achievements tab's case
     ColorF cart_gb, cart_gba, gba_shell, cart_n64, console, controller, tv_body, tv_screen, lens, power_led, dex_body, dex_lens, dpad, start_select, link_port, link_cable;
 };
 

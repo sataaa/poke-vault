@@ -27,7 +27,7 @@ namespace vk {
 constexpr int Backspace = 0x08, Enter = 0x0D, Escape = 0x1B, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
 constexpr int F1 = 0x70, F2 = 0x71, F3 = 0x72, F4 = 0x73;
 constexpr int Shift = 0x10, LeftShift = 0xA0;
-constexpr int Tab = 0x09, F11 = 0x7A, M = 0x4D, Space = 0x20;
+constexpr int Tab = 0x09, F11 = 0x7A, M = 0x4D, Space = 0x20, A = 0x41;
 } // namespace vk
 
 // XInput button codes (bit index of XINPUT_GAMEPAD.wButtons).
@@ -52,6 +52,7 @@ constexpr int kHostKeyNextGame = 5;   // Ctrl+Tab: focus the next running game
 constexpr int kHostKeyPrevGame = 6;   // Ctrl+Shift+Tab: the previous one
 constexpr int kHostKeyFullscreen = 7; // F11 or Alt+Enter
 constexpr int kHostKeyMute = 8;       // Ctrl+M: the UI sounds on or off
+constexpr int kHostKeyAchievements = 9; // Ctrl+A: the achievements panel opens or closes
 int host_key_bit(int vk_code); // -1 for keys that are not the host's
 // The keys the host watches while a game window is in front (F1-F4, Esc, and the keys of its shortcuts).
 bool host_watches_key(int vk_code);
@@ -62,7 +63,7 @@ struct KeyMods {
 };
 // The shortcut (kHostKeyNextGame...kHostKeyMute) a press makes, -1: none. The one rule for a
 // press over the app's own window and one taken from a game window: Ctrl+Tab, Ctrl+Shift+Tab,
-// F11 alone, Alt+Enter, Ctrl+M.
+// F11 alone, Alt+Enter, Ctrl+M, Ctrl+A.
 int host_shortcut(int vk_code, const KeyMods& m);
 // Whether a press of Enter, Space or Tab means itself in the host UI (Enter confirms, Tab moves):
 // not with Ctrl, Alt or Win (Alt+Enter is fullscreen, Ctrl+Tab the next game). Shift+Tab moves

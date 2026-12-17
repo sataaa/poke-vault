@@ -65,6 +65,16 @@ inline constexpr uint32_t kClientWarningId = 101000001;
 // The longest answer read (a set's answer carries every achievement's logic).
 inline constexpr size_t kAnswerMax = 4u << 20;
 
+// What the set says an achievement is for (its "Type"): none, a step through the game, the end of the
+// game, or one that can be missed for good in a playthrough.
+enum class AchType { Standard, Progression, Win, Missable };
+AchType ach_type_of(const std::string& s); // "progression", "win_condition", "missable", else Standard
+const char* ach_type_name(AchType t);      // as the service names it ("" for Standard)
+
+// Where an unlock's date in the diary comes from: none (it was unlocked before Poke Vault first
+// looked), seen in a game's log as it happened, or noticed by a later look at the service.
+enum class DateSource { None, Seen, Noticed };
+
 struct Achievement {
     uint32_t id = 0;
     std::string title, description;
@@ -72,6 +82,15 @@ struct Achievement {
     bool unlocked = false; // in either mode
     bool hardcore = false; // unlocked in hardcore
     bool pending = false;  // seen in a game's log, the service not asked since
+    AchType type = AchType::Standard;
+    std::string badge;     // the badge's name ("12345"): its picture's key
+    std::string badge_url; // the picture's address as the service gave it (empty: built from the name)
+    double rarity = -1, rarity_hc = -1; // % of players who have it (-1: not given)
+    // The unlock diary: local times "2026-12-17 21:04" (empty: not known).
+    std::string unlocked_at;            // when it was unlocked (either mode)
+    DateSource unlocked_src = DateSource::None;
+    std::string hc_at;                  // when it was unlocked in hardcore
+    bool is_new = false;                // came with a set update; until the panel has shown it
 };
 
 struct GameProgress {
@@ -82,6 +101,9 @@ struct GameProgress {
     std::vector<Achievement> achievements;
     bool unlocks_known = false;
     bool failed = false;  // the last look could not read this game (what it shows is older)
+    std::string set_ids;     // a hash of the set's ids, to tell a set update
+    std::string set_fetched; // the local day its set was last read ("2026-12-17")
+    int set_added = 0;       // achievements the last set update added (0: none)
 
     int unlocked() const;
     int unlocked_hardcore() const;
@@ -99,12 +121,20 @@ enum class FetchResult {
     Malformed, // an answer that is not the expected JSON
     Cancelled,
     TimedOut,  // the whole look took too long
+    Busy,      // the service asked to slow down (HTTP 429): the look ends, no game counts as failed
 };
 
 // A game to ask about: the catalogue's id and the ROM's hash.
 struct GameAsk {
     std::string game, md5;
+    // The list held for it, when its set was read today: only its unlocks are asked (sets at most
+    // once a day). Empty: the set is asked too.
+    std::vector<Achievement> set;
+    uint32_t ra_id = 0;
+    std::string title;
 };
+// The hash of a set's ids, in order (set update detection).
+std::string set_ids_hash(const std::vector<Achievement>& list);
 
 // The shelf's games and their ROMs' hashes (from the catalogue's accepted dump with the ROM's
 // SHA-1, case ignored), each game once. Games without a known hash go to `skipped`.
@@ -143,24 +173,58 @@ struct SeenUnlock {
     std::string game;
     Unlock unlock;
 };
-// Marks an unlock seen in a game's log (pending); true when it changed the list.
-bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u);
+// Marks an unlock seen in a game's log (pending); true when it changed the list. `now` (local time,
+// "2026-12-17 21:04"; empty: not dated) goes into the diary as the moment it was seen.
+bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u, const std::string& now = {});
 // The service's answer into what the view holds: each game read replaces its entry (one that
 // failed keeps its older entry, marked failed); games not asked stay as they were; unlocks seen
 // since the look began (`since`) are applied again on top. Returns true when one of them was.
-bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> fresh, const std::vector<SeenUnlock>& since);
+// The diary carries over: an unlock the held list did not have is stamped noticed at `now`, but
+// only for a game whose unlocks were already known (a game's first look stamps nothing). Ids that
+// were not in the held set (same ROM) are new: a set update.
+bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> fresh, const std::vector<SeenUnlock>& since,
+                    const std::string& now = {});
+
+// An unlock seen in a game's log while no list of that game was held (before its first look): its
+// moment is kept in the diary and dated on the list once it comes.
+struct EarlySeen {
+    std::string game;
+    uint32_t id = 0;
+    bool hardcore = false;
+    std::string at; // local time, "2026-12-17 21:04"
+};
+// Keeps it when `games` holds no list for `game`; true when kept.
+bool keep_early(std::vector<EarlySeen>& early, const std::vector<GameProgress>& games, const std::string& game, const Unlock& u,
+                const std::string& now);
+// Dates the held lists' unlocks from the kept moments (seen). A moment goes once applied, when its
+// game's list does not have it, or when it is older than `now`'s day. True when a list changed.
+bool apply_early(std::vector<EarlySeen>& early, std::vector<GameProgress>& games, const std::string& now);
 
 // --- the view's file -----------------------------------------------------------------------
 
 // <data>\achievements.json.
 fs::path progress_file(const fs::path& data_root);
 bool save_progress(const fs::path& file, const std::vector<GameProgress>& games, const std::string& updated,
-                   const std::string& user, std::string* err);
+                   const std::string& user, std::string* err, const std::vector<EarlySeen>* early = nullptr);
 // Empty when there is none or it cannot be read. A file of another account (or of none) is
 // removed. `updated`: when the service was last asked.
-std::vector<GameProgress> load_progress(const fs::path& file, const std::string& user, std::string* updated);
+std::vector<GameProgress> load_progress(const fs::path& file, const std::string& user, std::string* updated,
+                                        std::vector<EarlySeen>* early = nullptr);
 // True when no file (and no leftover .tmp) is left.
 bool forget_progress(const fs::path& file);
+
+// The gap kept between two requests to the service (one at a time app-wide): it publishes no
+// rate for its clients, so the app stays gentle.
+inline constexpr int kRequestGapMs = 250;
+// Waits until the last request is at least `gap_ms` old (or `abort` is set), then counts this one.
+void request_gap(const platform::HttpAbort& abort, int gap_ms = kRequestGapMs);
+// After an HTTP 429: every request waits `seconds` more (shared app-wide, inside request_gap).
+inline constexpr int kBusyPauseSeconds = 60;
+void pause_requests(int seconds);
+// The pause an answer asks for: its Retry-After (1 to 3600 s) or else kBusyPauseSeconds; 0 when not a 429.
+int busy_pause_seconds(const platform::HttpReply& h);
+// Seconds left of the shared pause (0: none).
+double request_pause_left();
 
 // One look at the service at a time, on a thread of its own, like the sign-in: dropping the job
 // closes its request at once and the app never waits on the network. A look ends after

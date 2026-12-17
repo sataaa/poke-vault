@@ -504,7 +504,7 @@ void HostApp::save_config() {
 void HostApp::show_toast(const String& s, bool quiet) {
     app::toast::Toast t{0, app::toast::Kind::Plain, s.toUTF8(), {}, kToast};
     t.quiet = quiet;
-    m_toasts.show(t);
+    m_toasts.show(std::move(t));
 }
 
 void HostApp::show_link_toast(const String& message, const String& games) {
@@ -640,6 +640,7 @@ void HostApp::run_frame() {
     poll_runtime();
     poll_firewall();
     poll_achievements();
+    poll_badge_case();
     if (m_set_message_t >= 0) m_set_message_t += dt;
     m_cart_menu_t += dt;
     m_cable_menu_t += dt;
@@ -665,6 +666,7 @@ void HostApp::run_frame() {
     poll_roms();
     handle_dropped_files();
     if (m_onboarding) {
+        g_ui.hint_left = -1;
         run_then_open(true); // a check's presses on the setup steps
         draw_onboarding();
         lay_out_toasts();
@@ -709,6 +711,9 @@ void HostApp::run_frame() {
         // only while it is fully shown (not as it fades in or out).
         m_undo_feel = feel(key_of(ar), true);
         g_ui.mouse_consumed = true;
+    } else if (badge_case_takes_pointer()) {
+        // The achievements tab and panel lie above the page.
+        g_ui.mouse_consumed = true;
     } else if (!solo() && pokedex_dock_rect().mouseOver()) {
         // The dock lies above the page, so it takes the click first.
         Cursor::RequestStyle(CursorStyle::Hand);
@@ -733,6 +738,13 @@ void HostApp::run_frame() {
         draw_top_bar();
     }
     if (!solo()) draw_dock();
+
+    g_ui.mouse_consumed = modal || m_dex_open || m_dex_k > 0;
+    draw_badge_case();
+    g_ui.mouse_consumed = modal || m_dex_open || m_dex_k > 0;
+    draw_badge_case_tab();
+    // The hint bar starts right of the achievements tab while it shows.
+    g_ui.hint_left = bc_tab_shown() && m_bc_k <= 0 ? bc_tab_rect().x + bc_tab_rect().w + px(16) : -1;
 
     g_ui.mouse_consumed = modal;
     draw_dex();
@@ -903,6 +915,41 @@ void HostApp::run_then_open(bool setup) {
         m_ra_live = std::make_shared<std::atomic<bool>>(true);
         m_ra_refused = tab == "ra-mark-refused";
         PV_LOG("--then-open %s: a made-up account in memory, %s", tab.c_str(), m_ra_refused ? "its sign-in refused" : "signed in");
+    } else if (test && tab.rfind("badges-", 0) == 0) {
+        // The achievements panel, as its tab, controls and keys work it.
+        const std::string w = tab.substr(7);
+        if (w == "open") open_badge_case("--then-open");
+        else if (w == "close") close_badge_case("--then-open");
+        else if (w == "show-all") m_bc_show = app::badges::Show::All;
+        else if (w == "show-missing") m_bc_show = app::badges::Show::Missing;
+        else if (w == "show-unlocked") m_bc_show = app::badges::Show::Unlocked;
+        else if (w == "type-missable") m_bc_types ^= app::badges::kMissable;
+        else if (w == "type-progression") m_bc_types ^= app::badges::kProgression;
+        else if (w == "type-win") m_bc_types ^= app::badges::kWin;
+        else if (w == "types-off") m_bc_types = 0;
+        else if (w == "sort-menu") m_bc_sort_open = true;
+        else if (w.rfind("sort-", 0) == 0) {
+            m_cfg.achievements_sort = app::badges::sort_id(app::badges::sort_from_id(w.substr(5)));
+            m_bc_sort_open = false;
+        }
+        else if (w == "refresh") bc_ask(bc_target(), true);
+        else if (w.rfind("expand-", 0) == 0) m_bc_expanded = (uint32_t)std::strtoul(w.c_str() + 7, nullptr, 10);
+        else if (w == "shelf-keys") m_bc_keys = false;
+        else if (w.rfind("unlock-", 0) == 0) {
+            // badges-unlock-<id>-soft|hard: an unlock as a game's log reports it, for the shown game.
+            const size_t dash = w.rfind('-');
+            app::cheevos::Unlock u;
+            u.id = (uint32_t)std::strtoul(w.c_str() + 7, nullptr, 10);
+            u.hardcore = w.substr(dash + 1) == "hard";
+            const int gi = bc_target();
+            if (gi >= 0)
+                for (const auto& g : m_rp)
+                    if (g.game == m_games[gi].game.id)
+                        for (const auto& a : g.achievements)
+                            if (a.id == u.id) u.title = a.title;
+            if (gi >= 0) note_unlock(m_games[gi].game.id, gi, u);
+        }
+        PV_LOG("--then-open %s", tab.c_str());
     } else if (test && tab == "pick-fullscreen") {
         // The open handheld menu's Fullscreen (or Back to the stage) item, moved to and picked as Down and Enter do.
         Handheld* mh = m_menu_open ? handheld_by_serial(m_menu_serial) : nullptr;
@@ -1347,7 +1394,7 @@ void HostApp::handle_global_keys() {
     unsigned shortcuts = game_keys;
     {
         const app::KeyMods mods = key_mods();
-        const std::pair<Input, int> keys[] = {{KeyTab, app::vk::Tab}, {KeyF11, app::vk::F11}, {KeyEnter, app::vk::Enter}, {KeyM, app::vk::M}};
+        const std::pair<Input, int> keys[] = {{KeyTab, app::vk::Tab}, {KeyF11, app::vk::F11}, {KeyEnter, app::vk::Enter}, {KeyM, app::vk::M}, {KeyA, app::vk::A}};
         for (const auto& [k, code] : keys)
             if (k.down())
                 if (const int b = app::host_shortcut(code, mods); b >= 0) shortcuts |= 1u << b;
@@ -1374,6 +1421,15 @@ void HostApp::handle_global_keys() {
         }
     }
     if (!editing && (shortcuts & (1u << app::kHostKeyMute))) toggle_ui_sounds();
+    // Ctrl+A, and View on a controller that moves the host UI: the achievements panel opens or closes
+    // (from one game's fullscreen view, back to the stage first).
+    // Not while a Settings capture listens: the key (or button) is the binding being made.
+    if ((app::badges::toggle_key(shortcuts, editing) || (pad_pressed(app::nav::Button::View) && !editing)) && m_modal == Modal::None) {
+        close_dex();
+        toggle_badge_case(pad_pressed(app::nav::Button::View) ? "View" : "Ctrl+A");
+        m_keys_used_frame = Scene::FrameCount();
+        return;
+    }
     for (int key = 0; key < app::kMaxHandhelds; key++) {
         if ((!fkeys[key].down() && !(game_keys & (1u << key)) && key != cycle_to) || !running() || m_modal != Modal::None ||
             editing)
@@ -1416,6 +1472,10 @@ void HostApp::handle_global_keys() {
             PV_LOG("close confirmation answered: Cancel");
         } else if (m_volume_serial) {
             close_volume();
+        } else if (m_bc_open && m_modal == Modal::None && !m_dex_open && (m_bc_keys || bc_overlay())) {
+            if (m_bc_sort_open) m_bc_sort_open = false;
+            else close_badge_case(esc ? "Esc" : "B");
+            m_keys_used_frame = Scene::FrameCount();
         } else if (m_modal == Modal::Error || m_modal == Modal::Notice || m_modal == Modal::Backups ||
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
@@ -1958,7 +2018,16 @@ void HostApp::draw_library() {
         draw_empty_state();
         return;
     }
-    draw_shelf(1.0, 0.0);
+    // The docked achievements panel takes the left of the page: the shelf lays out in what is left.
+    m_lib_x = bc_docked() && m_bc_k > 0 ? std::round(bc_width() * ease_out(m_bc_k)) : 0;
+    if (m_lib_x <= 0) return draw_shelf(1.0, 0.0);
+    const int full = g_ui.page.x;
+    g_ui.page.x = full - (int)m_lib_x;
+    {
+        const Transformer2D shift{Mat3x2::Translate(m_lib_x, 0), TransformCursor::Yes};
+        draw_shelf(1.0, 0.0);
+    }
+    g_ui.page.x = full;
 }
 
 // ---------------------------------------------------------------------------
@@ -2097,7 +2166,7 @@ void HostApp::draw_row_shelves(const RectF& area, bool live) {
         const Feel& f = fl.hover >= fr.hover ? fl : fr; // the half under the pointer lights up
         const ScopedRenderStates2D rs{RasterizerState::SolidCullNoneScissor};
         const Rect old = Graphics2D::GetScissorRect();
-        Graphics2D::SetScissorRect((&f == &fl ? left : right).asRect());
+        Graphics2D::SetScissorRect(page_clip(&f == &fl ? left : right));
         draw_feel(rr, f, true);
         Graphics2D::SetScissorRect(old);
     }
@@ -2128,7 +2197,10 @@ void HostApp::draw_row_shelves(const RectF& area, bool live) {
 
 double HostApp::shelf_width() const {
     // The library's content follows the page's width: wider pages hold more games on a board.
-    return std::clamp(page_w() / px(1) - 240.0, 1344.0, 1800.0);
+    // Beside the docked achievements panel the page is narrower: the boards then fit what is left.
+    const double w = page_w() / px(1);
+    if (m_lib_x <= 0) return std::clamp(w - 240.0, 1344.0, 1800.0);
+    return std::clamp(w - 240.0, std::min(1344.0, w - 48.0), 1800.0);
 }
 
 double HostApp::shelf_plaque_size() const { return std::max(16.0, 14 / g_ui.u); }
@@ -2205,7 +2277,12 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                 m_selected = m_on_shelf.front();
                 g_ui.play(Sfx::Tick);
             } else {
-                if (nav_left() && at > 0) {
+                if (nav_left() && m_bc_open && bc_docked() && app::shelf::board_first(lay, m_selected) == m_selected) {
+                    // Left from a board's first cart: back into the docked achievements panel.
+                    m_bc_keys = true;
+                    m_keys_used_frame = Scene::FrameCount();
+                    g_ui.play(Sfx::Tick);
+                } else if (nav_left() && at > 0) {
                     m_selected = m_on_shelf[at - 1];
                     g_ui.play(Sfx::Tick);
                 }
@@ -2347,7 +2424,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const Rect old_clip = Graphics2D::GetScissorRect();
     {
         const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
-        Graphics2D::SetScissorRect(RectF{0, view.y - px(6), W, view.h + px(6)}.asRect());
+        Graphics2D::SetScissorRect(page_clip(RectF{0, view.y - px(6), W, view.h + px(6)}));
         for (int b = 0; b < std::max(boards, rows + 1); b++) {
             const double slot_y = view.y + px(b * pitch) - slide;
             if (slot_y > view.y + view.h || slot_y + px(pitch) < view.y) continue;
@@ -2435,7 +2512,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // the fades so a name is never faded, and only within the view.
     if (m_shelf_shown == app::kShelfAll && tabs) {
         const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
-        Graphics2D::SetScissorRect(view.asRect());
+        Graphics2D::SetScissorRect(page_clip(view));
         for (int b = 0; b < boards; b++) {
             const RectF front = front_of(b);
             if (front.y > view.y + view.h || front.y + front.h < view.y) continue;
@@ -2673,7 +2750,7 @@ void HostApp::lay_out_toasts() {
             const String msg = u8(tt.message), det = u8(tt.detail);
             SizeF sz = tt.kind == Kind::Undo     ? action_toast_size(msg, tr(Str::Undo))
                        : tt.kind == Kind::Plain  ? toast_size(msg)
-                       : tt.kind == Kind::Unlock ? unlock_toast_size(msg, det)
+                       : tt.kind == Kind::Unlock ? unlock_toast_size(msg, det, !tt.badge.empty())
                                                  : link_toast_size(msg, det);
             sizes.push_back({sz.x, sz.y});
         }
@@ -2765,6 +2842,15 @@ void HostApp::draw_toast() {
             if (f.fired) undo_now = true;
         } else if (tt.kind == Kind::Plain || tt.kind == Kind::Undo) {
             toast(msg, a, top);
+        } else if (tt.kind == Kind::Unlock && !tt.badge.empty()) {
+            // Its badge in the frame of the mode it was earned in, and the game's bar ticking forward.
+            app::cheevos::Achievement b;
+            b.badge = tt.badge;
+            b.unlocked = true;
+            b.hardcore = tt.hardcore;
+            const double to = tt.total > 0 ? (double)tt.of / tt.total : 0, from = tt.total > 0 ? (double)std::max(0, tt.of - 1) / tt.total : 0;
+            badge_unlock_toast(msg, det, a, top, [&](const RectF& r) { draw_badge(r, b); }, from, to,
+                               g_ui.animations ? (tt.t - app::toast::kFadeIn) / 0.6 : 1.0);
         } else if (tt.kind == Kind::Unlock) {
             unlock_toast(msg, det, a, top);
         } else {
@@ -2782,7 +2868,10 @@ void HostApp::draw_toast() {
                 screens += b;
                 covers = covers || place.intersects(h->screen);
             }
-            const char* kind = tt.kind == Kind::Link ? "link toast" : tt.kind == Kind::Unlock ? "achievement toast" : "toast";
+            const char* kind = tt.kind == Kind::Link             ? "link toast"
+                               : tt.kind == Kind::Unlock && !tt.badge.empty() ? (tt.hardcore ? "achievement toast (hardcore, with its badge)" : "achievement toast (softcore, with its badge)")
+                               : tt.kind == Kind::Unlock                      ? "achievement toast"
+                                                                              : "toast";
             char size[64] = "";
             if (m_toast_scale < 1) snprintf(size, sizeof size, ", fullscreen margin at %.0f %%, text %.1f px", m_toast_scale * 100, text_px(20));
             PV_LOG("%s '%s' at %.0f,%.0f,%.0fx%.0f (place %zu of %zu%s); game screens%s; %s", kind, tt.quiet ? "(not logged)" : tt.message.c_str(), place.x, place.y,

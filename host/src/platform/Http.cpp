@@ -266,6 +266,10 @@ HttpReply http_post_form(const std::string& url, const std::string& form, const 
             return out;
         }
         out.status = (int)code;
+        DWORD wait = 0, wlen = sizeof wait;
+        if (WinHttpQueryHeaders(req, WINHTTP_QUERY_RETRY_AFTER | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &wait, &wlen,
+                                WINHTTP_NO_HEADER_INDEX))
+            out.retry_after = (int)std::min<DWORD>(wait, 3600);
     }
     char buf[8192];
     for (;;) {

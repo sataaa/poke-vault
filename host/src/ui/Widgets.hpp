@@ -5,6 +5,7 @@
 
 #include <Siv3D.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -43,6 +44,7 @@ struct Ui {
     bool animations = true;
     bool sounds = true;
     double ui_volume = 0.6;
+    double hint_left = -1; // where the hint bar starts (physical px; < 0: its own margin)
     Array<Audio> sfx;
     bool mouse_consumed = false; // a modal or menu ate this frame's click
     // The UI clock: every animation advances by `dt` in a frame. It is the frame's time, or a
@@ -202,6 +204,11 @@ inline bool key_tab() { return KeyTab.down() && app::plain_key(app::vk::Tab, key
 inline bool nav_enter() { return key_enter() || pad_pressed(app::nav::Button::Confirm); }
 inline bool nav_back() { return KeyEscape.down() || pad_pressed(app::nav::Button::Back); }
 uint64 key_of(const RectF& r);
+// A scissor rectangle for `r` drawn under the current transform's shift (scissors ignore transforms).
+inline Rect page_clip(const RectF& r) {
+    const Mat3x2 m = Graphics2D::GetLocalTransform();
+    return r.movedBy(m._31, m._32).asRect();
+}
 Feel feel(const RectF& r, bool enabled = true);
 Feel feel(uint64 key, bool over, bool enabled = true);
 bool clicked(const RectF& r); // feel(r).fired
@@ -323,7 +330,7 @@ void pokedex_dock(int owned, int total, bool focused);
 // Toasts, drawn with their top centre at `at`; their sizes (physical px) for laying them out first.
 SizeF toast_size(const String& message);
 SizeF link_toast_size(const String& message, const String& games);
-SizeF unlock_toast_size(const String& message, const String& detail);
+SizeF unlock_toast_size(const String& message, const String& detail, bool badge = false);
 SizeF action_toast_size(const String& message, const String& action);
 RectF toast(const String& message, double alpha, const Vec2& at);
 // A toast with an action at its right end ("Undo"). Returns the action's rectangle (its pill).
@@ -354,6 +361,10 @@ RectF hint_bar(const std::vector<Hint>& hints, bool measure = false);
 RectF link_toast(const String& message, const String& games, double alpha, const Vec2& at);
 // Achievement toast: a star disc, the message and a muted line under it. Returns where it is drawn.
 RectF unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at);
+// The same with the achievement's badge (drawn by `badge` into its square) and a small bar that
+// moves from `from` to `to` (shares of the game's set, 0..1) as `t` goes 0..1.
+RectF badge_unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at,
+                         const std::function<void(const RectF&)>& badge, double from, double to, double t);
 // The little cable with a plug at each end, centred on `c`.
 void cable_icon(const Vec2& c, double scale, const ColorF& color);
 
