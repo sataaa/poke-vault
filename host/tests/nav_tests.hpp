@@ -192,6 +192,19 @@ inline void test_nav_hints() {
     list.scroll = true;
     CHECK((labels(list) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Back, HintLabel::Scroll}));
     CHECK(app::nav::hint_items(list)[2].button == app::nav::Button::Down);
+    // Settings: LB/RB change the category; in a category's settings Esc goes back to the column.
+    HintPage set;
+    set.settings = true;
+    CHECK((labels(set) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Category, HintLabel::Tabs}));
+    set.settings_pane = true;
+    CHECK((labels(set) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Category, HintLabel::Back, HintLabel::Tabs}));
+    // Saves: letters jump to a game; with chips LB/RB change the chip.
+    HintPage sv;
+    sv.saves = true;
+    CHECK((labels(sv) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::ChangeTab, HintLabel::Tabs, HintLabel::TypeJump}));
+    sv.saves_chips = true;
+    CHECK(labels(sv)[1] == HintLabel::Shelves);
+    CHECK(app::nav::hint_items(sv).back().button == app::nav::Button::Count);
     HintPage stage;
     stage.stage = true;
     CHECK(labels(stage).empty());

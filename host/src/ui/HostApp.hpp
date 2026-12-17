@@ -22,6 +22,9 @@
 #include "../app/BadgeCase.hpp"
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
+#include "../app/SaveSummaries.hpp"
+#include "../app/SavesPage.hpp"
+#include "../app/SettingsPages.hpp"
 #include "../app/ShelfLayout.hpp"
 #include "../app/ControlLabels.hpp"
 #include "../app/DexPictures.hpp"
@@ -102,8 +105,6 @@ String key_label(int vk);
 
 class HostApp {
 public:
-    static constexpr int kSettingsRuntimeRow = 8;      // the Game runtime row on the Settings page
-    static constexpr int kSettingsAchievementsRow = 9; // the RetroAchievements row (opens the same page at its block)
     explicit HostApp(StartupOptions opts);
     ~HostApp();
 
@@ -280,6 +281,9 @@ private:
     bool on_shelf(int game) const;
     int shelf_pos(int game) const;                 // its place among the shown carts, -1: not shown
     void draw_shelf_tabs(double y, double alpha, bool live); // the library page's tabs
+    // One console chip, as the library's shelves and the Saves page draw them (the shown one in the
+    // accent); `games` for its tooltip. True when it was clicked.
+    bool shelf_chip(const RectF& r, const app::Shelf& s, bool on, bool focused, bool live, int games);
     void draw_row_shelves(const RectF& area, bool live);      // the top row's shelf switcher
     String shelf_name(const app::Shelf& s, bool short_name) const; // "All", or the console's name from games.json
     void lay_out_shelf();                                     // the boards of the shown shelf (m_shelf_layout)
@@ -382,9 +386,17 @@ private:
     bool m_cart_test_connect = false;                                   // --then-open cart-connect: pressed on the next frame
     double stage_reveal() const;
     void draw_saves();
+    void set_saves_chip(const app::Shelf& chip, const char* how); // the Saves page's console chip
+    void saves_type(char32 ch, const char* how);                  // type to jump on the Saves page
     void draw_backups_modal(double scale);
     void draw_delete_modal(double scale);
     void draw_settings();
+    // Settings shows `c`, the keys on its settings (`at_account`: on the RetroAchievements account's button).
+    void open_settings(app::settings::Category c, const char* how, bool at_account = false);
+    void set_settings_category(app::settings::Category c, const char* how);
+    void settings_message(const String& s, bool ok); // the line under the category's settings
+    void commit_settings_edit();                      // Enter (or a click) on the field being typed in
+    double draw_settings_rows(app::settings::Category c, double x, double y, double w, double top, bool keys, int activate, int adjust);
     void draw_onboarding();
     // The game runtime (HostRuntime.cpp)
     struct UiButton {
@@ -402,14 +414,17 @@ private:
     bool runtime_ready() const;
     String play_block_reason() const; // empty when games may start
     void runtime_pick_folder();
-    void open_runtime_page();
-    void close_runtime_page();
+    void open_runtime_page(); // Settings, at Game runtime & BIOS
     String runtime_error_text() const;
     int run_buttons(const std::vector<UiButton>& buttons, int& focus, bool keys); // the id pressed, or -1
     void draw_runtime_progress(const RectF& r, bool compact);
     void draw_runtime_error(const RectF& area);
     void draw_runtime_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave);
-    void draw_runtime_page();
+    // The Game runtime & BIOS category's settings from y; returns the y below them.
+    double draw_runtime_pane(double x0, double y, double cw, std::vector<UiButton>& buttons);
+    void runtime_pane_press(int id);
+    static constexpr int kBiosChoose = 950; // the Game Boy Advance BIOS row's Choose… button
+    double draw_bios_row(double x, double y, double w, std::vector<UiButton>& buttons);
     double draw_runtime_top_pill(double right);
     // The firewall rule (HostFirewall.cpp)
     void init_firewall();
@@ -422,7 +437,8 @@ private:
     static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803, kRaShelf = 804;
     void init_achievements();
     void poll_achievements();
-    double draw_achievements_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
+    // The RetroAchievements category's settings from y; returns the y below them.
+    double draw_achievements_pane(double x0, double y, double cw, std::vector<UiButton>& buttons);
     void achievements_page_press(int id);
     void open_sign_in();
     void draw_sign_in_modal(double scale);
@@ -1031,7 +1047,6 @@ private:
     // game runtime
     std::unique_ptr<app::RuntimeInstall> m_runtime;
     app::RuntimeStatus m_rt;  // read every frame
-    bool m_rt_page = false;   // Settings shows the Game runtime page
     int m_rt_focus = 0;
     bool m_rt_details = false;
     double m_rt_copied_t = -1;
@@ -1047,7 +1062,7 @@ private:
     int m_ra_field = 0;                                   // 0 username, 1 password, 2 Show, 3 Cancel, 4 Sign in
     bool m_ra_show = false;
     String m_ra_line;                                     // the card's gentle line
-    bool m_rt_at_ra = false;                              // the page opens with the RetroAchievements block focused
+    bool m_set_at_account = false;                        // RetroAchievements opens with the account's button focused
     std::vector<app::cheevos::GameProgress> m_rp;         // what the achievements view shows (achievements.json)
     std::string m_rp_updated;                             // when the service was last asked ("" never)
     bool m_rp_held = false;      // its file could not be read nor set aside: never written in this run
@@ -1099,8 +1114,7 @@ private:
     std::string m_bc_expand_game;
     bool m_bc_expand_scroll = false;
     RectF m_profile_rect;           // the profile badge as last drawn
-    int m_rt_return_row = kSettingsRuntimeRow;            // the Settings row Back returns to
-    int m_rt_logged_end = -1;                             // where host.log last said the page's content ends
+    int m_rt_logged_end = -1;                             // where host.log last said the Game runtime settings end
     bool m_autostart_waiting = false; // --play waits for the ROMs folder scan
     bool m_autostart_scanned = false; // ... once
 
@@ -1124,13 +1138,17 @@ private:
     double m_onboard_leave_t = 0;
 
     // settings
-    int m_set_focus = 0;
-    ScrollArea m_set_sc;                      // the page, when it is taller than the window (design pixels)
-    int m_set_seen = -1;                      // the row the page last brought into view
-    std::array<std::pair<double, double>, 32> m_set_spans{}; // each row's top and bottom in the page
-    double m_set_content_h = 0;               // the page's height as drawn last
+    app::settings::Focus m_set_nav;           // the category shown, and where the keys are on it
+    ScrollArea m_set_sc;                      // the category's settings, when they are taller than the window
+    int m_set_seen = -1;                      // the row the pane last brought into view
+    std::array<std::pair<double, double>, app::settings::kRows> m_set_spans{}; // each row's top and bottom in the pane
+    double m_set_content_h = 0;               // the category's height as drawn last
+    double m_set_cat_t = 1;                   // time since the category changed
+    std::string m_set_end_logged;             // checks: where host.log last said the category ends
     double m_set_walk_t = 0;
-    std::array<bool, 32> m_set_named{}; // --settings-walk: rows whose name host.log has
+    int m_set_walk_buttons = 0;               // --settings-walk: steps on a category of buttons
+    std::array<bool, app::settings::kRows> m_set_named{}; // --settings-walk: rows whose name host.log has
+    app::settings::Category m_set_message_cat = app::settings::Category::General; // where the message shows
     int m_set_col = 0; // mapping row: 0 keyboard, 1 controller
     enum class Edit { None, ProfileName, SavesFolder };
     Edit m_edit = Edit::None;
@@ -1170,11 +1188,12 @@ private:
     size_t m_sv_list_n_seen = 0;
     bool m_sv_list_follow = true; // bring the open cartridge into that list's view
     std::string m_sv_focus_save; // focus this save's row once it is listed
-    mutable uint64 m_sum_rev = 0;
-    mutable std::map<std::string, app::SaveSummary> m_summaries;
-    mutable std::map<std::filesystem::path, app::SaveSummary> m_file_summaries;
-    mutable std::map<std::string, std::optional<app::dolphin::GciInfo>> m_gci_infos;
-    mutable std::map<std::filesystem::path, String> m_gci_file_lines;
+    mutable app::SaveSummaries m_saves_meta; // what the pages show of each save, read once per version
+    app::Shelf m_sv_chip = app::kShelfAll; // the console chip shown on the Saves page (its own, not the library's)
+    std::vector<app::Shelf> m_sv_chips;     // the chips, as last drawn
+    int m_sv_chip_focus = -1;               // the keys on the chips (-1: on the list)
+    std::string m_sv_jump;                  // type to jump: the letters typed
+    double m_sv_jump_at = -9;               // ... when the last one was (Scene::Time)
     struct SavesCache {
         uint64 rev = 0;
         int cart = -1;

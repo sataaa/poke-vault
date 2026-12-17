@@ -1046,9 +1046,7 @@ void HostApp::draw_badge_case() {
                 close_badge_case("Open Settings");
                 done();
                 g_ui.play(Sfx::Tick);
-                m_rt_at_ra = true;
-                m_rt_return_row = kSettingsAchievementsRow;
-                open_runtime_page();
+                open_settings(app::settings::Category::Achievements, "the achievements panel's Open Settings", true);
                 return;
             }
         } else if (game < 0) {

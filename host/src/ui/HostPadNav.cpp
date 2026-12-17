@@ -125,10 +125,12 @@ void HostApp::log_pad_state() {
     std::string carts;
     for (const auto& g : m_games)
         if (g.game.handheld()) carts += " " + g.game.id + "=" + m_library->cartridge_save(g.game.id);
-    PV_LOG("host UI: tab %s, zone %s, tab focus %d, Pokedex %s, dialog %d, theme %s, settings row %d, saves row %d col %d, "
+    const std::string set_at = std::string(app::settings::category_id(m_set_nav.category)) +
+                               (m_set_nav.in_pane ? " row " + std::to_string(m_set_nav.row) : std::string(" column"));
+    PV_LOG("host UI: tab %s, zone %s, tab focus %d, Pokedex %s, dialog %d, theme %s, settings %s, saves row %d col %d, "
            "selected %s, games %zu, saves of the selected cart %zu;%s; frame focus %d",
            tabs[(int)m_tab], zones[(int)m_zone], m_tab_focus, m_dex_open ? "open" : "closed", (int)m_modal, m_cfg.theme.c_str(),
-           m_set_focus, m_sv_row, m_sv_col,
+           set_at.c_str(), m_sv_row, m_sv_col,
            m_selected >= 0 && m_selected < (int)m_games.size() ? m_games[m_selected].game.id.c_str() : "none", m_hh.size(),
            m_selected >= 0 && m_selected < (int)m_games.size() ? m_library->saves_for_game(m_games[m_selected].game.id).size() : 0,
            carts.c_str(), m_frame_focus);
@@ -302,6 +304,11 @@ void HostApp::draw_hint_bar() {
     page.badges = bc_panel_keys();
     page.badges_docked = page.badges && bc_docked();
     page.badges_beside = page.badges && m_bc_beside;
+    const bool on_page = m_zone == Zone::Content && m_tab != Tab::Library && !m_dex_open && m_modal == Modal::None; // Saves or Settings
+    page.settings = on_page && m_tab == Tab::Settings && m_edit == Edit::None && m_capture_row < 0;
+    page.settings_pane = page.settings && m_set_nav.in_pane;
+    page.saves = on_page && m_tab == Tab::Saves && !m_games.empty();
+    page.saves_chips = page.saves && m_sv_chips.size() > 1;
     std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
     const app::nav::HintDevice device = g_ui.hint_device;
     auto key = [&](B b) -> String {
@@ -311,7 +318,7 @@ void HostApp::draw_hint_bar() {
         case B::Menu: return tr(Str::KeyEsc);
         case B::Undo: return page.badges && !page.undo ? String(U"F5") : tr(Str::KeyCtrl) + U"+Z";
         case B::Down: return tr(Str::BtnDown);
-        case B::Count: return page.badges ? tr(Str::KeyAtoZ) : tr(Str::KeyF1F4);
+        case B::Count: return page.badges || page.saves ? tr(Str::KeyAtoZ) : tr(Str::KeyF1F4);
         case B::View: return tr(Str::KeyCtrl) + U"+A";
         case B::Right: return page.badges ? String(U"→") : String();
         case B::TabNext: return page.badges || page.card || page.dex ? tr(Str::KeyTab) : String(); // Shift+Tab steps back
@@ -354,6 +361,7 @@ void HostApp::draw_hint_bar() {
         case L::Section: return tr(Str::HintSection);
         case L::Generation: return tr(Str::HintGeneration);
         case L::OpenGame: return tr(Str::HintOpenGame);
+        case L::Category: return tr(Str::HintCategory);
         default: return tr(Str::HintUndo);
         }
     };

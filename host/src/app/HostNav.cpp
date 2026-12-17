@@ -146,6 +146,7 @@ const char* hint_label_name(HintLabel l) {
     case HintLabel::Section: return "Section";
     case HintLabel::OpenGame: return "Open game";
     case HintLabel::Generation: return "Generation";
+    case HintLabel::Category: return "Category";
     default: return "?";
     }
 }
@@ -194,8 +195,12 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     } else {
         h.push_back({Button::Confirm, p.shelf && p.detail_line ? HintLabel::Achievements : p.shelf ? HintLabel::Play : HintLabel::Choose});
         if (p.shelf && p.manage) h.push_back({Button::Extra, HintLabel::Manage});
-        h.push_back({Button::TabNext, p.shelf && p.boards ? HintLabel::Shelves : HintLabel::ChangeTab});
+        h.push_back({Button::TabNext, (p.shelf && p.boards) || p.saves_chips ? HintLabel::Shelves
+                                      : p.settings                      ? HintLabel::Category
+                                                                        : HintLabel::ChangeTab});
+        if (p.settings_pane) h.push_back({Button::Back, HintLabel::Back});
         h.push_back({Button::Menu, HintLabel::Tabs});
+        if (p.saves) h.push_back({Button::Count, HintLabel::TypeJump});
     }
     if (p.undo) h.push_back({Button::Undo, HintLabel::Undo});
     return h;

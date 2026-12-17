@@ -110,26 +110,6 @@ void HostApp::runtime_pick_folder() {
     g_ui.play(Sfx::Tick);
 }
 
-void HostApp::open_runtime_page() {
-    if (m_tab != Tab::Settings) switch_tab(Tab::Settings);
-    else if (!m_rt_page) begin_page_change(1);
-    m_rt_page = true;
-    m_rt_focus = 0;
-    m_rt_check_done = false;
-    m_tab_t = 0;
-    m_zone = Zone::Content;
-    if (m_fw) m_fw->refresh(); // rules may have changed outside the app
-}
-
-void HostApp::close_runtime_page() {
-    begin_page_change(-1);
-    m_rt_page = false;
-    m_tab_t = 0;
-    m_set_focus = m_rt_return_row;
-    m_rt_return_row = kSettingsRuntimeRow;
-    g_ui.play(Sfx::Tick);
-}
-
 // --- shared drawing ----------------------------------------------------------
 
 // The pill: phase name above-left, the numbers above-right, the bar below.
@@ -302,32 +282,21 @@ void HostApp::draw_runtime_step(const RectF& body, const RectF& primary_slot, bo
     }
 }
 
-// --- the Game runtime page ------------------------------------------------------
+// --- the Game runtime & BIOS category of Settings -------------------------------------
 
-void HostApp::draw_runtime_page() {
+namespace {
+enum { kCheck = 1, kRepair, kUpdate, kDownload, kFolder, kPause, kCancel, kRetry, kDetails, kCopy, kSource0 };
+}
+
+double HostApp::draw_runtime_pane(double x0, double y, double cw, std::vector<UiButton>& buttons) {
     const Theme& t = T();
     const app::RuntimeStatus& s = m_rt;
-    const RectF area = content_area();
-    const double W = page_w();
-    const double cw = px(1100);
-    const double x0 = std::round((W - cw) / 2);
-    const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
     const bool busy = s.state == RuntimeState::Busy || s.state == RuntimeState::Paused;
     const bool games_on = running();
-    const String version = m_runtime ? u8(m_runtime->pins().version) : U"";
-
-    enum { kBack = 1, kCheck, kRepair, kUpdate, kDownload, kFolder, kPause, kCancel, kRetry, kDetails, kCopy, kSource0 };
-    std::vector<UiButton> buttons;
     auto add = [&](const RectF& r, const String& label, ButtonKind kind, int id, bool enabled = true, double font = 20) {
         buttons.push_back({r, label, kind, enabled, id, font});
         return r;
     };
-
-    double y = area.y + px(26);
-    const String back = tr(Str::RtPageBack);
-    add(RectF{x0, y, pill_width(back, 20, 26), px(52)}, back, ButtonKind::Secondary, kBack);
-    text_left_center(tr(Str::SetGameRuntime), 32, Vec2{x0 + pill_width(back, 20, 26) + px(24), y + px(26)}, t.ink);
-    y += px(52 + 30);
 
     // Status rows: a pill each, the action beside it.
     const double row_h = px(76);
@@ -371,7 +340,7 @@ void HostApp::draw_runtime_page() {
         y += row_h + px(12);
     }
     y = draw_firewall_row(x0, y, cw, buttons) + px(4);
-    y = draw_achievements_row(x0, y, cw, buttons) + px(4);
+    y = draw_bios_row(x0, y, cw, buttons);
 
     // What is going on, and what can be done about it.
     const double x = x0 + px(8), w = cw - px(16);
@@ -432,42 +401,28 @@ void HostApp::draw_runtime_page() {
         String names;
         for (const auto& c : m_runtime->pins().credits)
             names += (names.isEmpty() ? U"" : U" · ") + u8(c.name) + U" (" + u8(c.licence) + U")";
-        text_box(fill(tr(Str::RtCredit), names), 17, RectF{x, y + px(6), w, px(50)}, t.ink_muted);
-        y += px(60);
+        const double credit_h = text_box_height(fill(tr(Str::RtCredit), names), 17, w);
+        text_box(fill(tr(Str::RtCredit), names), 17, RectF{x, y + px(6), w, credit_h + px(2)}, t.ink_muted);
+        y += credit_h + px(16);
         double sx = x;
         int i = 0;
         for (const auto& c : m_runtime->pins().credits) {
             const String label = fill(tr(Str::RtSource), u8(c.name));
-            const RectF r{sx, y, pill_width(label, 16, 18), px(40)};
+            const double pw = pill_width(label, 16, 18);
+            if (sx > x && sx + pw > x + w) sx = x, y += px(40 + 10); // the next line when the pane is full
+            const RectF r{sx, y, pw, px(40)};
             add(r, label, ButtonKind::Secondary, kSource0 + i, true, 16);
             sx += r.w + px(10);
             i++;
         }
+        y += px(40);
     }
+    return y;
+}
 
-    // For the window check: where the page's content ends, against the bottom of its area.
-    {
-        const double end = y + (m_runtime ? px(40) : 0);
-        const int end_px = (int)std::ceil(end), bottom = (int)std::floor(area.y + area.h);
-        if (end_px != m_rt_logged_end) {
-            m_rt_logged_end = end_px;
-            PV_LOG("game runtime page: content ends at %d of %d (%s)", end_px, bottom, end_px <= bottom ? "all shown" : "cut off");
-        }
-    }
-
-    // Up from the first button goes to the tabs, as on the Settings page.
-    if (keys && m_rt_focus == kBack && nav_up()) {
-        m_zone = Zone::Tabs;
-        m_tab_focus = (int)m_tab;
-        m_keys_used_frame = Scene::FrameCount();
-        return;
-    }
-    if (std::exchange(m_rt_at_ra, false)) m_rt_focus = m_ra ? kRaSignOut : kRaSignIn;
-    if (m_rt_focus == 0) m_rt_focus = kBack;
-    const int pressed = run_buttons(buttons, m_rt_focus, keys);
+void HostApp::runtime_pane_press(int pressed) {
+    const app::RuntimeStatus& s = m_rt;
     switch (pressed) {
-    case -1: break;
-    case kBack: close_runtime_page(); break;
     case kCheck: m_rt_check_done = false, m_runtime->check_files(); break;
     case kRepair: m_runtime->repair(); break;
     case kUpdate: m_runtime->update(); break;
@@ -489,15 +444,11 @@ void HostApp::draw_runtime_page() {
             firewall_page_press(pressed);
             break;
         }
-        if (pressed >= kRaSignIn && pressed < 900) {
-            achievements_page_press(pressed);
-            break;
-        }
         if (m_runtime && pressed >= kSource0 && pressed - kSource0 < (int)m_runtime->pins().credits.size())
             System::LaunchBrowser(u8(m_runtime->pins().credits[pressed - kSource0].source));
         break;
     }
-    if (pressed != -1 && pressed != kBack) g_ui.play(Sfx::Tick);
+    g_ui.play(Sfx::Tick);
 }
 
 // The small pill in the top bar while the runtime is on its way. Returns its left edge.

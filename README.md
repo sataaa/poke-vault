@@ -46,7 +46,7 @@ These dumps are recognised, by their hashes in [`protocol/games.json`](protocol/
 
 Hey You, Pikachu! needs the Voice Recognition Unit, which no emulator has: it is listed under **Not recognised** as a game that cannot be played. The event distribution carts (10th Anniversary, Aura Mew, Aurora Ticket, Liechi Berry) are listed there too, as they are not games. The spin-offs keep their saves like the other games; the Pokédex counts only the main games.
 
-The Game Boy, Game Boy Advance, Super Game Boy and Pokémon mini games need no BIOS. Only the Game Boy Advance plugged into a GameCube game needs your own Game Boy Advance BIOS dump: put it in the ROMs folder (it is found by its hash, also inside a `.zip`) or choose it in **Settings → Game Boy Advance BIOS**. It is read in place and never copied anywhere but into the running game's own folder. Without it the GameCube games play, and their Game Boy Advance port says why it is off.
+The Game Boy, Game Boy Advance, Super Game Boy and Pokémon mini games need no BIOS. Only the Game Boy Advance plugged into a GameCube game needs your own Game Boy Advance BIOS dump: put it in the ROMs folder (it is found by its hash, also inside a `.zip`) or choose it in **Settings → Game runtime & BIOS**. It is read in place and never copied anywhere but into the running game's own folder. Without it the GameCube games play, and their Game Boy Advance port says why it is off.
 
 ## Playing
 
@@ -75,9 +75,9 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 
 ## Troubleshooting
 
-- **Play stays off.** The game runtime is not installed yet, or it lacks a core that game needs: **Settings → Game runtime** downloads it, or **Update** adds the core. See [Game runtime](docs/guide.md#game-runtime).
+- **Play stays off.** The game runtime is not installed yet, or it lacks a core that game needs: **Settings → Game runtime & BIOS** downloads it, or **Update** adds the core. See [Game runtime](docs/guide.md#game-runtime).
 - **A game is missing from the shelf.** Its dump is not in the ROMs folder, or it is not one of the dumps listed under [ROMs](#roms): look under **Not recognised**. Its saves are kept and come back with it.
-- **No link cable.** The firewall step was skipped: **Settings → Game runtime** shows the rule with **Fix**. See [Firewall rule](docs/guide.md#firewall-rule).
+- **No link cable.** The firewall step was skipped: **Settings → Game runtime & BIOS** shows the rule with **Fix**. See [Firewall rule](docs/guide.md#firewall-rule).
 - **Windows 10 cannot unpack the game runtime.** Its `tar.exe` cannot open `.7z` files; use **I have the files in a folder** with an unpacked RetroArch.
 - **A game stopped unexpectedly.** Its working copy is set aside, never stored over your save; **Set-aside copies** in the **Saves** tab can keep it as a new save. See [Saves](docs/guide.md#saves).
 

@@ -492,9 +492,7 @@ void HostApp::draw_trainer_card(double scale) {
         if (pressed == 1) close_trainer_card("its close button");
         if (pressed == 2) {
             close_trainer_card("Open Settings");
-            m_rt_at_ra = true;
-            m_rt_return_row = kSettingsAchievementsRow;
-            open_runtime_page();
+            open_settings(app::settings::Category::Achievements, "the Trainer Card's Open Settings", true);
         }
         return;
     }

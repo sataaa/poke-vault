@@ -5758,7 +5758,9 @@ static void test_n64_interrupted_store() {
 #include "held_game_tests.hpp"
 #include "more_games_tests.hpp"
 #include "national_dex_tests.hpp"
+#include "settings_saves_tests.hpp"
 #include "game_copies_tests.hpp"
+#include "save_summaries_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5794,6 +5796,17 @@ int main(int argc, char** argv) {
         {"catalogue_cables", launch_plan_tests::test_catalogue_cables},
         {"confirmation_and_start_agree", launch_plan_tests::test_confirmation_and_start_agree},
         {"held_game_across_rescans", held_game_tests::test_held_game_across_rescans},
+        {"save_summaries_read_once_per_version", save_summaries_tests::test_reads_once_per_version},
+        {"settings_categories", settings_saves_tests::test_settings_categories},
+        {"settings_keys", settings_saves_tests::test_settings_keys},
+        {"settings_fit_1280x720", settings_saves_tests::test_settings_fit},
+        {"saves_chips_and_headers", settings_saves_tests::test_saves_chips_and_headers},
+        {"saves_type_to_jump", settings_saves_tests::test_saves_type_to_jump},
+        {"save_summaries_backup_delete_move", save_summaries_tests::test_backup_delete_and_move},
+        {"save_summaries_stores_from_other_threads", save_summaries_tests::test_stores_from_other_threads},
+        {"save_summaries_failed_read_tried_again", save_summaries_tests::test_failed_read_is_tried_again},
+        {"save_summaries_racy_stamp", save_summaries_tests::test_racy_stamp},
+        {"save_summaries_gone_files_dropped", save_summaries_tests::test_gone_files_dropped},
         {"copies_session_ids", game_copies_tests::test_session_ids_and_copies},
         {"copies_count_toward_four", game_copies_tests::test_four_games_count_copies},
         {"copies_save_picker", game_copies_tests::test_save_picker_refuses_save_in_use},

@@ -471,6 +471,7 @@ enum class Str : int {
     RaOffLine,
     RaHardcoreLine,
     RaSoftcoreLine,
+    RaHardcoreSignedOut,
     RaCardTitle,
     RaCardBody,
     RaUser,
@@ -815,6 +816,13 @@ enum class Str : int {
     CopyKickerAnother,
     CopyWithAchievements,
     CopyWithoutAchievements,
+    SetCatDisplay,
+    SetCatFolders,
+    SetCatRuntime,
+    RaAccountRow,
+    SetTrainerCardRow,
+    HintCategory,
+    RaSignedInLine,
     Count
 };
 

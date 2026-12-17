@@ -380,9 +380,10 @@ void HostApp::init() {
         g_ui.play(Sfx::Chime);
     } else {
         if (m_opts.open == "game-runtime") open_runtime_page();
+        else if (m_opts.open.rfind("settings-", 0) == 0 && app::settings::category_from_id(m_opts.open.substr(9)))
+            open_settings(*app::settings::category_from_id(m_opts.open.substr(9)), "--open");
         else if (m_opts.open == "achievements" || m_opts.open == "sign-in" || m_opts.open == "achievement-list") {
-            m_rt_at_ra = true;
-            open_runtime_page();
+            open_settings(app::settings::Category::Achievements, "--open", true);
             if (m_opts.open == "sign-in") open_sign_in();
             if (m_opts.open == "achievement-list") open_trainer_card("--open achievement-list", RectF{});
         }
@@ -556,8 +557,6 @@ void HostApp::switch_tab(Tab t) {
     }
     m_edit = Edit::None;
     m_capture_row = -1;
-    m_rt_page = false;
-    m_rt_return_row = kSettingsRuntimeRow;
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
@@ -580,7 +579,8 @@ app::nav::TabAxis HostApp::tab_axis() const {
     if (m_menu_open || m_cart_menu >= 0 || m_cable_menu != 0) return A::Down;
     if (m_dex_open) return A::None;
     if (m_zone != Zone::Content) return A::Across; // the tabs, the top row, the title strip's buttons
-    if (m_tab == Tab::Settings) return m_rt_page ? A::None : A::Down;
+    // Settings: down its column or its rows; the Game runtime and RetroAchievements categories walk their buttons.
+    if (m_tab == Tab::Settings) return m_set_nav.in_pane && app::settings::rows(m_set_nav.category).empty() ? A::None : A::Down;
     if (m_tab == Tab::Saves) return A::Down;
     return running() ? A::None : A::Across; // along the shelf
 }
@@ -1001,9 +1001,8 @@ void HostApp::run_then_open(bool setup) {
         save_config();
         PV_LOG("--then-open %s: progress on the shelf %s", tab.c_str(), m_cfg.achievements_on_shelf ? "shown" : "hidden");
     } else if (test && tab == "achievements-settings") {
-        // Settings' Game runtime page at its RetroAchievements block, as --open achievements opens it.
-        m_rt_at_ra = true;
-        open_runtime_page();
+        // Settings at RetroAchievements, as --open achievements opens it.
+        open_settings(app::settings::Category::Achievements, "--then-open", true);
         PV_LOG("--then-open achievements-settings: open");
     } else if (test && tab.rfind("card-", 0) == 0) {
         // The Trainer Card, as its door, chips, keys and rows work it.
@@ -1504,6 +1503,25 @@ void HostApp::run_then_open(bool setup) {
             PV_LOG("--then-open ask-close: no game running or a dialog open; nothing asked");
         }
     }
+    else if (test && tab.rfind("settings-", 0) == 0) {
+        // Settings at one category, as a click on it in the column shows it (the keys on its settings).
+        if (const auto c = app::settings::category_from_id(tab.substr(9))) {
+            open_settings(*c, "--then-open");
+            PV_LOG("--then-open %s: shown", tab.c_str());
+        } else {
+            PV_LOG("--then-open %s: no such category", tab.c_str());
+        }
+    } else if (test && tab.rfind("savechip-", 0) == 0) {
+        // The Saves page's console chip, as a click on it shows it.
+        if (m_tab != Tab::Saves) switch_tab(Tab::Saves);
+        set_saves_chip(tab.substr(9), "--then-open");
+    } else if (test && tab.rfind("savejump-", 0) == 0) {
+        // Letters typed on the Saves page, as the keyboard types them.
+        if (m_tab != Tab::Saves) switch_tab(Tab::Saves);
+        m_zone = Zone::Content;
+        m_sv_jump.clear();
+        for (char ch : tab.substr(9)) saves_type((char32)ch, "--then-open");
+    }
     else if (tab == "library") switch_tab(Tab::Library);
     else if (tab == "saves") switch_tab(Tab::Saves);
     else if (tab == "settings") switch_tab(Tab::Settings);
@@ -1518,10 +1536,7 @@ void HostApp::draw_current_page(bool stage) {
     switch (m_tab) {
     case Tab::Library: draw_library(); break;
     case Tab::Saves: draw_saves(); break;
-    case Tab::Settings:
-        if (m_rt_page) draw_runtime_page();
-        else draw_settings();
-        break;
+    case Tab::Settings: draw_settings(); break;
     }
 }
 
@@ -1909,8 +1924,10 @@ void HostApp::handle_global_keys() {
         } else if (m_zone == Zone::Row) {
             m_zone = Zone::Content;
             g_ui.play(Sfx::Tick);
-        } else if (m_tab == Tab::Settings && m_rt_page && m_zone == Zone::Content) {
-            close_runtime_page(); // Back to Settings, on the Game runtime row
+        } else if (m_tab == Tab::Settings && m_zone == Zone::Content && m_set_nav.in_pane) {
+            m_set_nav.in_pane = false; // back to the column of categories, on the one shown
+            m_keys_used_frame = Scene::FrameCount();
+            g_ui.play(Sfx::Tick);
         } else if (m_zone == Zone::Frame) {
             m_zone = Zone::Tabs; // back from the title strip's buttons to the tabs
             m_keys_used_frame = Scene::FrameCount();
@@ -1951,6 +1968,28 @@ void HostApp::handle_global_keys() {
                               page_has_keys()));
     if (tab_step && on_shelves) {
         step_shelf(tab_step, tab_step > 0 ? "RB" : "LB");
+        m_keys_used_frame = Scene::FrameCount();
+        return;
+    }
+    // On Settings: its categories (the ends stay); the keys stay in the column or the settings.
+    if (tab_step && m_tab == Tab::Settings && m_zone == Zone::Content && m_cart_menu < 0 && !m_menu_open && m_cable_menu == 0) {
+        const app::settings::Step st = app::settings::key(m_set_nav, tab_step > 0 ? app::settings::Key::Next : app::settings::Key::Prev);
+        if (st.category_changed) {
+            const bool in_pane = m_set_nav.in_pane;
+            set_settings_category(st.focus.category, tab_step > 0 ? "RB" : "LB");
+            m_set_nav.in_pane = in_pane;
+            g_ui.play(Sfx::Tick);
+        }
+        m_keys_used_frame = Scene::FrameCount();
+        return;
+    }
+    // On Saves with games of two consoles or more: its chips, as the library's shelves.
+    if (tab_step && m_tab == Tab::Saves && m_zone == Zone::Content && m_sv_chips.size() > 1 && m_cart_menu < 0 && !m_menu_open &&
+        m_cable_menu == 0) {
+        const auto at = std::find(m_sv_chips.begin(), m_sv_chips.end(), m_sv_chip);
+        const int k = at == m_sv_chips.end() ? 0 : (int)(at - m_sv_chips.begin());
+        const int n = (int)m_sv_chips.size();
+        set_saves_chip(m_sv_chips[(size_t)(((k + tab_step) % n + n) % n)], tab_step > 0 ? "RB" : "LB");
         m_keys_used_frame = Scene::FrameCount();
         return;
     }
@@ -2542,34 +2581,36 @@ void HostApp::draw_shelf_tabs(double y, double alpha, bool live) {
     double x = x0;
     for (size_t k = 0; k < m_shelf_tabs.size(); k++) {
         const app::Shelf s = m_shelf_tabs[k];
-        const String label = shelf_name(s, false);
-        const RectF r{x, y, pill_width(label, 20, 22), px(40)};
-        const bool focused = keys && m_shelf_focus == (int)k;
-        // A chip; the shown shelf in the accent, as the page tab that is on in the Ultra Ball theme.
-        const bool on = s == m_shelf_shown;
-        const s3d::RoundRect rr = r.rounded(r.h / 2);
-        const Feel f = feel(r);
-        {
-            const Transformer2D squeeze{press_squeeze(f, r.center())};
-            rr.draw(on ? t.accent : t.surface_alt);
-            draw_feel(rr, f, on);
-            text_center(label, 20, r.center(), on ? t.accent_ink : t.ink);
-            if (focused) focus_ring(rr);
-        }
-        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
-        if (f.fired) {
+        const RectF r{x, y, pill_width(shelf_name(s, false), 20, 22), px(40)};
+        if (shelf_chip(r, s, s == m_shelf_shown, keys && m_shelf_focus == (int)k, live, (int)app::shelf_games(m_games, s, m_consoles).size())) {
             m_shelf_focus = (int)k;
             set_shelf(s, "click");
-        }
-        if (live && (r.mouseOver() || (focused && g_ui.focus_visible))) {
-            const int count = (int)app::shelf_games(m_games, s, m_consoles).size();
-            tooltip_offer(key_of(r), r, count == 1 ? fill(tr(Str::TipShelfOne), label) : format_str(tr(Str::TipShelfMany), {label, Format(count)}),
-                          focused && !r.mouseOver());
         }
         x += r.w + px(10);
     }
     if (!live) g_ui.mouse_consumed = consumed;
     (void)alpha;
+    (void)t;
+}
+
+bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, bool on, bool focused, bool live, int games) {
+    const Theme& t = T();
+    const String label = shelf_name(s, false);
+    // A chip; the shown shelf in the accent, as the page tab that is on in the Ultra Ball theme.
+    const s3d::RoundRect rr = r.rounded(r.h / 2);
+    const Feel f = feel(r);
+    {
+        const Transformer2D squeeze{press_squeeze(f, r.center())};
+        rr.draw(on ? t.accent : t.surface_alt);
+        draw_feel(rr, f, on);
+        text_center(label, 20, r.center(), on ? t.accent_ink : t.ink);
+        if (focused) focus_ring(rr);
+    }
+    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+    if (live && (r.mouseOver() || (focused && g_ui.focus_visible)))
+        tooltip_offer(key_of(r), r, games == 1 ? fill(tr(Str::TipShelfOne), label) : format_str(tr(Str::TipShelfMany), {label, Format(games)}),
+                      focused && !r.mouseOver());
+    return f.fired;
 }
 
 void HostApp::draw_row_shelves(const RectF& area, bool live) {
