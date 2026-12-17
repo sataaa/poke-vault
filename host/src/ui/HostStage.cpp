@@ -612,14 +612,13 @@ void HostApp::draw_stage() {
         const double fly = g_ui.animations ? ease_out(h.play_t / kSeat) : 1.0;
         if (fly < 1.0 && h.game >= 0 && h.fly_from.w > 0) {
             const auto& g = m_games[h.game];
-            const auto label = app::cart_label(g.game.title);
             const RectF& sh = shells[i];
             const bool gba = game_is_gba(h.game);
             const RectF to = gba ? RectF{sh.x + sh.w / 2 - 130 * hs, sh.y - 36 * hs, 260 * hs, 191 * hs}
                                  : RectF{sh.x + sh.w / 2 - 150 * hs, sh.y - 36 * hs, 300 * hs, 345 * hs};
             const RectF r{Math::Lerp(h.fly_from.x, to.x, fly), Math::Lerp(h.fly_from.y, to.y, fly),
                           Math::Lerp(h.fly_from.w, to.w, fly), Math::Lerp(h.fly_from.h, to.h, fly)};
-            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false, gba}, false);
+            draw_cartridge(r, cart_art(g.game), false);
         }
     }
 
@@ -905,7 +904,7 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered,
         const auto& g = m_games[h.game];
         const RectF peek{shell.x + shell.w / 2 - 130 * u, shell.y - 36 * u, 260 * u, 70 * u};
         const Polygon pp = peek.rounded(12 * u, 12 * u, 0, 0);
-        pp.draw(t.cart_gb);
+        pp.draw(colour_from_hex(g.game.look.shell, t.cart_gb)); // the cart's own plastic
         pp.drawFrame(2 * u, hex(0x3A2A3124));
         const RectF lab{peek.x + 18 * u, peek.y + 8 * u, peek.w - 36 * u, 24 * u};
         lab.rounded(6 * u).draw(game_color(g.game.id));
@@ -979,7 +978,7 @@ void HostApp::draw_gba_handheld(const Handheld& h, const RectF& shell, bool powe
     if (h.game >= 0 && h.play_t >= g_ui.dur(kSeat)) {
         const auto& g = m_games[h.game];
         const Polygon pp = rect(W / 2 - 120, -36, 240, 60).rounded(12 * u, 12 * u, 0, 0);
-        pp.draw(t.cart_gba);
+        pp.draw(colour_from_hex(g.game.look.shell, t.cart_gba));
         pp.drawFrame(2 * u, hex(0x3A2A3124));
         const RectF lab = rect(W / 2 - 102, -28, 204, 24);
         lab.rounded(6 * u).draw(game_color(g.game.id));
@@ -2160,8 +2159,7 @@ void HostApp::update_cart_drag() {
             const RectF to = m_row_carts[m_drag_back];
             const RectF r{Math::Lerp(m_drag_back_from.x, to.x, k), Math::Lerp(m_drag_back_from.y, to.y, k), to.w, to.h};
             const auto& g = m_games[m_drag_back];
-            const auto label = app::cart_label(g.game.title);
-            draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.tv(), g.game.gba()}, true);
+            draw_cartridge(r, cart_art(g.game), true);
         }
     }
     if (m_drag_cart < 0) return;
@@ -2215,8 +2213,7 @@ void HostApp::update_cart_drag() {
     {
         const Transformer2D lift{Mat3x2::Scale(1.08, r.center())};
         s3d::RoundRect{r, px(6)}.drawShadow(Vec2{0, px(12)}, px(24), 0, t.shadow);
-        const auto label = app::cart_label(g.game.title);
-        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", g.game.tv(), g.game.gba()}, true);
+        draw_cartridge(r, cart_art(g.game), true);
     }
     if (!can_start || !refused.isEmpty()) { // the cap, or why it cannot join that handheld, said on the cart
         const String note = !can_start ? (m_pending.waiting() ? tr(Str::StartWaiting) : tr(Str::CapReached)) : refused;

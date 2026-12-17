@@ -85,13 +85,17 @@ void HostApp::poll_roms() {
         if (m_rv.arrived_seq != m_arrived_seen) {
             m_arrived_seen = m_rv.arrived_seq;
             String names;
+            int discs = 0, cards = 0, carts = 0;
             for (const std::string& id : m_rv.arrived) {
                 const app::CatalogGame* g = catalog_game(m_catalog, id);
                 names += (names.isEmpty() ? U"" : U", ") + u8(g ? g->title : id);
+                (g && (g->form == "disc" || g->gamecube()) ? discs : g && g->form == "ds" ? cards : carts)++;
                 m_drop_at[id] = g_ui.clock;
                 PV_LOG("new cartridge in the ROMs folder: %s", id.c_str());
             }
-            if (!names.isEmpty() && !m_onboarding) show_toast(fill(tr(Str::RomsNewCart), names));
+            const int kinds = (discs > 0) + (cards > 0) + (carts > 0);
+            const Str news = kinds > 1 ? Str::RomsNewGames : discs ? Str::RomsNewDisc : cards ? Str::RomsNewCard : Str::RomsNewCart;
+            if (!names.isEmpty() && !m_onboarding) show_toast(fill(tr(news), names));
         }
         m_games_stale = true;
         if (m_games_stale) rebuild_games();
@@ -145,7 +149,7 @@ void HostApp::rebuild_games() {
         if (m_games[i].game.id == selected) m_selected = (int)i;
     }
     m_sv_cart = std::clamp(m_sv_cart, 0, std::max(0, (int)m_games.size() - 1));
-    if (m_row_focus >= 0 || app::shelf_tabs(m_games).empty()) // -1: the shelf switcher, kept while there are shelves
+    if (m_row_focus >= 0 || app::shelf_tabs(m_games, m_consoles).empty()) // -1: the shelf switcher, kept while there are shelves
         m_row_focus = std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
     m_cart_menu = -1;
     m_detail_focus = -1;
@@ -591,7 +595,10 @@ app::PlayRoute HostApp::route(int game) const {
 String HostApp::cart_block_reason(int game) const {
     if (game < 0 || game >= (int)m_games.size()) return U"";
     if (m_games[game].folder_missing) return tr(Str::PlayFolderMissing);
-    if (route(game) == app::PlayRoute::None) return tr(Str::PlayNotYet);
+    if (route(game) == app::PlayRoute::None) {
+        const app::CatalogGame& g = m_games[game].game;
+        return tr(g.form == "disc" || g.gamecube() ? Str::PlayNotYetDisc : g.form == "ds" ? Str::PlayNotYetCard : Str::PlayNotYet);
+    }
     return play_block_reason();
 }
 

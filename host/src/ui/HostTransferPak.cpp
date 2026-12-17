@@ -191,8 +191,7 @@ uint32 HostApp::dialog_input() {
 
 void HostApp::draw_pak_cart(const app::pak::Cart& c, const RectF& r) {
     const ScopedColorMul2D dim{ColorF{1, c.state == app::pak::CartState::Ready ? 1.0 : 0.42}};
-    const auto label = app::cart_label(m_games[c.game].game.title);
-    draw_cartridge(r, CartArt{c.game_id, u8(label.kicker), u8(label.name), U"", U"", false, m_games[c.game].game.gba()}, true);
+    draw_cartridge(r, cart_art(m_games[c.game].game), true);
 }
 
 void HostApp::draw_transfer_pak() {

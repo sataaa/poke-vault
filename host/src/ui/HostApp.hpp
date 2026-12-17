@@ -20,6 +20,7 @@
 #include "../app/AchievementProgress.hpp"
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
+#include "../app/ShelfLayout.hpp"
 #include "../app/ControlLabels.hpp"
 #include "../app/DexPictures.hpp"
 #include "../app/DolphinSession.hpp"
@@ -63,6 +64,7 @@ struct StartupOptions {
     bool no_sgb = false;        // --no-sgb: with --mute and --data-dir, Red and Blue start on Gambatte (checks of other things)
     double turn_off_at = -1;    // --turn-off-at S: turn every game off S seconds after the start (wall clock)
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
+    std::optional<std::filesystem::path> catalogue; // --catalogue (test option, with --data-dir): another games.json
     bool log_clickables = false; // --log-clickables: the empty library page logs its clickables
     bool test_pads = false;     // --test-pads: with --mute and --data-dir, games in the game runtime get the test channel
     bool relay_trace = false;   // --relay-trace: with --mute and --data-dir, the cable relay writes logs\relay-trace.log
@@ -252,12 +254,16 @@ private:
     void draw_empty_state();
     // --- shelves: the cartridge row by console (config.json "shelf")
     void refresh_shelves(bool rebuilt = false);   // the tabs and the carts on the shown shelf, every frame
-    void set_shelf(app::Shelf s, const char* how); // the player's choice: kept in config.json
+    void set_shelf(const app::Shelf& s, const char* how); // the player's choice: kept in config.json
     void step_shelf(int dir, const char* how);     // the next (+1) or previous (-1) tab, round
     bool on_shelf(int game) const;
     int shelf_pos(int game) const;                 // its place among the shown carts, -1: not shown
     void draw_shelf_tabs(double y, double alpha, bool live); // the library page's tabs
     void draw_row_shelves(const RectF& area, bool live);      // the top row's shelf switcher
+    String shelf_name(const app::Shelf& s, bool short_name) const; // "All", or the console's name from games.json
+    void lay_out_shelf();                                     // the boards of the shown shelf (m_shelf_layout)
+    double shelf_plaque_size() const;                         // the consoles' names on the boards (reference px)
+    double shelf_width() const;                               // the library's content width (reference px)
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
@@ -600,6 +606,7 @@ private:
     platform::LinkRelay m_relay; // the game runtime's cables; the sessions use it: it outlives them
     std::vector<app::InstalledGame> m_games;
     std::vector<app::CatalogGame> m_catalog;  // games.json
+    std::vector<app::ConsoleInfo> m_consoles; // games.json "consoles": the shelves, in order
 
     // stage: handhelds left to right in start order
     std::vector<std::unique_ptr<Handheld>> m_hh;
@@ -710,17 +717,23 @@ private:
     std::string m_select_token; // the select-<id> those tries are for
     int m_detail_focus = -1; // -2 the shelf tabs, -1 shelf, 0 Manage save, 1 Play
     std::vector<app::Shelf> m_shelf_tabs;      // All and each console with cartridges; empty: no tabs
-    app::Shelf m_shelf_shown = app::Shelf::All; // the chosen shelf, or All when it has no cartridges now
+    app::Shelf m_shelf_shown = app::kShelfAll; // the chosen shelf, or All when it has no cartridges now
     std::vector<int> m_on_shelf;               // the games on the shown shelf, in order
     int m_shelf_focus = 0;                     // the tab the keys are on (m_detail_focus -2), index into m_shelf_tabs
     std::string m_shelves_logged;              // what host.log last said of the shelves
     Array<motion::Spring> m_lift;     // each shelf cart's lift (selected, hovered, pressed)
     Array<motion::Spring> m_row_lift; // each top-row cart's rise
     bool m_shelf_snap = false; // the shelf appears at the selected cart instead of sliding to it
-    ScrollArea m_shelf_sc;     // the cart row, slid left by its offset (design pixels)
-    int m_shelf_seen = -1;     // the selection the row last followed
-    motion::Spring m_shelf_lean; // degrees the shelf carts lean against fast motion
-    scroll::Detent m_shelf_detent;
+    ScrollArea m_shelf_sc;     // the boards, slid up by its offset (design pixels)
+    int m_shelf_seen = -1;     // the selection the boards last followed
+    app::shelf::Layout m_shelf_layout; // the boards of the shown shelf, as last laid out
+    double m_shelf_pitch = app::shelf::kPitch; // the height of a board in view (reference px)
+    double m_shelf_scale = 1;                  // how large the games stand on the boards (1: full size)
+    double m_shelf_seen_pitch = 0;             // the board height and count the view last followed the selection at
+    int m_shelf_seen_rows = 0;
+    std::vector<motion::Spring> m_shelf_x, m_shelf_face; // per game: where it stands on its board, how far it is turned face-out
+    std::vector<char> m_shelf_placed;                    // per game: stood on a board before (else it appears in place)
+    bool m_shelf_snap_places = true;                     // the next frame stands every game in place (a new shelf)
     ScrollArea m_row_sc;       // the top-row carts when they overflow
     int m_row_seen = -1;       // the keyboard focus the top row last followed
     double m_tab_t = 0; // time since the visible page changed

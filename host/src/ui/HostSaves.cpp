@@ -343,7 +343,7 @@ void HostApp::draw_saves() {
             draw_pressed(row.rounded(px(18)), f);
         }
         const auto label = app::cart_label(g.game.title);
-        const CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", false, g.game.gba()};
+        const CartArt art = cart_art(g.game);
         // Centred in the 92 px the Game Boy cart takes, so the names line up.
         const double cw = px(cart_ref_w(art, true)), ch = px(cart_ref_h(art, true));
         const RectF cr{row.x + px(24) + (px(92) - cw) / 2, row.center().y - ch / 2, cw, ch};

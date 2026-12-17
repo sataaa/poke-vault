@@ -106,7 +106,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->fullscreen_whole = j["fullscreenPicture"].as_string("whole") != "fit"; // missing or unknown: whole-number
     out->sgb_border = j["sgbBorder"].as_string("show") != "hide"; // missing or unknown: shown
     out->center_reminder_off = j["centerReminderOff"].as_bool(false);
-    out->shelf = shelf_id(shelf_from_id(j["shelf"].as_string("all"))); // an unknown shelf: All
+    out->shelf = clean_shelf_id(j["shelf"].as_string("all")); // any console id of the catalogue; not an id: All
     // A config without a valid profile name sends the player through onboarding again.
     std::string name;
     if (check_profile_name(out->profile_name, &name) != NameCheck::Ok) return false;

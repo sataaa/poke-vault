@@ -87,6 +87,7 @@ struct HintPage {
     bool row = false;    // ... unless the keys are on the top row's shelves: Choose, LB/RB Shelves, Menu (the pages)
     bool shelf = false;  // the shelf: Enter plays
     bool shelves = false; // ... and its keys are on the shelf tabs: Enter shows one, LB/RB change the shelf
+    bool boards = false;  // ... or on its boards with shelf tabs above: LB/RB change the shelf there too
     bool manage = false; // X opens the selected cart's saves (a Game Boy cart on the shelf)
     bool undo = false;   // Undo is offered and acts (no dialog open)
     bool frame = false;  // the keys are on the title strip's buttons: Choose, Back, Down to the tabs

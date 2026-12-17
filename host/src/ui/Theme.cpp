@@ -1,5 +1,8 @@
 #include "Theme.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace pv::ui {
 
 namespace {
@@ -142,24 +145,51 @@ const Theme& theme_ultraball() {
 
 const Theme& theme_by_id(StringView id) { return id == U"ultraball" ? theme_ultraball() : theme_pokeball(); }
 
+ColorF colour_from_hex(const std::string& s, const ColorF& fallback) {
+    if (s.size() != 7 || s[0] != '#') return fallback;
+    uint32 v = 0;
+    for (size_t i = 1; i < 7; i++) {
+        const char c = s[i];
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return fallback;
+        v = v * 16 + (uint32)d;
+    }
+    return hex6(v);
+}
+
+double luminance(const ColorF& c) {
+    auto lin = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+
+double contrast(const ColorF& a, const ColorF& b) {
+    const double la = luminance(a), lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+namespace {
+std::vector<std::pair<std::string, ColorF>>& game_colours() {
+    static std::vector<std::pair<std::string, ColorF>> c;
+    return c;
+}
+} // namespace
+
+void set_game_colours(const std::vector<std::pair<std::string, std::string>>& id_and_hex) {
+    auto& c = game_colours();
+    c.clear();
+    for (const auto& [id, h] : id_and_hex)
+        if (h.size() == 7) c.emplace_back(id, colour_from_hex(h, label_stadium));
+}
+
 ColorF game_color(const std::string& id) {
-    if (id == "pokered") return ball::red;
-    if (id == "pokeblue") return ball::blue;
-    if (id == "pokeyellow") return ball::yellow;
-    if (id == "pokegold") return ball::gold;
-    if (id == "pokesilver") return ball::silver;
-    if (id == "pokecrystal") return ball::crystal;
-    if (id == "pokeruby") return ball::ruby;
-    if (id == "pokesapphire") return ball::sapphire;
-    if (id == "pokeemerald") return ball::emerald;
-    if (id == "pokefirered") return ball::firered;
-    if (id == "pokeleafgreen") return ball::leafgreen;
+    for (const auto& [gid, c] : game_colours())
+        if (gid == id) return c;
     return label_stadium;
 }
 
-// Dark ink on the light labels (yellow, gold, silver, leaf green), white on the others.
-ColorF game_label_ink(const std::string& id) {
-    return id == "pokeyellow" || id == "pokegold" || id == "pokesilver" || id == "pokeleafgreen" ? label_ink_dark : label_ink;
-}
+// Dark ink on a light band (yellow, gold, silver, leaf green), white on the others.
+ColorF label_ink_on(const ColorF& band) { return luminance(band) > 0.35 ? label_ink_dark : label_ink; }
+
+ColorF game_label_ink(const std::string& id) { return label_ink_on(game_color(id)); }
 
 } // namespace pv::ui

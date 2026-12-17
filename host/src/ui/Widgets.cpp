@@ -454,27 +454,258 @@ RectF card_with_header(const RectF& card, const String& kicker, const String& ti
     return RectF{card.x, card.y + band.h, card.w, card.h - band.h};
 }
 
-double cart_ref_w(const CartArt& art, bool small) {
-    return small ? (art.gba ? 112 : art.n64 ? 119 : 92) : (art.gba ? 340 : art.n64 ? 360 : 280);
+CartForm cart_form(const std::string& f) {
+    if (f == "gba") return CartForm::Gba;
+    if (f == "n64") return CartForm::N64;
+    if (f == "disc") return CartForm::Disc;
+    if (f == "ds") return CartForm::Ds;
+    if (f == "mini") return CartForm::Mini;
+    return CartForm::GameBoy;
 }
-double cart_ref_h(const CartArt& art, bool small) {
-    return small ? (art.gba ? 82 : art.n64 ? 99 : 106) : (art.gba ? 250 : art.n64 ? 300 : 320);
+
+CartArt cart_art(const app::CatalogGame& g) {
+    CartArt a;
+    a.game_id = g.id;
+    const app::CartLabel label = app::cart_label(g.title);
+    a.kicker = Unicode::FromUTF8(label.kicker);
+    a.name = Unicode::FromUTF8(g.short_name.empty() ? label.name : g.short_name);
+    a.short_name = g.look.short_name.empty() ? a.name : Unicode::FromUTF8(g.look.short_name);
+    a.form = cart_form(!g.form.empty() ? g.form : g.gba() ? "gba" : g.n64() ? "n64" : g.gamecube() ? "disc" : "gb");
+    a.shell = colour_from_hex(g.look.shell, a.shell);
+    if (!g.look.back.empty()) a.back = colour_from_hex(g.look.back, a.back);
+    a.clear = g.look.clear;
+    for (const app::LookBand& b : g.look.label) a.label.push_back(CartArt::Band{colour_from_hex(b.colour, a.shell), b.from, b.to});
+    auto area = [](const app::LookBox& x) { return RectF{x.cx - x.w / 2, x.cy - x.h / 2, x.w, x.h}; };
+    if (!g.look.title.colour.empty()) a.title_colour = colour_from_hex(g.look.title.colour, a.title_colour), a.title_area = area(g.look.title);
+    if (!g.look.label.empty()) {
+        const app::TitleInk ink = app::title_ink(g.look);
+        a.title_ink = colour_from_hex(ink.colour, a.title_ink);
+        a.title_plate = colour_from_hex(ink.plate, a.title_plate);
+        a.title_outline = ink.outline;
+    }
+    if (!g.look.mascot.colour.empty()) a.mascot = colour_from_hex(g.look.mascot.colour, a.mascot), a.mascot_area = area(g.look.mascot);
+    a.strip = colour_from_hex(g.look.strip, a.strip);
+    a.spine = colour_from_hex(app::main_label_colour(g.look), a.spine);
+    a.disc_hub = colour_from_hex(g.look.disc_hub, a.disc_hub);
+    a.disc_logo = colour_from_hex(g.look.disc_logo, a.disc_logo);
+    a.case_colour = colour_from_hex(g.look.case_colour, a.case_colour);
+    return a;
 }
 
 namespace {
-// A Game Boy Advance cartridge: wider than tall, grey plastic, a shallow notch in the middle of
-// the top edge and a grip of short ridges beside it; the label fills most of the front.
-void draw_gba_cartridge(const RectF& r, const CartArt& art, bool small) {
+
+struct RefSize {
+    double w, h;
+};
+RefSize ref_size(CartForm f, bool small) {
+    switch (f) {
+    case CartForm::Gba: return small ? RefSize{112, 67} : RefSize{340, 250};
+    case CartForm::N64: return small ? RefSize{120, 80} : RefSize{360, 300};
+    case CartForm::Disc: return small ? RefSize{96, 96} : RefSize{300, 300};
+    case CartForm::Ds: return small ? RefSize{78, 82} : RefSize{250, 233};
+    case CartForm::Mini: return small ? RefSize{64, 60} : RefSize{200, 188};
+    default: return small ? RefSize{92, 106} : RefSize{280, 320};
+    }
+}
+
+// Grooves and shading that read on the plastic: dark on a light shell, light on a dark one.
+ColorF on_plastic(const ColorF& shell, double a) {
+    return luminance(shell) > 0.16 ? ColorF{0x3A / 255.0, 0x2A / 255.0, 0x31 / 255.0, a} : ColorF{1, 1, 1, a * 0.8};
+}
+
+// The shell's body in its real colour: a two-coloured shell shows its other half along the sides
+// and the bottom; translucent plastic gets a lighter inner shading and a highlight.
+void draw_plastic(const Polygon& outline, const RectF& r, const CartArt& art, double s, double radius) {
+    if (art.back.a > 0) {
+        outline.draw(art.back);
+        r.stretched(-3 * s, -3 * s, -5 * s, -3 * s).rounded(radius, radius, radius * 0.6, radius * 0.6).draw(art.shell);
+    } else {
+        outline.draw(art.shell);
+    }
+    if (art.clear) {
+        const ColorF light = art.shell.lerp(ColorF{1, 1, 1}, 0.6);
+        r.stretched(-radius * 0.5).rounded(radius * 0.8).draw(Arg::top = with_alpha(light, 0.42), Arg::bottom = with_alpha(light, 0.08));
+        RectF{r.x + radius * 0.45, r.y + r.h * 0.2, 3 * s, r.h * 0.58}.rounded(1.5 * s).draw(ColorF{1, 1, 1, 0.38});
+    }
+}
+
+// The outline: soft on a shell that stands out from the page, stronger where the plastic is as
+// dark (or as light) as the page behind it.
+void plastic_frame(const Polygon& outline, const CartArt& art, double s) {
     const Theme& t = T();
-    const double s = r.w / cart_ref_w(art, small);
+    const bool faint = contrast(art.shell, t.bg) < 2.2;
+    outline.drawFrame(2 * s, faint ? with_alpha(t.ink, t.dark ? 0.6 : 0.4) : hex(0x3A2A3130));
+}
+
+void small_name(const RectF& label, const Vec2& c, const CartArt& art, double s, double name_size);
+
+// The app's own label: white body, the game's colour band with its name.
+void draw_label(const RectF& label, double lr, double head_h, const CartArt& art, bool small, double s, double name_size = 13) {
+    const RoundRect lab{label, lr};
+    lab.draw(ball::white);
+    RectF{label.x, label.y, label.w, head_h}.rounded(lr, lr, 0, 0).draw(game_color(art.game_id));
+    lab.drawFrame(1 * s, 0, hex(0x3A2A311F));
+    const ColorF hink = game_label_ink(art.game_id);
+    if (small) return small_name(label, Vec2{label.center().x, label.y + head_h / 2}, art, s, name_size);
+    const String head = art.kicker.isEmpty() ? art.name : art.kicker + U" " + art.name;
+    // Sizes are in reference px; convert the cart's own scale into font size.
+    const double fs = 28 * s / g_ui.u;
+    text_fit(head, fs, fs * 0.7, Vec2{label.x + 14 * s, label.y + head_h / 2}, label.w - 28 * s, hink);
+    const double by = label.y + head_h + 12 * s;
+    if (!art.line1.isEmpty())
+        text_fit(art.line1, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 14 * s}, label.w - 28 * s, label_body_ink);
+    if (!art.line2.isEmpty())
+        text_fit(art.line2, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 42 * s}, label.w - 28 * s,
+                 label_body_muted);
+}
+
+// The name on a small label (games.json "short" where it has one), centred on `c`, at least at the
+// text floor; a long one narrows to fit (never below the floor), then ends in "…".
+void small_name(const RectF& label, const Vec2& c, const CartArt& art, double s, double name_size) {
+    const String name = art.short_name.uppercased();
+    const double room = label.w - 8 * s;
+    const ColorF ink = game_label_ink(art.game_id);
+    double fs = std::max(name_size * s, kTextFloorPx) / g_ui.u;
+    if (const double w = text_width(name, fs); w > room) fs = std::max(kTextFloorPx / g_ui.u, fs * room / w);
+    if (text_width(name, fs) <= room) text_center(name, fs, c, ink);
+    else text_fit(name, fs, fs, Vec2{label.x + 4 * s, c.y}, room, ink);
+}
+
+// A small cartridge's label in its recess: the game's colour all over (no white body), a sheen
+// along the top, the name in the middle.
+// The game's short name in `ink` centred in `area` (within `label`), at least at the text floor; on
+// a plate where `plate` is set, outlined in the other ink where `outline`.
+void label_title(const RectF& label, const RectF& area, const ColorF& ink, const ColorF& plate, bool outline, const CartArt& art, double s) {
+    const String name = art.short_name.uppercased();
+    const double room = std::max(area.w, label.w * 0.9) - 4 * s;
+    double fs = std::max(std::min(area.h * 0.55, 15 * s), kTextFloorPx) / g_ui.u;
+    if (const double w = text_width(name, fs); w > room) fs = std::max(kTextFloorPx / g_ui.u, fs * room / w);
+    const double x = std::clamp(area.center().x, label.x + room / 2 + 2 * s, label.x + label.w - room / 2 - 2 * s);
+    const Vec2 c{text_width(name, fs) <= area.w - 4 * s ? area.center().x : x, area.center().y};
+    auto draw_at = [&](const Vec2& at, const ColorF& col) {
+        if (text_width(name, fs) <= room) text_center(name, fs, at, col);
+        else text_fit(name, fs, fs, Vec2{at.x - room / 2, at.y}, room, col);
+    };
+    if (plate.a > 0) {
+        const double tw = std::min(room, text_width(name, fs));
+        RectF{Arg::center = c, tw + 6 * s, std::min(area.h, px(fs) + 4 * s)}.rounded(2 * s).draw(plate);
+    }
+    if (outline) {
+        const ColorF edge = luminance(ink) > 0.3 ? ColorF{0.08, 0.08, 0.1, 0.85} : ColorF{1, 1, 1, 0.85};
+        for (const Vec2 d : {Vec2{-1, 0}, Vec2{1, 0}, Vec2{0, -1}, Vec2{0, 1}}) draw_at(c + d, edge);
+    }
+    draw_at(c, ink);
+}
+
+// The real label as flat colours (games.json "looks"): its bands top to bottom, grey side strips on
+// the Game Boy's, one block of the mascot's colour when the label is large enough to show it
+// (70 px high), and the game's short name in the title's colour where the title stands. No art,
+// no logos.
+void draw_label_data(const RectF& label, const CartArt& art, double s, double lr, bool side_strips = false) {
+    const RoundRect lab{label, lr};
+    if (art.label.empty()) {
+        lab.draw(game_color(art.game_id));
+        RectF{label.x, label.y, label.w, label.h * 0.18}.rounded(lr, lr, 0, 0).draw(ColorF{1, 1, 1, 0.2});
+        lab.drawFrame(1 * s, 0, hex(0x3A2A3126));
+        return small_name(label, label.center(), art, s, 13);
+    }
+    for (const CartArt::Band& b : art.label) {
+        const RectF r{label.x, label.y + label.h * b.from, label.w, label.h * (b.to - b.from)};
+        const double top = b.from <= 0.001 ? lr : 0, bot = b.to >= 0.999 ? lr : 0;
+        r.rounded(top, top, bot, bot).draw(b.colour);
+    }
+    RectF inner = label;
+    if (side_strips) {
+        const double sw = label.w * 0.07;
+        const ColorF grey = hex6(0x9D979B);
+        RectF{label.x, label.y, sw, label.h}.rounded(lr, 0, 0, lr).draw(grey);
+        RectF{label.x + label.w - sw, label.y, sw, label.h}.rounded(0, lr, lr, 0).draw(grey);
+        inner = RectF{label.x + sw, label.y, label.w - 2 * sw, label.h};
+    }
+    auto in = [&](const RectF& f) { return RectF{inner.x + inner.w * f.x, inner.y + inner.h * f.y, inner.w * f.w, inner.h * f.h}; };
+    if (art.mascot.a > 0 && label.h >= 70) {
+        const RectF m = in(art.mascot_area);
+        RoundRect{m, std::min(m.w, m.h) * 0.3}.draw(art.mascot);
+    }
+    const RectF area = art.title_colour.a > 0 ? in(art.title_area) : inner;
+    label_title(inner, area, art.title_ink, art.title_plate, art.title_outline, art, s);
+    lab.drawFrame(1 * s, 0, hex(0x3A2A3126));
+}
+
+
+
+// Points round a corner, `from` to `to` degrees (screen angles: 90 is down), for outlines drawn
+// clockwise on screen.
+void corner_points(Array<Vec2>& pts, const Vec2& c, double rad, double from, double to) {
+    for (int k = 0; k <= 6; k++) {
+        const double a = Math::ToRadians(from + (to - from) * k / 6.0);
+        pts << c + Vec2{std::cos(a), std::sin(a)} * rad;
+    }
+}
+
+// The small Game Boy cartridge (shelf faces, the top row): the real outline with its cut top-right
+// corner, the moulded recess across the top, the label (29 to 84 % of the height, grey strips at
+// its sides), the ridged grip with its arrow below it.
+void draw_gb_small(const RectF& r, const CartArt& art) {
+    const Theme& t = T();
+    const double s = r.w / ref_size(CartForm::GameBoy, true).w;
+    const double rt = 4 * s, rb = 6 * s, cut = 13 * s;
+    Array<Vec2> pts;
+    corner_points(pts, Vec2{r.x + rt, r.y + rt}, rt, 180, 270);
+    pts << Vec2{r.x + r.w - cut, r.y} << Vec2{r.x + r.w, r.y + cut};
+    corner_points(pts, Vec2{r.x + r.w - rb, r.y + r.h - rb}, rb, 0, 90);
+    corner_points(pts, Vec2{r.x + rb, r.y + r.h - rb}, rb, 90, 180);
+    const Polygon shell{pts};
+    RoundRect{r, rb}.drawShadow(Vec2{0, 4 * s}, 10 * s, 0, t.shadow);
+    draw_plastic(shell, r, art, s, rt);
+    const ColorF ridge = on_plastic(art.shell, 0.2);
+    RectF{r.x + r.w * 0.1, r.y + r.h * 0.07, r.w * 0.68, r.h * 0.15}.rounded(3 * s).draw(on_plastic(art.shell, 0.12)); // moulded recess
+    const RectF label{r.x + r.w * 0.1, r.y + r.h * 0.29, r.w * 0.8, r.h * 0.55};
+    draw_label_data(label, art, s, 3 * s, true);
+    for (int i = 0; i < 2; i++) RectF{r.x + r.w * 0.2, r.y + r.h * (0.875 + i * 0.04), r.w * 0.6, 1.8 * s}.rounded(1 * s).draw(ridge);
+    const Vec2 ac{r.center().x, r.y + r.h * 0.935};
+    Triangle{ac + Vec2{-3.5 * s, -2 * s}, ac + Vec2{3.5 * s, -2 * s}, ac + Vec2{0, 2.5 * s}}.draw(ridge);
+    plastic_frame(shell, art, s);
+}
+
+// The small Game Boy Advance cartridge: landscape, rounded top corners, a step cut into the top
+// right, the moulded strip along the top, the label (13 to 89 % across, 17 to 85 % down), short
+// ridges below it.
+void draw_gba_small(const RectF& r, const CartArt& art) {
+    const Theme& t = T();
+    const double s = r.w / ref_size(CartForm::Gba, true).w;
+    const double rt = 7 * s, rb = 4 * s, nw = 18 * s, nd = 4 * s;
+    Array<Vec2> pts;
+    corner_points(pts, Vec2{r.x + rt, r.y + rt}, rt, 180, 270);
+    pts << Vec2{r.x + r.w - nw, r.y} << Vec2{r.x + r.w - nw, r.y + nd};
+    corner_points(pts, Vec2{r.x + r.w - rt, r.y + nd + rt}, rt, 270, 360);
+    corner_points(pts, Vec2{r.x + r.w - rb, r.y + r.h - rb}, rb, 0, 90);
+    corner_points(pts, Vec2{r.x + rb, r.y + r.h - rb}, rb, 90, 180);
+    const Polygon shell{pts};
+    RoundRect{r, rb}.drawShadow(Vec2{0, 4 * s}, 10 * s, 0, t.shadow);
+    draw_plastic(shell, r, art, s, rt);
+    const ColorF ridge = on_plastic(art.shell, 0.2);
+    RectF{r.x + r.w * 0.2, r.y + r.h * 0.035, r.w * 0.55, r.h * 0.09}.rounded(2 * s).draw(on_plastic(art.shell, 0.12)); // moulded strip
+    const RectF label{r.x + r.w * 0.13, r.y + r.h * 0.17, r.w * 0.76, r.h * 0.68};
+    draw_label_data(label, art, s, 3 * s);
+    for (int i = 0; i < 10; i++) RectF{r.x + r.w * (0.25 + i * 0.055), r.y + r.h * 0.88, 1.6 * s, r.h * 0.08}.draw(ridge);
+    plastic_frame(shell, art, s);
+}
+
+// A Game Boy Advance cartridge: wider than tall, a shallow notch in the middle of the top edge
+// and a grip of short ridges beside it; the label fills most of the front.
+void draw_gba_cartridge(const RectF& r, const CartArt& art, bool small) {
+    if (small) return draw_gba_small(r, art);
+    const Theme& t = T();
+    const double s = r.w / ref_size(CartForm::Gba, small).w;
     const double rt = (small ? 7 : 20) * s, rb = (small ? 4 : 12) * s;
     RoundRect{r, rt}.drawShadow(Vec2{0, (small ? 4 : 10) * s}, (small ? 10 : 22) * s, 0, t.shadow);
     const Polygon shell = r.rounded(rt, rt, rb, rb);
-    shell.draw(t.cart_gba);
+    draw_plastic(shell, r, art, s, rt);
     // The notch along the top, and ridges on both sides of it.
     const double nw = (small ? 30 : 92) * s, nh = (small ? 4 : 12) * s;
-    RectF{r.center().x - nw / 2, r.y, nw, nh}.rounded(0, 0, nh * 0.8, nh * 0.8).draw(hex(0x0000002A));
-    const ColorF ridge = hex(0xFFFFFF1F);
+    RectF{r.center().x - nw / 2, r.y, nw, nh}.rounded(0, 0, nh * 0.8, nh * 0.8).draw(on_plastic(art.shell, 0.22));
+    const ColorF ridge = on_plastic(art.shell, 0.2);
     for (int side = 0; side < 2; side++)
         for (int i = 0; i < 4; i++) {
             const double gx = side == 0 ? r.center().x - nw / 2 - (10 + i * 9) * s * (small ? 0.4 : 1)
@@ -482,84 +713,246 @@ void draw_gba_cartridge(const RectF& r, const CartArt& art, bool small) {
             RectF{gx, r.y + (small ? 3 : 8) * s, (small ? 1.5 : 3) * s, (small ? 4 : 12) * s}.draw(ridge);
         }
     RectF{r.x + rb, r.y + r.h - 5 * s, r.w - 2 * rb, 5 * s}.draw(hex(0x3A2A3114));
-    shell.drawFrame(2 * s, hex(0x3A2A3130));
-
+    plastic_frame(shell, art, s);
     const RectF label = small ? RectF{r.x + 7 * s, r.y + 12 * s, r.w - 14 * s, 62 * s}
                               : RectF{r.x + 20 * s, r.y + 36 * s, r.w - 40 * s, 192 * s};
-    const double lr = (small ? 5 : 12) * s;
-    const double head_h = (small ? 34 : 70) * s;
-    const RoundRect lab{label, lr};
-    lab.draw(ball::white);
-    RectF{label.x, label.y, label.w, head_h}.rounded(lr, lr, 0, 0).draw(game_color(art.game_id));
-    lab.drawFrame(1 * s, 0, hex(0x3A2A311F));
-    const ColorF hink = game_label_ink(art.game_id);
+    draw_label(label, (small ? 5 : 12) * s, (small ? 34 : 70) * s, art, small, s);
+}
+
+// A Nintendo 64 cartridge: wide, the top corners well rounded and the top edge rising in a low
+// arch, grooves along the top edge and a grip of ridges on both shoulders beside the label.
+void draw_n64_cartridge(const RectF& r, const CartArt& art, bool small) {
+    const Theme& t = T();
+    const double s = r.w / ref_size(CartForm::N64, small).w;
+    const double rt = (small ? 15 : 46) * s, rb = (small ? 4 : 12) * s, arch = (small ? 4 : 12) * s;
+    const double y0 = r.y + arch; // the top edge at the corners
+    Array<Vec2> pts;
+    auto corner = [&](const Vec2& c, double rad, double from, double to) {
+        for (int k = 0; k <= 8; k++) {
+            const double a = Math::ToRadians(from + (to - from) * k / 8.0);
+            pts << c + Vec2{std::cos(a), std::sin(a)} * rad;
+        }
+    };
+    corner(Vec2{r.x + rb, r.y + r.h - rb}, rb, 90, 180);
+    corner(Vec2{r.x + rt, y0 + rt}, rt, 180, 270);
+    for (int k = 1; k < 16; k++) { // the arch
+        const double u = k / 16.0;
+        pts << Vec2{r.x + rt + (r.w - 2 * rt) * u, y0 - arch * std::sin(Math::Pi * u)};
+    }
+    corner(Vec2{r.x + r.w - rt, y0 + rt}, rt, 270, 360);
+    corner(Vec2{r.x + r.w - rb, r.y + r.h - rb}, rb, 0, 90);
+    const Polygon shell{pts};
+    RoundRect{RectF{r.x, y0, r.w, r.h - arch}, rt}.drawShadow(Vec2{0, (small ? 4 : 10) * s}, (small ? 10 : 22) * s, 0, t.shadow);
+    draw_plastic(shell, r, art, s, rt);
+    const ColorF groove = on_plastic(art.shell, 0.2);
+    // Grooves along the top edge, following the arch.
+    for (int g = 0; g < 2; g++) {
+        const double gy = y0 + (small ? 3 : 9) * s + g * (small ? 3 : 8) * s;
+        for (int k = 0; k < 12; k++) {
+            const double u0 = 0.1 + 0.8 * k / 12.0, u1 = 0.1 + 0.8 * (k + 1) / 12.0;
+            const Vec2 a{r.x + r.w * u0, gy - arch * std::sin(Math::Pi * u0) * 0.9};
+            const Vec2 b{r.x + r.w * u1, gy - arch * std::sin(Math::Pi * u1) * 0.9};
+            Line{a, b}.draw((small ? 1.2 : 3) * s, groove);
+        }
+    }
     if (small) {
-        // At the Game Boy cart's small size, or the band alone when the name does not fit.
-        const String name = art.name.uppercased();
-        if (text_width(name, 13 * s / g_ui.u) <= label.w - 12 * s)
-            text_center(name, 13 * s / g_ui.u, Vec2{label.center().x, label.y + head_h / 2}, hink);
+        // The real front: a portrait label in the middle (47 % of the width, rounded at the top),
+        // the moulded wings with their vertical grooves on both sides, and the lip at the bottom.
+        const RectF label{r.center().x - r.w * 0.235, r.y + r.h * 0.13, r.w * 0.47, r.h * 0.76};
+        for (int side = 0; side < 2; side++)
+            for (int i = 0; i < 3; i++) {
+                const double gx = side == 0 ? r.x + r.w * (0.07 + i * 0.05) : r.x + r.w * (0.83 + i * 0.05);
+                RectF{gx, r.y + r.h * 0.3, 1.6 * s, r.h * 0.5}.rounded(0.8 * s).draw(groove);
+            }
+        RectF{r.x + rb, r.y + r.h - 6 * s, r.w - 2 * rb, 6 * s}.draw(hex(0x3A2A3114));
+        plastic_frame(shell, art, s);
+        label.rounded(6 * s, 6 * s, 2 * s, 2 * s).draw(on_plastic(art.shell, 0.2));
+        draw_label_data(label.stretched(-1.5 * s), art, s, 4 * s);
+        const RectF lip{r.x + r.w * 0.08, r.y + r.h * 0.91, r.w * 0.84, r.h * 0.06};
+        lip.rounded(2 * s).draw(on_plastic(art.shell, 0.2));
         return;
     }
-    const String head = art.kicker.isEmpty() ? art.name : art.kicker + U" " + art.name;
-    const double fs = 28 * s / g_ui.u;
-    text_fit(head, fs, fs * 0.7, Vec2{label.x + 14 * s, label.y + head_h / 2}, label.w - 28 * s, hink);
-    const double by = label.y + head_h + 10 * s;
-    if (!art.line1.isEmpty())
-        text_fit(art.line1, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 14 * s}, label.w - 28 * s,
-                 label_body_ink);
-    if (!art.line2.isEmpty())
-        text_fit(art.line2, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 42 * s}, label.w - 28 * s,
-                 label_body_muted);
+    const RectF label = RectF{r.x + r.w * 0.13, r.y + r.h * 0.2, r.w * 0.74, r.h * 0.72};
+    // A grip on each shoulder.
+    for (int side = 0; side < 2; side++)
+        for (int i = 0; i < 6; i++) {
+            const double gy = label.y + i * label.h * 0.09;
+            const double gx = side == 0 ? r.x + r.w * 0.035 : label.x + label.w + r.w * 0.025;
+            RectF{gx, gy, r.w * 0.065, (small ? 1.5 : 4) * s}.rounded(1 * s).draw(groove);
+        }
+    RectF{r.x + rb, r.y + r.h - 6 * s, r.w - 2 * rb, 6 * s}.draw(hex(0x3A2A3114));
+    plastic_frame(shell, art, s);
+    draw_label(label, 14 * s, label.h * 0.36, art, small, s);
 }
+
+// The points of a disc between two heights: the band its label is printed on.
+Polygon disc_band(const Vec2& c, double rad, double y0, double y1) {
+    Array<Vec2> pts;
+    auto x_at = [&](double y) { return std::sqrt(std::max(0.0, rad * rad - (y - c.y) * (y - c.y))); };
+    for (int k = 0; k <= 10; k++) {
+        const double y = y0 + (y1 - y0) * k / 10.0;
+        pts << Vec2{c.x + x_at(y), y};
+    }
+    for (int k = 10; k >= 0; k--) {
+        const double y = y0 + (y1 - y0) * k / 10.0;
+        pts << Vec2{c.x - x_at(y), y};
+    }
+    return Polygon{pts};
+}
+
+// A GameCube disc (8 cm): its face colour, the app's colour band with the name across the upper
+// half, the clear hub and the centre hole.
+void draw_disc(const Vec2& c, double rad, const CartArt& art, double s, bool small, bool named = true) {
+    const Theme& t = T();
+    Circle{c, rad}.drawShadow(Vec2{0, rad * 0.06}, rad * 0.16, 0, t.shadow);
+    // The silver face, with a soft sheen from the top left.
+    Circle{c, rad}.draw(art.shell);
+    Circle{c, rad}.draw(ColorF{1, 1, 1, 0.35}, ColorF{1, 1, 1, 0.0});
+    Circle{c, rad * 0.97}.drawFrame(rad * 0.015, ColorF{1, 1, 1, 0.5});
+    const double y0 = c.y - rad * 0.86, y1 = c.y - rad * 0.36;
+    const ColorF logo = art.disc_logo.a > 0 ? art.disc_logo : game_color(art.game_id);
+    disc_band(c, rad * 0.97, y0, y1).draw(logo);
+    const String name = (small ? art.short_name : art.name).uppercased();
+    const double fs = std::max(kTextFloorPx / g_ui.u, rad * (small ? 0.24 : 0.2) / g_ui.u);
+    const double room = 2 * std::sqrt(rad * rad * 0.9 - (y1 - c.y) * (y1 - c.y)) - rad * 0.1;
+    const double fit = std::max(kTextFloorPx / g_ui.u, std::min(fs, fs * room / std::max(1.0, text_width(name, fs))));
+    const ColorF ink = art.disc_logo.a > 0 ? label_ink_on(logo) : game_label_ink(art.game_id);
+    if (named && text_width(name, fit) <= room) text_center(name, fit, Vec2{c.x, (y0 + y1) / 2}, ink);
+    else if (named) text_fit(name, fit, fit, Vec2{c.x - room / 2, (y0 + y1) / 2}, room, ink);
+    // The clear ring round the hub, and the hub round the centre hole.
+    Circle{c, rad * 0.4}.draw(ColorF{1, 1, 1, 0.28});
+    Circle{c, rad * 0.4}.drawFrame(rad * 0.015, with_alpha(label_body_muted, 0.35));
+    Circle{c, rad * 0.26}.draw(art.disc_hub.a > 0 ? art.disc_hub : art.shell.lerp(ColorF{1, 1, 1}, 0.45));
+    Circle{c, rad * 0.26}.drawFrame(rad * 0.02, with_alpha(label_body_muted, 0.45));
+    Circle{c, rad * 0.11}.draw(t.bg);
+    Circle{c, rad * 0.11}.drawFrame(rad * 0.02, with_alpha(label_body_muted, 0.6));
+    const bool faint = contrast(art.shell, t.bg) < 2.2;
+    Circle{c, rad}.drawFrame(1.5 * s, faint ? with_alpha(t.ink, t.dark ? 0.6 : 0.4) : hex(0x3A2A3130));
+}
+
+// A Nintendo DS card: small, nearly square, a step cut into the top left and the label over
+// most of the front.
+void draw_ds_card(const RectF& r, const CartArt& art, bool small) {
+    const Theme& t = T();
+    const double s = r.w / ref_size(CartForm::Ds, small).w;
+    const double rad = (small ? 5 : 14) * s;
+    RoundRect{r, rad}.drawShadow(Vec2{0, (small ? 3 : 8) * s}, (small ? 8 : 20) * s, 0, t.shadow);
+    const Polygon shell = r.rounded(rad, rad, rad * 0.6, rad * 0.6);
+    draw_plastic(shell, r, art, s, rad);
+    RectF{r.x + rad, r.y, r.w * 0.22, r.h * 0.06}.draw(on_plastic(art.shell, 0.22)); // the step
+    for (int i = 0; i < 3; i++)
+        RectF{r.x + r.w * 0.62 + i * r.w * 0.08, r.y + r.h * 0.05, r.w * 0.035, r.h * 0.1}.draw(on_plastic(art.shell, 0.18));
+    plastic_frame(shell, art, s);
+    if (small) return draw_label_data(RectF{r.x + r.w * 0.08, r.y + r.h * 0.1, r.w * 0.84, r.h * 0.84}, art, s, 3 * s); // a sticker over the face
+    const RectF label{r.x + r.w * 0.09, r.y + r.h * 0.22, r.w * 0.82, r.h * 0.7};
+    draw_label(label, 10 * s, label.h * 0.36, art, small, s, 12);
+}
+
+// A Pokémon mini cartridge: a little block with the label on its lower front.
+void draw_mini_cartridge(const RectF& r, const CartArt& art, bool small) {
+    const Theme& t = T();
+    const double s = r.w / ref_size(CartForm::Mini, small).w;
+    const double rad = (small ? 5 : 16) * s;
+    RoundRect{r, rad}.drawShadow(Vec2{0, (small ? 3 : 8) * s}, (small ? 8 : 20) * s, 0, t.shadow);
+    const Polygon shell = r.rounded(rad, rad, rad * 0.5, rad * 0.5);
+    draw_plastic(shell, r, art, s, rad);
+    for (int i = 0; i < 3; i++)
+        RectF{r.x + r.w * 0.15, r.y + r.h * (0.06 + i * 0.06), r.w * 0.7, r.h * 0.025}.draw(on_plastic(art.shell, 0.2));
+    plastic_frame(shell, art, s);
+    if (small) return draw_label_data(RectF{r.x + r.w * 0.08, r.y + r.h * 0.3, r.w * 0.84, r.h * 0.45}, art, s, 3 * s); // landscape, across the middle
+    const RectF label{r.x + r.w * 0.1, r.y + r.h * 0.28, r.w * 0.8, r.h * 0.64};
+    draw_label(label, 12 * s, label.h * 0.55, art, true, s, 11);
+}
+
 } // namespace
 
+double cart_ref_w(const CartArt& art, bool small) { return ref_size(art.form, small).w; }
+double cart_ref_h(const CartArt& art, bool small) { return ref_size(art.form, small).h; }
+
 void draw_cartridge(const RectF& r, const CartArt& art, bool small) {
-    if (art.gba) return draw_gba_cartridge(r, art, small);
+    switch (art.form) {
+    case CartForm::Gba: return draw_gba_cartridge(r, art, small);
+    case CartForm::N64: return draw_n64_cartridge(r, art, small);
+    case CartForm::Ds: return draw_ds_card(r, art, small);
+    case CartForm::Mini: return draw_mini_cartridge(r, art, small);
+    case CartForm::Disc: {
+        const double rad = std::min(r.w, r.h) / 2;
+        return draw_disc(r.center(), rad, art, r.w / ref_size(CartForm::Disc, small).w, small);
+    }
+    default: break;
+    }
+    if (small) return draw_gb_small(r, art);
     const Theme& t = T();
-    // Reference geometry (shelf: 280x320 GB, 360x300 N64; top row: 92x106 GB, 119x99 N64).
-    const double ref_w = small ? (art.n64 ? 119 : 92) : (art.n64 ? 360 : 280);
-    const double s = r.w / ref_w;
+    // A Game Boy cartridge: tall, a ridged grip along the top (shelf 280x320, top row 92x106).
+    const double s = r.w / ref_size(CartForm::GameBoy, small).w;
     const double rt = (small ? 6 : 18) * s, rb = (small ? 4 : 12) * s;
-    const double rg = (small ? (art.n64 ? 9 : 11) : (art.n64 ? 26 : 34)) * s;
-    const RectF label = small ? (art.n64 ? RectF{r.x + 7 * s, r.y + 14 * s, 105 * s, 78 * s}
-                                         : RectF{r.x + 7 * s, r.y + 16 * s, 78 * s, 83 * s})
-                              : (art.n64 ? RectF{r.x + 22 * s, r.y + 42 * s, 316 * s, 236 * s}
-                                         : RectF{r.x + 22 * s, r.y + 50 * s, 236 * s, 248 * s});
+    const double rg = (small ? 11 : 34) * s;
+    const RectF label = small ? RectF{r.x + 7 * s, r.y + 16 * s, 78 * s, 83 * s} : RectF{r.x + 22 * s, r.y + 50 * s, 236 * s, 248 * s};
     const double lr = (small ? 6 : 14) * s;
-    const double head_h = (small ? (art.n64 ? 48 : 51) : 86) * s;
+    const double head_h = (small ? 51 : 86) * s;
 
     RoundRect{r, rt}.drawShadow(Vec2{0, (small ? 4 : 10) * s}, (small ? 10 : 22) * s, 0, t.shadow);
     const Polygon shell = r.rounded(rt, rt, rb, rb);
-    const ColorF plastic = art.n64 ? t.cart_n64 : t.cart_gb;
-    shell.draw(plastic);
+    draw_plastic(shell, r, art, s, rt);
     // Ridged grip along the top.
-    const ColorF ridge = art.n64 ? ColorF{1, 0.10} : hex(0x3A2A311A);
+    const ColorF ridge = on_plastic(art.shell, 0.14);
     for (double y = r.y + 8 * s; y + 3 * s <= r.y + 8 * s + (rg - 12 * s) + 0.01; y += 9 * s)
         RectF{r.x + rt * 0.6, y, r.w - rt * 1.2, 3 * s}.draw(ridge);
     RectF{r.x + rb, r.y + r.h - 6 * s, r.w - 2 * rb, 6 * s}.draw(hex(0x3A2A3114));
-    shell.drawFrame(2 * s, hex(0x3A2A3124));
+    plastic_frame(shell, art, s);
+    draw_label(label, lr, head_h, art, small, s);
+}
 
-    // Label: white body, game-coloured header.
-    const RoundRect lab{label, lr};
-    lab.draw(ball::white);
-    RectF{label.x, label.y, label.w, head_h}.rounded(lr, lr, 0, 0).draw(game_color(art.game_id));
-    lab.drawFrame(1 * s, 0, hex(0x3A2A311F));
-    const ColorF hink = game_label_ink(art.game_id);
-    if (small) {
-        text_center(art.name.uppercased(), 13 * s / g_ui.u, Vec2{label.center().x, label.y + head_h / 2}, hink);
-        return;
-    }
-    const String head = art.kicker.isEmpty() ? art.name : art.kicker + U" " + art.name;
-    // Sizes are in reference px; convert the cart's own scale into font size.
-    const double fs = 28 * s / g_ui.u;
-    text_fit(head, fs, fs * 0.7, Vec2{label.x + 14 * s, label.y + head_h / 2}, label.w - 28 * s, hink);
-    const double by = label.y + head_h + 12 * s;
-    if (!art.line1.isEmpty())
-        text_fit(art.line1, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 14 * s}, label.w - 28 * s,
-                 label_body_ink);
-    if (!art.line2.isEmpty())
-        text_fit(art.line2, 20 * s / g_ui.u, 15 * s / g_ui.u, Vec2{label.x + 14 * s, by + 42 * s}, label.w - 28 * s,
-                 label_body_muted);
+void draw_spine(const RectF& r, const CartArt& art) {
+    const Theme& t = T();
+    const double s = r.w / 40;
+    const bool disc = art.form == CartForm::Disc;
+    const ColorF plastic = disc ? art.case_colour.lerp(ColorF{1, 1, 1}, 0.08) : art.shell; // a disc's case is black plastic
+    const double rad = std::min(6 * s, r.w * 0.2);
+    RoundRect{r, rad}.drawShadow(Vec2{0, 3 * s}, 8 * s, 0, t.shadow);
+    const Polygon body = r.rounded(rad, rad, rad * 0.6, rad * 0.6);
+    CartArt end = art;
+    end.shell = plastic;
+    if (disc) end.clear = false, end.back = ColorF{0, 0, 0, 0};
+    draw_plastic(body, r, end, s, rad);
+    // Grooves of the grip at the top end; a disc's case shows the disc's colour at the foot.
+    for (int i = 0; i < 3; i++) RectF{r.x + r.w * 0.2, r.y + (5 + i * 5) * s, r.w * 0.6, 1.6 * s}.draw(on_plastic(plastic, 0.22));
+    const double foot = disc ? r.w * 0.9 : 6 * s;
+    if (disc) Circle{Vec2{r.center().x, r.y + r.h - foot / 2 - 2 * s}, r.w * 0.3}.draw(art.shell);
+    plastic_frame(body, end, s);
+    // The band, and the name along it (top to bottom), never below the text floor.
+    const RectF band{r.x + r.w * 0.16, r.y + 22 * s, r.w * 0.68, r.h - 22 * s - foot - 4 * s};
+    const ColorF main = art.spine.a > 0 ? art.spine : game_color(art.game_id); // the label's main colour
+    const ColorF ink = art.spine.a > 0 ? label_ink_on(main) : game_label_ink(art.game_id);
+    band.rounded(3 * s).draw(main);
+    const String name = art.short_name.uppercased();
+    const double floor_ref = kTextFloorPx / g_ui.u;
+    double fs = std::max(band.w * 0.72 / g_ui.u, floor_ref);
+    const double room = band.h - 8 * s;
+    if (text_width(name, fs) > room) fs = std::max(floor_ref, fs * room / std::max(1.0, text_width(name, fs)));
+    const Transformer2D turn{Mat3x2::Rotate(Math::HalfPi, band.center())};
+    text_fit(name, fs, fs, Vec2{band.center().x - room / 2, band.center().y}, room, ink);
+}
+
+void draw_shelf_item(const RectF& r, const CartArt& art) {
+    if (art.form != CartForm::Disc) return draw_cartridge(r, art, true);
+    // A disc half out of its case: the GameCube keep case (0.72 : 1, black plastic, a light spine
+    // edge on the left) with the cover under its clear sleeve, drawn from the cover's colours and
+    // the title; the disc behind it standing out to the right.
+    const Theme& t = T();
+    const double s = r.h / 150;
+    const RectF box{r.x, r.y, r.h * 0.72, r.h};
+    const double rad = r.h * 0.34;
+    draw_disc(Vec2{r.x + r.w - rad, r.y + r.h * 0.38}, rad, art, s, true, false); // its name is on the case
+    const ColorF plastic = art.case_colour;
+    RoundRect{box, 5 * s}.drawShadow(Vec2{0, 5 * s}, 14 * s, 0, t.shadow);
+    RoundRect{box, 5 * s}.draw(plastic);
+    RectF{box.x, box.y, 8 * s, box.h}.rounded(5 * s, 0, 0, 5 * s).draw(plastic.lerp(ColorF{1, 1, 1}, 0.4)); // the spine edge
+    RectF{box.x + 8 * s, box.y, 1.5 * s, box.h}.draw(ColorF{0, 0, 0, 0.35});
+    if (contrast(plastic, t.bg) < 2.2) RoundRect{box, 5 * s}.drawFrame(2 * s, with_alpha(t.ink, 0.5));
+    const RectF cover{box.x + 13 * s, box.y + 5 * s, box.w - 17 * s, box.h - 10 * s};
+    draw_label_data(cover, art, s, 2 * s);
+    cover.rounded(2 * s).drawFrame(1.2 * s, ColorF{1, 1, 1, 0.22}); // the clear sleeve
 }
 
 bool toggle_switch(const RectF& r, bool on, bool focused) {

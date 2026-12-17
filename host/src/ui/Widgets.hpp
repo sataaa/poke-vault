@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "../app/Catalogue.hpp"
 #include "../app/HostNav.hpp"
 #include "Interaction.hpp"
 #include "Theme.hpp"
@@ -221,18 +222,55 @@ void h_bar(const RectF& area); // Ultra Ball header motif
 RectF card_with_header(const RectF& card, const String& kicker, const String& title, const ColorF& ball_color,
                        double header_h = 128);
 
+// How a game is drawn: its console's form (games.json "consoles").
+enum class CartForm { GameBoy, Gba, N64, Disc, Ds, Mini };
+CartForm cart_form(const std::string& form);
+
 struct CartArt {
     std::string game_id;
     String kicker, name; // label header lines
-    String line1, line2; // label body lines (shelf size only)
-    bool n64 = false;
-    bool gba = false;    // a Game Boy Advance cartridge: wide and low, grey, a notch along the top
+    String line1, line2; // label body lines (large size only)
+    String short_name;   // the name on small labels, spines and cases (games.json looks "short")
+    CartForm form = CartForm::GameBoy;
+    ColorF shell{0.73, 0.71, 0.74}; // the real plastic (a disc: its face)
+    ColorF back{0, 0, 0, 0};       // a two-coloured shell's other half (alpha 0: none)
+    bool clear = false;            // translucent plastic: a lighter inner shading
+    // The real label as flat colours (games.json "looks"; empty: the app's own label). Areas are
+    // fractions of the label; alpha 0: none.
+    struct Band {
+        ColorF colour;
+        double from = 0, to = 1;
+    };
+    std::vector<Band> label;
+    ColorF title_colour{0, 0, 0, 0};
+    ColorF title_ink{0, 0, 0, 0};   // the ink it is printed in (app::title_ink: 3:1 at least)
+    ColorF title_plate{0, 0, 0, 0}; // a plate behind it where no ink stands out from all under it
+    bool title_outline = false;     // a thin edge in the other ink (under 4.5:1)
+    RectF title_area{0, 0, 1, 1};
+    ColorF mascot{0, 0, 0, 0};
+    RectF mascot_area{0, 0, 0, 0};
+    ColorF strip{0, 0, 0, 0};      // the plastic or strip below the label
+    ColorF spine{0, 0, 0, 0};      // the label's main colour, for its spine
+    ColorF disc_hub{0, 0, 0, 0}, disc_logo{0, 0, 0, 0}; // a GameCube disc's hub and logo
+    ColorF case_colour{0.07, 0.07, 0.07};
+    bool gba() const { return form == CartForm::Gba; }
+    bool tv() const { return form == CartForm::N64 || form == CartForm::Disc; }
 };
-// Reference sizes of a cartridge (shelf, and the small one in the top row).
+// A game's cart as games.json describes it, its label from the title.
+CartArt cart_art(const app::CatalogGame& game);
+// Reference sizes of a cartridge (large: the stage's flight; small: the top row, the pickers).
 double cart_ref_w(const CartArt& art, bool small);
 double cart_ref_h(const CartArt& art, bool small);
-// Draws a cartridge into `r` (its outer box). `scale` is r.w / shelf width.
+// Draws a cartridge (or a disc) into `r` (its outer box).
 void draw_cartridge(const RectF& r, const CartArt& art, bool small);
+// Draws a game standing on the library shelf into `r` (app::shelf::item_size): a cartridge, or a
+// disc half out of its case.
+void draw_shelf_item(const RectF& r, const CartArt& art);
+// Draws a game standing as a spine into `r` (app::shelf::spine_size): its end in the shell's
+// colour (a disc: its case's), the game's colour band with the name read top to bottom.
+void draw_spine(const RectF& r, const CartArt& art);
+// The smallest type the shelf and the carts print, in physical px (reference px = this / Ui::u).
+constexpr double kTextFloorPx = 12;
 
 bool toggle_switch(const RectF& r, bool on, bool focused);
 // Horizontal slider, value 0..100. Returns true while the value changes.

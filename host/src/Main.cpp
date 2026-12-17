@@ -21,6 +21,8 @@
 //                  page at its RetroAchievements block (achievements), with the sign-in card open
 //                  (sign-in) or with the achievements view open (achievement-list)
 // --roms-dir       read the games from DIR in this run, without storing it as the ROMs folder
+// --catalogue      test option (with --data-dir): read the games from this games.json instead of the
+//                  one beside the app (a made-up shelf for the checks)
 // --firewall-stub  test option: the firewall rules and Windows' prompt are pretended (the rule there
 //                  at start, and the prompt's answer); nothing is elevated and no rule changes
 // --ui-step        test option: every frame moves the animations by S seconds, whatever the frame took,
@@ -109,6 +111,7 @@ ui::StartupOptions parse_args() {
         }
         else if (a == U"--runtime-dir" && has_value) o.runtime_dir = platform::path_from_utf8(args[++i].toUTF8());
         else if (a == U"--roms-dir" && has_value) o.roms_dir = platform::path_from_utf8(args[++i].toUTF8());
+        else if (a == U"--catalogue" && has_value) o.catalogue = platform::path_from_utf8(args[++i].toUTF8());
         else if (a == U"--pick-folder" && has_value) {
             o.pick_folder_given = true;
             for (const String& item : args[++i].split(U'|')) {

@@ -139,7 +139,7 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     } else {
         h.push_back({Button::Confirm, p.shelf ? HintLabel::Play : HintLabel::Choose});
         if (p.shelf && p.manage) h.push_back({Button::Extra, HintLabel::Manage});
-        h.push_back({Button::TabNext, HintLabel::Tabs});
+        h.push_back({Button::TabNext, p.shelf && p.boards ? HintLabel::Shelves : HintLabel::Tabs});
         h.push_back({Button::Menu, HintLabel::Menu});
     }
     if (p.undo) h.push_back({Button::Undo, HintLabel::Undo});

@@ -282,6 +282,7 @@
     {
       "id": "pokecolosseum",
       "title": "Pokémon Colosseum",
+      "short": "Colo",
       "system": "gc",
       "core": "dolphin",
       "coreOptions": {},
@@ -342,6 +343,7 @@
     {
       "id": "pokeboxrs",
       "title": "Pokémon Box: Ruby & Sapphire",
+      "short": "Box",
       "system": "gc",
       "core": "dolphin",
       "coreOptions": {},
@@ -375,5 +377,2212 @@
     "size": 16384,
     "sha1": "300c20df6731a33952ded8c436f7f186d25d3492",
     "md5": "a860e8c0b6d573d191e4ec7db1b1e4f6"
+  },
+  "consoles": [
+    {
+      "id": "gb",
+      "name": "Game Boy",
+      "short": "GB",
+      "form": "gb",
+      "shell": "#A8A8A4"
+    },
+    {
+      "id": "gbc",
+      "name": "Game Boy Color",
+      "short": "GBC",
+      "form": "gb",
+      "shell": "#1B1F22"
+    },
+    {
+      "id": "gba",
+      "name": "Game Boy Advance",
+      "short": "GBA",
+      "form": "gba",
+      "shell": "#34343A"
+    },
+    {
+      "id": "mini",
+      "name": "Pokémon mini",
+      "short": "mini",
+      "form": "mini",
+      "shell": "#8A8486",
+      "clear": true
+    },
+    {
+      "id": "nds",
+      "name": "Nintendo DS",
+      "short": "DS",
+      "form": "ds",
+      "shell": "#2E2E30"
+    },
+    {
+      "id": "n64",
+      "name": "Nintendo 64",
+      "short": "N64",
+      "form": "n64",
+      "shell": "#9B9D9D"
+    },
+    {
+      "id": "gc",
+      "name": "GameCube",
+      "short": "GC",
+      "form": "disc",
+      "shell": "#D9DCE1"
+    }
+  ],
+  "looks": {
+    "pokered": {
+      "release": "1998-09-28",
+      "series": "main",
+      "shell": "#B13733",
+      "band": "#FF3B5C",
+      "name": "Pokémon Red",
+      "short": "Red",
+      "console": "gb",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#882613",
+          "from": 0.0,
+          "to": 0.12
+        },
+        {
+          "colour": "#C07A4C",
+          "from": 0.12,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#D6C53A",
+        "cx": 0.55,
+        "cy": 0.24,
+        "w": 0.78,
+        "h": 0.36
+      },
+      "mascot": {
+        "colour": "#C8784A",
+        "cx": 0.51,
+        "cy": 0.7,
+        "w": 0.74,
+        "h": 0.64
+      },
+      "strip": "#B13733",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeblue": {
+      "release": "1998-09-28",
+      "series": "main",
+      "shell": "#2B3385",
+      "band": "#3D7BFF",
+      "name": "Pokémon Blue",
+      "short": "Blue",
+      "console": "gb",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#26428B",
+          "from": 0.0,
+          "to": 0.12
+        },
+        {
+          "colour": "#A0A8AC",
+          "from": 0.12,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#DCCC21",
+        "cx": 0.55,
+        "cy": 0.24,
+        "w": 0.78,
+        "h": 0.36
+      },
+      "mascot": {
+        "colour": "#62879F",
+        "cx": 0.54,
+        "cy": 0.7,
+        "w": 0.68,
+        "h": 0.64
+      },
+      "strip": "#2B3385",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeyellow": {
+      "release": "1999-10-18",
+      "series": "main",
+      "shell": "#DD9C36",
+      "band": "#FFD43B",
+      "name": "Pokémon Yellow",
+      "short": "Yellow",
+      "console": "gb",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#AC8F34",
+          "from": 0.0,
+          "to": 0.1
+        },
+        {
+          "colour": "#E2C232",
+          "from": 0.1,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E2C627",
+        "cx": 0.55,
+        "cy": 0.26,
+        "w": 0.78,
+        "h": 0.42
+      },
+      "mascot": {
+        "colour": "#EED52E",
+        "cx": 0.57,
+        "cy": 0.75,
+        "w": 0.61,
+        "h": 0.55
+      },
+      "strip": "#DD9C36",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokegold": {
+      "release": "2000-10-15",
+      "series": "main",
+      "shell": "#8C7837",
+      "band": "#E8B23A",
+      "name": "Pokémon Gold",
+      "short": "Gold",
+      "console": "gbc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#B5B16D",
+          "from": 0.0,
+          "to": 0.1
+        },
+        {
+          "colour": "#9D9367",
+          "from": 0.1,
+          "to": 0.9
+        },
+        {
+          "colour": "#5D4213",
+          "from": 0.9,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#DBD134",
+        "cx": 0.5,
+        "cy": 0.2,
+        "w": 0.67,
+        "h": 0.25
+      },
+      "mascot": {
+        "colour": "#CBC751",
+        "cx": 0.57,
+        "cy": 0.6,
+        "w": 0.54,
+        "h": 0.62
+      },
+      "strip": "#8C7837",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokesilver": {
+      "release": "2000-10-15",
+      "series": "main",
+      "shell": "#A3A0A4",
+      "band": "#C2C7D0",
+      "name": "Pokémon Silver",
+      "short": "Silver",
+      "console": "gbc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#78767A",
+          "from": 0.0,
+          "to": 0.1
+        },
+        {
+          "colour": "#4A4C50",
+          "from": 0.1,
+          "to": 0.6
+        },
+        {
+          "colour": "#B4B6B0",
+          "from": 0.6,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#FCE560",
+        "cx": 0.51,
+        "cy": 0.19,
+        "w": 0.67,
+        "h": 0.25
+      },
+      "mascot": {
+        "colour": "#D8D8D4",
+        "cx": 0.37,
+        "cy": 0.62,
+        "w": 0.53,
+        "h": 0.67
+      },
+      "strip": "#A3A0A4",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokecrystal": {
+      "release": "2001-07-29",
+      "series": "main",
+      "shell": "#628E9E",
+      "clear": true,
+      "band": "#9A5BE8",
+      "name": "Pokémon Crystal",
+      "short": "Crystal",
+      "console": "gbc",
+      "label": [
+        {
+          "colour": "#8A8A94",
+          "from": 0.0,
+          "to": 0.3
+        },
+        {
+          "colour": "#7E6A86",
+          "from": 0.3,
+          "to": 0.6
+        },
+        {
+          "colour": "#4E3C48",
+          "from": 0.6,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E4B734",
+        "cx": 0.5,
+        "cy": 0.21,
+        "w": 0.66,
+        "h": 0.27
+      },
+      "mascot": {
+        "colour": "#D8CDC3",
+        "cx": 0.49,
+        "cy": 0.56,
+        "w": 0.55,
+        "h": 0.59
+      },
+      "strip": "#628E9E",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeruby": {
+      "release": "2003-03-18",
+      "series": "main",
+      "shell": "#540908",
+      "clear": true,
+      "band": "#D7263D",
+      "name": "Pokémon Ruby",
+      "short": "Ruby",
+      "console": "gba",
+      "label": [
+        {
+          "colour": "#8A3A32",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#DAC153",
+        "cx": 0.49,
+        "cy": 0.46,
+        "w": 0.43,
+        "h": 0.56
+      },
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokesapphire": {
+      "release": "2003-03-18",
+      "series": "main",
+      "shell": "#0734B9",
+      "clear": true,
+      "band": "#2952CC",
+      "name": "Pokémon Sapphire",
+      "short": "Sapphire",
+      "console": "gba",
+      "label": [
+        {
+          "colour": "#154597",
+          "from": 0.0,
+          "to": 0.3
+        },
+        {
+          "colour": "#1C2A55",
+          "from": 0.3,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E8DB60",
+        "cx": 0.45,
+        "cy": 0.44,
+        "w": 0.57,
+        "h": 0.59
+      },
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokefirered": {
+      "release": "2004-09-09",
+      "series": "main",
+      "shell": "#9A3E40",
+      "clear": false,
+      "band": "#F2652C",
+      "name": "Pokémon FireRed",
+      "short": "FireRed",
+      "console": "gba",
+      "label": [
+        {
+          "colour": "#45281E",
+          "from": 0.0,
+          "to": 0.6
+        },
+        {
+          "colour": "#9A5E46",
+          "from": 0.6,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#C3B462",
+        "cx": 0.49,
+        "cy": 0.38,
+        "w": 0.53,
+        "h": 0.51
+      },
+      "confidence": "high (colour), low (translucency)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeleafgreen": {
+      "release": "2004-09-09",
+      "series": "main",
+      "shell": "#0B6A24",
+      "clear": false,
+      "band": "#6CC04A",
+      "name": "Pokémon LeafGreen",
+      "short": "LeafGreen",
+      "console": "gba",
+      "label": [
+        {
+          "colour": "#44602A",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#979624",
+        "cx": 0.49,
+        "cy": 0.38,
+        "w": 0.53,
+        "h": 0.51
+      },
+      "confidence": "high (colour), low (translucency)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeemerald": {
+      "release": "2005-05-01",
+      "series": "main",
+      "shell": "#0E481B",
+      "clear": true,
+      "band": "#1FA36B",
+      "name": "Pokémon Emerald",
+      "short": "Emerald",
+      "console": "gba",
+      "label": [
+        {
+          "colour": "#2E7364",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#BEB26D",
+        "cx": 0.49,
+        "cy": 0.41,
+        "w": 0.58,
+        "h": 0.59
+      },
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokestadium": {
+      "release": "2000-02-29",
+      "series": "side",
+      "shell": "#9B9D9D",
+      "band": "#5B6B82",
+      "name": "Pokémon Stadium",
+      "short": "Stadium",
+      "console": "n64",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#647383",
+          "from": 0.0,
+          "to": 0.1
+        },
+        {
+          "colour": "#BE162C",
+          "from": 0.1,
+          "to": 0.4
+        },
+        {
+          "colour": "#221C1E",
+          "from": 0.4,
+          "to": 0.6
+        },
+        {
+          "colour": "#DDDDD0",
+          "from": 0.6,
+          "to": 0.7
+        },
+        {
+          "colour": "#781C0F",
+          "from": 0.7,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#D7BE63",
+        "cx": 0.51,
+        "cy": 0.21,
+        "w": 0.84,
+        "h": 0.37
+      },
+      "mascot": {
+        "colour": "#813921",
+        "cx": 0.51,
+        "cy": 0.55,
+        "w": 0.93,
+        "h": 0.28
+      },
+      "strip": "#FFFFFF",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokestadium2": {
+      "release": "2001-03-26",
+      "series": "side",
+      "shell": "#AD974A",
+      "band": "#5B6B82",
+      "name": "Pokémon Stadium 2",
+      "short": "Stad. 2",
+      "console": "n64",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#727F74",
+          "from": 0.0,
+          "to": 0.2
+        },
+        {
+          "colour": "#D6524B",
+          "from": 0.2,
+          "to": 0.4
+        },
+        {
+          "colour": "#6C827F",
+          "from": 0.4,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E3D46B",
+        "cx": 0.51,
+        "cy": 0.28,
+        "w": 0.85,
+        "h": 0.44
+      },
+      "mascot": {
+        "colour": "#D0CFBC",
+        "cx": 0.51,
+        "cy": 0.72,
+        "w": 0.85,
+        "h": 0.44
+      },
+      "strip": "#FFFFFF",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokecolosseum": {
+      "release": "2004-03-22",
+      "series": "side",
+      "shell": "",
+      "band": "#5B6B82",
+      "name": "Pokémon Colosseum",
+      "short": "Colo",
+      "console": "gc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#000000",
+          "from": 0.0,
+          "to": 0.08
+        },
+        {
+          "colour": "#7E8085",
+          "from": 0.08,
+          "to": 0.42
+        },
+        {
+          "colour": "#CB2228",
+          "from": 0.42,
+          "to": 0.62
+        },
+        {
+          "colour": "#68698F",
+          "from": 0.62,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#EE1F26",
+        "cx": 0.5,
+        "cy": 0.52,
+        "w": 0.8,
+        "h": 0.2
+      },
+      "mascot": {
+        "colour": "#8C9BB4",
+        "cx": 0.52,
+        "cy": 0.78,
+        "w": 0.35,
+        "h": 0.33
+      },
+      "disc": {
+        "face": "#171810",
+        "hub": "#E8E8E8",
+        "logo": "#76363F"
+      },
+      "case": "#111111",
+      "confidence": "medium (cover), low (disc face)",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokeboxrs": {
+      "release": "2004-07-12",
+      "series": "side",
+      "shell": "",
+      "band": "#5B6B82",
+      "name": "Pokémon Box: Ruby & Sapphire",
+      "short": "Box",
+      "console": "gc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#000000",
+          "from": 0.0,
+          "to": 0.07
+        },
+        {
+          "colour": "#F9D6B9",
+          "from": 0.07,
+          "to": 0.55
+        },
+        {
+          "colour": "#045197",
+          "from": 0.55,
+          "to": 0.8
+        },
+        {
+          "colour": "#F03D29",
+          "from": 0.8,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#CAB778",
+        "cx": 0.5,
+        "cy": 0.5,
+        "w": 0.6,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F03D29",
+        "cx": 0.5,
+        "cy": 0.25,
+        "w": 0.5,
+        "h": 0.25
+      },
+      "disc": {
+        "face": "#F0F0F0",
+        "hub": "#E8E8E8",
+        "logo": "#83817F"
+      },
+      "case": "#111111",
+      "confidence": "medium (cover), low (disc face)",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokexd": {
+      "release": "2005-10-03",
+      "series": "side",
+      "shell": "",
+      "band": "#5B6B82",
+      "name": "Pokémon XD: Gale of Darkness",
+      "short": "XD",
+      "console": "gc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#000000",
+          "from": 0.0,
+          "to": 0.08
+        },
+        {
+          "colour": "#3E4B96",
+          "from": 0.08,
+          "to": 0.7
+        },
+        {
+          "colour": "#0A0C10",
+          "from": 0.7,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#EFE17A",
+        "cx": 0.5,
+        "cy": 0.81,
+        "w": 0.8,
+        "h": 0.22
+      },
+      "mascot": {
+        "colour": "#485494",
+        "cx": 0.55,
+        "cy": 0.4,
+        "w": 0.7,
+        "h": 0.5
+      },
+      "disc": {
+        "face": "#2A2060",
+        "hub": "#E8E8E8",
+        "logo": "#E8D040"
+      },
+      "case": "#111111",
+      "confidence": "medium (cover), low (disc face)",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokepinball": {
+      "release": "1999-06-28",
+      "series": "side",
+      "shell": "#303341",
+      "band": "",
+      "name": "Pokémon Pinball",
+      "short": "Pinball",
+      "console": "gbc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#E6CA00",
+          "from": 0.0,
+          "to": 0.7
+        },
+        {
+          "colour": "#E5D3C0",
+          "from": 0.7,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#C8302A",
+        "cx": 0.6,
+        "cy": 0.56,
+        "w": 0.63,
+        "h": 0.75
+      },
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "poketcg": {
+      "release": "2000-04-10",
+      "series": "side",
+      "shell": "#1B1F22",
+      "band": "",
+      "name": "Pokémon Trading Card Game",
+      "short": "TCG",
+      "console": "gbc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#0E1B4C",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F5DB51",
+        "cx": 0.53,
+        "cy": 0.33,
+        "w": 0.72,
+        "h": 0.46
+      },
+      "mascot": {
+        "colour": "#C0250A",
+        "cx": 0.51,
+        "cy": 0.34,
+        "w": 0.24,
+        "h": 0.24
+      },
+      "strip": "#1B1F22",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokepuzzlechallenge": {
+      "release": "2000-09-25",
+      "series": "side",
+      "shell": "#8A8C8E",
+      "band": "",
+      "name": "Pokémon Puzzle Challenge",
+      "short": "Puzzle",
+      "console": "gbc",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#E8E4D8",
+          "from": 0.0,
+          "to": 0.45
+        },
+        {
+          "colour": "#6E807E",
+          "from": 0.45,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F5CE13",
+        "cx": 0.52,
+        "cy": 0.2,
+        "w": 0.83,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#4E8EC8",
+        "cx": 0.45,
+        "cy": 0.65,
+        "w": 0.4,
+        "h": 0.3
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "poketcg2": {
+      "release": "2001-03-28",
+      "series": "side",
+      "shell": "#797978",
+      "band": "",
+      "name": "Pokémon Card GB2",
+      "short": "Card GB2",
+      "console": "gbc",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#111614",
+          "from": 0.0,
+          "to": 0.75
+        },
+        {
+          "colour": "#A88A52",
+          "from": 0.75,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F2D77E",
+        "cx": 0.6,
+        "cy": 0.8,
+        "w": 0.72,
+        "h": 0.41
+      },
+      "mascot": {
+        "colour": "#B0402A",
+        "cx": 0.63,
+        "cy": 0.32,
+        "w": 0.53,
+        "h": 0.44
+      },
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokepinballrs": {
+      "release": "2003-08-25",
+      "series": "side",
+      "shell": "#3D4548",
+      "band": "",
+      "name": "Pokémon Pinball: Ruby & Sapphire",
+      "short": "Pinball",
+      "console": "gba",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#A02E2B",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#EED58A",
+        "cx": 0.44,
+        "cy": 0.56,
+        "w": 0.37,
+        "h": 0.67
+      },
+      "mascot": {
+        "colour": "#E8C838",
+        "cx": 0.46,
+        "cy": 0.22,
+        "w": 0.34,
+        "h": 0.3
+      },
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokemdred": {
+      "release": "2006-09-18",
+      "series": "side",
+      "shell": "#2D2C32",
+      "band": "",
+      "name": "Pokémon Mystery Dungeon: Red Rescue Team",
+      "short": "MD Red",
+      "console": "gba",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#9D2A28",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E6CF3A",
+        "cx": 0.49,
+        "cy": 0.4,
+        "w": 0.48,
+        "h": 0.51
+      },
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokesnap": {
+      "release": "1999-06-30",
+      "series": "side",
+      "shell": "#9B9D9D",
+      "band": "",
+      "name": "Pokémon Snap",
+      "short": "Snap",
+      "console": "n64",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#D9D6C0",
+          "from": 0.0,
+          "to": 0.2
+        },
+        {
+          "colour": "#CE3F18",
+          "from": 0.2,
+          "to": 0.45
+        },
+        {
+          "colour": "#3E3228",
+          "from": 0.45,
+          "to": 0.75
+        },
+        {
+          "colour": "#C84820",
+          "from": 0.75,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#CC3D15",
+        "cx": 0.48,
+        "cy": 0.26,
+        "w": 0.91,
+        "h": 0.43
+      },
+      "mascot": {
+        "colour": "#D8B838",
+        "cx": 0.4,
+        "cy": 0.62,
+        "w": 0.43,
+        "h": 0.36
+      },
+      "strip": "#FFFFFF",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokepuzzleleague": {
+      "release": "2000-09-25",
+      "series": "side",
+      "shell": "#A0A4AC",
+      "band": "",
+      "name": "Pokémon Puzzle League",
+      "short": "Puzzle",
+      "console": "n64",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#B09AA8",
+          "from": 0.0,
+          "to": 0.35
+        },
+        {
+          "colour": "#DFDBD1",
+          "from": 0.35,
+          "to": 0.75
+        },
+        {
+          "colour": "#9A8A78",
+          "from": 0.75,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E6D775",
+        "cx": 0.51,
+        "cy": 0.21,
+        "w": 0.85,
+        "h": 0.37
+      },
+      "mascot": {
+        "colour": "#F0E161",
+        "cx": 0.53,
+        "cy": 0.63,
+        "w": 0.38,
+        "h": 0.24
+      },
+      "strip": "#FFFFFF",
+      "confidence": "high (shell), medium (label)",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokechannel": {
+      "release": "2003-07-18",
+      "series": "side",
+      "shell": "",
+      "band": "",
+      "name": "Pokémon Channel",
+      "short": "Channel",
+      "console": "gc",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#060F11",
+          "from": 0.0,
+          "to": 0.07
+        },
+        {
+          "colour": "#3F78B3",
+          "from": 0.07,
+          "to": 0.5
+        },
+        {
+          "colour": "#EFD047",
+          "from": 0.5,
+          "to": 0.75
+        },
+        {
+          "colour": "#A9BF55",
+          "from": 0.75,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#DBB84F",
+        "cx": 0.5,
+        "cy": 0.2,
+        "w": 0.7,
+        "h": 0.2
+      },
+      "mascot": {
+        "colour": "#EFD046",
+        "cx": 0.2,
+        "cy": 0.55,
+        "w": 0.3,
+        "h": 0.4
+      },
+      "disc": {
+        "face": "#F3D13A",
+        "hub": "#E8E8E8",
+        "logo": "#2A4A9A"
+      },
+      "case": "#111111",
+      "confidence": "medium (cover), low (disc face)",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokepartymini": {
+      "release": "2001-11-16",
+      "series": "side",
+      "shell": "#8A8486",
+      "band": "",
+      "name": "Pokémon Party mini",
+      "short": "Party",
+      "console": "mini",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#F8FC50",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E03C78",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F0D030",
+        "cx": 0.4,
+        "cy": 0.7,
+        "w": 0.4,
+        "h": 0.4
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokepinballmini": {
+      "release": "2001-11-16",
+      "series": "side",
+      "shell": "#8A8486",
+      "band": "",
+      "name": "Pokémon Pinball mini",
+      "short": "Pinball",
+      "console": "mini",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#C6DA3B",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#C8302A",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F0F0F0",
+        "cx": 0.3,
+        "cy": 0.65,
+        "w": 0.3,
+        "h": 0.4
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokepuzzlemini": {
+      "release": "2001-11-16",
+      "series": "side",
+      "shell": "#8A8486",
+      "band": "",
+      "name": "Pokémon Puzzle Collection",
+      "short": "Puzzle",
+      "console": "mini",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#D69540",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#EF8A2A",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F0D030",
+        "cx": 0.25,
+        "cy": 0.75,
+        "w": 0.4,
+        "h": 0.35
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokezanycards": {
+      "release": "2002-01-01",
+      "series": "side",
+      "shell": "#8A8486",
+      "band": "",
+      "name": "Pokémon Zany Cards",
+      "short": "Zany",
+      "console": "mini",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#F2E3A0",
+          "from": 0.0,
+          "to": 0.7
+        },
+        {
+          "colour": "#9A6843",
+          "from": 0.7,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#2A5AB0",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#E8D8A8",
+        "cx": 0.3,
+        "cy": 0.65,
+        "w": 0.4,
+        "h": 0.35
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokediamond": {
+      "release": "2007-04-22",
+      "series": "main",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Diamond",
+      "short": "Diamond",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#232838",
+          "from": 0.17,
+          "to": 0.5
+        },
+        {
+          "colour": "#1C6AA8",
+          "from": 0.5,
+          "to": 0.7
+        },
+        {
+          "colour": "#2E3560",
+          "from": 0.7,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F3CB69",
+        "cx": 0.53,
+        "cy": 0.38,
+        "w": 0.81,
+        "h": 0.43
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokepearl": {
+      "release": "2007-04-22",
+      "series": "main",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Pearl",
+      "short": "Pearl",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#7A3E50",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F7CB66",
+        "cx": 0.53,
+        "cy": 0.39,
+        "w": 0.86,
+        "h": 0.44
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeplatinum": {
+      "release": "2009-03-22",
+      "series": "main",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Platinum",
+      "short": "Platinum",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#3A3A44",
+          "from": 0.17,
+          "to": 0.5
+        },
+        {
+          "colour": "#C6C3C6",
+          "from": 0.5,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E8B920",
+        "cx": 0.56,
+        "cy": 0.4,
+        "w": 0.87,
+        "h": 0.43
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeheartgold": {
+      "release": "2010-03-14",
+      "series": "main",
+      "shell": "#1E1C1C",
+      "band": "",
+      "name": "Pokémon HeartGold",
+      "short": "HG",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#C8AA62",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E2CB74",
+        "cx": 0.52,
+        "cy": 0.4,
+        "w": 0.79,
+        "h": 0.43
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokesoulsilver": {
+      "release": "2010-03-14",
+      "series": "main",
+      "shell": "#1E1C1C",
+      "band": "",
+      "name": "Pokémon SoulSilver",
+      "short": "SS",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#9296A0",
+          "from": 0.17,
+          "to": 0.5
+        },
+        {
+          "colour": "#5E6878",
+          "from": 0.5,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#DDD29C",
+        "cx": 0.53,
+        "cy": 0.46,
+        "w": 0.77,
+        "h": 0.43
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeblack": {
+      "release": "2011-03-06",
+      "series": "main",
+      "shell": "#1E1C1C",
+      "band": "",
+      "name": "Pokémon Black",
+      "short": "Black",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#332D2A",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#EDD988",
+        "cx": 0.53,
+        "cy": 0.4,
+        "w": 0.77,
+        "h": 0.48
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokewhite": {
+      "release": "2011-03-06",
+      "series": "main",
+      "shell": "#1E1C1C",
+      "band": "",
+      "name": "Pokémon White",
+      "short": "White",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#F4F4F6",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E0C96A",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.8,
+        "h": 0.41
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeblack2": {
+      "release": "2012-10-07",
+      "series": "main",
+      "shell": "#1E1C1C",
+      "band": "",
+      "name": "Pokémon Black 2",
+      "short": "Black 2",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#354CAD",
+          "from": 0.17,
+          "to": 0.35
+        },
+        {
+          "colour": "#151012",
+          "from": 0.35,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E3D49A",
+        "cx": 0.56,
+        "cy": 0.45,
+        "w": 0.81,
+        "h": 0.42
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokewhite2": {
+      "release": "2012-10-07",
+      "series": "main",
+      "shell": "#1E1C1C",
+      "band": "",
+      "name": "Pokémon White 2",
+      "short": "White 2",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#FFBCA8",
+          "from": 0.17,
+          "to": 0.35
+        },
+        {
+          "colour": "#F5F4F5",
+          "from": 0.35,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#FFD267",
+        "cx": 0.53,
+        "cy": 0.49,
+        "w": 0.81,
+        "h": 0.5
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokedash": {
+      "release": "2006-03-13",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Dash",
+      "short": "Dash",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#175CAC",
+          "from": 0.17,
+          "to": 0.35
+        },
+        {
+          "colour": "#7593A1",
+          "from": 0.35,
+          "to": 0.6
+        },
+        {
+          "colour": "#A6AC44",
+          "from": 0.6,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F2C678",
+        "cx": 0.51,
+        "cy": 0.42,
+        "w": 0.74,
+        "h": 0.36
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokemdblue": {
+      "release": "2006-09-18",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Mystery Dungeon: Blue Rescue Team",
+      "short": "MD Blue",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#2A4BA0",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E8D040",
+        "cx": 0.5,
+        "cy": 0.37,
+        "w": 0.87,
+        "h": 0.42
+      },
+      "strip": "#F2F2F0",
+      "confidence": "high",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeranger": {
+      "release": "2006-10-30",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Ranger",
+      "short": "Ranger",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#F5D070",
+          "from": 0.17,
+          "to": 0.3
+        },
+        {
+          "colour": "#1F4A80",
+          "from": 0.3,
+          "to": 0.55
+        },
+        {
+          "colour": "#EFA860",
+          "from": 0.55,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#FDE450",
+        "cx": 0.47,
+        "cy": 0.32,
+        "w": 0.67,
+        "h": 0.36
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokemdtime": {
+      "release": "2008-04-20",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Mystery Dungeon: Explorers of Time",
+      "short": "MD Time",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#729BC8",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E8D040",
+        "cx": 0.49,
+        "cy": 0.38,
+        "w": 0.85,
+        "h": 0.43
+      },
+      "strip": "#F2F2F0",
+      "confidence": "high",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokemddarkness": {
+      "release": "2008-04-20",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Mystery Dungeon: Explorers of Darkness",
+      "short": "MD Dark",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#C83020",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E8D040",
+        "cx": 0.5,
+        "cy": 0.38,
+        "w": 0.87,
+        "h": 0.43
+      },
+      "strip": "#F2F2F0",
+      "confidence": "high",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokerangersoa": {
+      "release": "2008-11-10",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Ranger: Shadows of Almia",
+      "short": "Almia",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#C9AB5D",
+          "from": 0.17,
+          "to": 0.4
+        },
+        {
+          "colour": "#8A7040",
+          "from": 0.4,
+          "to": 0.6
+        },
+        {
+          "colour": "#A0885A",
+          "from": 0.6,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#DDCD99",
+        "cx": 0.49,
+        "cy": 0.38,
+        "w": 0.71,
+        "h": 0.41
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "poketrozei": {
+      "release": "2006-06-05",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Trozei!",
+      "short": "Trozei",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#EEEEF4",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#C1A852",
+        "cx": 0.53,
+        "cy": 0.41,
+        "w": 0.81,
+        "h": 0.49
+      },
+      "mascot": {
+        "colour": "#E8C43A",
+        "cx": 0.47,
+        "cy": 0.29,
+        "w": 0.69,
+        "h": 0.24
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokemdsky": {
+      "release": "2009-10-12",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Mystery Dungeon: Explorers of Sky",
+      "short": "MD Sky",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#58A845",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E8D040",
+        "cx": 0.5,
+        "cy": 0.38,
+        "w": 0.87,
+        "h": 0.43
+      },
+      "strip": "#F2F2F0",
+      "confidence": "high",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokerangergs": {
+      "release": "2010-10-04",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Ranger: Guardian Signs",
+      "short": "G. Signs",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#F2D2AE",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#EEDC7A",
+        "cx": 0.52,
+        "cy": 0.35,
+        "w": 0.61,
+        "h": 0.28
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokeconquest": {
+      "release": "2012-06-18",
+      "series": "side",
+      "shell": "#2E2E30",
+      "band": "",
+      "name": "Pokémon Conquest",
+      "short": "Conquest",
+      "console": "nds",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#C8B23A",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E9DE4C",
+        "cx": 0.57,
+        "cy": 0.37,
+        "w": 0.73,
+        "h": 0.42
+      },
+      "strip": "#F2F2F0",
+      "confidence": "medium",
+      "source": "Bulbagarden Archives cartridge photo"
+    },
+    "pokepuzzlemini2": {
+      "release": "2002-04-26",
+      "series": "side",
+      "band": "",
+      "name": "Pokémon Puzzle Collection Vol. 2",
+      "short": "Puz. 2",
+      "console": "mini",
+      "shell": "#8A8486",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#EFF3FB",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#D54F2C",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F0D030",
+        "cx": 0.3,
+        "cy": 0.75,
+        "w": 0.4,
+        "h": 0.35
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokeracemini": {
+      "release": "2002-07-19",
+      "series": "side",
+      "band": "",
+      "name": "Pokémon Race mini",
+      "short": "Race",
+      "console": "mini",
+      "shell": "#8A8486",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#1DA3E8",
+          "from": 0.0,
+          "to": 0.8
+        },
+        {
+          "colour": "#B5482E",
+          "from": 0.8,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E83A2A",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F0D030",
+        "cx": 0.25,
+        "cy": 0.7,
+        "w": 0.4,
+        "h": 0.4
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "poketetrismini": {
+      "release": "2002-12-14",
+      "series": "side",
+      "band": "",
+      "name": "Pokémon Shock Tetris",
+      "short": "Tetris",
+      "console": "mini",
+      "shell": "#8A8486",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#DC292C",
+          "from": 0.0,
+          "to": 0.55
+        },
+        {
+          "colour": "#414146",
+          "from": 0.55,
+          "to": 0.85
+        },
+        {
+          "colour": "#223465",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F0D030",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F0D030",
+        "cx": 0.2,
+        "cy": 0.65,
+        "w": 0.3,
+        "h": 0.3
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokesodateyasan": {
+      "release": "2002-08-02",
+      "series": "side",
+      "band": "",
+      "name": "Pokémon Sodateyasan mini",
+      "short": "Sodate",
+      "console": "mini",
+      "shell": "#8A8486",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#F0A0B8",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E03C78",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "confidence": "very low",
+      "source": ""
+    },
+    "pokepichubros": {
+      "release": "2002-03-21",
+      "series": "side",
+      "band": "",
+      "name": "Pichu Bros. mini",
+      "short": "Pichu",
+      "console": "mini",
+      "shell": "#8A8486",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#B37D84",
+          "from": 0.0,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#DEC975",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F0D030",
+        "cx": 0.35,
+        "cy": 0.65,
+        "w": 0.35,
+        "h": 0.35
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "poketogepi": {
+      "release": "2002-10-18",
+      "series": "side",
+      "band": "",
+      "name": "Togepi no Daibouken",
+      "short": "Togepi",
+      "console": "mini",
+      "shell": "#8A8486",
+      "clear": true,
+      "label": [
+        {
+          "colour": "#043A91",
+          "from": 0.0,
+          "to": 0.75
+        },
+        {
+          "colour": "#FD6F33",
+          "from": 0.75,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#F43754",
+        "cx": 0.5,
+        "cy": 0.4,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#F8F0E0",
+        "cx": 0.25,
+        "cy": 0.65,
+        "w": 0.3,
+        "h": 0.35
+      },
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    },
+    "pokeasobikata": {
+      "release": "2011-08-11",
+      "series": "side",
+      "band": "",
+      "name": "Pokémon Card Game: How to Play DS (Asobikata DS)",
+      "short": "Asobikata",
+      "console": "nds",
+      "shell": "#2E2E30",
+      "clear": false,
+      "label": [
+        {
+          "colour": "#F2F2F0",
+          "from": 0.0,
+          "to": 0.17
+        },
+        {
+          "colour": "#F6F2EB",
+          "from": 0.17,
+          "to": 0.85
+        },
+        {
+          "colour": "#F2F2F0",
+          "from": 0.85,
+          "to": 1.0
+        }
+      ],
+      "title": {
+        "colour": "#E8D040",
+        "cx": 0.52,
+        "cy": 0.15,
+        "w": 0.85,
+        "h": 0.3
+      },
+      "mascot": {
+        "colour": "#4F3125",
+        "cx": 0.46,
+        "cy": 0.65,
+        "w": 0.51,
+        "h": 0.5
+      },
+      "strip": "#F2F2F0",
+      "confidence": "low",
+      "source": "Bulbagarden Archives box art"
+    }
   }
 }

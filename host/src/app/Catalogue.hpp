@@ -32,8 +32,68 @@ struct AcceptedDisc {
     int ra_game = 0;
 };
 
+// How a game looks on the shelf (games.json "looks", keyed by game id; a row may stand there
+// before its game does). Colours are "#RRGGBB", empty when not known: the console's own then.
+// A part of a label, in fractions of the label (0,0 top left; 1,1 bottom right): a band runs
+// across it from `from` to `to`; a box has its centre and size.
+struct LookBand {
+    std::string colour;
+    double from = 0, to = 1;
+};
+struct LookBox {
+    std::string colour; // empty: none
+    double cx = 0.5, cy = 0.5, w = 0, h = 0;
+};
+struct GameLook {
+    std::string shell;     // the real cartridge plastic, or a GameCube disc's face
+    std::string back;      // a two-coloured shell's second half, else empty
+    std::string band;      // the label's colour band (the app's own colour for the game)
+    bool clear = false;    // translucent plastic
+    std::string release;   // "YYYY-MM-DD", the first release in the dump's region
+    bool main_series = false;
+    // The real label as flat colours (no art): its bands top to bottom, where the title stands and
+    // in which colour, one block of the mascot's colour, the plastic or strip below the label.
+    std::vector<LookBand> label;
+    LookBox title, mascot;
+    std::string strip;
+    // A GameCube game: the disc's printed face, its hub and its logo colour; the case.
+    std::string disc_face, disc_hub, disc_logo, case_colour;
+    std::string name, short_name, console; // for a game not in the catalogue yet
+    std::string confidence;                // how sure the colours are (from the photos, or not)
+};
+// The colour of the label's widest band ("" without bands): a spine's colour.
+std::string main_label_colour(const GameLook& look);
+// WCAG contrast of two "#RRGGBB" colours (1 when either is not one).
+double colour_contrast(const std::string& a, const std::string& b);
+// The colours under the title: the bands across the middle half of its box, and the mascot block
+// where the box overlaps it.
+std::vector<std::string> colours_under_title(const GameLook& look);
+// The ink the title is printed in: the data's title colour where it stands out (3:1) from every
+// colour under it; else dark or light, whichever stands out more. Where neither does against all
+// of them (a light band beside a dark block), the title stands on a plate of the band's colour
+// under its middle. `outline`: still under 4.5:1, so it gets a thin edge in the other ink.
+struct TitleInk {
+    std::string colour;
+    bool outline = false;
+    std::string plate; // empty: none
+};
+inline constexpr const char* kLabelInkDark = "#3A2A31";
+inline constexpr const char* kLabelInkLight = "#FFFFFF";
+TitleInk title_ink(const GameLook& look);
+
+// A console the shelf has a board for (games.json "consoles", in shelf order).
+struct ConsoleInfo {
+    std::string id;         // "gb", "gbc", "gba", "n64", "gc", ...
+    std::string name;       // "Game Boy Advance"
+    std::string short_name; // "GBA"
+    std::string form;       // how its games are drawn: "gb", "gba", "n64", "disc", "ds", "mini"
+    std::string shell;      // the plain plastic of its games
+    bool clear = false;
+};
+
 struct CatalogGame {
     std::string id, title;
+    std::string short_name; // games.json "short": the name on a small label or a spine, when the title's is too long
     std::string platform;   // the system: "gb", "gba", "n64" or "gc"
     std::string console;    // the console it was made for, when it is not the system's own ("gbc"), else empty
     std::string core;       // "gambatte", "mgba", "mupen64plus_next", "dolphin"
@@ -45,6 +105,8 @@ struct CatalogGame {
     // A Super Game Boy enhanced cartridge that starts on mGBA in Super Game Boy mode when no
     // cable is plugged in (Red and Blue only; see super_game_boy_game).
     bool super_game_boy = false;
+    GameLook look;    // games.json "looks", with the console's plastic where the game's is not known
+    std::string form; // how it is drawn: its console's form ("gb", "gba", "n64", "disc", "ds", "mini")
     // A handheld's game (Game Boy or Game Boy Advance): a cartridge with saves, drawn on the stage.
     bool handheld() const { return platform == "gb" || platform == "gba"; }
     bool gba() const { return platform == "gba"; }
@@ -74,8 +136,16 @@ enum class DiscRa { Accepted, NotAccepted, Unknown };
 DiscRa disc_ra_state(const CatalogGame& game, const std::string& ra_hash);
 
 // Parses protocol/games.json. Entries without an id or an accepted dump are dropped; keys it
-// does not know are ignored.
+// does not know are ignored. Each game gets its look and its console's form.
 std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* err);
+// games.json "consoles", in shelf order (the built-in list when it has none).
+std::vector<ConsoleInfo> parse_consoles(const std::string& text);
+// games.json "looks": every row, keyed by game id, in file order.
+std::vector<std::pair<std::string, GameLook>> parse_looks(const std::string& text);
+// "#RRGGBB" (six hex digits after '#').
+bool valid_hex_colour(const std::string& s);
+// The console with this id, or one made up from the id (drawn as a Game Boy cartridge).
+ConsoleInfo console_info(const std::vector<ConsoleInfo>& consoles, const std::string& id);
 
 // Where a cartridge's ROM is: a file in the ROMs folder, or a file inside a .zip there.
 struct RomSource {
@@ -95,21 +165,24 @@ struct InstalledGame {
     bool folder_missing = false; // the ROMs folder is not there now: shown greyed, not playable
 };
 
-// The shelves of the cartridge row: one per console the player has games for, and All.
-enum class Shelf { All, GameBoy, GameBoyColor, GameBoyAdvance, Nintendo64, GameCube };
-constexpr int kShelfCount = 6;
+// The shelves of the cartridge row: All, and one per console the player has games for. A shelf
+// is a console id from games.json ("gb", "gbc", "gba", ...), or "all".
+using Shelf = std::string;
+inline const Shelf kShelfAll = "all";
 // The console a game stands with: its catalogue "console" when it has one, else its system.
 Shelf shelf_of(const CatalogGame& game);
-// As stored in config.json: "all", "gb", "gbc", "gba", "n64", "gc". Unknown: All.
-const char* shelf_id(Shelf s);
-Shelf shelf_from_id(const std::string& id);
-// The shelf tabs to show: All, then each console with at least one cartridge, in a fixed order.
-// Empty when the cartridges are of one console (or none): no tabs then.
-std::vector<Shelf> shelf_tabs(const std::vector<InstalledGame>& games);
+// A shelf id as kept in config.json: a short lower-case id, else All.
+Shelf clean_shelf_id(const std::string& id);
+// The shelf tabs to show: All, then each console with at least one cartridge, in the order of
+// `consoles` (consoles not in it after them, as first met). Empty when the cartridges are of one
+// console (or none): no tabs then.
+std::vector<Shelf> shelf_tabs(const std::vector<InstalledGame>& games, const std::vector<ConsoleInfo>& consoles);
 // The shelf shown: the chosen one when it has a tab, else All (the choice itself is kept).
-Shelf shown_shelf(Shelf chosen, const std::vector<Shelf>& tabs);
-// The cartridges on a shelf, as indices into `games`, in order.
-std::vector<int> shelf_games(const std::vector<InstalledGame>& games, Shelf shelf);
+Shelf shown_shelf(const Shelf& chosen, const std::vector<Shelf>& tabs);
+// The cartridges on a shelf, as indices into `games`, in shelf order: by console (the order of
+// `consoles`), then the main series before the other games, each by release date, then by
+// their place in the catalogue.
+std::vector<int> shelf_games(const std::vector<InstalledGame>& games, const Shelf& shelf, const std::vector<ConsoleInfo>& consoles);
 
 // "Pokémon Red Version" -> {"Pokémon", "Red"}; text after ':' and a trailing " Version" are dropped.
 struct CartLabel {

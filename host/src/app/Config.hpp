@@ -39,7 +39,7 @@ struct Config {
     bool fullscreen_whole = true; // a game shown alone: at a whole multiple of its picture (true) or as large as fits
     bool sgb_border = true;       // Red and Blue as a Super Game Boy: with its border (true), or the colours alone at 160x144
     bool center_reminder_off = false; // "Don't show again" on the Pokémon Center reminder before a GameCube game with a Game Boy Advance
-    std::string shelf = "all"; // the cartridge row's shelf: "all" or a console ("gb", "gbc", "gba", "n64", "gc")
+    std::string shelf = "all"; // the cartridge row's shelf: "all" or a console id of games.json ("gb", "gba", "gc", ...)
 };
 
 // Loads config.json. Returns false when onboarding is needed:
