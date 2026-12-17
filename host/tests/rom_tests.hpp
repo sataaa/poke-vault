@@ -473,7 +473,9 @@ inline void test_real_roms_folder() {
     printf("  %zu files, %zu games, %d not recognised, %.1f s\n", files.size(), games.size(), not_recognised,
            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     printf("  %d GameCube disc(s) waiting for DolphinTool, %d Game Boy Advance BIOS\n", discs, bioses);
-    CHECK(discs == 3 && bioses == 1); // Colosseum, XD, Box and the player's BIOS (in a .zip)
+    // Colosseum, XD, Box (and any other disc of the folder, such as one not in the catalogue yet) and the
+    // player's BIOS (in a .zip).
+    CHECK(discs >= 3 && bioses == 1);
     CHECK(games.size() == cartridges); // the user's folder holds every supported cartridge game
     const auto carts = app::carts_from(dir, entries, catalog, false);
     CHECK(carts.size() == cartridges);

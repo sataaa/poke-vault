@@ -352,7 +352,7 @@ inline void test_discs_without_dolphin() {
         auto carts = app::carts_from(dir, scanner.view().files, catalog, false);
         CHECK(carts.size() == 1 && carts[0].game.id == "pokered");
         bool gc_shelf = false;
-        for (app::Shelf s : app::shelf_tabs(carts)) gc_shelf = gc_shelf || s == app::Shelf::GameCube;
+        for (const app::Shelf& s : app::shelf_tabs(carts, app::parse_consoles(""))) gc_shelf = gc_shelf || s == "gc";
         CHECK(!gc_shelf);
         std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the folder is watched: still waiting
         CHECK(find(scanner, colo_path).problem == "pending");

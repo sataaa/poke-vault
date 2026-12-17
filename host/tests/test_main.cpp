@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "app/Catalogue.hpp"
+#include "app/ShelfLayout.hpp"
 #include "app/Config.hpp"
 #include "app/DexPictures.hpp"
 #include "app/N64Stage.hpp"
@@ -76,6 +77,17 @@ static const char* g_test = "";
         if (!(cond)) {                                                                     \
             g_failed++;                                                                    \
             printf("  FAIL %s:%d [%s] %s\n", __FILE__, __LINE__, g_test, #cond);           \
+        }                                                                                  \
+    } while (0)
+
+// CHECK, naming what it was about when it fails.
+#define CHECK_MSG(cond, what)                                                              \
+    do {                                                                                   \
+        g_checks++;                                                                        \
+        if (!(cond)) {                                                                     \
+            g_failed++;                                                                    \
+            printf("  FAIL %s:%d [%s] %s (%s)\n", __FILE__, __LINE__, g_test, #cond,       \
+                   std::string(what).c_str());                                             \
         }                                                                                  \
     } while (0)
 
@@ -176,42 +188,363 @@ static void test_cart_label() {
     CHECK(app::cart_label("Pok\xC3\xA9mon Crystal Version").name == "Crystal");
 }
 
+// How each game looks on the shelf (games.json "looks"): every game has its real shell colour and
+// its label colour as valid hex, a release date and a series; rows wait there for the games to come.
+// Each looks entry's "source", by id.
+static std::vector<std::pair<std::string, std::string>> root_looks_sources(const std::string& text) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::string err;
+    const app::Json root = app::Json::parse(text, &err);
+    for (const auto& [id, l] : root["looks"].members()) out.emplace_back(id, l["source"].as_string(""));
+    return out;
+}
+
+static void test_shelf_looks() {
+    std::string err;
+    const std::string text = platform::read_text(games_json_path);
+    const auto catalog = app::parse_games_json(text, &err);
+    const auto looks = app::parse_looks(text);
+    CHECK(err.empty() && !catalog.empty());
+    auto row = [&](const std::string& id) -> const app::GameLook* {
+        for (const auto& [lid, l] : looks)
+            if (lid == id) return &l;
+        return nullptr;
+    };
+    auto date = [](const std::string& d) {
+        if (d.size() != 10 || d[4] != '-' || d[7] != '-') return false;
+        for (size_t i = 0; i < d.size(); i++)
+            if (i != 4 && i != 7 && !std::isdigit((unsigned char)d[i])) return false;
+        return true;
+    };
+    for (const auto& g : catalog) {
+        const app::GameLook* l = row(g.id);
+        CHECK_MSG(l != nullptr, g.id);
+        if (!l) continue;
+        // The parsed game always has a shell (its own, or its console's for a disc of unknown face).
+        CHECK_MSG(app::valid_hex_colour(g.look.shell), g.id);
+        CHECK_MSG(app::valid_hex_colour(l->band), g.id);
+        CHECK_MSG(date(l->release), g.id);
+        if (!g.gamecube()) CHECK_MSG(app::valid_hex_colour(l->shell), g.id); // a cartridge's own colour is known
+    }
+    // Every row's colours are hex or empty (a game still to come), and its date valid.
+    for (const auto& [id, l] : looks) {
+        CHECK_MSG(date(l.release), id);
+        for (const std::string* c : {&l.shell, &l.back, &l.band}) CHECK_MSG(c->empty() || app::valid_hex_colour(*c), id);
+    }
+    // Bad values are dropped, not kept.
+    CHECK(!app::valid_hex_colour("#12345") && !app::valid_hex_colour("123456") && !app::valid_hex_colour("#12345G"));
+    CHECK(app::valid_hex_colour("#a1B2c3"));
+    const auto odd = app::parse_looks("{\"looks\":{\"x\":{\"shell\":\"red\",\"band\":\"#FF0000\"}}}");
+    CHECK(odd.size() == 1 && odd[0].second.shell.empty() && odd[0].second.band == "#FF0000");
+    // The facts behind the colours: the translucent shells, Stadium 2's two halves, the main series.
+    auto look = [&](const std::string& id) {
+        for (const auto& g : catalog)
+            if (g.id == id) return g.look;
+        return app::GameLook{};
+    };
+    for (const char* id : {"pokecrystal", "pokeruby", "pokesapphire", "pokeemerald"}) CHECK_MSG(look(id).clear, id);
+    // FireRed and LeafGreen are frosted: drawn opaque.
+    for (const char* id : {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokestadium", "pokestadium2", "pokefirered", "pokeleafgreen"})
+        CHECK_MSG(!look(id).clear, id);
+    CHECK(look("pokestadium2").back.empty() && look("pokestadium2").shell == "#AD974A");
+    // The labels from the photos: bands, title, mascot block; DS cards dark grey with white strips.
+    CHECK(look("pokered").label.size() == 2 && look("pokered").title.colour == "#D6C53A" && !look("pokered").mascot.colour.empty());
+    CHECK(app::main_label_colour(look("pokered")) == "#C07A4C" && app::main_label_colour(app::GameLook{}).empty());
+    for (const auto& [id, l] : looks)
+        if (l.console == "nds") {
+            CHECK_MSG(l.shell == "#2E2E30" || l.shell == "#1E1C1C", id);
+            CHECK_MSG(l.label.size() >= 3 && l.label.front().colour == "#F2F2F0" && l.label.back().colour == "#F2F2F0", id);
+        }
+    CHECK(row("pokemddarkness") && row("pokemddarkness")->label[1].colour == "#C83020");
+    CHECK(row("pokemdsky") && row("pokemdsky")->label[1].colour == "#58A845");
+    CHECK(row("pokepinball") && row("pokepinball")->shell == "#303341" && row("poketcg") && row("poketcg")->shell == "#1B1F22");
+    CHECK(look("pokecrystal").shell == "#628E9E");
+    // Every looks entry as written is valid: colours are hex, fractions 0..1, bands run downwards,
+    // and so none was dropped on reading; each carries how sure it is and its source.
+    {
+        std::string jerr;
+        const app::Json root = app::Json::parse(text, &jerr);
+        CHECK(jerr.empty());
+        int entries = 0;
+        auto frac = [](const app::Json& v) { return v.is_number() && v.as_number(-1) >= 0 && v.as_number(-1) <= 1; };
+        for (const auto& [id, l] : root["looks"].members()) {
+            entries++;
+            for (const char* key : {"shell", "back", "band", "strip", "case"})
+                CHECK_MSG(!l[key].is_string() || l[key].as_string().empty() || app::valid_hex_colour(l[key].as_string()), id + " " + key);
+            for (const app::Json& b : l["label"].items())
+                CHECK_MSG(app::valid_hex_colour(b["colour"].as_string()) && frac(b["from"]) && frac(b["to"]) && b["from"].as_number() < b["to"].as_number(), id);
+            for (const char* key : {"title", "mascot"}) {
+                if (!l[key].is_object()) continue;
+                CHECK_MSG(app::valid_hex_colour(l[key]["colour"].as_string()), id + " " + key);
+                for (const char* f : {"cx", "cy", "w", "h"}) CHECK_MSG(frac(l[key][f]), id + " " + key + " " + f);
+            }
+            if (l["disc"].is_object())
+                for (const char* key : {"face", "hub", "logo"}) CHECK_MSG(app::valid_hex_colour(l["disc"][key].as_string()), id + " disc");
+            const app::GameLook* parsed = row(id);
+            CHECK_MSG(parsed && parsed->label.size() == l["label"].items().size(), id);
+            if (!l["label"].items().empty()) {
+                CHECK_MSG(!l["confidence"].as_string().empty() && !l["short"].as_string().empty(), id);
+                // A source photo for all but the one with none (its colours are a guess, said so).
+                CHECK_MSG(!l["source"].as_string().empty() || l["confidence"].as_string() == "very low", id);
+                CHECK_MSG(!l["console"].as_string().empty() && !l["name"].as_string().empty(), id);
+            }
+        }
+        CHECK(entries >= 55);
+    }
+    // Every label's title stands out: its ink at 3:1 at least against every band under the middle of
+    // its box and the mascot block where the box overlaps it (or against its plate where it has one),
+    // with an outline under 4.5:1.
+    for (const auto& [id, l] : looks) {
+        if (l.label.empty()) continue;
+        const app::TitleInk ink = app::title_ink(l);
+        const std::vector<std::string> under = ink.plate.empty() ? app::colours_under_title(l) : std::vector<std::string>{ink.plate};
+        CHECK_MSG(!under.empty() && app::valid_hex_colour(ink.colour), id);
+        double worst = 21;
+        for (const std::string& u : under) worst = std::min(worst, app::colour_contrast(ink.colour, u));
+        CHECK_MSG(worst >= 3, id + " " + std::to_string(worst));
+        CHECK_MSG(ink.outline == (worst < 4.5), id);
+    }
+    // The data's own title colour where it stands out; dark or light ink where it does not.
+    CHECK(std::abs(app::colour_contrast("#FFFFFF", "#000000") - 21) < 1e-9 && app::colour_contrast("#FFF", "#000000") == 1);
+    CHECK(app::title_ink(look("pokeyellow")).colour != "#E2C627"); // yellow on yellow: 1.03
+    CHECK(row("poketcg") && app::title_ink(*row("poketcg")).colour == "#F5DB51"); // yellow on navy
+    {
+        app::GameLook two; // a light band with a dark block over the title: a plate
+        two.label = {{"#F0F0F0", 0, 1}};
+        two.title = {"#F0F0F0", 0.5, 0.5, 0.8, 0.4};
+        two.mascot = {"#101010", 0.5, 0.5, 0.4, 0.4};
+        const app::TitleInk ink = app::title_ink(two);
+        CHECK(ink.plate == "#F0F0F0" && ink.colour == app::kLabelInkDark);
+    }
+    // Sources are short citations in the tracked data (the addresses live in the notes).
+    for (const auto& [id, l] : root_looks_sources(text)) CHECK_MSG(l.find("http") == std::string::npos, id);
+    CHECK(look("pokered").main_series && look("pokeemerald").main_series && !look("pokestadium").main_series && !look("pokexd").main_series);
+    // A disc's face from its look.
+    CHECK(look("pokecolosseum").shell == look("pokecolosseum").disc_face && look("pokecolosseum").disc_face == "#171810");
+    // Rows for the games still to come, so that adding one adds its game only.
+    for (const char* id : {"pokepinball", "poketcg", "poketcg2", "pokepuzzlechallenge", "pokepinballrs", "pokemdred", "pokesnap",
+                           "pokepuzzleleague", "pokechannel", "pokepartymini", "pokediamond", "pokeheartgold", "pokeblack2", "pokeconquest"})
+        CHECK_MSG(row(id) != nullptr, id);
+    CHECK(looks.size() >= 45);
+}
+
+// The library shelf laid out on boards: a board per console on All, wrapped boards on one console,
+// spines on crowded boards with the selected game face-out, readable with 2 games and with 60, a
+// new console (Nintendo DS) with no rule of its own, rows from the height, and the keys.
+static void test_shelf_layout() {
+    namespace sh = app::shelf;
+    const double width = 1320;
+    auto items = [](const std::vector<std::pair<std::string, std::string>>& console_form) {
+        std::vector<sh::Item> out;
+        for (size_t i = 0; i < console_form.size(); i++)
+            out.push_back(sh::Item{(int)i, console_form[i].first, sh::item_size(console_form[i].second), sh::spine_size(console_form[i].second)});
+        return out;
+    };
+    // Sizes: every form fits a board with the selected game's lift; face-out readable (90 px across);
+    // a spine holds the name at the 12 px floor at the smallest scale (2/3: 18 reference px).
+    for (const char* f : {"gb", "gba", "n64", "disc", "ds", "mini", "something-new"}) {
+        const sh::Size s = sh::item_size(f), sp = sh::spine_size(f);
+        CHECK_MSG(s.h + 20 + 36 <= sh::kPitch && s.w >= 90 && s.h >= 80, f);
+        // A spine stands as tall as the cartridge is long: never shorter than its face, never taller than a Game Boy's.
+        CHECK_MSG(sp.h >= s.h && sp.h <= sh::item_size("gb").h && sp.w < s.w && sp.w * 0.68 >= 18 * 1.2, f);
+    }
+    CHECK(sh::item_size("something-new").w == sh::item_size("gb").w);
+    CHECK(sh::spine_size("gba").h > sh::item_size("gba").h);
+    // Rows from the screen height: one at least, eight at most, each at least kRowMinPx; the boards
+    // share the whole height; the games stand smaller on a low board, never under 0.6.
+    CHECK(sh::rows_for_height(0) == 1 && sh::rows_for_height(-5) == 1 && sh::rows_for_height(sh::kRowMinPx - 1) == 1);
+    CHECK(sh::rows_for_height(332) == 2 && sh::rows_for_height(444) == 3 && sh::rows_for_height(604) == 4);
+    CHECK(sh::rows_for_height(5000) == 8);
+    // The boards never pass the height they are given, at any UI scale (u 1 to 3: up to 4K and
+    // past it), and never fall under kPitchFloor where the height allows one.
+    for (double u : {1.0, 1.2, 2.0, 3.0})
+        for (double avail : {120.0, 300.0, 478.0, 574.0, 906.0, 1500.0}) {
+            const int rows = sh::rows_in_view(avail, u);
+            const double pitch = sh::pitch_for(avail, rows);
+            CHECK_MSG(rows >= 1 && rows * pitch <= avail + 1e-9, std::to_string(u) + " " + std::to_string(avail));
+            if (avail >= sh::kPitchFloor) CHECK_MSG(pitch >= sh::kPitchFloor - 1e-9, std::to_string(u) + " " + std::to_string(avail));
+        }
+    CHECK(sh::rows_in_view(478, 2.0) == 3 && sh::rows_in_view(498, 0.667) == 2 && sh::rows_in_view(477, 0.955) == 3);
+    CHECK(sh::rows_in_view(906, 0.667) == 4 && sh::rows_in_view(574, 3.0) == 3);
+    CHECK(std::abs(sh::pitch_for(574, 3) - 574 / 3.0) < 1e-9 && sh::pitch_for(0, 2) == sh::kPitch);
+    CHECK(sh::item_scale(sh::kPitch, 38) == 1.0 && sh::item_scale(300, 40) == 1.0 && sh::item_scale(100, 60) == 0.6);
+    CHECK(std::abs(sh::item_scale(574 / 3.0, 49) - (574 / 3.0 - 69) / 152) < 1e-9);
+    CHECK(sh::scaled(sh::Size{100, 50}, 0.5).w == 50 && sh::scaled(sh::Size{100, 50}, 0.5).h == 25);
+    // Two games: one board, both face-out, nothing to scroll.
+    const auto two = sh::lay_out(items({{"gb", "gb"}, {"gb", "gb"}}), true, width, 0);
+    CHECK(two.boards.size() == 1 && two.boards[0].items.size() == 2 && two.boards[0].first && !two.boards[0].spines);
+    CHECK(two.boards[0].parts.size() == 1 && two.boards[0].parts[0].first && two.boards[0].parts[0].count == 2);
+    CHECK(two.boards[0].items[0].face && two.boards[0].items[1].face);
+    CHECK(two.boards[0].items[0].x == 0 && two.boards[0].items[1].x == sh::item_size("gb").w + sh::kGap);
+    CHECK(sh::max_scroll(1, 2) == 0 && sh::max_scroll(2, 2) == 0 && sh::max_scroll(3, 2) == sh::kPitch && sh::max_scroll(3, 1) == 2 * sh::kPitch);
+    // The sixteen of today on All: each console's games together, all face-out; short consoles
+    // share a board, each part named.
+    std::vector<std::pair<std::string, std::string>> today;
+    for (int i = 0; i < 3; i++) today.push_back({"gb", "gb"});
+    for (int i = 0; i < 3; i++) today.push_back({"gbc", "gb"});
+    for (int i = 0; i < 5; i++) today.push_back({"gba", "gba"});
+    for (int i = 0; i < 2; i++) today.push_back({"n64", "n64"});
+    for (int i = 0; i < 3; i++) today.push_back({"gc", "disc"});
+    const auto all = sh::lay_out(items(today), true, width, 0);
+    std::vector<std::string> order;
+    for (const auto& b : all.boards) {
+        std::string row;
+        for (const auto& part : b.parts) row += (row.empty() ? "" : "+") + part.console + ":" + std::to_string(part.count) + (part.first ? "" : "~");
+        order.push_back(row + (b.spines ? "s" : ""));
+    }
+    CHECK((order == std::vector<std::string>{"gb:3+gbc:3", "gba:5", "n64:2+gc:3"}));
+    CHECK(all.boards[0].parts[1].x == 3 * 132 + 2 * sh::kGap + sh::kConsoleGap && all.boards[0].items[3].x == all.boards[0].parts[1].x);
+    // A console's name wider than its games keeps the next console further along, or off the board.
+    auto labelled = items(today);
+    for (auto& it : labelled) it.label_w = it.console == "gb" ? 600 : 0;
+    CHECK(sh::lay_out(labelled, true, width, 0).boards[0].parts[1].x == 600 + sh::kConsoleGap);
+    for (auto& it : labelled) it.label_w = it.console == "gbc" ? 900 : 0;
+    CHECK(sh::lay_out(labelled, true, width, 0).boards[0].parts.size() == 1);
+    // The same on one board (no board per console): too many to stand face-out, so as many face-out
+    // as fit, a run round the selected one, the rest spines.
+    const auto mixed = sh::lay_out(items(today), false, width, 7);
+    CHECK(mixed.boards.size() == 1 && mixed.boards[0].spines && mixed.boards[0].parts.size() == 1);
+    int faces = 0, runs = 0;
+    for (size_t k = 0; k < mixed.boards[0].items.size(); k++) {
+        faces += mixed.boards[0].items[k].face ? 1 : 0;
+        runs += mixed.boards[0].items[k].face && (k == 0 || !mixed.boards[0].items[k - 1].face) ? 1 : 0;
+    }
+    CHECK(faces > 1 && runs == 1 && mixed.boards[0].items[7].face && mixed.boards[0].items[7].size.w == sh::item_size("gba").w);
+    CHECK(mixed.boards[0].items.back().x + mixed.boards[0].items.back().size.w <= width);
+    // The selection moving keeps every game on its board.
+    for (int open = -1; open < 16; open++) {
+        const auto l = sh::lay_out(items(today), false, 700, open);
+        std::vector<int> where;
+        for (int g = 0; g < 16; g++) where.push_back(sh::board_of(l, g));
+        CHECK(where == [&] {
+            std::vector<int> w;
+            const auto l0 = sh::lay_out(items(today), false, 700, -1);
+            for (int g = 0; g < 16; g++) w.push_back(sh::board_of(l0, g));
+            return w;
+        }());
+    }
+    // Sixty: every board within the width (the selected one face-out anywhere), every game placed once.
+    std::vector<std::pair<std::string, std::string>> sixty;
+    const std::vector<std::pair<std::string, std::string>> kinds{{"gb", "gb"}, {"gbc", "gb"}, {"gba", "gba"}, {"mini", "mini"},
+                                                                 {"nds", "ds"}, {"n64", "n64"}, {"gc", "disc"}};
+    for (int i = 0; i < 60; i++) sixty.push_back(kinds[(size_t)(i * 7 / 60)]);
+    for (bool by_console : {true, false})
+        for (int open : {-1, 0, 30, 59}) {
+            const auto l = sh::lay_out(items(sixty), by_console, width, open);
+            int placed = 0;
+            for (const auto& b : l.boards) {
+                CHECK(!b.items.empty());
+                const auto& last = b.items.back();
+                CHECK(last.x + last.size.w <= width + 1e-9);
+                for (size_t k = 1; k < b.items.size(); k++) CHECK(b.items[k].x >= b.items[k - 1].x + b.items[k - 1].size.w + sh::kSpineGap - 1e-9);
+                for (const auto& p : b.items) CHECK(p.face || b.spines);
+                for (const auto& p : b.items)
+                    if (p.game == open) CHECK(p.face);
+                placed += (int)b.items.size();
+            }
+            CHECK(placed == 60);
+            if (by_console) {
+                // Every console named once; nine or so games each, some boards shared.
+                int firsts = 0;
+                for (const auto& b : l.boards)
+                    for (const auto& part : b.parts) firsts += part.first ? 1 : 0;
+                CHECK(firsts == 7 && l.boards.size() <= 7);
+            } else {
+                CHECK(l.boards.size() <= 3); // spines: twenty and more games on a board
+            }
+        }
+    // A new console (here the DS) lays out with no rule of its own: its own board on All.
+    const auto ds = sh::lay_out(items({{"gb", "gb"}, {"nds", "ds"}, {"nds", "ds"}}), true, width);
+    CHECK(ds.boards.size() == 1 && ds.boards[0].parts.size() == 2 && ds.boards[0].parts[1].console == "nds" && ds.boards[0].parts[1].count == 2);
+    // A width narrower than one game still places it.
+    const auto narrow = sh::lay_out(items({{"gb", "gb"}, {"gb", "gb"}}), true, 50);
+    CHECK(narrow.boards.size() == 2);
+    // A board narrower than one face: one game a board; the selected one stands face-out (it is
+    // never turned to a spine), the others as spines, each at the board's left end.
+    for (int open : {-1, 0, 1, 2}) {
+        const auto l = sh::lay_out(items({{"gb", "gb"}, {"gb", "gb"}, {"gb", "gb"}}), true, 100, open);
+        CHECK(l.boards.size() == 3);
+        for (int b = 0; b < 3 && b < (int)l.boards.size(); b++) {
+            const auto& p = l.boards[(size_t)b].items;
+            CHECK(p.size() == 1 && p[0].game == b && p[0].x == 0);
+            CHECK(p[0].face == (b == open) && l.boards[(size_t)b].spines == (b != open));
+            CHECK(p[0].size.w == (b == open ? sh::item_size("gb").w : sh::spine_size("gb").w));
+        }
+    }
+    // Keys: Up/Down to the game nearest above or below, none past the ends; Home/End: this board's
+    // ends; PageUp/PageDown: a screenful of boards, stopping at the ends.
+    CHECK(sh::board_of(all, 0) == 0 && sh::board_of(all, 3) == 0 && sh::board_of(all, 6) == 1 && sh::board_of(all, 15) == 2 && sh::board_of(all, 99) == -1);
+    CHECK(sh::game_beside_vertically(all, 0, -1) == -1 && sh::game_beside_vertically(all, 15, +1) == -1);
+    CHECK(sh::game_beside_vertically(all, 0, +1) == 6);
+    CHECK(sh::game_beside_vertically(all, 2, +1) == 8);
+    CHECK(sh::game_beside_vertically(all, 10, +1) == 15); // the last GBA game (far right): the nearest disc
+    CHECK(sh::game_beside_vertically(all, 13, -1) == 8);
+    CHECK(sh::board_first(all, 8) == 6 && sh::board_last(all, 8) == 10 && sh::board_first(all, 4) == 0 && sh::board_last(all, 1) == 5);
+    CHECK(sh::board_first(all, 99) == -1);
+    CHECK(sh::game_boards_away(all, 0, +1, 2) == 11 && sh::game_boards_away(all, 0, +1, 9) == 11 && sh::game_boards_away(all, 0, -1, 2) == 0);
+    CHECK(sh::first_game(all) == 0 && sh::last_game(all) == 15 && sh::first_game(sh::Layout{}) == -1);
+    // Scrolling: the selected board comes into view, `rows` at a time.
+    CHECK(sh::follow_board(0, 0, 5, 2) == 0 && sh::follow_board(0, 1, 5, 2) == 0);
+    CHECK(sh::follow_board(0, 2, 5, 2) == sh::kPitch);
+    CHECK(sh::follow_board(0, 4, 5, 2) == 3 * sh::kPitch);
+    CHECK(sh::follow_board(3 * sh::kPitch, 1, 5, 2) == sh::kPitch);
+    CHECK(sh::follow_board(0, 4, 5, 3) == 2 * sh::kPitch && sh::follow_board(0, 1, 5, 1) == sh::kPitch);
+    CHECK(sh::follow_board(900, -1, 5, 2) == 3 * sh::kPitch && sh::follow_board(50, 0, 1, 2) == 0);
+    CHECK(sh::follow_board(0, 4, 5, 2, 250) == 750 && sh::max_scroll(5, 3, 190) == 380);
+}
+
 // The shelves of the cartridge row: the consoles of the catalogue's games, the tabs shown, the
-// fallback to All, and the choice kept in config.json.
+// fallback to All, the order on a shelf, and the choice kept in config.json.
 static void test_shelves() {
     using app::Shelf;
     std::string err;
-    const auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
+    const std::string text = platform::read_text(games_json_path);
+    const auto catalog = app::parse_games_json(text, &err);
+    const auto consoles = app::parse_consoles(text);
     CHECK(err.empty());
     auto shelf = [&](const std::string& id) {
         for (const auto& g : catalog)
             if (g.id == id) return app::shelf_of(g);
-        return (Shelf)-1;
+        return Shelf("none");
     };
     // Each game on its console's shelf: the Super Game Boy carts with the Game Boy, Gold, Silver and
     // Crystal on the Game Boy Color (still on Gambatte, as Game Boy games), the discs on the GameCube.
-    for (const char* id : {"pokered", "pokeblue", "pokeyellow"}) CHECK(shelf(id) == Shelf::GameBoy);
-    for (const char* id : {"pokegold", "pokesilver", "pokecrystal"}) CHECK(shelf(id) == Shelf::GameBoyColor);
-    for (const char* id : {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"})
-        CHECK(shelf(id) == Shelf::GameBoyAdvance);
-    for (const char* id : {"pokestadium", "pokestadium2"}) CHECK(shelf(id) == Shelf::Nintendo64);
-    for (const char* id : {"pokecolosseum", "pokexd", "pokeboxrs"}) CHECK(shelf(id) == Shelf::GameCube);
+    for (const char* id : {"pokered", "pokeblue", "pokeyellow"}) CHECK(shelf(id) == "gb");
+    for (const char* id : {"pokegold", "pokesilver", "pokecrystal"}) CHECK(shelf(id) == "gbc");
+    for (const char* id : {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"}) CHECK(shelf(id) == "gba");
+    for (const char* id : {"pokestadium", "pokestadium2"}) CHECK(shelf(id) == "n64");
+    for (const char* id : {"pokecolosseum", "pokexd", "pokeboxrs"}) CHECK(shelf(id) == "gc");
     for (const auto& g : catalog) {
         if (g.id == "pokegold" || g.id == "pokesilver" || g.id == "pokecrystal") CHECK(g.platform == "gb" && g.handheld() && g.console == "gbc");
-        if (g.id == "pokered") CHECK(g.console.empty());
+        if (g.id == "pokered") CHECK(g.console.empty() && g.short_name.empty() && g.look.short_name == "Red"); // small labels: its look's
+        if (g.id == "pokeboxrs") CHECK(g.short_name == "Box"); // games.json "short": the name on small labels and spines
+        if (g.id == "pokecolosseum") CHECK(g.short_name == "Colo");
     }
-    // A system with no shelf of its own stands with the Game Boy; "console" wins over the system.
+    // The consoles, in shelf order, from games.json: names, short names and how their games are drawn.
+    std::vector<std::string> ids;
+    for (const auto& c : consoles) ids.push_back(c.id);
+    CHECK((ids == std::vector<std::string>{"gb", "gbc", "gba", "mini", "nds", "n64", "gc"}));
+    CHECK(app::console_info(consoles, "gba").name == "Game Boy Advance" && app::console_info(consoles, "gba").short_name == "GBA");
+    CHECK(app::console_info(consoles, "gc").form == "disc" && app::console_info(consoles, "n64").form == "n64");
+    CHECK(app::console_info(consoles, "nds").form == "ds" && app::console_info(consoles, "mini").form == "mini");
+    for (const auto& g : catalog) {
+        if (g.gamecube()) CHECK(g.form == "disc");
+        else if (g.n64()) CHECK(g.form == "n64");
+        else if (g.gba()) CHECK(g.form == "gba");
+        else CHECK(g.form == "gb");
+    }
+    // Without "consoles" (an older games.json): this version's five.
+    CHECK(app::parse_consoles("{\"games\":[]}").size() == 5 && app::parse_consoles("").front().id == "gb");
+    // A console this version does not know: its id for a name, drawn as a Game Boy cartridge.
+    CHECK(app::console_info(consoles, "pokewalker").name == "POKEWALKER" && app::console_info(consoles, "pokewalker").form == "gb");
+    // "console" wins over the system; an odd id is no shelf (All).
     app::CatalogGame odd;
     odd.platform = "nes";
-    CHECK(app::shelf_of(odd) == Shelf::GameBoy);
+    CHECK(app::shelf_of(odd) == "nes");
     odd.platform = "gb", odd.console = "gbc";
-    CHECK(app::shelf_of(odd) == Shelf::GameBoyColor);
-
-    // Ids, both ways; anything unknown is All.
-    for (int i = 0; i < app::kShelfCount; i++) CHECK(app::shelf_from_id(app::shelf_id((Shelf)i)) == (Shelf)i);
-    CHECK(std::string(app::shelf_id(Shelf::GameBoyColor)) == "gbc" && std::string(app::shelf_id(Shelf::GameCube)) == "gc");
-    CHECK(app::shelf_from_id("") == Shelf::All && app::shelf_from_id("snes") == Shelf::All && app::shelf_from_id("GBA") == Shelf::All);
-    CHECK(std::string(app::shelf_id((Shelf)42)) == "all");
+    CHECK(app::shelf_of(odd) == "gbc");
+    CHECK(app::clean_shelf_id("") == "all" && app::clean_shelf_id("GBA") == "all" && app::clean_shelf_id("g b") == "all");
+    CHECK(app::clean_shelf_id("nds") == "nds" && app::clean_shelf_id(std::string(40, 'x')) == "all");
 
     auto carts = [&](std::vector<std::string> ids) {
         std::vector<app::InstalledGame> out;
@@ -221,39 +554,56 @@ static void test_shelves() {
         return out;
     };
     // No cartridges, or one console only: no tabs, everything shown.
-    CHECK(app::shelf_tabs({}).empty());
+    CHECK(app::shelf_tabs({}, consoles).empty());
     const auto gb_only = carts({"pokered", "pokeblue", "pokeyellow"});
-    CHECK(app::shelf_tabs(gb_only).empty());
-    CHECK(app::shown_shelf(Shelf::GameBoy, app::shelf_tabs(gb_only)) == Shelf::All);
-    CHECK((app::shelf_games(gb_only, Shelf::All) == std::vector<int>{0, 1, 2}));
-    // Every console: All first, then the consoles in a fixed order, whatever the order of the carts.
+    CHECK(app::shelf_tabs(gb_only, consoles).empty());
+    CHECK(app::shown_shelf("gb", app::shelf_tabs(gb_only, consoles)) == "all");
+    CHECK((app::shelf_games(gb_only, "all", consoles) == std::vector<int>{0, 1, 2}));
+    // Every console: All first, then the consoles in the order of games.json, whatever the order of the carts.
     const auto every = carts({"pokecolosseum", "pokered", "pokestadium", "pokegold", "pokefirered", "pokeblue", "pokecrystal"});
-    CHECK((app::shelf_tabs(every) == std::vector<Shelf>{Shelf::All, Shelf::GameBoy, Shelf::GameBoyColor, Shelf::GameBoyAdvance,
-                                                         Shelf::Nintendo64, Shelf::GameCube}));
-    CHECK((app::shelf_games(every, Shelf::All) == std::vector<int>{0, 1, 2, 3, 4, 5, 6}));
-    CHECK((app::shelf_games(every, Shelf::GameBoy) == std::vector<int>{1, 5}));
-    CHECK((app::shelf_games(every, Shelf::GameBoyColor) == std::vector<int>{3, 6}));
-    CHECK((app::shelf_games(every, Shelf::GameBoyAdvance) == std::vector<int>{4}));
-    CHECK((app::shelf_games(every, Shelf::Nintendo64) == std::vector<int>{2}));
-    CHECK((app::shelf_games(every, Shelf::GameCube) == std::vector<int>{0}));
+    CHECK((app::shelf_tabs(every, consoles) == std::vector<Shelf>{"all", "gb", "gbc", "gba", "n64", "gc"}));
+    // On All the games stand by console: Red, Blue | Gold, Crystal | FireRed | Stadium | Colosseum.
+    CHECK((app::shelf_games(every, "all", consoles) == std::vector<int>{1, 5, 3, 6, 4, 2, 0}));
+    CHECK((app::shelf_games(every, "gb", consoles) == std::vector<int>{1, 5}));
+    CHECK((app::shelf_games(every, "gbc", consoles) == std::vector<int>{3, 6}));
+    CHECK((app::shelf_games(every, "gba", consoles) == std::vector<int>{4}));
+    CHECK((app::shelf_games(every, "n64", consoles) == std::vector<int>{2}));
+    CHECK((app::shelf_games(every, "gc", consoles) == std::vector<int>{0}));
+    // On a shelf: the main series first, by release, then the other games by release.
+    const auto gba = carts({"pokeemerald", "pokeleafgreen", "pokesapphire", "pokefirered", "pokeruby"});
+    // Sapphire and Ruby (one day: in the order of the cartridges, which is the catalogue's in the app), LeafGreen, FireRed, Emerald
+    CHECK((app::shelf_games(gba, "gba", consoles) == std::vector<int>{2, 4, 1, 3, 0}));
+    const auto gc = carts({"pokexd", "pokeboxrs", "pokecolosseum"});
+    CHECK((app::shelf_games(gc, "gc", consoles) == std::vector<int>{2, 1, 0})); // Colosseum, Box, XD
+    const auto gbs = carts({"pokeyellow", "pokecrystal", "pokesilver", "pokegold", "pokeblue", "pokered"});
+    CHECK((app::shelf_games(gbs, "all", consoles) == std::vector<int>{4, 5, 0, 2, 3, 1})); // Blue, Red, Yellow | Silver, Gold, Crystal
+    auto spin = carts({"pokestadium2", "pokered", "pokestadium"});
+    spin[1].game.console = "n64"; // a main-series game on the same console stands before the spin-offs
+    CHECK((app::shelf_games(spin, "n64", consoles) == std::vector<int>{1, 2, 0}));
+    // A console not in games.json gets a shelf after the known ones.
+    auto newer = carts({"pokered", "pokeruby"});
+    newer.push_back(app::InstalledGame{.game = newer[0].game});
+    newer[2].game.id = "pokewalkerdemo", newer[2].game.console = "pokewalker";
+    CHECK((app::shelf_tabs(newer, consoles) == std::vector<Shelf>{"all", "gb", "gba", "pokewalker"}));
+    CHECK((app::shelf_games(newer, "all", consoles) == std::vector<int>{0, 1, 2}));
     // Only the consoles owned: Game Boy, Game Boy Advance and GameCube.
     const auto some = carts({"pokeyellow", "pokeruby", "pokexd"});
-    const auto some_tabs = app::shelf_tabs(some);
-    CHECK((some_tabs == std::vector<Shelf>{Shelf::All, Shelf::GameBoy, Shelf::GameBoyAdvance, Shelf::GameCube}));
-    CHECK(app::shelf_games(some, Shelf::Nintendo64).empty());
+    const auto some_tabs = app::shelf_tabs(some, consoles);
+    CHECK((some_tabs == std::vector<Shelf>{"all", "gb", "gba", "gc"}));
+    CHECK(app::shelf_games(some, "n64", consoles).empty());
     // The shown shelf: the chosen one while it has carts, else All.
-    CHECK(app::shown_shelf(Shelf::GameBoyAdvance, some_tabs) == Shelf::GameBoyAdvance);
-    CHECK(app::shown_shelf(Shelf::Nintendo64, some_tabs) == Shelf::All);
-    CHECK(app::shown_shelf(Shelf::All, some_tabs) == Shelf::All);
+    CHECK(app::shown_shelf("gba", some_tabs) == "gba");
+    CHECK(app::shown_shelf("n64", some_tabs) == "all");
+    CHECK(app::shown_shelf("all", some_tabs) == "all");
     // A folder with the GameCube discs gone: the GameCube shelf falls back to All, and comes back
     // with the discs (the choice itself is not overwritten).
     const auto no_discs = carts({"pokeyellow", "pokeruby"});
-    CHECK(app::shown_shelf(Shelf::GameCube, app::shelf_tabs(no_discs)) == Shelf::All);
-    CHECK(app::shown_shelf(Shelf::GameCube, some_tabs) == Shelf::GameCube);
+    CHECK(app::shown_shelf("gc", app::shelf_tabs(no_discs, consoles)) == "all");
+    CHECK(app::shown_shelf("gc", some_tabs) == "gc");
     // A greyed cart (its folder missing) still counts.
     auto missing = carts({"pokered", "pokeruby"});
     missing[1].folder_missing = true;
-    CHECK(app::shelf_tabs(missing).size() == 3);
+    CHECK(app::shelf_tabs(missing, consoles).size() == 3);
 
     // The choice kept in config.json across restarts; All by default and for anything unknown.
     const fs::path d = g_tmp_root / "shelves";
@@ -268,8 +618,11 @@ static void test_shelves() {
     CHECK(app::Json::parse(platform::read_text(d / "config.json"), &err)["shelf"].as_string() == "gba");
     write_file(d / "old.json", "{\"version\":1,\"profileName\":\"Ash\"}");
     CHECK(app::load_config(d / "old.json", &back, &err) && back.shelf == "all");
-    write_file(d / "odd.json", "{\"version\":1,\"profileName\":\"Ash\",\"shelf\":\"snes\"}");
+    write_file(d / "odd.json", "{\"version\":1,\"profileName\":\"Ash\",\"shelf\":\"Game Boy\"}");
     CHECK(app::load_config(d / "odd.json", &back, &err) && back.shelf == "all");
+    // A console this version may not know yet (a newer games.json) is kept: it shows once its games do.
+    write_file(d / "nds.json", "{\"version\":1,\"profileName\":\"Ash\",\"shelf\":\"nds\"}");
+    CHECK(app::load_config(d / "nds.json", &back, &err) && back.shelf == "nds");
     write_file(d / "num.json", "{\"version\":1,\"profileName\":\"Ash\",\"shelf\":3}");
     CHECK(app::load_config(d / "num.json", &back, &err) && back.shelf == "all");
 }
@@ -4998,6 +5351,8 @@ int main(int argc, char** argv) {
         {"move_saves", test_move_saves},
         {"cart_label", test_cart_label},
         {"shelves", test_shelves},
+        {"shelf_looks", test_shelf_looks},
+        {"shelf_layout", test_shelf_layout},
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
         {"orphan_runtime_save", test_orphan_runtime_save},

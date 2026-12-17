@@ -102,6 +102,9 @@ LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
 
 // Press keys of the carts, by their place in the row (they move while pressed).
 constexpr uint64 kShelfCartKey = 0x9B01ull << 48, kRowCartKey = 0x9B02ull << 48;
+// The library shelf's boards: the games start this far in from the left end, and fill this width.
+// The library shelf's boards: the games start this far in from the left end of the content.
+constexpr double kShelfBoardLead = 12;
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 
@@ -446,9 +449,16 @@ void HostApp::autostart() {
 // The catalogue, and the ROMs folder its games are found in.
 void HostApp::load_games() {
     std::filesystem::path catalog_path = platform::exe_dir() / "games.json";
+    if (m_opts.catalogue && m_opts.data_dir) catalog_path = *m_opts.catalogue; // a made-up shelf for the checks
     std::string err;
     const std::string catalog_text = platform::read_text(catalog_path);
     m_catalog = app::parse_games_json(catalog_text, &err);
+    m_consoles = app::parse_consoles(catalog_text);
+    {
+        std::vector<std::pair<std::string, std::string>> bands; // the label colours, by game
+        for (const auto& [id, look] : app::parse_looks(catalog_text)) bands.emplace_back(id, look.band);
+        set_game_colours(bands);
+    }
     m_gba_bios = app::parse_gba_bios(catalog_text);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
     // Older versions played games built into <games folder>\<game id>, each with a BUILD-INFO.txt.
@@ -842,8 +852,8 @@ void HostApp::run_then_open(bool setup) {
         PV_LOG("show controls on screen: %s (--then-open %s)", m_cfg.show_controls ? "on" : "off", tab.c_str());
     } else if (test && tab.rfind("shelf-", 0) == 0) {
         // A shelf tab picked, as a click on it does (shelf-all, shelf-gb, shelf-gbc, shelf-gba, shelf-n64, shelf-gc).
-        set_shelf(app::shelf_from_id(tab.substr(6)), "--then-open");
-        PV_LOG("--then-open %s: shelf %s shown", tab.c_str(), app::shelf_id(m_shelf_shown));
+        set_shelf(app::clean_shelf_id(tab.substr(6)), "--then-open");
+        PV_LOG("--then-open %s: shelf %s shown", tab.c_str(), m_shelf_shown.c_str());
     } else if (test && (tab == "theme-pokeball" || tab == "theme-ultraball")) {
         // Settings' Theme, as its chips set it.
         m_cfg.theme = tab.substr(6);
@@ -1404,10 +1414,10 @@ void HostApp::handle_global_keys() {
         handle_dex_keys();
         return;
     }
-    // LB / RB on the cartridge row (the top row, or the library page's shelf tabs): the shelves.
+    // LB / RB on the cartridge row (the top row, or the library page's shelf tabs and boards): the shelves.
     const bool on_shelves = !m_shelf_tabs.empty() && m_cart_menu < 0 && !m_menu_open && m_cable_menu == 0 &&
                             ((m_zone == Zone::Row && running()) ||
-                             (m_zone == Zone::Content && m_tab == Tab::Library && !running() && m_detail_focus == -2 &&
+                             (m_zone == Zone::Content && m_tab == Tab::Library && !running() && m_detail_focus < 0 &&
                               page_has_keys()));
     if (tab_step && on_shelves) {
         step_shelf(tab_step, tab_step > 0 ? "RB" : "LB");
@@ -1794,15 +1804,19 @@ void HostApp::draw_top_row(double reveal) {
     const int n = (int)m_games.size();
     const std::vector<int>& shown = m_on_shelf;
     constexpr double kLead = 14, kGap = 22;
-    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.tv(), .gba = m_games[i].game.gba()}, true); };
+    auto cart_w = [&](int i) { return cart_ref_w(cart_art(m_games[i].game), true); };
+    // A wider gap where the next console's games start (All).
+    auto gap_before = [&](size_t k) {
+        return k > 0 && app::shelf_of(m_games[shown[k]].game) != app::shelf_of(m_games[shown[k - 1]].game) ? kGap * 2 : kGap;
+    };
     const RectF view{px(210 - kLead), y0, std::max(0.0, pill.x - px(16) - px(210 - kLead)), h};
-    double row_w = -kGap;
-    for (int i : shown) row_w += kGap + cart_w(i);
+    double row_w = 0;
+    for (size_t k = 0; k < shown.size(); k++) row_w += (k ? gap_before(k) : 0) + cart_w(shown[k]);
     const double view_w = view.w / px(1);
     m_row_sc.update(view, std::max(0.0, kLead + row_w + kLead - view_w), Axis::X, 92 + kGap, reveal >= 1);
     if (m_zone == Zone::Row && m_row_focus != m_row_seen && m_row_focus >= 0 && m_row_focus < n && shelf_pos(m_row_focus) >= 0) {
         double at = kLead;
-        for (int k = 0; k < shelf_pos(m_row_focus); k++) at += cart_w(shown[k]) + kGap;
+        for (int k = 0; k < shelf_pos(m_row_focus); k++) at += cart_w(shown[k]) + gap_before((size_t)k + 1);
         m_row_sc.s.bring_into_view(at, at + cart_w(m_row_focus), view_w, kLead, g_ui.animations);
     }
     m_row_seen = m_zone == Zone::Row ? m_row_focus : -1;
@@ -1813,13 +1827,13 @@ void HostApp::draw_top_row(double reveal) {
         double x = px(210) - px(m_row_sc.offset());
         m_row_carts.assign(m_games.size(), RectF{0, 0, 0, 0});
         if (m_row_lift.size() != m_games.size()) m_row_lift.assign(m_games.size(), motion::Spring{});
-        for (const int ii : shown) {
-            const size_t i = (size_t)ii;
+        for (size_t k = 0; k < shown.size(); k++) {
+            const size_t i = (size_t)shown[k];
             const auto& g = m_games[i];
-            const bool n64 = g.game.tv(); // a TV game's cart: Nintendo 64 and GameCube
+            if (k > 0) x += px(gap_before(k));
             // Every cart stands on the same line: 108 px below the row's top.
-            const CartArt kind{.n64 = n64, .gba = g.game.gba()};
-            const RectF base{x, y0 + px(108 - cart_ref_h(kind, true)), px(cart_ref_w(kind, true)), px(cart_ref_h(kind, true))};
+            const CartArt art = cart_art(g.game);
+            const RectF base{x, y0 + px(108 - cart_ref_h(art, true)), px(cart_ref_w(art, true)), px(cart_ref_h(art, true))};
             if (const double l = Max(base.x, view.x), r = Min(base.x + base.w, view.x + view.w); r > l)
                 note_clickable(RectF{l, base.y, r - l, base.h}); // the part of it that the row shows
             const Feel f = feel(kRowCartKey + (uint64)i, base.mouseOver() && view.mouseOver());
@@ -1827,8 +1841,6 @@ void HostApp::draw_top_row(double reveal) {
                                g_ui.animations);
             const RectF cr = base.movedBy(0, -px(m_row_lift[i].x));
             m_row_carts[i] = cr;
-            const auto label = app::cart_label(g.game.title);
-            CartArt art{g.game.id, u8(label.kicker), u8(label.name), U"", U"", n64, g.game.gba()};
             const bool playing = handheld_of_game((int)i) >= 0;
             const int port = pak_port((int)i); // in Stadium's Transfer Pak
             {
@@ -1846,7 +1858,7 @@ void HostApp::draw_top_row(double reveal) {
                 mouse_held() && Cursor::PosF().y > row.bottomY() + px(6))
                 begin_cart_drag((int)i, cr);
             if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
-            x += cr.w + px(kGap);
+            x += cr.w;
         }
         Graphics2D::SetScissorRect(old_clip);
     }
@@ -1875,22 +1887,21 @@ void HostApp::draw_library() {
 // shelves
 // ---------------------------------------------------------------------------
 
-namespace {
-const String& shelf_name(app::Shelf s, bool short_name) {
-    return tr((Str)((int)(short_name ? Str::ShelfShortAll : Str::ShelfAll) + (int)s));
+String HostApp::shelf_name(const app::Shelf& s, bool short_name) const {
+    if (s == app::kShelfAll) return tr(short_name ? Str::ShelfShortAll : Str::ShelfAll);
+    const app::ConsoleInfo c = app::console_info(m_consoles, s);
+    return u8(short_name ? c.short_name : c.name);
 }
-} // namespace
 
 void HostApp::refresh_shelves(bool rebuilt) {
     const app::Shelf before = m_shelf_shown;
-    const size_t before_n = m_on_shelf.size();
-    const int before_first = m_on_shelf.empty() ? -1 : m_on_shelf.front();
-    m_shelf_tabs = app::shelf_tabs(m_games);
+    const std::vector<int> before_on = m_on_shelf;
+    m_shelf_tabs = app::shelf_tabs(m_games, m_consoles);
     // The choice stays in config.json while its console has no cartridges: it shows again with them.
-    m_shelf_shown = app::shown_shelf(app::shelf_from_id(m_cfg.shelf), m_shelf_tabs);
-    m_on_shelf = app::shelf_games(m_games, m_shelf_shown);
-    const bool changed = rebuilt || m_shelf_shown != before || m_on_shelf.size() != before_n ||
-                         (m_on_shelf.empty() ? -1 : m_on_shelf.front()) != before_first;
+    m_shelf_shown = app::shown_shelf(app::clean_shelf_id(m_cfg.shelf), m_shelf_tabs);
+    m_on_shelf = app::shelf_games(m_games, m_shelf_shown, m_consoles);
+    const bool changed = rebuilt || m_shelf_shown != before || m_on_shelf != before_on;
+    if (changed) m_shelf_snap_places = true; // a new shelf stands in place, no sliding
     // The library selection moves onto the shown shelf when that shelf changed, not while a dialog,
     // a start or the Transfer Pak picker uses the selected cart.
     if (!m_on_shelf.empty() &&
@@ -1907,9 +1918,8 @@ void HostApp::refresh_shelves(bool rebuilt) {
         if (m_shelf_tabs.empty()) {
             line += "no tabs";
         } else {
-            for (size_t k = 0; k < m_shelf_tabs.size(); k++) line += std::string(k ? " " : "") + app::shelf_id(m_shelf_tabs[k]);
-            line += std::string("; shown ") + app::shelf_id(m_shelf_shown) + " (chosen " + m_cfg.shelf + "), " +
-                    std::to_string(m_on_shelf.size()) + " cart(s)";
+            for (size_t k = 0; k < m_shelf_tabs.size(); k++) line += (k ? " " : "") + m_shelf_tabs[k];
+            line += "; shown " + m_shelf_shown + " (chosen " + m_cfg.shelf + "), " + std::to_string(m_on_shelf.size()) + " cart(s)";
         }
         if (line != m_shelves_logged) PV_LOG("%s", (m_shelves_logged = line).c_str());
     }
@@ -1923,11 +1933,11 @@ int HostApp::shelf_pos(int game) const {
     return -1;
 }
 
-void HostApp::set_shelf(app::Shelf s, const char* how) {
+void HostApp::set_shelf(const app::Shelf& s, const char* how) {
     if (m_drag_cart >= 0 || m_drag_back >= 0) return; // a cart in the hand keeps its row
-    const bool changed = s != m_shelf_shown || m_cfg.shelf != app::shelf_id(s);
+    const bool changed = s != m_shelf_shown || m_cfg.shelf != s;
     if (changed) {
-        m_cfg.shelf = app::shelf_id(s);
+        m_cfg.shelf = s;
         save_config();
         PV_LOG("shelf chosen: %s (%s)", m_cfg.shelf.c_str(), how);
         g_ui.play(Sfx::Tick);
@@ -1957,14 +1967,14 @@ void HostApp::step_shelf(int dir, const char* how) {
 
 void HostApp::draw_shelf_tabs(double y, double alpha, bool live) {
     const Theme& t = T();
-    const double x0 = std::round((page_w() - px(1344)) / 2);
+    const double x0 = std::round((page_w() - px(shelf_width())) / 2);
     const bool keys = live && m_zone == Zone::Content && m_detail_focus == -2 && page_has_keys();
     const bool consumed = g_ui.mouse_consumed;
     if (!live) g_ui.mouse_consumed = true; // sliding away under the top row
     double x = x0;
     for (size_t k = 0; k < m_shelf_tabs.size(); k++) {
         const app::Shelf s = m_shelf_tabs[k];
-        const String& label = shelf_name(s, false);
+        const String label = shelf_name(s, false);
         const RectF r{x, y, pill_width(label, 20, 22), px(40)};
         const bool focused = keys && m_shelf_focus == (int)k;
         // A chip; the shown shelf in the accent, as the page tab that is on in the Ultra Ball theme.
@@ -1984,7 +1994,7 @@ void HostApp::draw_shelf_tabs(double y, double alpha, bool live) {
             set_shelf(s, "click");
         }
         if (live && (r.mouseOver() || (focused && g_ui.focus_visible))) {
-            const int count = (int)app::shelf_games(m_games, s).size();
+            const int count = (int)app::shelf_games(m_games, s, m_consoles).size();
             tooltip_offer(key_of(r), r, count == 1 ? fill(tr(Str::TipShelfOne), label) : format_str(tr(Str::TipShelfMany), {label, Format(count)}),
                           focused && !r.mouseOver());
         }
@@ -2029,7 +2039,7 @@ void HostApp::draw_row_shelves(const RectF& area, bool live) {
     if (focused) focus_ring(rr);
     if (fl.over || fr.over) Cursor::RequestStyle(CursorStyle::Hand);
     if (live && (r.mouseOver() || (focused && g_ui.focus_visible))) {
-        const String& name = shelf_name(m_shelf_shown, false);
+        const String name = shelf_name(m_shelf_shown, false);
         const int count = (int)m_on_shelf.size();
         tooltip_offer(tipkey::kShelves, r, count == 1 ? fill(tr(Str::TipShelfOne), name) : format_str(tr(Str::TipShelfMany), {name, Format(count)}),
                       focused && !r.mouseOver());
@@ -2038,15 +2048,57 @@ void HostApp::draw_row_shelves(const RectF& area, bool live) {
     if (fr.fired) step_shelf(+1, "click");
 }
 
+double HostApp::shelf_width() const {
+    // The library's content follows the page's width: wider pages hold more games on a board.
+    return std::clamp(page_w() / px(1) - 240.0, 1344.0, 1800.0);
+}
+
+double HostApp::shelf_plaque_size() const { return std::max(16.0, 14 / g_ui.u); }
+
+void HostApp::lay_out_shelf() {
+    // Under All each console's name stands on the board's edge: a console of few games still keeps
+    // room for it when it shares a board.
+    const bool named = m_shelf_shown == app::kShelfAll && !m_shelf_tabs.empty();
+    std::map<std::string, double> label_w;
+    std::vector<app::shelf::Item> items;
+    for (int i : m_on_shelf) {
+        const app::CatalogGame& g = m_games[i].game;
+        const std::string console = app::shelf_of(g);
+        if (named && !label_w.count(console)) label_w[console] = text_width(shelf_name(console, false), shelf_plaque_size()) / px(1) + 28;
+        items.push_back(app::shelf::Item{i, console, app::shelf::scaled(app::shelf::item_size(g.form), m_shelf_scale),
+                                         app::shelf::scaled(app::shelf::spine_size(g.form), m_shelf_scale), named ? label_w[console] : 0.0});
+    }
+    // A board per console on All; one console's games wrap from board to board. Crowded boards
+    // stand their games as spines, the selected one face-out.
+    m_shelf_layout = app::shelf::lay_out(items, m_shelf_shown == app::kShelfAll, shelf_width() - 2 * kShelfBoardLead, m_selected);
+}
+
 void HostApp::draw_shelf(double alpha, double offset_y) {
     const Theme& t = T();
     const ScopedColorMul2D fade{ColorF{1, alpha}};
     const double W = page_w();
-    const double x0 = std::round((W - px(1344)) / 2);
+    const double cw = shelf_width();
+    const double x0 = std::round((W - px(cw)) / 2);
     const double top = px(72) + offset_y;
     const int n = (int)m_games.size();
+    // The boards take all the height the detail card (with its note under it) and the hint bar
+    // leave: as many as fit at a readable size, sharing it out; the games stand smaller on low boards.
+    const bool tabs = !m_shelf_tabs.empty();
+    const double band_top = tabs ? 158 : 106;
+    const double avail = page_h() / px(1) - 72 - band_top - (16 + 236 + 100);
+    const int rows = app::shelf::rows_in_view(avail, g_ui.u);
+    const double pitch = app::shelf::pitch_for(std::max(avail, 1.0), rows);
+    // The boards' front edge holds the consoles' names at 14 px at least.
+    const double plaque_fs = shelf_plaque_size();
+    const double front_h = std::max(26.0, plaque_fs + 12 / g_ui.u), top_d = 10;
+    m_shelf_pitch = pitch;
+    m_shelf_scale = app::shelf::item_scale(pitch, front_h + top_d / 2);
+    lay_out_shelf();
+    const app::shelf::Layout& lay = m_shelf_layout;
+    const int boards = (int)lay.boards.size();
 
-    // Keyboard: arrows pick a cart, Enter plays, Down reaches the detail buttons.
+    // Keyboard: arrows pick a cart (Left/Right in shelf order, Up/Down from board to board), Enter
+    // plays, Down from the last board reaches the detail buttons.
     const bool keys = m_zone == Zone::Content && page_has_keys() && !running() && m_tab == Tab::Library &&
                       Scene::FrameCount() != m_keys_used_frame;
     if (keys) {
@@ -2070,27 +2122,50 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
                 m_tab_focus = (int)m_tab;
             }
         } else if (m_detail_focus < 0) {
-            // Left/Right go along the carts on the shown shelf.
             const int at = shelf_pos(m_selected), shown = (int)m_on_shelf.size();
-            if (at < 0 && shown > 0 && (nav_left() || nav_right())) { // a selection from elsewhere: back onto the shelf
+            if (at < 0 && shown > 0 && (nav_left() || nav_right() || nav_down())) { // a selection from elsewhere: back onto the shelf
                 m_selected = m_on_shelf.front();
                 g_ui.play(Sfx::Tick);
+            } else {
+                if (nav_left() && at > 0) {
+                    m_selected = m_on_shelf[at - 1];
+                    g_ui.play(Sfx::Tick);
+                }
+                if (nav_right() && at + 1 < shown) {
+                    m_selected = m_on_shelf[at + 1];
+                    g_ui.play(Sfx::Tick);
+                }
+                // Home/End: the ends of this board; PageUp/PageDown: a screenful of boards.
+                if (KeyHome.down() || KeyEnd.down()) {
+                    const int to = KeyHome.down() ? app::shelf::board_first(lay, m_selected) : app::shelf::board_last(lay, m_selected);
+                    if (to >= 0 && to != m_selected) {
+                        m_selected = to;
+                        g_ui.play(Sfx::Tick);
+                    }
+                }
+                if (KeyPageUp.down() || KeyPageDown.down()) {
+                    const int to = app::shelf::game_boards_away(lay, m_selected, KeyPageUp.down() ? -1 : +1, rows);
+                    if (to >= 0 && to != m_selected) {
+                        m_selected = to;
+                        g_ui.play(Sfx::Tick);
+                    }
+                }
+                if (nav_down()) {
+                    const int below = app::shelf::game_beside_vertically(lay, m_selected, +1);
+                    if (below >= 0) {
+                        m_selected = below;
+                        g_ui.play(Sfx::Tick);
+                    } else {
+                        m_detail_focus = 1;
+                    }
+                }
             }
-            if (nav_left() && at > 0) {
-                m_selected = m_on_shelf[at - 1];
-                g_ui.play(Sfx::Tick);
-            }
-            if (nav_right() && at + 1 < shown) {
-                m_selected = m_on_shelf[at + 1];
-                g_ui.play(Sfx::Tick);
-            }
-            if ((KeyHome.down() && at > 0) || (KeyEnd.down() && at + 1 < shown)) {
-                m_selected = KeyHome.down() ? m_on_shelf.front() : m_on_shelf.back();
-                g_ui.play(Sfx::Tick);
-            }
-            if (nav_down()) m_detail_focus = 1;
             if (nav_up()) {
-                if (!m_shelf_tabs.empty()) { // the shelf tabs sit above the carts
+                const int above = app::shelf::game_beside_vertically(lay, m_selected, -1);
+                if (above >= 0) {
+                    m_selected = above;
+                    g_ui.play(Sfx::Tick);
+                } else if (!m_shelf_tabs.empty()) { // the shelf tabs sit above the boards
                     m_detail_focus = -2;
                     m_shelf_focus = 0;
                     for (size_t k = 0; k < m_shelf_tabs.size(); k++)
@@ -2122,139 +2197,202 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const double hy = top + px(46);
     const RectF head = text(tr(Str::ShelfHeading), 32, Vec2{x0, hy}, t.ink);
     // The count of the shown shelf (all of them on All).
-    const int counted = m_shelf_tabs.empty() || m_shelf_shown == app::Shelf::All ? n : (int)m_on_shelf.size();
+    const int counted = m_shelf_tabs.empty() || m_shelf_shown == app::kShelfAll ? n : (int)m_on_shelf.size();
     const RectF count = text(counted == 1 ? tr(Str::ShelfCountOne) : fill(tr(Str::ShelfCountMany), Format(counted)), 20,
                              Vec2{head.x + head.w + px(18), hy + px(12)}, t.ink_muted);
     // The ROMs folder: a scan's rising count (with Cancel for a newly chosen folder), or that it is gone.
-    const double right = x0 + px(1344);
+    const double right = x0 + px(cw);
+    const bool live = alpha >= 1 && offset_y == 0 && !running() && m_tab == Tab::Library;
     if (m_rv.scanning && (m_rv.chosen || m_scan_shown_t > 0.5)) {
         const double pw = px(640);
         if (draw_roms_progress(RectF{right - pw, hy - px(6), pw, px(52)}, false)) m_roms->cancel();
     } else if (m_rv.missing) {
         text_fit(fill(tr(Str::RomsMissingLine), u8(m_rv.folder)), 20, 14, Vec2{count.x + count.w + px(28), hy + px(24)},
                  right - (count.x + count.w + px(28)), t.warning_text);
+    } else if (const int nr = not_recognised_count(); nr > 0 && live) {
+        // The files of the folder that are no supported dump: a quiet link beside the heading, never an error.
+        const String link = fill(tr(Str::RomsNotRecognised), Format(nr));
+        if (draw_text_link(link, Vec2{right - text_width(link, 18), hy + px(22)}, 18)) open_not_recognised();
     }
 
-    // The shelf tabs (with carts of two consoles or more), between the heading and the carts.
-    const bool live = alpha >= 1 && offset_y == 0 && !running() && m_tab == Tab::Library;
-    const bool tabs = !m_shelf_tabs.empty();
+    // The shelf tabs (with carts of two consoles or more), between the heading and the boards.
     if (tabs) draw_shelf_tabs(top + px(104), alpha, live);
 
-    // Carts on the ledge: those of the shown shelf. The row is the shared scroller: dragged, flicked
-    // and wheeled, never snapped; a new selection (keys, a click) brings the selected cart and its
-    // neighbours into view.
-    const double cy = top + px(188);
-    const std::vector<int>& shown = m_on_shelf;
-    const int ns = (int)shown.size();
-    auto cart_w = [&](int i) { return cart_ref_w(CartArt{.n64 = m_games[i].game.tv(), .gba = m_games[i].game.gba()}, false); };
-    constexpr double kGap = 48, kEdge = 96;
-    const double view_w = W / px(1), row_x = x0 / px(1);
-    std::vector<double> widths((size_t)ns);
-    double row_w = -kGap;
-    for (int k = 0; k < ns; k++) row_w += kGap + (widths[k] = cart_w(shown[k]));
-    const double max_scroll = std::max(0.0, row_x + row_w - (view_w - kEdge));
-    const double band_top = tabs ? 152 : 100; // the tabs keep their clicks
-    const RectF band{0, top + px(band_top), W, px(188 + 320 + 26 - band_top)};
-    m_shelf_sc.update(band, max_scroll, Axis::X, 280 + kGap, live);
-    const int sel_at = shelf_pos(m_selected);
+    // The boards: as many in view as the height gives, the others scroll up and down on the shared
+    // scroller (dragged, flicked, one board per wheel notch); a new selection brings its board into view.
+    const double view_h = rows * pitch;
+    const RectF view{0, top + px(band_top), W, px(view_h)};
+    const double max_scroll = app::shelf::max_scroll(boards, rows, pitch);
+    m_shelf_sc.update(view, max_scroll, Axis::Y, pitch, live);
+    const int sel_board = app::shelf::board_of(lay, m_selected);
     if (n > 0) {
         m_selected = std::clamp(m_selected, 0, n - 1);
-        if (sel_at >= 0) {
-            const double follow = scroll::row_follow(m_shelf_sc.s.settled(), widths, kGap, row_x, kEdge, view_w, sel_at);
-            if (m_shelf_snap || m_shelf_seen < 0) m_shelf_sc.s.jump(follow); // the shelf appears at the selected cart
+        if (sel_board >= 0) {
+            const double follow = app::shelf::follow_board(m_shelf_sc.s.settled(), sel_board, boards, rows, pitch);
+            // The shelf appears at the selected cart, and stays on it when the window's size changes the boards.
+            const bool resized = m_shelf_seen_pitch != pitch || m_shelf_seen_rows != rows;
+            if (m_shelf_snap || m_shelf_seen < 0 || resized) m_shelf_sc.s.jump(follow);
             else if (m_selected != m_shelf_seen) m_shelf_sc.s.scroll_to(follow, g_ui.animations);
         }
         m_shelf_seen = m_selected;
+        m_shelf_seen_pitch = pitch, m_shelf_seen_rows = rows;
     }
     m_shelf_snap = false;
     const double slide = px(m_shelf_sc.offset());
-    // Carts lean a little against fast motion; a soft tick as a cart passes the middle while dragged.
-    const bool juice = scroll::kLeanAndDetent;
-    m_shelf_lean.step(juice && g_ui.animations ? scroll::lean_for(m_shelf_sc.s.velocity()) : 0.0, g_ui.dt,
-                      g_ui.animations, motion::kQuick);
-    if (juice && ns > 0) {
-        const double mid = m_shelf_sc.offset() + view_w / 2 - row_x;
-        int at = 0;
-        for (double edge = 0; at + 1 < ns && edge + widths[at] + kGap / 2 < mid; at++) edge += widths[at] + kGap;
-        if (m_shelf_detent.update(at, g_ui.clock, m_shelf_sc.s.dragging())) g_ui.play(Sfx::Tick, scroll::kDetentVolume);
-    }
-    double x = x0 - slide;
+    // The shelf: one piece of furniture in the theme's colours. Side posts and a top rail frame a
+    // back panel; each board has a top face, a thick front edge (the consoles' names stand on it)
+    // and a shadow on the panel under it. Empty boards fill the height under the last games.
+    const double cab_x = x0 - px(36), cab_w = px(cw + 72);
+    const RectF inner{cab_x + px(14), view.y, cab_w - px(28), view.h};
+    const ColorF frame_c = t.dark ? t.surface.lerp(t.ink, 0.12) : t.surface_alt.lerp(t.ink, 0.26);
+    const ColorF back_c = t.dark ? t.surface.lerp(t.bg, 0.6) : t.surface_alt.lerp(t.ink, 0.05);
+    const ColorF top_c = t.dark ? t.surface.lerp(t.ink, 0.18) : t.surface;
+    const ColorF front_c = t.dark ? t.surface.lerp(t.ink, 0.07) : t.surface_alt.lerp(t.ink, 0.18);
+    const s3d::RoundRect cabinet{RectF{cab_x, view.y - px(14), cab_w, view.h + px(14)}, px(12)};
+    cabinet.drawShadow(Vec2{0, px(10)}, px(30), 0, t.shadow);
+    cabinet.draw(frame_c);
+    inner.draw(back_c);
+    RectF{inner.x, inner.y, inner.w, px(22)}.draw(Arg::top = t.shadow, Arg::bottom = with_alpha(t.shadow, 0)); // under the top rail
     RectF play_from{0, 0, 0, 0};
     m_shelf_carts.assign((size_t)n, RectF{0, 0, 0, 0});
+    // A new shelf (or set of games) stands in place at once; within one, the games slide.
+    const bool snap_places = m_shelf_snap_places || m_shelf_x.size() != (size_t)n;
+    if (m_shelf_x.size() != (size_t)n) {
+        m_shelf_x.assign((size_t)n, motion::Spring{});
+        m_shelf_face.assign((size_t)n, motion::Spring{});
+        m_shelf_placed.assign((size_t)n, 0);
+    }
+    m_shelf_snap_places = false;
     // Carts dropping onto the shelf (after the setup steps, or a ROM added to the folder); a click skips it.
     if (!m_drop_at.empty() && live && mouse_down()) m_drop_at.clear();
-    for (int i : shown) {
-        const auto& g = m_games[i];
-        const bool n64 = g.game.tv(); // a TV game's cart: Nintendo 64 and GameCube
-        const double w = px(cart_w(i)), h = px(cart_ref_h(CartArt{.n64 = n64, .gba = g.game.gba()}, false));
-        bool landed = false;
-        const double drop = cart_drop(i, &landed);
-        if (landed) g_ui.play(Sfx::Seat, 0.5);
-        const ScopedColorMul2D drop_fade{ColorF{1, (g.folder_missing ? 0.5 : 1.0) * std::min(1.0, drop * 2)}};
-        const RectF base{x, cy + px(320) - h - (1 - motion::ease_out(drop)) * px(160), w, h};
-        // The selected cart stands 20 px up, a hovered one rises 6 px; a pressed one dips 2 px.
-        // Carts are told apart by their place in the row, as they move while held.
-        if (live) note_clickable(base.stretched(px(20), 0, 0, 0));
-        const Feel feel_i = feel(kShelfCartKey + (uint64)i, base.stretched(px(20), 0, 0, 0).mouseOver(), live);
-        const double lift = (i == m_selected ? motion::kCartLift : feel_i.over ? motion::kCartHoverLift : 0.0) -
-                            (feel_i.held ? motion::kCartPressDip : 0.0);
-        m_lift[i].step(lift, g_ui.dt, g_ui.animations);
-        const RectF cr = base.movedBy(0, -px(m_lift[i].x));
-        m_shelf_carts[i] = cr;
-        if (cr.x < W && cr.x + cr.w > 0) {
-            const auto label = app::cart_label(g.game.title);
-            const std::string sid = m_library->cartridge_save(g.game.id);
-            String last;
-            if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
-                last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
-            // A Game Boy label shows the save in the cartridge: "RED · 0:17", or "New save".
-            CartArt art{g.game.id, u8(label.kicker), u8(label.name), n64 ? String() : save_line(summary(sid), false),
-                        n64 ? String() : last, n64, g.game.gba()};
-            if (g.folder_missing) art.line1 = tr(Str::RomsFolderNotFound), art.line2 = tr(Str::RomsReconnect);
-            const Transformer2D lean{Mat3x2::Rotate(Math::ToRadians(m_shelf_lean.x), Vec2{cr.center().x, base.y + base.h})};
-            if (i == m_selected) {
-                s3d::RoundRect{cr, px(18)}.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
-            } else if (feel_i.hover > 0) { // a larger shadow, never the glow
-                s3d::RoundRect{cr, px(18)}.drawShadow(Vec2{0, px(16)}, px(30), 0, with_alpha(t.shadow, feel_i.hover));
+    auto front_of = [&](int b) { return RectF{inner.x, view.y + px((b + 1) * pitch - front_h) - slide, inner.w, px(front_h)}; };
+    const Rect old_clip = Graphics2D::GetScissorRect();
+    {
+        const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+        Graphics2D::SetScissorRect(RectF{0, view.y - px(6), W, view.h + px(6)}.asRect());
+        for (int b = 0; b < std::max(boards, rows + 1); b++) {
+            const double slot_y = view.y + px(b * pitch) - slide;
+            if (slot_y > view.y + view.h || slot_y + px(pitch) < view.y) continue;
+            const RectF front = front_of(b);
+            const double board_y = front.y - px(top_d * 0.4); // the games stand on the board's top face
+            // The board's shadow on the panel under it, its top face (lit from above) and its front edge.
+            RectF{inner.x, front.y + front.h, inner.w, px(18)}.draw(Arg::top = t.shadow, Arg::bottom = with_alpha(t.shadow, 0));
+            RectF{inner.x, front.y - px(top_d), inner.w, px(top_d)}.draw(Arg::top = top_c.lerp(back_c, 0.4), Arg::bottom = top_c);
+            front.draw(front_c);
+            RectF{front.x, front.y, front.w, px(1.5)}.draw(with_alpha(ColorF{1, 1, 1}, t.dark ? 0.12 : 0.7));
+            RectF{front.x, front.y + front.h - px(2), front.w, px(2)}.draw(with_alpha(t.ink, 0.12));
+            if (b >= boards) continue;
+            const app::shelf::Board& board = lay.boards[(size_t)b];
+            for (const app::shelf::Placed& p : board.items) {
+                const int i = p.game;
+                const auto& g = m_games[i];
+                // It slides to its place and turns face-out (or back to a spine) as the selection moves.
+                const app::shelf::Size face = app::shelf::scaled(app::shelf::item_size(g.game.form), m_shelf_scale),
+                                       spine = app::shelf::scaled(app::shelf::spine_size(g.game.form), m_shelf_scale);
+                if (!m_shelf_placed[(size_t)i] || snap_places) {
+                    m_shelf_x[(size_t)i] = motion::Spring{p.x, 0};
+                    m_shelf_face[(size_t)i] = motion::Spring{p.face ? 1.0 : 0.0, 0};
+                    m_shelf_placed[(size_t)i] = 1;
+                }
+                m_shelf_x[(size_t)i].step(p.x, g_ui.dt, g_ui.animations);
+                m_shelf_face[(size_t)i].step(p.face ? 1.0 : 0.0, g_ui.dt, g_ui.animations);
+                const double turn = std::clamp(m_shelf_face[(size_t)i].x, 0.0, 1.0);
+                const double w = px(spine.w + (face.w - spine.w) * turn), h = px(spine.h + (face.h - spine.h) * turn);
+                bool landed = false;
+                const double drop = cart_drop(i, &landed);
+                if (landed) g_ui.play(Sfx::Seat, 0.5);
+                const ScopedColorMul2D drop_fade{ColorF{1, (g.folder_missing ? 0.5 : 1.0) * std::min(1.0, drop * 2)}};
+                const RectF base{x0 + px(kShelfBoardLead + m_shelf_x[(size_t)i].x), board_y - h - (1 - motion::ease_out(drop)) * px(160), w, h};
+                // The selected game stands 20 px up, a hovered one rises 6 px; a pressed one dips 2 px.
+                const RectF hit = base.stretched(px(20), 0, 0, 0);
+                const bool in_view = hit.y + hit.h > view.y && hit.y < view.y + view.h;
+                if (live && in_view) note_clickable(hit);
+                const Feel feel_i = feel(kShelfCartKey + (uint64)i, in_view && hit.mouseOver() && view.mouseOver(), live);
+                const double lift = (i == m_selected ? motion::kCartLift : feel_i.over ? motion::kCartHoverLift : 0.0) -
+                                    (feel_i.held ? motion::kCartPressDip : 0.0);
+                m_lift[i].step(lift, g_ui.dt, g_ui.animations);
+                const RectF cr = base.movedBy(0, -px(m_lift[i].x));
+                // Its soft shadow on the board.
+                s3d::Ellipse{Vec2{base.center().x, board_y}, base.w * 0.5, px(5)}.draw(with_alpha(t.shadow, t.shadow.a * std::min(1.0, drop * 2)));
+                m_shelf_carts[i] = cr;
+                const CartArt art = cart_art(g.game);
+                const s3d::RoundRect ring{cr.stretched(px(4)), px(12)};
+                if (i == m_selected) ring.drawShadow(Vec2{0, 0}, px(18), px(6), t.glow);
+                else if (feel_i.hover > 0) // a larger shadow, never the glow
+                    ring.drawShadow(Vec2{0, px(16)}, px(30), 0, with_alpha(t.shadow, feel_i.hover));
+                if (!pak_holds(i) && pak_port(i) == 0) { // else it has left the shelf
+                    // Turning: the spine narrows away, then the face opens out (a quarter turn).
+                    const bool show_face = turn >= 0.5;
+                    const double squeeze = show_face ? 2 * turn - 1 : 1 - 2 * turn;
+                    const RectF full{cr.center().x - px(show_face ? face.w : spine.w) / 2, cr.y, px(show_face ? face.w : spine.w), cr.h};
+                    const Transformer2D flip{Mat3x2::Scale(std::max(0.02, squeeze), 1.0, cr.center())};
+                    if (show_face) draw_shelf_item(full, art);
+                    else draw_spine(full, art);
+                }
+                if (g.folder_missing) // why it is greyed, on its board
+                    text_center(tr(Str::RomsFolderNotFound), std::max(13.0, 12 / g_ui.u), Vec2{cr.center().x, front.center().y}, t.warning_text);
+                if (i == m_selected) selection_ring(ring);
+                if (feel_i.over) Cursor::RequestStyle(CursorStyle::Hand);
+                if (feel_i.over && !feel_i.held && turn < 0.5) // a spine names its game
+                    tooltip_offer(key_of(cr), cr, u8(g.game.title), false);
+                if (feel_i.fired) {
+                    if (m_selected != i) g_ui.play(Sfx::Tick);
+                    m_selected = i;
+                    m_detail_focus = -1;
+                }
+                if (i == m_selected) play_from = cr;
             }
-            if (!pak_holds(i) && pak_port(i) == 0) draw_cartridge(cr, art, false); // else it has left the shelf
-            if (i == m_selected) selection_ring(s3d::RoundRect{cr, px(18)});
         }
-        if (feel_i.over) Cursor::RequestStyle(CursorStyle::Hand);
-        if (feel_i.fired) {
-            if (m_selected != i) g_ui.play(Sfx::Tick);
-            m_selected = i;
-            m_detail_focus = -1;
-        }
-        if (i == m_selected) play_from = cr;
-        x += w + px(kGap);
+        Graphics2D::SetScissorRect(old_clip);
     }
     // A cart started from elsewhere (a dialog, the Saves page) whose console's shelf is not shown
-    // rises from the left end of the ledge.
+    // rises from the left end of the first board in view.
     if (play_from.w <= 0 && m_selected >= 0 && m_selected < n) {
-        const CartArt kind{.n64 = m_games[m_selected].game.tv(), .gba = m_games[m_selected].game.gba()};
-        const double w = px(cart_ref_w(kind, false)), h = px(cart_ref_h(kind, false));
-        play_from = RectF{x0, cy + px(320) - h, w, h};
+        const app::shelf::Size sz = app::shelf::scaled(app::shelf::item_size(m_games[m_selected].game.form), m_shelf_scale);
+        play_from = RectF{x0, view.y + px(pitch - front_h - sz.h), px(sz.w), px(sz.h)};
     }
     m_flight_from = play_from;
-    const RectF ledge{x0 - px(56) - slide, cy + px(320), px(std::max(1460.0, row_w + 112)), px(26)};
-    ledge.rounded(ledge.h / 2).drawShadow(Vec2{0, px(10)}, px(24), 0, t.shadow);
-    ledge.rounded(ledge.h / 2).draw(t.surface);
-    edge_fades(RectF{0, band.y - px(40), W, band.h + px(60)}, Axis::X, m_shelf_sc.offset(), max_scroll, t.bg);
-    if (live) { // for the window check: how the row first shows
-        char state[200];
-        snprintf(state, sizeof state, "shelf: %d cart(s) at %dx%d, %.0f of %.0f px scrolled, edge fade %s%s%s%s", ns, page_w(),
-                 page_h(), m_shelf_sc.offset(), max_scroll, m_shelf_sc.offset() > 0.5 ? "left " : "",
-                 max_scroll - m_shelf_sc.offset() > 0.5 ? "right" : "", tabs ? ", shelf " : "", tabs ? app::shelf_id(m_shelf_shown) : "");
-        if (m_shelf_logged != state) {
-            m_shelf_logged = state;
-            if (!m_shelf_sc.s.moving() && !m_shelf_sc.s.dragging()) PV_LOG("%s", state);
+    edge_fades(inner, Axis::Y, m_shelf_sc.offset(), max_scroll, back_c);
+    // The consoles' names (All): a label on the front edge where each console's games begin, over
+    // the fades so a name is never faded, and only within the view.
+    if (m_shelf_shown == app::kShelfAll && tabs) {
+        const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+        Graphics2D::SetScissorRect(view.asRect());
+        for (int b = 0; b < boards; b++) {
+            const RectF front = front_of(b);
+            if (front.y > view.y + view.h || front.y + front.h < view.y) continue;
+            for (const app::shelf::Part& part : lay.boards[(size_t)b].parts) {
+                if (!part.first) continue;
+                const String name = shelf_name(part.console, false);
+                const double ph = front.h - px(8);
+                const RectF plaque{x0 + px(kShelfBoardLead + part.x), front.center().y - ph / 2, text_width(name, plaque_fs) + px(24), ph};
+                plaque.rounded(px(5)).draw(t.surface);
+                plaque.rounded(px(5)).drawFrame(px(1), with_alpha(t.ink, 0.22));
+                text_center(name, plaque_fs, plaque.center(), t.ink);
+            }
         }
+        Graphics2D::SetScissorRect(old_clip);
     }
-    // The files of the folder that are no supported dump: a quiet link under the shelf, never an error.
-    if (const int nr = not_recognised_count(); nr > 0 && live) {
-        const String link = fill(tr(Str::RomsNotRecognised), Format(nr));
-        if (draw_text_link(link, Vec2{right - text_width(link, 18), top + px(558)}, 18)) open_not_recognised();
+    if (max_scroll > 0) // the boards' scrollbar, right of the cabinet
+        scrollbar(RectF{cab_x + cab_w + px(14), view.y + px(12), px(8), view.h - px(24)}, m_shelf_sc, view_h, live);
+    if (live) { // for the window check: how the boards first show
+        std::string boards_line;
+        for (const app::shelf::Board& b : lay.boards) {
+            std::string row;
+            for (const app::shelf::Part& part : b.parts) row += (row.empty() ? "" : "+") + part.console + ":" + std::to_string(part.count);
+            boards_line += (boards_line.empty() ? "" : " ") + row;
+        }
+        char state[200];
+        snprintf(state, sizeof state, "shelf: %d cart(s) at %dx%d, %.0f of %.0f px scrolled, edge fade %s%s%s%s", (int)m_on_shelf.size(),
+                 page_w(), page_h(), m_shelf_sc.offset(), max_scroll, m_shelf_sc.offset() > 0.5 ? "top " : "",
+                 max_scroll - m_shelf_sc.offset() > 0.5 ? "bottom" : "", tabs ? ", shelf " : "", tabs ? m_shelf_shown.c_str() : "");
+        char view_line[80];
+        snprintf(view_line, sizeof view_line, "; %d board(s) in view at %.0f px, games at %.0f%%", rows, pitch, m_shelf_scale * 100);
+        const std::string line = std::string(state) + view_line + "; boards " + boards_line;
+        if (m_shelf_logged != line && !m_shelf_sc.s.moving() && !m_shelf_sc.s.dragging()) {
+            m_shelf_logged = line;
+            PV_LOG("%s", line.c_str());
+        }
     }
 
     // Detail card for the selected cart
@@ -2263,7 +2401,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const std::string sid = m_library->cartridge_save(g.game.id);
     const bool gb = g.game.handheld();
     const app::SaveSummary& sum = summary(sid);
-    const RectF card{x0, top + px(586), px(1344), px(236)};
+    const RectF card{x0, view.y + view.h + px(16), px(cw), px(236)};
     s3d::RoundRect cr = card.rounded(px(24));
     cr.drawShadow(Vec2{0, px(8)}, px(28), 0, t.shadow);
     cr.draw(t.surface);

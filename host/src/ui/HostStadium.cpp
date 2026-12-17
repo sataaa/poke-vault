@@ -93,11 +93,10 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     // The cart flies from the shelf or the top row into the slot, behind the console's front.
     if (rise < 1.0 && h.game >= 0 && h.fly_from.w > 0) {
         const auto& g = m_games[h.game];
-        const auto label = app::cart_label(g.game.title);
         const double ch = l.cart.w * 300 / 360;
         const RectF r{Math::Lerp(h.fly_from.x, l.cart.x, rise), Math::Lerp(h.fly_from.y, l.cart.y, rise),
                       Math::Lerp(h.fly_from.w, l.cart.w, rise), Math::Lerp(h.fly_from.h, ch, rise)};
-        draw_cartridge(r, CartArt{g.game.id, u8(label.kicker), u8(label.name), U"", U"", true}, false);
+        draw_cartridge(r, cart_art(g.game), false);
     }
     draw_console(h, l, console_off, powered);
     draw_tv(h, l, tv_off, open);
@@ -216,7 +215,7 @@ void HostApp::draw_console(const Handheld& h, const app::TvLayout& l, const Vec2
         const auto& g = m_games[h.game];
         const RectF cart{l.cart.x + offset.x, l.cart.y + offset.y, l.cart.w, l.cart.h + 20 * k};
         const Polygon shape = cart.rounded(14 * k, 14 * k, 0, 0);
-        shape.draw(t.cart_n64);
+        shape.draw(colour_from_hex(g.game.look.shell, t.cart_n64)); // the cart's own plastic
         shape.drawFrame(2 * k, hex(0x00000033));
         const RectF label = cart.stretched(-12 * k, -24 * k, -22 * k, -24 * k);
         label.rounded(6 * k).draw(game_color(g.game.id));

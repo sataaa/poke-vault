@@ -23,8 +23,8 @@
 //                "Choose your ROMs folder" card, whose button is the only thing to click besides the tabs
 //                and the dock (--runtime-dir: with that game runtime installed); a folder of hard links (under --out) to one supported dump
 //                and one other revision shows one cart and "Not recognised (1)" naming the file and the
-//                game it resembles; the whole --roms folder at 1280x720 shows the leftmost carts with an
-//                edge fade on the right only. Nothing in --roms may change, and no file of a ROM's size
+//                game it resembles; the whole --roms folder at 1280x720 shows the top boards (no
+//                edge fade at the top). Nothing in --roms may change, and no file of a ROM's size
 //                may appear in the data folder
 //   embed        a profile, Red's cartridge holding --save-a, and the installed game runtime (--runtime-dir):
 //                Red plays in RetroArch inside the handheld screen. With --reference-app (another build of the
@@ -114,6 +114,13 @@
 //                Yellow with A on K (from the config), Stadium with --save-a's Transfer Pak cart (the Nintendo 64
 //                controller left of the TV), Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
 //                controller and the Game Boy Advance's keys); host.log names every cap, clear of every game picture
+//   shelves      every shelf tab with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
+//                in the top row (Red running), 1280x720 and maximised, both themes, the choice kept over a
+//                restart; then made-up shelves of 2, 12 and 60 games (--catalogue: a games.json of the real
+//                looks with small made-up dumps written under --out) at 1280x720, 1366x768, 1280x1024 and
+//                maximised in both themes, and the sixty with the last game picked (its board scrolled in);
+//                --scenes a,b runs only those scenes (library-light, library-dark, top-row-light, top-row-dark,
+//                count-2, count-12, count-60)
 //   (motion --games reads the games from --roms)
 //
 // link-check journey (the same program, below): one library from a fresh install through every leg,
@@ -151,6 +158,7 @@
 #include "Common.hpp"
 #include "app/FirewallSetup.hpp"
 #include "platform/Fs.hpp"
+#include "platform/Sha1.hpp"
 
 #include <cstdarg>
 #include <shellapi.h>
@@ -199,6 +207,7 @@ struct WindowOptions {
     bool games = false;
     bool no_pad = false; // n64: no test channel is expected (no verified firewall rule here)
     int seconds = 40;
+    std::string scenes;                // shelves: only these scenes (a,b)
     std::string mode = "battle-start"; // gen2-link: battle-start | battle | trade-battle
     int runs = 1;                      // gen2-link: starts in a row
     bool no_trace = false;             // gen2-link, journey: --no-trace: the app's relay writes no trace
@@ -299,6 +308,7 @@ private:
     int m_last_w = 0, m_last_h = 0;
     std::vector<uint8_t> m_seed_library; // when set, each fresh profile starts with this library (a finished ROMs scan)
     bool m_own_appdata = false;           // the app (and its games) get their own APPDATA under the data folder
+    fs::path m_roms_override;             // when set: the ROMs folder the app reads instead of --roms
     bool m_confirm_close = true;          // muted runs close without the confirmation (stage turns it on once)
     size_t m_log_from = 0;                // how long host.log was when the app last started: its lines come after
     int m_strip = -1;                     // the title strip of the app last started, in pixels (-1: not known yet)
@@ -370,7 +380,8 @@ private:
             o.what != "fixes")
             cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
-        if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
+        if (!m_roms_override.empty()) cmd += L" --roms-dir " + quoted(m_roms_override.wstring());
+        else if (!o.roms.empty() && o.what != "roms" && o.what != "journey") cmd += L" --roms-dir " + quoted(o.roms.wstring());
         std::wstring desk = o.real_desktop ? L"winsta0\\default" : L"pokevault-check";
         {
             std::error_code ec;
@@ -977,12 +988,13 @@ private:
         require(capture(w, "roms-shelf-720"), "the shelf picture is empty");
         close_normally(w, 30);
         log = text_of(paths.host_log());
-        const std::string shelf = last_line(log, "shelf: 8 cart(s) at 1280x720");
+        std::string shelf;
+        for (size_t at = log.find("shelf: "); at != std::string::npos; at = log.find("shelf: ", at + 1))
+            if (const std::string l = log.substr(at, log.find('\n', at) - at); l.find(" cart(s) at 1280x720") != std::string::npos) shelf = l;
         say("  %s", shelf.c_str());
-        require(!shelf.empty(), "host.log has no shelf of 8 carts at 1280x720");
-        require(shelf.find(", 0 of ") != std::string::npos && shelf.find("edge fade right") != std::string::npos &&
-                    shelf.find("left") == std::string::npos,
-                "the first picture does not show the leftmost carts with an edge fade on the right only");
+        require(!shelf.empty(), "host.log has no shelf at 1280x720");
+        require(shelf.find(", 0 of ") != std::string::npos && shelf.find("edge fade top") == std::string::npos,
+                "the first picture does not show the top boards");
 
         // Nothing in the ROMs folder changed, and nothing of a ROM's size was written.
         require(listing(o.roms) == before, "something in " + o.roms.string() + " changed");
@@ -992,7 +1004,7 @@ private:
                     it->path().string() + " is as big as a ROM: nothing of a ROM may be written");
         }
         say("PASS window roms: the Choose your ROMs folder card with no folder, its button the only clickable besides the tabs and the dock; Not recognised (1) names the other revision and the "
-            "game it resembles; 8 carts at 1280x720 start at the left with an edge fade on the right; the ROMs folder unchanged, "
+            "game it resembles; the carts at 1280x720 start at the top boards; the ROMs folder unchanged, "
             "no ROM bytes written");
     }
 
@@ -4040,11 +4052,86 @@ private:
     // The cartridge row by console: every shelf tab on the library page and in the top row (Red
     // running), at 1280x720 and maximised, in both themes; the shelf picked is there again after a
     // restart.
+    // A made-up shelf of `count` games for the pictures: games.json's consoles and looks with games
+    // whose dumps are small files of made-up bytes (written to `roms`; no ROM bytes anywhere). The
+    // real games' ids come first (their real colours), then the rows waiting for games to come,
+    // then made-up games on every console. Returns the id of the last game on the shelf's last board.
+    std::string made_up_shelf(int count, const fs::path& roms, const fs::path& catalogue) {
+        std::string err;
+        const app::Json real = app::Json::parse(text_of(o.app / "games.json"), &err);
+        require(err.empty(), "games.json: " + err);
+        struct Made {
+            std::string id, title, console, short_name;
+        };
+        std::vector<Made> all;
+        for (const app::Json& g : real["games"].items()) {
+            const std::string con = g["console"].as_string(g["system"].as_string("gb"));
+            all.push_back({g["id"].as_string(), g["title"].as_string(), con, g["short"].as_string()});
+        }
+        if (count == 2) all = {all[0], all[1]};
+        if (count == 12) {
+            std::vector<Made> twelve;
+            for (const Made& m : all)
+                if (m.id != "pokesilver" && m.id != "pokesapphire" && m.id != "pokeleafgreen" && m.id != "pokeboxrs") twelve.push_back(m);
+            all = twelve;
+        }
+        if (count == 60) {
+            // The games still to come, from their looks (name, short name, console), on their consoles.
+            for (const auto& [id, look] : real["looks"].members()) {
+                const std::string con = look["console"].as_string();
+                bool known = false;
+                for (const Made& m : all) known = known || m.id == id;
+                if (!known && !con.empty() && (int)all.size() < 60) all.push_back({id, look["name"].as_string(id), con, look["short"].as_string()});
+            }
+            static const char* kConsoles[] = {"gb", "gbc", "gba", "mini", "nds", "n64", "gc"};
+            for (int k = 0; (int)all.size() < 60; k++)
+                all.push_back({"madeup" + std::to_string(k), "Pok\xC3\xA9mon Made-up " + std::to_string(k + 1), kConsoles[k % 7]});
+        }
+        require((int)all.size() == count, "the made-up shelf has " + std::to_string(all.size()) + " games, not " + std::to_string(count));
+        app::Json games = app::Json::array();
+        for (size_t k = 0; k < all.size(); k++) {
+            // A small file of made-up bytes per game: its own hash, so each is recognised as that game.
+            std::string bytes = "made-up dump of " + all[k].id + " ";
+            while (bytes.size() < 4096) bytes += bytes;
+            bytes.resize(4096 + k);
+            std::ofstream((roms / (all[k].id + ".gb")), std::ios::binary) << bytes;
+            app::Json acc = app::Json::object();
+            acc.set("label", all[k].title);
+            acc.set("romSize", (double)bytes.size());
+            acc.set("romSha1", platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()));
+            app::Json accepted = app::Json::array();
+            accepted.push_back(acc);
+            app::Json g = app::Json::object();
+            g.set("id", all[k].id);
+            g.set("title", all[k].title);
+            g.set("system", "gb"); // read as Game Boy dumps; the console puts them on their shelf and gives their shape
+            g.set("console", all[k].console);
+            if (!all[k].short_name.empty()) g.set("short", all[k].short_name);
+            g.set("core", "gambatte");
+            g.set("accepted", accepted);
+            games.push_back(g);
+        }
+        app::Json out = app::Json::object();
+        out.set("catalogVersion", 1.0);
+        out.set("games", games);
+        out.set("consoles", real["consoles"]);
+        out.set("looks", real["looks"]);
+        std::ofstream(catalogue, std::ios::binary) << out.dump();
+        // The last game on the last board: the last console's latest (the order the app keeps).
+        std::vector<app::InstalledGame> carts;
+        for (const app::CatalogGame& g : app::parse_games_json(text_of(catalogue), &err)) carts.push_back(app::InstalledGame{.game = g});
+        const auto order = app::shelf_games(carts, app::kShelfAll, app::parse_consoles(text_of(catalogue)));
+        require(!order.empty(), "the made-up catalogue has no games");
+        return carts[(size_t)order.back()].game.id;
+    }
+
     void shelves() {
         m_own_appdata = true;
         int failures = 0;
         static const char* kShelves[] = {"all", "gb", "gbc", "gba", "n64", "gc"};
         auto scene = [&](const std::string& what, const std::function<void()>& run) {
+            // --scenes a,b: only those scenes.
+            if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return;
             try {
                 run();
             } catch (const std::exception& e) {
@@ -4165,6 +4252,76 @@ private:
                 wait_live_games(w, 1, 60);
                 walk(w, "top-row", theme, true);
                 close_normally(w, 40);
+            });
+        }
+        // Made-up shelves of 2, 12 and 60 games: a catalogue of the real games' looks (and the rows
+        // waiting for the games to come) whose dumps are small files of made-up bytes written here
+        // (no ROM bytes), at 1280x720, 1366x768, 1280x1024 and maximised, in both themes.
+        for (const int count : {2, 12, 60}) {
+            scene("count-" + std::to_string(count), [&] {
+                const fs::path dir = o.out / ("made-up-" + std::to_string(count));
+                const fs::path roms = dir / "roms", catalogue = dir / "games.json";
+                std::error_code ec;
+                fs::remove_all(dir, ec);
+                fs::create_directories(roms);
+                const std::string last = made_up_shelf(count, roms, catalogue);
+                m_roms_override = roms;
+                for (const char* theme : {"light", "dark"}) {
+                    fresh_profile(true);
+                    set_theme(std::string(theme) == "dark" ? "ultraball" : "pokeball");
+                    const HWND w = start(L" --mute --catalogue " + quoted(catalogue.wstring()));
+                    const std::string want = "shelf: " + std::to_string(count) + " cart(s) at ";
+                    const std::string log = wait_new(want, 90);
+                    say("  %d games, %s: %s", count, theme, last_line(log, want).c_str());
+                    for (const auto& [cw, ch] : std::vector<std::pair<int, int>>{{1280, 720}, {1366, 768}, {1280, 1024}, {0, 0}}) {
+                        std::string size = cw ? std::to_string(cw) + "x" + std::to_string(ch) : "maximised";
+                        if (cw) {
+                            resize_client(w, cw, ch);
+                        } else {
+                            PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+                            for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+                        }
+                        Sleep(1300);
+                        const std::string name = "count-" + std::to_string(count) + "-" + theme + "-" + size;
+                        require(capture(w, name), "the picture " + name + " is empty");
+                        const std::string line = last_line(log_since_start(), "shelf: ");
+                        say("    %s: %s", size.c_str(), line.c_str());
+                        if (line.find(want) == std::string::npos) {
+                            say("  FAIL %s: the shelf does not hold %d games", name.c_str(), count);
+                            failures++;
+                        }
+                        if (!cw) PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+                    }
+                    close_normally(w, 40);
+                }
+                // Sixty: the last game picked, so its board scrolls into view (light, 1280x720).
+                if (count == 60) {
+                    fresh_profile(true);
+                    set_theme("pokeball");
+                    const HWND w = start(L" --mute --catalogue " + quoted(catalogue.wstring()) + L" --then-open select-" + wide(last));
+                    wait_new("--then-open select-" + last, 90);
+                    resize_client(w, 1280, 720);
+                    Sleep(1500);
+                    require(capture(w, "count-60-light-1280x720-last"), "the picture is empty");
+                    const std::string line = last_line(log_since_start(), "shelf: ");
+                    say("    last game picked: %s", line.c_str());
+                    if (line.find("edge fade top") == std::string::npos) {
+                        say("  FAIL the boards did not scroll down to the last game");
+                        failures++;
+                    }
+                    close_normally(w, 40);
+                    // The Nintendo DS board in view (dark, 1280x1024): the cards still to come.
+                    fresh_profile(true);
+                    set_theme("ultraball");
+                    const HWND d = start(L" --mute --catalogue " + quoted(catalogue.wstring()) + L" --then-open select-pokediamond");
+                    wait_new("--then-open select-pokediamond", 90);
+                    resize_client(d, 1280, 1024);
+                    Sleep(1500);
+                    require(capture(d, "count-60-dark-1280x1024-ds"), "the picture is empty");
+                    say("    Nintendo DS picked: %s", last_line(log_since_start(), "shelf: ").c_str());
+                    close_normally(d, 40);
+                }
+                m_roms_override.clear();
             });
         }
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
@@ -7312,6 +7469,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--runtime-from") o.runtime_from = argv[++i];
         else if (a == "--pair") o.pair = argv[++i];
         else if (a == "--mode") o.mode = argv[++i];
+        else if (a == "--scenes") o.scenes = argv[++i];
         else if (a == "--runs") o.runs = atoi(argv[++i]);
         else if (a == "--late-console") o.late_console = atoi(argv[++i]);
         else if (a == "--late-side") o.late_side = atoi(argv[++i]);

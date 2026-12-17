@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 #include "Json.hpp"
 
@@ -35,6 +36,7 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
         CatalogGame c;
         c.id = g["id"].as_string();
         c.title = g["title"].as_string(c.id);
+        c.short_name = g["short"].as_string("");
         c.platform = g["system"].as_string(g["platform"].as_string("gb"));
         c.core = g["core"].as_string("");
         c.console = g["console"].as_string("");
@@ -70,6 +72,17 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
         c.super_game_boy = g["superGameBoy"].is_bool() && g["superGameBoy"].as_bool();
         if (c.id.empty() || (c.accepted.empty() && c.discs.empty())) continue;
         out.push_back(std::move(c));
+    }
+    // Each game's look, with its console's plastic where the game's own is not known.
+    const std::vector<ConsoleInfo> consoles = parse_consoles(text);
+    const auto looks = parse_looks(text);
+    for (CatalogGame& c : out) {
+        for (const auto& [id, look] : looks)
+            if (id == c.id) c.look = look;
+        const ConsoleInfo con = console_info(consoles, shelf_of(c));
+        c.form = con.form;
+        if (c.look.shell.empty() && !c.look.disc_face.empty()) c.look.shell = c.look.disc_face;
+        if (c.look.shell.empty()) c.look.shell = con.shell, c.look.clear = con.clear;
     }
     if (err) err->clear();
     return out;
@@ -112,50 +125,231 @@ bool disc_ra_accepted(const CatalogGame& game, const std::string& ra_hash) {
     return false;
 }
 
+bool valid_hex_colour(const std::string& s) {
+    if (s.size() != 7 || s[0] != '#') return false;
+    for (size_t i = 1; i < 7; i++)
+        if (!std::isxdigit((unsigned char)s[i])) return false;
+    return true;
+}
+
 namespace {
-constexpr const char* kShelfIds[kShelfCount] = {"all", "gb", "gbc", "gba", "n64", "gc"};
+
+// Used when games.json has no "consoles" (an older file): the consoles of this version.
+std::vector<ConsoleInfo> builtin_consoles() {
+    return {{"gb", "Game Boy", "GB", "gb", "#B9B6BC", false},
+            {"gbc", "Game Boy Color", "GBC", "gb", "#3B3842", true},
+            {"gba", "Game Boy Advance", "GBA", "gba", "#8C8794", false},
+            {"n64", "Nintendo 64", "N64", "n64", "#85858A", false},
+            {"gc", "GameCube", "GC", "disc", "#E6E8EC", false}};
+}
+
+std::string colour_or_empty(const Json& j) {
+    const std::string s = j.as_string("");
+    return valid_hex_colour(s) ? s : "";
+}
+
 } // namespace
 
-Shelf shelf_of(const CatalogGame& game) {
-    const Shelf s = shelf_from_id(game.console.empty() ? game.platform : game.console);
-    return s == Shelf::All ? Shelf::GameBoy : s; // a system without a shelf of its own: with the Game Boy
+std::vector<ConsoleInfo> parse_consoles(const std::string& text) {
+    std::string perr;
+    const Json j = Json::parse(text, &perr);
+    std::vector<ConsoleInfo> out;
+    if (perr.empty())
+        for (const Json& c : j["consoles"].items()) {
+            ConsoleInfo k;
+            k.id = clean_shelf_id(c["id"].as_string(""));
+            if (k.id == kShelfAll) continue;
+            k.name = c["name"].as_string(k.id);
+            k.short_name = c["short"].as_string(k.name);
+            k.form = c["form"].as_string("gb");
+            k.shell = colour_or_empty(c["shell"]);
+            if (k.shell.empty()) k.shell = "#B9B6BC";
+            k.clear = c["clear"].is_bool() && c["clear"].as_bool();
+            bool seen = false;
+            for (const ConsoleInfo& o : out) seen = seen || o.id == k.id;
+            if (!seen) out.push_back(std::move(k));
+        }
+    return out.empty() ? builtin_consoles() : out;
 }
 
-const char* shelf_id(Shelf s) {
-    const int i = (int)s;
-    return i >= 0 && i < kShelfCount ? kShelfIds[i] : kShelfIds[0];
-}
-
-Shelf shelf_from_id(const std::string& id) {
-    for (int i = 0; i < kShelfCount; i++)
-        if (id == kShelfIds[i]) return (Shelf)i;
-    return Shelf::All;
-}
-
-std::vector<Shelf> shelf_tabs(const std::vector<InstalledGame>& games) {
-    bool owned[kShelfCount] = {};
-    int consoles = 0;
-    for (const InstalledGame& g : games) {
-        const int s = (int)shelf_of(g.game);
-        if (!owned[s]) owned[s] = true, consoles++;
+std::vector<std::pair<std::string, GameLook>> parse_looks(const std::string& text) {
+    std::string perr;
+    const Json j = Json::parse(text, &perr);
+    std::vector<std::pair<std::string, GameLook>> out;
+    if (!perr.empty() || !j["looks"].is_object()) return out;
+    for (const auto& [id, l] : j["looks"].members()) {
+        GameLook k;
+        k.shell = colour_or_empty(l["shell"]);
+        k.back = colour_or_empty(l["back"]);
+        k.band = colour_or_empty(l["band"]);
+        k.clear = l["clear"].is_bool() && l["clear"].as_bool();
+        k.release = l["release"].as_string("");
+        k.main_series = l["series"].as_string("") == "main";
+        // Fractions outside 0..1, a band that runs backwards or a colour that is no colour: dropped.
+        auto fraction = [](const Json& v) { return v.is_number() && v.as_number(-1) >= 0 && v.as_number(-1) <= 1; };
+        for (const Json& b : l["label"].items()) {
+            LookBand band{colour_or_empty(b["colour"]), b["from"].as_number(-1), b["to"].as_number(-1)};
+            if (!band.colour.empty() && fraction(b["from"]) && fraction(b["to"]) && band.from < band.to) k.label.push_back(band);
+        }
+        auto box = [&](const Json& b) {
+            LookBox x{colour_or_empty(b["colour"]), b["cx"].as_number(0.5), b["cy"].as_number(0.5), b["w"].as_number(0), b["h"].as_number(0)};
+            if (x.colour.empty() || !fraction(b["cx"]) || !fraction(b["cy"]) || !fraction(b["w"]) || !fraction(b["h"])) return LookBox{};
+            return x;
+        };
+        k.title = box(l["title"]);
+        k.mascot = box(l["mascot"]);
+        k.strip = colour_or_empty(l["strip"]);
+        k.disc_face = colour_or_empty(l["disc"]["face"]);
+        k.disc_hub = colour_or_empty(l["disc"]["hub"]);
+        k.disc_logo = colour_or_empty(l["disc"]["logo"]);
+        k.case_colour = colour_or_empty(l["case"]);
+        k.name = l["name"].as_string("");
+        k.short_name = l["short"].as_string("");
+        k.console = l["console"].as_string("");
+        k.confidence = l["confidence"].as_string("");
+        out.emplace_back(id, std::move(k));
     }
-    if (consoles < 2) return {};
-    std::vector<Shelf> tabs{Shelf::All};
-    for (int i = 1; i < kShelfCount; i++)
-        if (owned[i]) tabs.push_back((Shelf)i);
+    return out;
+}
+
+std::string main_label_colour(const GameLook& look) {
+    const LookBand* best = nullptr;
+    for (const LookBand& b : look.label)
+        if (!best || b.to - b.from > best->to - best->from + 1e-9) best = &b;
+    return best ? best->colour : "";
+}
+
+namespace {
+
+double channel(double c) { return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
+
+double hex_luminance(const std::string& h) {
+    const auto v = [&](size_t at) { return channel(std::stoi(h.substr(at, 2), nullptr, 16) / 255.0); };
+    return 0.2126 * v(1) + 0.7152 * v(3) + 0.0722 * v(5);
+}
+
+} // namespace
+
+double colour_contrast(const std::string& a, const std::string& b) {
+    if (!valid_hex_colour(a) || !valid_hex_colour(b)) return 1;
+    const double la = hex_luminance(a), lb = hex_luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+std::vector<std::string> colours_under_title(const GameLook& look) {
+    std::vector<std::string> out;
+    const LookBox& t = look.title;
+    const double cy = t.colour.empty() ? 0.5 : t.cy, h = t.colour.empty() ? 1 : t.h;
+    const double cx = t.colour.empty() ? 0.5 : t.cx, w = t.colour.empty() ? 1 : t.w;
+    for (const LookBand& b : look.label)
+        if (b.to > cy - h / 4 && b.from < cy + h / 4) out.push_back(b.colour);
+    const LookBox& m = look.mascot;
+    if (!m.colour.empty() && std::abs(m.cx - cx) < (m.w + w) / 2 && std::abs(m.cy - cy) < (m.h + h) / 2) out.push_back(m.colour);
+    return out;
+}
+
+TitleInk title_ink(const GameLook& look) {
+    std::vector<std::string> under = colours_under_title(look);
+    auto worst = [&](const std::string& ink) {
+        double c = 21;
+        for (const std::string& u : under) c = std::min(c, colour_contrast(ink, u));
+        return c;
+    };
+    auto pick = [&](const std::string& plate) {
+        if (!look.title.colour.empty() && worst(look.title.colour) >= 3) return TitleInk{look.title.colour, worst(look.title.colour) < 4.5, plate};
+        const std::string ink = worst(kLabelInkDark) >= worst(kLabelInkLight) ? kLabelInkDark : kLabelInkLight;
+        return TitleInk{ink, worst(ink) < 4.5, plate};
+    };
+    TitleInk ink = pick("");
+    if (worst(ink.colour) >= 3 || under.empty()) return ink;
+    // The band under the middle of the title becomes its plate.
+    const double cy = look.title.colour.empty() ? 0.5 : look.title.cy;
+    std::string plate = look.label.empty() ? "" : look.label.front().colour;
+    for (const LookBand& b : look.label)
+        if (cy >= b.from && cy <= b.to) plate = b.colour;
+    under = {plate};
+    return pick(plate);
+}
+
+ConsoleInfo console_info(const std::vector<ConsoleInfo>& consoles, const std::string& id) {
+    for (const ConsoleInfo& c : consoles)
+        if (c.id == id) return c;
+    // A console this version does not know: its id for a name, drawn as a Game Boy cartridge.
+    std::string upper = id;
+    for (char& ch : upper) ch = (char)std::toupper((unsigned char)ch);
+    return ConsoleInfo{id, upper, upper, "gb", "#B9B6BC", false};
+}
+
+Shelf shelf_of(const CatalogGame& game) { return clean_shelf_id(game.console.empty() ? game.platform : game.console); }
+
+Shelf clean_shelf_id(const std::string& id) {
+    if (id.empty() || id.size() > 24) return kShelfAll;
+    for (char ch : id)
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) return kShelfAll;
+    return id;
+}
+
+namespace {
+// The place of a console on the shelf: its place in `consoles`, else after them as first met.
+int console_rank(const std::vector<ConsoleInfo>& consoles, const std::vector<InstalledGame>& games, const Shelf& s) {
+    for (size_t k = 0; k < consoles.size(); k++)
+        if (consoles[k].id == s) return (int)k;
+    std::vector<Shelf> others;
+    for (const InstalledGame& g : games) {
+        const Shelf o = shelf_of(g.game);
+        bool known = false;
+        for (const ConsoleInfo& c : consoles) known = known || c.id == o;
+        if (!known && std::find(others.begin(), others.end(), o) == others.end()) others.push_back(o);
+    }
+    const auto it = std::find(others.begin(), others.end(), s);
+    return (int)consoles.size() + (int)(it - others.begin());
+}
+} // namespace
+
+std::vector<Shelf> shelf_tabs(const std::vector<InstalledGame>& games, const std::vector<ConsoleInfo>& consoles) {
+    std::vector<std::pair<int, Shelf>> owned;
+    for (const InstalledGame& g : games) {
+        const Shelf s = shelf_of(g.game);
+        bool seen = false;
+        for (const auto& o : owned) seen = seen || o.second == s;
+        if (!seen) owned.emplace_back(console_rank(consoles, games, s), s);
+    }
+    if (owned.size() < 2) return {};
+    std::stable_sort(owned.begin(), owned.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<Shelf> tabs{kShelfAll};
+    for (const auto& o : owned) tabs.push_back(o.second);
     return tabs;
 }
 
-Shelf shown_shelf(Shelf chosen, const std::vector<Shelf>& tabs) {
-    for (Shelf s : tabs)
+Shelf shown_shelf(const Shelf& chosen, const std::vector<Shelf>& tabs) {
+    for (const Shelf& s : tabs)
         if (s == chosen) return chosen;
-    return Shelf::All;
+    return kShelfAll;
 }
 
-std::vector<int> shelf_games(const std::vector<InstalledGame>& games, Shelf shelf) {
+std::vector<int> shelf_games(const std::vector<InstalledGame>& games, const Shelf& shelf, const std::vector<ConsoleInfo>& consoles) {
+    struct Key {
+        int rank;
+        bool side;
+        std::string release;
+        int index;
+    };
+    std::vector<Key> keys;
+    for (size_t i = 0; i < games.size(); i++) {
+        const Shelf s = shelf_of(games[i].game);
+        if (shelf != kShelfAll && s != shelf) continue;
+        const GameLook& l = games[i].game.look;
+        // A game without a release date goes last among its kind.
+        keys.push_back(Key{console_rank(consoles, games, s), !l.main_series, l.release.empty() ? "9999" : l.release, (int)i});
+    }
+    std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
+        if (a.rank != b.rank) return a.rank < b.rank;
+        if (a.side != b.side) return !a.side;
+        if (a.release != b.release) return a.release < b.release;
+        return a.index < b.index;
+    });
     std::vector<int> out;
-    for (size_t i = 0; i < games.size(); i++)
-        if (shelf == Shelf::All || shelf_of(games[i].game) == shelf) out.push_back((int)i);
+    for (const Key& k : keys) out.push_back(k.index);
     return out;
 }
 

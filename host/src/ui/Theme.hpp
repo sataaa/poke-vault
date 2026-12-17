@@ -4,6 +4,10 @@
 
 #include <Siv3D.hpp>
 
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace pv::ui {
 
 // 0xRRGGBBAA -> ColorF
@@ -58,8 +62,17 @@ constexpr ColorF label_ink_dark = hex6(0x3A2A31);
 constexpr ColorF label_body_ink = hex6(0x3A2A31);
 constexpr ColorF label_body_muted = hex6(0x776670);
 
-// Label header colour and its text colour for a game id.
+// "#RRGGBB" -> ColorF; `fallback` when it is not one.
+ColorF colour_from_hex(const std::string& s, const ColorF& fallback);
+// Relative luminance (WCAG) and the contrast ratio of two colours.
+double luminance(const ColorF& c);
+double contrast(const ColorF& a, const ColorF& b);
+// The label band colours of the games (games.json "looks"), set when the catalogue loads.
+void set_game_colours(const std::vector<std::pair<std::string, std::string>>& id_and_hex);
+// Label header colour and its text colour for a game id: the game's band colour (slate when it
+// has none), with dark ink on a light band and white on a dark one.
 ColorF game_color(const std::string& game_id);
 ColorF game_label_ink(const std::string& game_id);
+ColorF label_ink_on(const ColorF& band);
 
 } // namespace pv::ui

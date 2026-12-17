@@ -151,6 +151,9 @@ inline void test_nav_hints() {
     tabs.shelves = true;
     CHECK((labels(tabs) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Shelves, HintLabel::Menu, HintLabel::Undo}));
     CHECK(app::nav::hint_items(tabs)[1].button == app::nav::Button::TabNext);
+    HintPage boards = shelf; // the keys on the boards, with shelf tabs above: LB/RB change the shelf there too
+    boards.boards = true;
+    CHECK((labels(boards) == std::vector<HintLabel>{HintLabel::Play, HintLabel::Manage, HintLabel::Shelves, HintLabel::Menu, HintLabel::Undo}));
     // The top row's shelves while games run: Choose, LB/RB Shelves, Menu (the pages); else no bar there.
     HintPage row;
     row.stage = true;
