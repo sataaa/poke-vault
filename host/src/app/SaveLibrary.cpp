@@ -8,7 +8,6 @@
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "Gen2Save.hpp"
-#include "Gen3Save.hpp"
 #include "Json.hpp"
 #include "N64Stage.hpp"
 
@@ -22,215 +21,9 @@ SaveLibrary::SaveLibrary(DataPaths paths, MetadataWriter write_metadata)
 
 int64_t SaveLibrary::unix_now() const { return m_now ? m_now() : (int64_t)std::time(nullptr); }
 
-fs::path rtc_companion(const fs::path& save_file) {
-    fs::path p = save_file;
-    p.replace_extension(".rtc");
-    return p;
-}
-
 namespace {
 // The ROM scan's layout in library.json: 2 tells GameCube discs and the Game Boy Advance BIOS apart.
 constexpr int kRomScanVersion = 3;
-bool game_has_clock(const std::string& game_id) {
-    const SaveFormat f = format_for_game(game_id);
-    return f == SaveFormat::GoldSilver || f == SaveFormat::Crystal;
-}
-
-bool gen3_game(const std::string& game_id) { return is_gen3_format(format_for_game(game_id)); }
-
-// False when the computer cannot tell the local time of `unix_time`.
-bool local_time(int64_t unix_time, std::tm* out) {
-    const std::time_t t = (std::time_t)unix_time;
-    *out = std::tm{};
-#ifdef _WIN32
-    return localtime_s(out, &t) == 0;
-#else
-    return localtime_r(&t, out) != nullptr;
-#endif
-}
-
-// A Gen 3 copy (mGBA's .srm, a set-aside copy or a copy being stored: the 128 KiB flash, with or
-// without a clock footer) in the library's form: the flash, then for a game with a clock the
-// footer of a clock read `now` (mGBA's clock is the computer's, so it tells when the game last
-// saved). False, with the reason, for any other size, a flash still erased, or one with no whole
-// copy of the game's save: nothing may be stored then.
-bool gen3_library_form(const std::string& game_id, const fs::path& working, int64_t now, std::vector<uint8_t>* data,
-                       std::string* err) {
-    std::vector<uint8_t> flash, footer;
-    if (!gen3::split(*data, &flash, &footer)) {
-        if (err)
-            *err = path_utf8(working) + " has " + std::to_string(data->size()) + " bytes, a Game Boy Advance save has " +
-                   std::to_string(gen3::kFlashSize);
-        return false;
-    }
-    if (gen3::never_saved(flash)) {
-        if (err) *err = path_utf8(working) + " holds no save: the flash is erased";
-        return false;
-    }
-    if (gen3::detect(flash) == gen3::Layout::None) {
-        if (err) *err = path_utf8(working) + " is no whole save: no copy in it has all its sectors and checksums";
-        return false;
-    }
-    *data = std::move(flash);
-    std::tm local{};
-    if (gen3_has_clock(game_id) && local_time(now, &local)) {
-        const std::vector<uint8_t> clock = gen3::footer_at(now, local);
-        data->insert(data->end(), clock.begin(), clock.end());
-    } else if (gen3_has_clock(game_id)) {
-        PV_LOG("the local time is unknown: %s is stored without its clock", path_utf8(working).c_str());
-    }
-    return true;
-}
-
-// Turns the bytes of the working copy `working` into the library's form: for a
-// Gen 2 game, the clock from the .rtc beside it (either form, read at `now`) is
-// appended. No .rtc, or one that is not a clock: no block. False (and `data`
-// unchanged) only when the .rtc is there but cannot be read.
-bool append_clock(const std::string& game_id, const fs::path& working, int64_t now, std::vector<uint8_t>* data,
-                  std::string* err) {
-    std::error_code ec;
-    const fs::path rtc = rtc_companion(working);
-    if (!game_has_clock(game_id) || data->size() != gen2::kSramSize || !fs::is_regular_file(rtc, ec)) return true;
-    bool ok = false;
-    const std::vector<uint8_t> clock = platform::read_bytes(rtc, &ok);
-    if (!ok) {
-        if (err) *err = "cannot read " + path_utf8(rtc);
-        return false;
-    }
-    std::vector<uint8_t> block;
-    if (gen2::block_from_clock_file(clock, now, &block)) data->insert(data->end(), block.begin(), block.end());
-    else PV_LOG("%s is not a clock file (%zu bytes): the save is kept without its clock", path_utf8(rtc).c_str(), clock.size());
-    return true;
-}
-
-// A staged Transfer Pak copy of a Gen 2 cartridge holds the 32 KiB of RAM alone: the library's
-// own block, as the save has it now, goes back after it byte for byte (none when it has none), and
-// no clock is ever made from the session. False, with the reason, when the library's save cannot
-// be read or is no Gen 2 save with or without a block: then nothing may be stored from the copy.
-// The save is locked from the start of the session until it is stored, recovered or set aside, and
-// the library changes no locked save, so the block is the one the session started with unless
-// the file was changed outside Poke Vault.
-bool keep_library_block(const std::string& game_id, const fs::path& working, const fs::path& canonical,
-                        std::vector<uint8_t>* data, std::string* err) {
-    if (!game_has_clock(game_id) || !n64::staged_cart(working) || data->size() != gen2::kSramSize) return true;
-    bool ok = false;
-    std::vector<uint8_t> sram, block;
-    const std::vector<uint8_t> library = platform::read_bytes(canonical, &ok);
-    if (!ok || !gen2::split(library, &sram, &block)) {
-        *err = "the clock of " + path_utf8(canonical) + " cannot be read (" + (ok ? std::to_string(library.size()) + " bytes" : "no file") +
-               "), so the cartridge's copy is not stored without it";
-        PV_LOG("%s", err->c_str());
-        return false;
-    }
-    data->insert(data->end(), block.begin(), block.end());
-    return true;
-}
-
-// Whether `data` (32 KiB, no clock) is a whole save of a Game Boy game: the checks of its own generation.
-bool whole_cartridge(const std::string& game_id, const std::vector<uint8_t>& data) {
-    if (data.size() != gen1::kSramSize) return false;
-    switch (format_for_game(game_id)) {
-    case SaveFormat::Gen1: return gen1::check(data) == gen1::Check::Ok;
-    case SaveFormat::GoldSilver: return gen2::detect(data) == gen2::Layout::GoldSilver;
-    case SaveFormat::Crystal: return gen2::detect(data) == gen2::Layout::Crystal;
-    default: return false;
-    }
-}
-} // namespace
-
-SaveFormat detect_format(const std::vector<uint8_t>& file) {
-    std::vector<uint8_t> sram, block;
-    if (gen3::split(file, &sram, &block)) {
-        switch (gen3::detect(sram)) {
-        case gen3::Layout::RubySapphire: return SaveFormat::RubySapphire;
-        case gen3::Layout::Emerald: return SaveFormat::Emerald;
-        case gen3::Layout::FireRedLeafGreen: return SaveFormat::FireRedLeafGreen;
-        case gen3::Layout::None: return SaveFormat::Unknown;
-        }
-    }
-    if (!gen2::split(file, &sram, &block)) return SaveFormat::Unknown;
-    // Gen 2 first: its checks are far stronger than Gen 1's single checksum
-    // byte, which a Gen 2 save matches by chance once in 256.
-    switch (gen2::detect(sram)) {
-    case gen2::Layout::GoldSilver: return SaveFormat::GoldSilver;
-    case gen2::Layout::Crystal: return SaveFormat::Crystal;
-    case gen2::Layout::None: break;
-    }
-    // A Gen 2 game that was played but never saved leaves scratch bytes that can
-    // fit Gen 1's checksum too. A real Gen 1 save has data in this area.
-    if (gen2::never_saved(sram)) return SaveFormat::Unknown;
-    return gen1::check(sram) == gen1::Check::Ok ? SaveFormat::Gen1 : SaveFormat::Unknown;
-}
-
-SaveFormat layout_format(const std::string& layout) {
-    static const std::pair<const char*, SaveFormat> kLayouts[] = {
-        {"gen1", SaveFormat::Gen1},         {"goldsilver", SaveFormat::GoldSilver},
-        {"crystal", SaveFormat::Crystal},   {"stadium", SaveFormat::Stadium}, {"n64flash", SaveFormat::Stadium},
-        {"rubysapphire", SaveFormat::RubySapphire}, {"emerald", SaveFormat::Emerald},
-        {"fireredleafgreen", SaveFormat::FireRedLeafGreen}, {"gamecube", SaveFormat::GameCube},
-        {"battery", SaveFormat::Battery},   {"none", SaveFormat::Unknown}};
-    for (const auto& [key, format] : kLayouts)
-        if (layout == key) return format;
-    return SaveFormat::Unknown;
-}
-
-namespace {
-std::mutex g_layouts_mutex;
-std::map<std::string, std::string> g_layouts; // the save layout key, by game id
-} // namespace
-
-void use_game_definitions(const std::vector<CatalogGame>& games) {
-    std::map<std::string, std::string> layouts;
-    for (const CatalogGame& g : games) layouts[g.id] = g.save_layout;
-    {
-        std::lock_guard<std::mutex> lock(g_layouts_mutex);
-        g_layouts = std::move(layouts);
-    }
-    use_link_cables(games); // and which cable each game takes
-}
-
-std::string layout_of_game(const std::string& game_id) {
-    std::lock_guard<std::mutex> lock(g_layouts_mutex);
-    const auto it = g_layouts.find(game_id);
-    return it == g_layouts.end() ? std::string() : it->second;
-}
-
-SaveFormat format_for_game(const std::string& game_id) { return layout_format(layout_of_game(game_id)); }
-
-bool has_own_save(const std::string& game_id) {
-    const SaveFormat f = format_for_game(game_id);
-    return f == SaveFormat::Stadium || f == SaveFormat::GameCube;
-}
-
-bool gci_size_ok(size_t size) { return size > 64 && (size - 64) % 0x2000 == 0 && (size - 64) / 0x2000 <= 2043; }
-
-bool gci_blocks_ok(const std::vector<uint8_t>& gci) {
-    return gci_size_ok(gci.size()) && gci.size() == 64 + (((size_t)gci[0x38] << 8) | gci[0x39]) * 0x2000;
-}
-
-bool is_gen3_format(SaveFormat f) {
-    return f == SaveFormat::RubySapphire || f == SaveFormat::Emerald || f == SaveFormat::FireRedLeafGreen;
-}
-
-bool gen3_has_clock(const std::string& game_id) {
-    const SaveFormat f = format_for_game(game_id);
-    return f == SaveFormat::RubySapphire || f == SaveFormat::Emerald;
-}
-
-namespace {
-// A working copy's bytes in the library's form: the game runtime's .srm of a Nintendo 64 game
-// becomes the FlashRAM the library keeps. Anything else stays as it is.
-void library_form(const std::string& game_id, std::vector<uint8_t>* data) {
-    std::vector<uint8_t> flash;
-    if (format_for_game(game_id) == SaveFormat::Stadium && data->size() == n64::kSrmSize && n64::flash_from_srm(*data, &flash))
-        *data = std::move(flash);
-}
-// The game runtime keeps a Nintendo 64 game's save as the core's .srm.
-bool srm_working_copy(const std::string& game_id, const fs::path& working) {
-    std::string ext = path_utf8(working.extension());
-    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    return format_for_game(game_id) == SaveFormat::Stadium && ext == ".srm";
-}
 } // namespace
 
 std::vector<fs::path> SaveLibrary::load(std::string* err) {
@@ -328,48 +121,29 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
 }
 
 // The host ended while it replaced the saves of one session, so some may be new and some old. Every
-// copy had passed its checks by then: stores them all again.
+// copy had passed its checks by then: stores them all again, through the same steps as the session
+// (see CopyPurpose::Recovery for where they differ). Only saves that changed were being stored, so
+// a copy that is no longer new is stored all the same.
 std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
     std::vector<platform::FileChange> changes;
     std::set<std::string> ids;
     for (const auto& [save_id, l] : locks.members()) {
         auto it = m_saves.find(save_id);
         if (!l["storing"].as_bool(false) || it == m_saves.end()) continue;
+        const fs::path working = path_from_utf8(l["working"].as_string());
         bool ok = false;
-        changes.push_back({canonical_locked(it->second), platform::read_bytes(path_from_utf8(l["working"].as_string()), &ok)});
-        library_form(it->second.game_id, &changes.back().data);
+        changes.push_back({canonical_locked(it->second), platform::read_bytes(working, &ok)});
         ids.insert(save_id);
         if (!ok || changes.back().data.empty()) {
             PV_LOG("storing the saves of the last session was interrupted, and the copy of '%s' is gone", save_id.c_str());
             return {};
         }
-        // The same checks as when the session stored them: a Game Boy cartridge whole, a Nintendo 64
-        // game's own save in the library's form. Only saves that changed were being stored.
-        std::vector<uint8_t>& data = changes.back().data;
-        const SaveFormat format = format_for_game(it->second.game_id);
-        // A game the catalogue no longer has: where its save belongs is not known, so nothing is
-        // stored and the copies are set aside.
-        if (format == SaveFormat::Unknown) {
-            PV_LOG("storing the saves of the last session was interrupted, and '%s' cannot be finished: %s is not in the catalogue",
-                   save_id.c_str(), it->second.game_id.c_str());
-            return {};
-        }
-        const fs::path working = path_from_utf8(l["working"].as_string());
-        const bool staged = n64::staged_cart(working);
+        // A cartridge is known by the stage's path here: the ports of the session are not kept.
+        const WorkingCopy copy = working_copy(it->second, working, CopyPurpose::Recovery, false);
         std::string why;
-        const bool whole = format == SaveFormat::Gen1      ? whole_cartridge(it->second.game_id, data)
-                           : format == SaveFormat::Stadium ? data.size() == kStadiumSaveSize
-                           : format == SaveFormat::GameCube ? gci_blocks_ok(data)
-                           : is_gen3_format(format)        ? gen3_library_form(it->second.game_id, working, unix_now(), &data, &why)
-                           : staged                        ? whole_cartridge(it->second.game_id, data)
-                                                           : true;
-        if (whole && !keep_library_block(it->second.game_id, working, changes.back().target, &data, &why)) {
-            PV_LOG("storing the saves of the last session was interrupted, and '%s' cannot be finished: %s", save_id.c_str(), why.c_str());
-            return {};
-        }
-        if (!whole) {
-            PV_LOG("storing the saves of the last session was interrupted, and the copy of '%s' is not a whole save",
-                   save_id.c_str());
+        if (library_form(copy, &changes.back().data, &why) != CopyStep::Store) {
+            PV_LOG("storing the saves of the last session was interrupted, and '%s' cannot be finished: %s", save_id.c_str(),
+                   why.empty() ? "nothing to store" : why.c_str());
             return {};
         }
     }
@@ -381,6 +155,21 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
     return ids;
 }
 
+WorkingCopy SaveLibrary::working_copy(const SaveRecord& r, const fs::path& working, CopyPurpose purpose,
+                                      bool pak_port) const {
+    WorkingCopy c;
+    c.save_id = r.id;
+    c.format = format_for_game(r.game_id); // from the game's definition, installed or not
+    c.purpose = purpose;
+    c.path = working;
+    c.pak_port = pak_port;
+    c.stage_copy = n64::staged_cart(working);
+    c.now = unix_now();
+    c.library = LazyFile(canonical_locked(r));
+    c.clock = LazyFile(rtc_companion(working));
+    return c;
+}
+
 // The library used to keep a Gen 2 save's clock as <save stem>.rtc beside it.
 // Moves each one into the block at the end of its save. One that cannot be folded in is moved
 // once into old-clock-files\ in the data folder (never deleted), so it is not looked at again.
@@ -388,7 +177,7 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
 void SaveLibrary::fold_old_clocks_locked() {
     std::error_code ec;
     for (const auto& [id, r] : m_saves) {
-        if (r.deleted || !game_has_clock(r.game_id)) continue;
+        if (r.deleted || !gen2_clock_format(format_for_game(r.game_id))) continue;
         const fs::path sav = canonical_locked(r), rtc = rtc_companion(sav);
         if (!fs::is_regular_file(rtc, ec) || !fs::is_regular_file(sav, ec)) continue;
         auto leave = [&](const std::string& why, bool for_good = true) {
@@ -500,9 +289,8 @@ fs::path SaveLibrary::canonical_locked(const SaveRecord& r) const {
 }
 
 bool SaveLibrary::own_folder_locked(const SaveRecord& r) const {
-    auto own = [](SaveFormat f) { return f == SaveFormat::Stadium || f == SaveFormat::GameCube; };
     if (!layout_of_game(r.game_id).empty()) return has_own_save(r.game_id);
-    if (!r.layout.empty()) return own(layout_format(r.layout));
+    if (!r.layout.empty()) return own_save_format(layout_format(r.layout));
     // An older record of a game the catalogue does not have: where its file is.
     std::error_code ec;
     const fs::path file = path_from_utf8(r.file);
@@ -513,28 +301,6 @@ bool SaveLibrary::refuse_missing_game(const std::string& game_id, std::string* e
     if (!layout_of_game(game_id).empty()) return false;
     if (err) *err = game_id + " is not in the catalogue: its saves are kept as they are until it is back";
     return true;
-}
-
-// A save of another size is never given to a Nintendo 64 game and never kept: it
-// would read it as garbage or lose the part that is missing.
-bool SaveLibrary::check_size(const SaveRecord& r, const fs::path& file, size_t size, std::string* err) const {
-    if (gen3_game(r.game_id)) {
-        if (size == gen3::kFlashSize || size == gen3::kFlashSize + gen3::kClockFooterSize) return true;
-        if (err)
-            *err = path_utf8(file) + " has " + std::to_string(size) + " bytes, a Game Boy Advance save has " +
-                   std::to_string(gen3::kFlashSize) + " (and " + std::to_string(gen3::kClockFooterSize) + " for its clock)";
-        return false;
-    }
-    if (format_for_game(r.game_id) == SaveFormat::GameCube) {
-        if (gci_size_ok(size)) return true;
-        if (err) *err = path_utf8(file) + " has " + std::to_string(size) + " bytes: no GameCube memory card file";
-        return false;
-    }
-    if (!has_own_save(r.game_id) || size == kStadiumSaveSize) return true;
-    if (err)
-        *err = path_utf8(file) + " has " + std::to_string(size) + " bytes, a save of this game has " +
-               std::to_string(kStadiumSaveSize);
-    return false;
 }
 
 bool SaveLibrary::has_save_data(const std::string& save_id) const {
@@ -631,124 +397,28 @@ bool SaveLibrary::prepare_working_copy(const std::string& save_id, const fs::pat
         if (err) *err = "cannot read " + path_utf8(canonical);
         return false;
     }
-    if (!check_size(*rec, canonical, data.size(), err)) return false;
-    if (srm_working_copy(rec->game_id, working)) data = n64::srm_from_flash(data);
-    // A Game Boy Advance game: mGBA reads the flash alone. Its clock is the computer's, so the
-    // clock kept after the flash goes nowhere; one that cannot be read is only noted.
-    if (gen3_game(rec->game_id)) {
-        std::vector<uint8_t> flash, footer;
-        if (!gen3::split(data, &flash, &footer)) { // check_size let only these sizes through
-            if (err) *err = path_utf8(canonical) + " is no Game Boy Advance save";
-            return false;
-        }
-        if (!footer.empty() && !gen3::read_footer(footer, nullptr))
-            PV_LOG("the clock kept with %s cannot be read: taken as no clock", path_utf8(canonical).c_str());
-        return platform::write_file_atomic(working, flash.data(), flash.size(), err);
-    }
-    // Carts with a clock (Gold, Silver, Crystal): the game reads it from its own file. A Transfer
-    // Pak cartridge gets the 32 KiB alone: the core keeps no clock, the block stays in the library.
-    std::vector<uint8_t> sram, block, rtc;
-    const bool staged = n64::staged_cart(working);
-    if (game_has_clock(rec->game_id) && gen2::split(data, &sram, &block)) {
-        data = std::move(sram);
-        const bool made = !staged && gen2::gambatte_from_block(block, unix_now(), &rtc);
-        if (made &&
-            !platform::write_file_atomic(rtc_companion(working), rtc.data(), rtc.size(), err))
-            return false;
-    } else if (game_has_clock(rec->game_id) && staged) {
-        if (err)
-            *err = path_utf8(canonical) + " has " + std::to_string(data.size()) +
-                   " bytes: no Gen 2 save with or without a clock, so it does not go into the Transfer Pak";
+    std::vector<uint8_t> rtc;
+    if (!working_form(format_for_game(rec->game_id), canonical, working, n64::staged_cart(working), unix_now(), &data, &rtc,
+                      err))
         return false;
-    }
+    if (!rtc.empty() && !platform::write_file_atomic(rtc_companion(working), rtc.data(), rtc.size(), err)) return false;
     return platform::write_file_atomic(working, data.data(), data.size(), err);
 }
 
 bool SaveLibrary::differs_from_canonical(const std::string& save_id, const fs::path& working) const {
     std::error_code ec;
     if (!fs::is_regular_file(working, ec)) return false;
-    bool ok_w = false, ok_c = false;
-    std::vector<uint8_t> w = platform::read_bytes(working, &ok_w);
-    std::vector<uint8_t> c = platform::read_bytes(canonical_path(save_id), &ok_c), sram, block;
     const std::optional<SaveRecord> rec = record(save_id);
-    if (rec) library_form(rec->game_id, &w);
-    if (rec && game_has_clock(rec->game_id) && gen2::split(c, &sram, &block)) c = std::move(sram);
-    if (rec && gen3_game(rec->game_id)) {
-        std::vector<uint8_t> wf, cf, footer;
-        if (gen3::split(w, &wf, &footer)) w = std::move(wf);
-        if (gen3::split(c, &cf, &footer)) c = std::move(cf);
-        if (!ok_c) return !(w.size() == gen3::kFlashSize && gen3::never_saved(w)); // erased with no save yet: nothing new
-    }
-    return !ok_c || w != c;
+    FileBytes library;
+    library.bytes = platform::read_bytes(canonical_path(save_id), &library.read);
+    return differs_from_library(rec ? format_for_game(rec->game_id) : SaveFormat::Unknown, platform::read_bytes(working),
+                                std::move(library));
 }
 
 bool SaveLibrary::commit(const std::string& save_id, const fs::path& working, std::string* err) {
     const CommitResult r = commit_all({SaveUse{save_id, working, 0}});
     if (!r.ok && err) *err = r.error;
     return r.ok;
-}
-
-// What the library would store for one save of a session. `data` stays empty when the game never
-// wrote one, which is an error only where a copy has to be.
-bool SaveLibrary::read_working_copy(const SaveRecord& r, const SaveUse& use, bool must_exist, std::vector<uint8_t>* data,
-                                    std::string* err) const {
-    std::error_code ec;
-    if (!fs::is_regular_file(use.working, ec)) {
-        if (!must_exist) return true;
-        *err = "the working copy " + path_utf8(use.working) + " is missing";
-        return false;
-    }
-    bool ok = false;
-    *data = platform::read_bytes(use.working, &ok);
-    if (!ok) {
-        *err = "cannot read the working copy " + path_utf8(use.working);
-        return false;
-    }
-    if (srm_working_copy(r.game_id, use.working) && data->size() != n64::kSrmSize && !data->empty()) {
-        *err = path_utf8(use.working) + " has " + std::to_string(data->size()) + " bytes, the core's save has " +
-               std::to_string(n64::kSrmSize);
-        return false;
-    }
-    if (srm_working_copy(r.game_id, use.working) && n64::saved_outside_flash(*data)) {
-        // Kept from the library: a save there would be lost, as the library keeps the FlashRAM only.
-        PV_LOG("warning: save '%s': the game saved outside its FlashRAM (EEPROM, SRAM or Controller Pak), which is not "
-               "kept; the library's save is left as it was", r.id.c_str());
-        data->clear();
-        return true;
-    }
-    library_form(r.game_id, data);
-    if (!check_size(r, use.working, data->size(), err)) return false;
-    if (format_for_game(r.game_id) == SaveFormat::GameCube && !gci_blocks_ok(*data)) {
-        *err = path_utf8(use.working) + ": its block count does not match its length";
-        return false;
-    }
-    if (use.port > 0 && !whole_cartridge(r.game_id, *data)) {
-        *err = path_utf8(use.working) + (data->size() != gen1::kSramSize
-                                             ? " has " + std::to_string(data->size()) + " bytes instead of " + std::to_string(gen1::kSramSize)
-                                             : std::string(" is no whole save: its checksum is wrong"));
-        return false;
-    }
-    if (data->empty() && platform::path_utf8(use.working.extension()) == ".eep") {
-        // PokeMini's EEPROM file, written empty: nothing to store, the library's save stays.
-        PV_LOG("save '%s': the core left an empty EEPROM file; the library's save is left as it was", r.id.c_str());
-        return true;
-    }
-    if (data->empty()) {
-        *err = "the working copy " + path_utf8(use.working) + " is empty";
-        return false;
-    }
-    if (n64::staged_cart(use.working)) return keep_library_block(r.game_id, use.working, canonical_path(r.id), data, err);
-    if (gen3_game(r.game_id)) {
-        // The core writes its whole flash at the end, erased when the game never saved: with no save
-        // yet that is nothing to store (commit_all leaves it out). Over a save it is never stored.
-        std::vector<uint8_t> flash, footer;
-        if (gen3::split(*data, &flash, &footer) && gen3::never_saved(flash) && !fs::exists(canonical_path(r.id), ec)) {
-            *data = std::move(flash);
-            return true;
-        }
-        return gen3_library_form(r.game_id, use.working, unix_now(), data, err);
-    }
-    return append_clock(r.game_id, use.working, unix_now(), data, err);
 }
 
 CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const platform::ReplaceStep& replace) {
@@ -764,46 +434,36 @@ CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const pla
     for (const SaveUse& u : uses) {
         const std::optional<SaveRecord> rec = record(u.save_id);
         if (!rec) return fail(u.save_id, "no save record '" + u.save_id + "'");
-        const fs::path canonical = canonical_path(u.save_id);
+        WorkingCopy copy;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            copy = working_copy(*rec, u.working, CopyPurpose::SessionEnd, u.port > 0);
+        }
+        const fs::path& canonical = copy.library.path();
         std::error_code ec;
+        // A copy has to be there for a Transfer Pak cartridge, and for a save that has bytes when
+        // the session stores more than one: a game that never wrote one leaves the library's save.
         const bool must_exist = u.port > 0 || (uses.size() > 1 && fs::exists(canonical, ec));
-        platform::FileChange c{canonical, {}};
-        std::string why;
-        if (!read_working_copy(*rec, u, must_exist, &c.data, &why)) return fail(u.save_id, why);
-        if (c.data.empty()) { // the game never saved in this session
+        if (!fs::is_regular_file(u.working, ec)) {
+            if (must_exist) return fail(u.save_id, "the working copy " + path_utf8(u.working) + " is missing");
             PV_LOG("save '%s': nothing to store from the session, the library's save is left as it was", u.save_id.c_str());
             continue;
         }
-        // A Transfer Pak cartridge is stored only when Stadium changed more than what it writes on
-        // every boot, a Nintendo 64 game's own save only when it changed at all: a look at the
-        // game makes no new version.
-        // A Game Boy Advance save likewise, by its flash: the clock after it is new every time.
-        if (gen3_game(rec->game_id)) {
-            bool had = false;
-            const std::vector<uint8_t> before = platform::read_bytes(canonical, &had);
-            std::vector<uint8_t> a, b, fa, fb;
-            if (had && gen3::split(before, &a, &fa) && gen3::split(c.data, &b, &fb) && a == b) {
-                PV_LOG("save '%s' unchanged by the session: not stored", u.save_id.c_str());
-                continue;
-            }
-            // The core writes its whole flash at the end, erased (all 0xFF) when the game never saved.
-            if (!had && gen3::split(c.data, &b, &fb) && gen3::never_saved(b)) {
-                PV_LOG("save '%s' still empty after the session: not stored", u.save_id.c_str());
-                continue;
-            }
+        platform::FileChange c{canonical, {}};
+        bool ok = false;
+        c.data = platform::read_bytes(u.working, &ok);
+        if (!ok) return fail(u.save_id, "cannot read the working copy " + path_utf8(u.working));
+        std::string why;
+        const CopyStep step = library_form(copy, &c.data, &why);
+        if (step == CopyStep::Refused) return fail(u.save_id, why);
+        if (step == CopyStep::Nothing && why.empty()) { // the game never saved in this session
+            PV_LOG("save '%s': nothing to store from the session, the library's save is left as it was", u.save_id.c_str());
+            continue;
         }
-        if (u.port > 0 || has_own_save(rec->game_id)) {
-            bool had = false;
-            const std::vector<uint8_t> before = platform::read_bytes(canonical, &had);
-            if (had && (u.port > 0 ? !n64::cart_changed(before, c.data) : before == c.data)) {
-                PV_LOG("save '%s' unchanged by the session: not stored", u.save_id.c_str());
-                continue;
-            }
-            // No save yet, and the game never wrote one: its FlashRAM is still erased.
-            if (!had && u.port == 0 && std::all_of(c.data.begin(), c.data.end(), [](uint8_t b) { return b == 0xFF; })) {
-                PV_LOG("save '%s' still empty after the session: not stored", u.save_id.c_str());
-                continue;
-            }
+        // Only a save that changed is stored: a look at the game makes no new version.
+        if (step == CopyStep::Nothing || nothing_new(copy, c.data, &why)) {
+            PV_LOG("save '%s' %s: not stored", u.save_id.c_str(), why.c_str());
+            continue;
         }
         changes.push_back(std::move(c));
         ids.push_back(u.save_id);
@@ -1037,47 +697,22 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
     if (auto it = m_saves.find(save_id); it != m_saves.end() && it->second.linked) note += "linked=1\n";
     if (!platform::write_text_atomic(dir / "INFO.txt", note, err)) return {};
     fs::path dst = dir / working.filename();
-    // A Nintendo 64 game's .srm is set aside in the library's form, so it can be kept as a save.
-    std::string game = save_id;
-    if (auto it = m_saves.find(save_id); it != m_saves.end()) game = it->second.game_id;
-    if (srm_working_copy(game, working)) {
-        bool ok = false;
-        std::vector<uint8_t> data = platform::read_bytes(working, &ok);
-        if (ok && data.size() == n64::kSrmSize) {
-            library_form(game, &data);
-            dst = dir / path_from_utf8(game + ".sav");
-            if (!platform::write_file_atomic(dst, data.data(), data.size(), err)) return fs::path();
-            fs::remove(working, ec);
-            if (ec) PV_LOG("set aside %s as %s, but the copy stays: %s", path_utf8(working).c_str(), path_utf8(dst).c_str(),
-                           ec.message().c_str());
-            touch();
-            return dst;
-        }
-        // Not the core's size: kept as it is, under its own name.
-        PV_LOG("%s has %zu bytes, not the core's %zu: set aside as it is", path_utf8(working).c_str(), data.size(),
-               n64::kSrmSize);
-    }
-    // A staged Gen 2 cartridge is set aside under its game's name: a whole one with the library's
+    // A Nintendo 64 game's .srm is set aside in the library's form, so it can be kept as a save. A
+    // staged Gen 2 cartridge is set aside under its game's name: a whole one with the library's
     // clock block, as a save that can be kept; anything else as it is, named for what it is.
-    if (auto it = m_saves.find(save_id); it != m_saves.end() && game_has_clock(game) && n64::staged_cart(working)) {
-        bool ok = false;
-        std::vector<uint8_t> data = platform::read_bytes(working, &ok);
-        if (ok) {
-            std::string why;
-            const bool whole = whole_cartridge(game, data);
-            if (whole && keep_library_block(game, working, canonical_locked(it->second), &data, &why)) {
-                dst = dir / path_from_utf8(game + ".sav");
-            } else {
-                dst = dir / path_from_utf8(game + (whole ? "-sram-only.sav" : "-damaged.sav"));
-                PV_LOG("%s set aside as %s: %s", path_utf8(working).c_str(), path_utf8(dst.filename()).c_str(),
-                       whole ? why.c_str() : ("no whole save of " + game + " (" + std::to_string(data.size()) + " bytes)").c_str());
-            }
-            if (!platform::write_file_atomic(dst, data.data(), data.size(), err)) return fs::path();
-            fs::remove(working, ec);
-            if (ec) PV_LOG("set aside %s, but the copy stays: %s", path_utf8(working).c_str(), ec.message().c_str());
-            touch();
-            return dst;
-        }
+    std::string game = save_id;
+    const auto rec = m_saves.find(save_id);
+    if (rec != m_saves.end()) game = rec->second.game_id;
+    const AsideForm form = aside_form(format_for_game(game), game, working, rec != m_saves.end() && n64::staged_cart(working),
+                                      LazyFile(rec != m_saves.end() ? canonical_locked(rec->second) : fs::path()));
+    if (!form.name.empty()) {
+        dst = dir / path_from_utf8(form.name);
+        if (!platform::write_file_atomic(dst, form.bytes.data(), form.bytes.size(), err)) return fs::path();
+        fs::remove(working, ec);
+        if (ec) PV_LOG("set aside %s as %s, but the copy stays: %s", path_utf8(working).c_str(), path_utf8(dst).c_str(),
+                       ec.message().c_str());
+        touch();
+        return dst;
     }
     fs::rename(working, dst, ec);
     if (ec) {
@@ -1215,42 +850,6 @@ std::string info_value(const std::string& text, const std::string& key) {
 SaveSummary SaveLibrary::summarize(const std::string& save_id) const {
     const fs::path p = canonical_path(save_id);
     return p.empty() ? SaveSummary() : summarize_file(p);
-}
-
-SaveSummary summarize_file(const fs::path& p) {
-    SaveSummary s;
-    std::error_code ec;
-    if (p.empty() || !fs::is_regular_file(p, ec) || fs::file_size(p, ec) == 0) return s;
-    bool ok = false;
-    std::vector<uint8_t> data = platform::read_bytes(p, &ok);
-    if (!ok || data.empty()) return s;
-    return summarize_bytes(std::move(data));
-}
-
-SaveSummary summarize_bytes(std::vector<uint8_t> data) {
-    SaveSummary s;
-    if (data.empty()) return s;
-    const SaveFormat format = detect_format(data);
-    if (std::vector<uint8_t> flash, footer; gen3::split(data, &flash, &footer)) {
-        // A Game Boy Advance save: erased flash holds nothing yet.
-        if (format == SaveFormat::Unknown && gen3::never_saved(flash)) return s;
-        s.has_data = true;
-        s.valid = s.gen3 = is_gen3_format(format) && gen3::parse(flash, &s.info);
-        return s;
-    }
-    std::vector<uint8_t> sram, block;
-    if (!gen2::split(data, &sram, &block)) sram = std::move(data);
-    // Nothing saved yet: blank RAM, or a game that was played but never saved.
-    if (format == SaveFormat::Unknown && (gen1::is_blank(sram) || gen2::never_saved(sram))) return s;
-    s.has_data = true;
-    switch (format) {
-    case SaveFormat::Unknown: break;
-    case SaveFormat::Gen1: s.valid = s.gen1 = block.empty() && gen1::parse(sram, &s.info); break; // always 32 KiB
-    case SaveFormat::GoldSilver:
-    case SaveFormat::Crystal: s.valid = gen2::parse(sram, &s.info); break;
-    default: break;
-    }
-    return s;
 }
 
 std::vector<SaveRecord> SaveLibrary::saves_for_game(const std::string& game_id) const {
@@ -1396,50 +995,20 @@ SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& fi
         return SaveEdit::Unreadable;
     }
     // Checked before reading: a wrong file may be huge.
-    // The sizes of the game's own kind of save: a Game Boy one, or a Game Boy Advance one.
-    const bool gen3_size = gen3_game(game_id) && (size == gen3::kFlashSize || size == gen3::kFlashSize + gen3::kClockFooterSize);
-    if (gen3_game(game_id) ? !gen3_size
-                           : size != gen2::kSramSize && size != gen2::kSramSize + gen2::kShortClockBlockSize &&
-                                 size != gen2::kSramSize + gen2::kClockBlockSize) {
-        if (err) *err = std::to_string(size) + " bytes, not the size of a save of this game";
-        return SaveEdit::WrongSize;
-    }
+    const SaveFormat format = format_for_game(game_id);
+    if (import_size(format, size, err) != ImportCheck::Ok) return SaveEdit::WrongSize;
     bool ok = false;
     std::vector<uint8_t> data = platform::read_bytes(file, &ok);
     if (!ok) {
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
-    const SaveFormat format = detect_format(data);
-    if (format == SaveFormat::Unknown) {
-        if (err) *err = "checksum mismatch";
-        return SaveEdit::BadChecksum;
+    switch (import_form(format, game_id, path_utf8(file.filename()), &data, err)) {
+    case ImportCheck::Ok: break;
+    case ImportCheck::WrongSize: return SaveEdit::WrongSize;
+    case ImportCheck::BadChecksum: return SaveEdit::BadChecksum;
+    case ImportCheck::WrongGame: return SaveEdit::WrongGame;
     }
-    if (format != format_for_game(game_id)) {
-        if (err) *err = "not a " + game_id + " save";
-        return SaveEdit::WrongGame;
-    }
-    std::vector<uint8_t> sram, block;
-    if (gen3_size) {
-        // A Game Boy Advance save: the flash, and mGBA's clock footer only for a game with a clock.
-        if (!gen3::split(data, &sram, &block)) return SaveEdit::WrongSize;
-        // A clock that cannot be read is left out, as is any clock for a game without one.
-        if (!block.empty() && gen3_has_clock(game_id) && !gen3::read_footer(block, nullptr)) {
-            PV_LOG("import %s: the clock after the save cannot be read, imported without it", path_utf8(file.filename()).c_str());
-            block.clear();
-        }
-        if (!gen3_has_clock(game_id)) block.clear();
-        data = std::move(sram);
-        data.insert(data.end(), block.begin(), block.end());
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return add_save_locked(game_id, &data, path_utf8(file.filename()), true, new_id, err);
-    }
-    if (!gen2::split(data, &sram, &block) || (format == SaveFormat::Gen1 && !block.empty())) {
-        if (err) *err = std::to_string(data.size()) + " bytes, expected " + std::to_string(gen1::kSramSize);
-        return SaveEdit::WrongSize;
-    }
-    data = std::move(sram);
-    data.insert(data.end(), block.begin(), block.end()); // a 44-byte block is now 48
     std::lock_guard<std::mutex> lock(m_mutex);
     return add_save_locked(game_id, &data, path_utf8(file.filename()), true, new_id, err);
 }
@@ -1473,18 +1042,8 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
-    if (!gci_blocks_ok(data)) {
-        if (err) *err = "its block count does not match its length";
-        return SaveEdit::WrongSize;
-    }
-    const std::string code((const char*)data.data(), 4), maker((const char*)data.data() + 4, 2);
-    const bool fits = std::any_of(disc_ids.begin(), disc_ids.end(), [&](const std::string& d) {
-        return d.size() == 6 && d.substr(0, 4) == code && d.substr(4, 2) == maker;
-    });
-    if (!fits) {
-        if (err) *err = "the file is of game " + code + maker + ", not of this disc";
-        return SaveEdit::WrongGame;
-    }
+    if (const ImportCheck c = gci_import_check(data, disc_ids, err); c != ImportCheck::Ok)
+        return c == ImportCheck::WrongGame ? SaveEdit::WrongGame : SaveEdit::WrongSize;
     std::lock_guard<std::mutex> lock(m_mutex);
     auto cart = m_cartridges.find(game_id);
     if (cart == m_cartridges.end()) {
@@ -1546,14 +1105,8 @@ SaveEdit SaveLibrary::export_save(const std::string& save_id, const fs::path& de
         return SaveEdit::Unreadable;
     }
     // A Game Boy Advance save goes out as the plain flash, which every emulator and save tool reads.
-    if (const auto rec = record(save_id); rec && gen3_game(rec->game_id)) {
-        std::vector<uint8_t> flash, footer;
-        if (!gen3::split(data, &flash, &footer)) {
-            if (err) *err = path_utf8(p) + " is no Game Boy Advance save";
-            return SaveEdit::Unreadable;
-        }
-        data = std::move(flash);
-    }
+    if (const auto rec = record(save_id); rec && !export_form(format_for_game(rec->game_id), p, &data, err))
+        return SaveEdit::Unreadable;
     if (!platform::write_file_atomic(dest, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
     PV_LOG("save '%s' exported to %s", save_id.c_str(), path_utf8(dest).c_str());
     return SaveEdit::Ok;
@@ -1677,11 +1230,8 @@ bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vec
         if (ok && newest == data) return true; // already the newest backup
         // Only the clock ticked: bring the newest backup up to date instead of
         // adding one, so sessions without a save don't push out older progress.
-        std::vector<uint8_t> a, b, old_clock, clock;
-        if (ok && gen2::split(newest, &a, &old_clock) && gen2::split(data, &b, &clock) && a == b)
-            return clock.empty() || platform::write_file_atomic(have.back().path, data.data(), data.size(), err);
-        if (ok && gen3::split(newest, &a, &old_clock) && gen3::split(data, &b, &clock) && a == b)
-            return clock.empty() || platform::write_file_atomic(have.back().path, data.data(), data.size(), err);
+        if (bool has_clock = false; ok && clock_only_differs(newest, data, &has_clock))
+            return !has_clock || platform::write_file_atomic(have.back().path, data.data(), data.size(), err);
     }
     // Name it after the time, and always after the newest one, even within the
     // same second or if the clock went back.
@@ -1716,7 +1266,7 @@ bool SaveLibrary::backup_before_session(const std::string& save_id, std::string*
         if (err) *err = "cannot read " + path_utf8(p);
         return false;
     }
-    if (!check_size(it->second, p, data.size(), err)) return false; // it would push out a good one
+    if (!size_fits(format_for_game(it->second.game_id), p, data.size(), err)) return false; // it would push out a good one
     if (data.empty()) return true;
     return backup_bytes_locked(save_id, data, err);
 }
@@ -1747,16 +1297,9 @@ SaveEdit SaveLibrary::restore_backup(const std::string& save_id, const fs::path&
     }
     // Only a save of this game's size goes back, and for a Game Boy Advance game only a whole one
     // (its own clock kept, none for a game without one).
-    if (!check_size(it->second, backup, restored.size(), err)) return SaveEdit::WrongSize;
-    if (gen3_game(it->second.game_id)) {
-        std::vector<uint8_t> flash, footer;
-        gen3::split(restored, &flash, &footer);
-        if (gen3::never_saved(flash) || gen3::detect(flash) == gen3::Layout::None) {
-            if (err) *err = path_utf8(backup) + " is no whole save";
-            return SaveEdit::BadChecksum;
-        }
-        if (!gen3_has_clock(it->second.game_id)) restored = std::move(flash);
-    }
+    const SaveFormat format = format_for_game(it->second.game_id);
+    if (const ImportCheck c = restore_check(format, backup, &restored, err); c != ImportCheck::Ok)
+        return c == ImportCheck::WrongSize ? SaveEdit::WrongSize : SaveEdit::BadChecksum;
     const fs::path p = canonical_locked(it->second);
     std::error_code ec;
     if (fs::is_regular_file(p, ec)) {
@@ -1768,13 +1311,7 @@ SaveEdit SaveLibrary::restore_backup(const std::string& save_id, const fs::path&
         // So the restore can itself be undone.
         if (!current.empty() && !backup_bytes_locked(save_id, current, err)) return SaveEdit::WriteFailed;
         // A backup from before the clock was part of the save: the cartridge keeps its clock.
-        std::vector<uint8_t> sram, block, clock;
-        if (game_has_clock(it->second.game_id) && gen2::split(restored, &sram, &block) && block.empty() &&
-            gen2::split(current, &sram, &clock))
-            restored.insert(restored.end(), clock.begin(), clock.end());
-        if (gen3_has_clock(it->second.game_id) && gen3::split(restored, &sram, &block) && block.empty() &&
-            gen3::split(current, &sram, &clock))
-            restored.insert(restored.end(), clock.begin(), clock.end());
+        keep_current_clock(format, current, &restored);
     }
     if (!platform::write_file_atomic(p, restored.data(), restored.size(), err)) return SaveEdit::WriteFailed;
     touch();
@@ -1869,11 +1406,10 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
         const std::string game_id = rec != m_saves.end() ? rec->second.game_id : path_utf8(q.file.stem());
         // A Game Boy Advance copy only as a whole save, its clock that of now; an erased flash is none.
         // The clock set aside with any other copy comes back with it.
-        if (gen3_game(game_id)) {
-            if (!gen3_library_form(game_id, q.file, unix_now(), &data, err)) return SaveEdit::BadChecksum;
-        } else if (std::string clock_err; !append_clock(game_id, q.file, unix_now(), &data, &clock_err)) {
-            PV_LOG("set-aside copy %s recovered without its clock: %s", path_utf8(dir).c_str(), clock_err.c_str());
-        }
+        std::string clock_note;
+        if (!set_aside_form(format_for_game(game_id), q.file, unix_now(), &data, err, &clock_note)) return SaveEdit::BadChecksum;
+        if (!clock_note.empty())
+            PV_LOG("set-aside copy %s recovered without its clock: %s", path_utf8(dir).c_str(), clock_note.c_str());
         r = add_save_locked(game_id, &data, "", false, &id, err, info_linked || (rec != m_saves.end() && rec->second.linked));
     }
     if (r != SaveEdit::Ok) return r;
