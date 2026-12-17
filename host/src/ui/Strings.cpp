@@ -828,6 +828,22 @@ constexpr const char32_t* kEnglish[] = {
     U"and {} more", // DexCardMore
     U"Generation", // HintGeneration
     U"???", // DexUnknownName
+    U"Play a second copy", // CopyItem
+    U"{0} ({1})", // CopyName: "Trading Card Game (2)", the second copy
+    U"Achievements count in one copy at a time.", // CopyAchievementsOff
+    U"Second copy", // CopyKicker
+    U"A second {0}", // CopyTitle
+    U"Each copy plays its own save. The one {0} is using stays with it.", // CopyIntro: the other copy's name
+    U"New empty save", // CopyNewSave
+    U"Starts a new game, kept in your saves", // CopyNewSaveMeta
+    U"Connect the link cable to {0}", // CopyConnect
+    U"A new save couldn't be made, so nothing started.", // CopyNewSaveFailed
+    U"Pick a save that isn't in use.", // CopyNoneFree
+    U"Save {0}", // CopySaveNumber: a save whose contents Poke Vault does not read, by its place among the game's saves
+    U"Play another copy", // CopyItemAnother: the first copy has ended, the one left offers another
+    U"Another copy", // CopyKickerAnother
+    U"This copy plays with achievements.", // CopyWithAchievements
+    U"This copy plays without achievements: they count in one copy at a time.", // CopyWithoutAchievements
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
@@ -848,6 +864,7 @@ static_assert(names_one(Str::RelinkLeadOne) && names_two(Str::RelinkLeadTwo), "r
 static_assert(names_one(Str::SgbOfferLeadOne) && names_two(Str::SgbOfferLeadTwo), "Super Game Boy offer names");
 static_assert(names_one(Str::RelinkFailed) && names_two(Str::RelinkFailedTwo), "restart failure names");
 static_assert(names_one(Str::RestartSetAside), "set-aside name");
+static_assert(names_two(Str::CopyName) && names_one(Str::CopyTitle) && names_one(Str::CopyConnect) && names_one(Str::CopyIntro), "second copy names");
 static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
 static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3StartLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");

@@ -17,6 +17,7 @@ const Cable* cable_of(const std::vector<Cable>& cables, uint64_t game) {
 bool linkable(const LinkGame& g) { return runtime_link_game(g.id) || gen3_link_game(g.id); }
 
 bool same_link_family(const std::string& a, const std::string& b) {
+    if (a == b) return link_self(a); // two copies of one game: only a group that says so
     const LinkCable cable = link_cable_of(a);
     return cable != LinkCable::None && cable == link_cable_of(b) && link_group_of(a) == link_group_of(b);
 }
@@ -24,7 +25,7 @@ bool same_link_family(const std::string& a, const std::string& b) {
 LinkRefusal start_connected_refusal(const std::string& new_id, const LinkGame* focused,
                                     const std::vector<Cable>& cables, bool at_cap) {
     if (!runtime_link_game(new_id) && !gen3_link_game(new_id)) return LinkRefusal::NotLinkable;
-    if (focused && focused->id == new_id) return LinkRefusal::SameGame;
+    if (focused && focused->id == new_id && !link_self(new_id)) return LinkRefusal::SameGame;
     if (at_cap) return LinkRefusal::Cap;
     const bool focus_links = focused && (runtime_link_game(focused->id) || gen3_link_game(focused->id));
     if (focus_links && !same_link_family(new_id, focused->id)) return LinkRefusal::OtherFamily;

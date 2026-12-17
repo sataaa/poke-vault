@@ -30,11 +30,12 @@ struct LinkGame {
 // Blue, Yellow, Gold, Silver and Crystal; the Game Boy Advance cable: Ruby, Sapphire, Emerald,
 // FireRed, LeafGreen, see Gen3Link).
 bool linkable(const LinkGame& g);
-// Whether two games may be joined: the same cable and the same cable group (games.json).
+// Whether two games may be joined: the same cable and the same cable group (games.json). Two copies
+// of one game only when its cable group links a game with itself (link_self: the Trading Card Games).
 bool same_link_family(const std::string& a, const std::string& b);
 
 // OtherFamily: a Game Boy game and a Game Boy Advance game, either way round.
-// SameGame: the focused game is this cart (a cable never joins a game to itself).
+// SameGame: the focused game is this cart, whose cable group does not link a game with itself.
 enum class LinkRefusal { None, Cap, NotLinkable, FocusNotLinkable, FocusHasCable, OtherFamily, SameGame };
 // Whether cart `new_id` may be started connected to the focused game
 // (nullptr: no game has focus). A Game Boy cart starts connected to a Game Boy game, a Game Boy

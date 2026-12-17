@@ -123,6 +123,10 @@ struct CatalogGame {
     // cable's own name, so every Game Boy game with a cable links with every other by default.
     LinkCable cable = LinkCable::None;
     std::string cable_group;
+    // games.json "cableGroups": {"<group>": {"selfLink": true}}: a Game Boy cable group whose games
+    // also link with another copy of themselves (the Trading Card Games: two copies duel and trade).
+    // Every game of that group gets it; a Game Boy Advance group never does (noted).
+    bool self_link = false;
     GameLook look;    // games.json "looks", with the console's plastic where the game's is not known
     std::string form; // how it is drawn: its console's form ("gb", "gba", "n64", "disc", "ds", "mini")
     // A handheld's game (Game Boy, Game Boy Advance or Pokémon mini): a cartridge with saves, drawn on the stage.
@@ -176,9 +180,11 @@ bool known_save_layout(const std::string& key);
 // use_game_definitions sets it with the save layouts). A game it does not know has none.
 void use_link_cables(const std::vector<CatalogGame>& games);
 LinkCable link_cable_of(const std::string& game_id);
-// Whether another game of the catalogue takes the same cable in the same group as `game_id`: a
-// cable that can only join the game to itself is never offered (one copy of a game runs at a time).
+// Whether another game of the catalogue takes the same cable in the same group as `game_id`.
 bool link_partner_exists(const std::string& game_id);
+// Whether its cable group links a game with a second copy of itself (games.json "cableGroups"
+// "selfLink"). A game with neither a partner game nor this has no cable item.
+bool link_self(const std::string& game_id);
 // The group of games it may be joined to (empty: none).
 std::string link_group_of(const std::string& game_id);
 

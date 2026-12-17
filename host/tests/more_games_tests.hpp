@@ -186,7 +186,8 @@ inline void test_recognition() {
     const auto hy = id("pikachu.z64");
     CHECK(hy.not_recognised() && hy.not_game == "voice" && hy.not_game_label == "Hey You, Pikachu!" && hy.like.empty());
     CHECK(id("pikachu-jp.z64").not_game == "voice"); // spaces, punctuation and case left aside, either name
-    // A cable that only joins a game to itself is never offered; a game is never joined to itself.
+    // No other game shares the Trading Card Games' cable groups (they link only with a copy of
+    // themselves, see game_copies_tests); Red is never joined to itself.
     CHECK(!app::link_partner_exists("poketcg") && !app::link_partner_exists("poketcg2") && !app::link_partner_exists("pokepinball"));
     CHECK(app::link_partner_exists("pokered") && app::link_partner_exists("pokeruby"));
     const app::LinkGame red{1, "pokered", true};

@@ -244,7 +244,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -287,6 +287,7 @@ public:
             else if (o.what == "embed") embed();
             else if (o.what == "gba") gba();
             else if (o.what == "mini") mini();
+            else if (o.what == "copies") copies();
             else if (o.what == "looks") looks();
             else if (o.what == "controls") controls();
             else if (o.what == "shelves") shelves();
@@ -4933,6 +4934,91 @@ private:
         say("PASS window roundup");
     }
 
+    // Two copies of the Trading Card Game: the first starts on its own, its menu offers a second copy,
+    // the picker opens on a free save (here: the new empty one), the second starts connected to the
+    // first, plays without achievements on its own save and session folder, and both show on the
+    // stage, the second with its "2". The ROM is copied under --out; --roms is only read.
+    void copies() {
+        m_own_appdata = true;
+        const fs::path roms = o.out / "roms-tcg";
+        std::error_code ec;
+        fs::remove_all(roms, ec);
+        fs::create_directories(roms);
+        const std::string roms_before = listing(o.roms), runtime_before = listing(o.runtime);
+        int copied = 0;
+        for (auto it = fs::recursive_directory_iterator(o.roms, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (!it->is_regular_file()) continue;
+            const std::string name = platform::path_utf8(it->path().filename());
+            if (name.rfind("Pokemon Trading Card Game (USA)", 0) != 0) continue;
+            require(CopyFileW(it->path().c_str(), (roms / it->path().filename()).c_str(), TRUE) != 0, "cannot copy " + name);
+            copied++;
+        }
+        require(copied == 1, "--roms needs the Trading Card Game (USA)");
+        m_roms_override = roms;
+        fresh_profile(true);
+        HWND w = start(L" --play poketcg --mute --then-open wait-10,menu-1,wait-3,close-menu,second-copy-1,wait-3,copy-pick-0,"
+                       L"copy-start-connected,wait-25,menu-2,wait-4,close-menu,wait-6");
+        resize_client(w, 1280, 720);
+        std::string log = wait_log("Play: poketcg (save poketcg)", 40);
+        log = wait_log("menu label 'Play a second copy'", 40);
+        Sleep(400);
+        require(capture(w, "copies-menu-1"), "the picture is empty");
+        log = wait_log("second copy (--then-open): picker for poketcg open", 30);
+        say("  %s", last_line(log, "second copy (--then-open): ").c_str());
+        Sleep(600);
+        require(capture(w, "copies-picker"), "the picture is empty");
+        log = wait_log("Play: poketcg#2 (save ", 30);
+        say("  %s", last_line(log, "second copy of poketcg").c_str());
+        say("  %s", last_line(log, "Play: poketcg#2").c_str());
+        require(log.find("Play: poketcg#2 plays without achievements") != std::string::npos, "the second copy did not start without achievements");
+        const std::string second_save = [&] {
+            const std::string l = last_line(log, "Play: poketcg#2 (save ");
+            const size_t a = l.find("(save ") + 6;
+            return l.substr(a, l.find(')', a) - a);
+        }();
+        require(!second_save.empty() && second_save != "poketcg", "the second copy plays the first copy's save");
+        // Two session folders, two relay ports, achievements off in the second copy's config.
+        const fs::path s1 = paths.sessions() / "poketcg-1", s2 = paths.sessions() / "poketcg-2";
+        log = wait_log("link cable ", 40);
+        log = wait_log(" plugged in", 40);
+        say("  %s", last_line(log, "link cable ").c_str());
+        require(fs::is_directory(s1) && fs::is_directory(s2), "the two copies do not have a session folder each");
+        const std::string c2 = text_of(s2 / "retroarch.cfg");
+        require(c2.find("cheevos_enable = \"false\"") != std::string::npos, "achievements are not off in the second copy");
+        auto port_of = [&](const fs::path& dir) {
+            const std::string t = text_of(dir / "config" / "core-options.cfg");
+            const std::string key = "gambatte_gb_link_network_port = \"";
+            const size_t a = t.find(key);
+            return a == std::string::npos ? std::string() : t.substr(a + key.size(), t.find('"', a + key.size()) - a - key.size());
+        };
+        const std::string p1 = port_of(s1), p2 = port_of(s2);
+        say("  relay ports: copy 1 %s, copy 2 %s", p1.c_str(), p2.c_str());
+        require(!p1.empty() && !p2.empty() && p1 != p2, "the two copies do not have a relay port each");
+        // Both on the stage, the second with its number; then its menu: its name and why achievements are off.
+        log = wait_log("menu label 'Trading Card Game (2)'", 60);
+        require(log.find("menu item 'Achievements': 'Achievements count in one copy at a time.'") != std::string::npos,
+                "the second copy's menu does not say why achievements are off");
+        Sleep(400);
+        require(capture(w, "copies-menu-2"), "the picture is empty");
+        Sleep(6000); // the menu closes (close-menu is not logged) and the stage settles
+        require(capture(w, "copies-stage"), "the picture is empty");
+        say("  %s", last_line(log, "poketcg-1: screen ").c_str());
+        say("  %s", last_line(log, "poketcg-2: screen ").c_str());
+        close_normally(w, 60);
+        log = text_of(paths.host_log());
+        int ended = 0;
+        for (size_t at = log.find("session ended (1, problem 0)"); at != std::string::npos; at = log.find("session ended (1, problem 0)", at + 1)) ended++;
+        require(ended == 2, std::to_string(ended) + " sessions ended clean, not 2");
+        no_locks_left(false);
+        std::string err;
+        const app::Json j = app::Json::parse(text_of(paths.library()), &err);
+        require(err.empty() && j["cartridges"]["poketcg"].as_string("") == "poketcg", "the cartridge no longer holds the first copy's save");
+        say("  library: cartridge poketcg, second copy's save %s kept beside it", second_save.c_str());
+        require(listing(o.roms) == roms_before, "something was written in the ROMs folder");
+        require(listing(o.runtime) == runtime_before, "something was written in the game runtime's folder");
+        say("PASS window copies");
+    }
+
     void mini() {
         m_own_appdata = true;
         fresh_profile(true);
@@ -8789,7 +8875,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -8879,6 +8965,8 @@ int window_main(int argc, char** argv) {
         return usage_window("fixes needs --save-a (Red's save), --runtime-dir (a game runtime with the firewall rule and no "
                             "Dolphin), --roms, and --runtime-from (a copy with Dolphin and no firewall rule) for its Dolphin scenes; "
                             "--mode shelf,bios,cable-off,red-live,colosseum-live,cpu runs only those");
+    if (o.what == "copies" && (o.runtime.empty() || o.roms.empty()))
+        return usage_window("copies needs --runtime-dir (an installed game runtime with the firewall rule) and --roms (holding the Trading Card Game)");
     if (o.what == "roundup" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("roundup needs --save-a (Red's save), --runtime-dir and --roms");
     if (o.what == "shelves" && (o.runtime.empty() || o.roms.empty()))

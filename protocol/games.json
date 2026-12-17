@@ -867,6 +867,14 @@
       "accepted": []
     }
   ],
+  "cableGroups": {
+    "poketcg": {
+      "selfLink": true
+    },
+    "poketcg2": {
+      "selfLink": true
+    }
+  },
   "gbaBios": {
     "label": "Game Boy Advance BIOS",
     "size": 16384,

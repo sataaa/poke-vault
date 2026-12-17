@@ -5758,6 +5758,7 @@ static void test_n64_interrupted_store() {
 #include "held_game_tests.hpp"
 #include "more_games_tests.hpp"
 #include "national_dex_tests.hpp"
+#include "game_copies_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5793,6 +5794,15 @@ int main(int argc, char** argv) {
         {"catalogue_cables", launch_plan_tests::test_catalogue_cables},
         {"confirmation_and_start_agree", launch_plan_tests::test_confirmation_and_start_agree},
         {"held_game_across_rescans", held_game_tests::test_held_game_across_rescans},
+        {"copies_session_ids", game_copies_tests::test_session_ids_and_copies},
+        {"copies_count_toward_four", game_copies_tests::test_four_games_count_copies},
+        {"copies_save_picker", game_copies_tests::test_save_picker_refuses_save_in_use},
+        {"copies_picker_drops_deleted_save", game_copies_tests::test_picker_drops_deleted_save},
+        {"copies_failed_start_takes_save_back", game_copies_tests::test_failed_start_takes_its_new_save_back},
+        {"copies_restart_keeps_copy_and_save", game_copies_tests::test_restart_keeps_copy_and_save},
+        {"copies_self_link_cable", game_copies_tests::test_self_link_cable_rule},
+        {"copies_achievements_first_only", game_copies_tests::test_achievements_off_in_second_copy},
+        {"copies_store_their_own_saves", game_copies_tests::test_both_copies_store_their_own_saves},
         {"pak_after_rescan", held_game_tests::test_pak_after_rescan},
         {"stale_scan_after_shelf_change", held_game_tests::test_stale_scan_after_shelf_change},
         {"saves_of_undefined_games_stay", test_saves_of_undefined_games_stay},

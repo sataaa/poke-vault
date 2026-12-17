@@ -43,6 +43,13 @@
 //            stored the first trade (on a real cable, too), the parties must match one of: neither,
 //            either one or both stored it, then the trade after the pull (in the menu: neither).
 //
+//   handshake  two copies of one game whose cable group links a game with itself (the Trading Card
+//            Games: link-check cable handshake poketcg,poketcg), each from a new empty save (no --saves),
+//            in a session folder of its own on a relay port of its own: the cable must plug in between
+//            them, both must run on for 10 s with it plugged and close cleanly. Gambatte's link client
+//            connects at the game's first transfer (a link menu), so whether the clients connected and
+//            exchanged bytes at the title screen is reported, not required. Speed 1 only.
+//
 //   --speed N  both games fast-forward at N times real speed (RetroArch's fastforward_ratio and its
 //            FAST_FORWARD command) and the relay's waits are divided by N. For quick rounds only: the
 //            2 s connect pause and the stall sampler are wall-clock, so acceptance runs use speed 1.
@@ -66,6 +73,7 @@
 
 #include "LinkLegs.hpp"
 #include "RuntimePad.hpp"
+#include "app/Catalogue.hpp"
 #include "app/FirewallSetup.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
@@ -192,7 +200,11 @@ void launch(Game& g, const Options& o, const Rom& rom, uint16_t link_port, int s
     std::string error;
     for (const auto& sub : app::session_subfolders()) fs::create_directories(g.dir / sub);
     g.working = app::session_save_file(g.dir, app::save_content_name(rom.file, rom.inner));
-    if (!save) {
+    if (save && save->empty()) {
+        // A new empty save: no file, so the game starts fresh (as the app's working copy of a new save).
+        std::error_code ec;
+        fs::remove(g.working, ec);
+    } else if (!save) {
         g.start_save = platform::read_bytes(start_save_of(o, g.id));
         check(g.start_save.size() == 0x8000, "no 32 KiB start save for " + g.id + ": " +
                                                   platform::path_utf8(start_save_of(o, g.id)));
@@ -202,7 +214,7 @@ void launch(Game& g, const Options& o, const Rom& rom, uint16_t link_port, int s
         }
     }
     const std::vector<uint8_t>& first = save ? *save : g.start_save;
-    check(platform::write_file_atomic(g.working, first.data(), first.size(), &error), error);
+    if (!first.empty()) check(platform::write_file_atomic(g.working, first.data(), first.size(), &error), error);
     if (!g.channel_open) check(g.channel.open(true, false), "cannot open the test command channel");
     g.channel_open = true;
     app::RetroArchSession cfg;
@@ -244,6 +256,7 @@ void launch(Game& g, const Options& o, const Rom& rom, uint16_t link_port, int s
     }
     if (o.speed > 1) check(g.channel.fast_forward(), g.id + ": fast-forward could not be turned on");
     g.pad = std::make_unique<linkplay::RuntimePad>(g.channel);
+    if (save && save->empty()) return; // no Pokémon game's counter to sample
     g.counter_address = gen2(g.id) ? (g.id == "pokecrystal" ? 0xFF9B : 0xFF9D) : 0xFFD3;
 }
 
@@ -847,13 +860,96 @@ int run_saves(int argc, char** argv) {
     return 0;
 }
 
+// Two copies of one game on the relay: both connect, the cable plugs in, both run on with it.
+Result run_handshake(const Options& o, const std::map<std::string, Rom>& roms) {
+    Result r;
+    const auto t0 = Clock::now();
+    const fs::path dir = o.work / "run-1";
+    fs::create_directories(dir);
+    FILE* relay_log = _wfopen((dir / "relay.log").c_str(), L"w");
+    std::mutex log_m;
+    std::vector<std::string> lines;
+    platform::LinkRelay relay;
+    relay.set_log([&](const std::string& line) {
+        std::lock_guard<std::mutex> lock(log_m);
+        lines.push_back(line);
+        if (relay_log) fprintf(relay_log, "%8.3f %s\n", since(t0), line.c_str()), fflush(relay_log);
+    });
+    auto said = [&](const std::string& what) {
+        std::lock_guard<std::mutex> lock(log_m);
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    // Waits at most `seconds` for the relay to say it; false when it did not (nothing is waited for longer).
+    auto wait_for = [&](const std::string& what, int seconds) {
+        const auto end = Clock::now() + std::chrono::seconds(seconds);
+        while (!said(what) && Clock::now() < end) Sleep(50);
+        return said(what);
+    };
+    Game g[2];
+    std::string errors;
+    const std::vector<uint8_t> empty;
+    try {
+        const auto rom = roms.find(o.game[0]);
+        check(rom != roms.end(), "no ROM of " + o.game[0] + " in " + platform::path_utf8(o.roms));
+        uint16_t port[2] = {0, 0};
+        for (int i = 0; i < 2; i++) {
+            g[i].id = o.game[i];
+            g[i].dir = dir / ("copy-" + std::to_string(i + 1));
+            port[i] = relay.open_port((uint64_t)(i + 1));
+            check(port[i] != 0, "no relay port");
+        }
+        check(port[0] != port[1], "the two copies got one relay port");
+        for (int i = 0; i < 2; i++) launch(g[i], o, rom->second, port[i], i, &empty);
+        check(g[0].working != g[1].working || g[0].dir != g[1].dir, "the two copies share a session folder");
+        // Gambatte's link client connects at the game's first transfer, so at the title screen it may
+        // not have yet: the cable goes in between the two ports, as the app plugs it.
+        const uint64_t cable = relay.connect(1, 2);
+        check(cable != 0, "the relay refused the cable between the two copies");
+        check(wait_for("link cable " + std::to_string(cable) + " plugged in", 10), "the cable did not plug in within 10 s");
+        // Both run on with the cable plugged: their status keeps coming, their processes stay up.
+        const auto end = Clock::now() + std::chrono::seconds(10);
+        int answers[2] = {0, 0};
+        while (Clock::now() < end) {
+            for (int i = 0; i < 2; i++) {
+                check(!g[i].process->process_exited(), "copy " + std::to_string(i + 1) + " ended with the cable plugged");
+                answers[i] += g[i].channel.status() ? 1 : 0;
+            }
+            Sleep(250);
+        }
+        check(answers[0] >= 10 && answers[1] >= 10, "a copy stopped answering with the cable plugged");
+        bool talking = false;
+        for (const app::Cable& c : relay.cables())
+            if (c.id == cable) talking = c.talking;
+        const bool c1 = said("link port of game 1: connected"), c2 = said("link port of game 2: connected");
+        for (int i = 0; i < 2; i++) close_game(g[i]); // as the app turns a game off: both must exit cleanly
+        char b[640];
+        snprintf(b, sizeof b,
+                 "run 1 PASS handshake %s,%s: ports %u and %u, cable %llu plugged in, both ran on 10 s with it (status answers %d and %d) "
+                 "and closed cleanly; link clients connected before any link menu: %s and %s; bytes exchanged: %s",
+                 o.game[0].c_str(), o.game[1].c_str(), port[0], port[1], (unsigned long long)cable, answers[0], answers[1],
+                 c1 ? "yes" : "no", c2 ? "yes" : "no", talking ? "yes" : "no");
+        r.line = b;
+        r.ok = true;
+    } catch (const std::exception& e) {
+        errors = e.what();
+        for (Game& x : g)
+            if (x.process) {
+                if (!x.process->process_exited()) x.process->kill();
+                x.process.reset();
+            }
+        r.line = "run 1 FAIL handshake " + o.game[0] + "," + o.game[1] + ": " + errors;
+    }
+    if (relay_log) fclose(relay_log);
+    return r;
+}
+
 int run(int argc, char** argv) {
     Options o;
     check(argc >= 4, "usage: link-check cable trade|battle|soak|stagger|trade-battle|unplug|off <gameA>,<gameB> --mute --runtime-dir DIR "
                      "--roms DIR --saves DIR --work DIR [--at menu|block|animation|battle] [--runs N] [--seed N] [--speed N]");
     o.mode = argv[2];
     check(o.mode == "trade" || o.mode == "battle" || o.mode == "soak" || o.mode == "stagger" || o.mode == "unplug" ||
-              o.mode == "off" || o.mode == "trade-battle",
+              o.mode == "off" || o.mode == "trade-battle" || o.mode == "handshake",
           "unknown mode " + o.mode);
     const std::string pair = argv[3];
     const size_t comma = pair.find(',');
@@ -888,9 +984,13 @@ int run(int argc, char** argv) {
               "unplug needs --at menu|block|animation|battle");
     else check(o.at.empty(), "--at is for unplug only");
     // The pull checks run at real speed: the frame rate after it is judged against the wall clock.
-    if (o.mode == "unplug" || o.mode == "off") check(o.speed == 1, o.mode + " runs at --speed 1 only");
-    check(!o.runtime.empty() && !o.roms.empty() && !o.saves.empty() && !o.work.empty(),
-          "--runtime-dir, --roms, --saves and --work are required");
+    if (o.mode == "unplug" || o.mode == "off" || o.mode == "handshake") check(o.speed == 1, o.mode + " runs at --speed 1 only");
+    if (o.mode == "handshake") {
+        check(o.game[0] == o.game[1], "handshake is two copies of one game: <game>,<game>");
+        check(o.runs == 1, "handshake runs once");
+    }
+    check(!o.runtime.empty() && !o.roms.empty() && (!o.saves.empty() || o.mode == "handshake") && !o.work.empty(),
+          "--runtime-dir, --roms, --saves (not for handshake) and --work are required");
     check(app::commands_protected(platform::path_utf8(o.runtime / "retroarch.exe")),
           "the runtime needs its inbound block rule (the link needs the command interface)");
     std::string error;
@@ -902,6 +1002,12 @@ int run(int argc, char** argv) {
     fs::create_directories(env);
     check(SetEnvironmentVariableW(L"APPDATA", env.c_str()) && SetEnvironmentVariableW(L"LOCALAPPDATA", env.c_str()),
           "cannot isolate the game environment");
+    if (o.mode == "handshake") {
+        check(app::link_self(o.game[0]), o.game[0] + "'s cable group does not link it with a copy of itself");
+        const Result r = run_handshake(o, roms);
+        printf("%s\n%s cable handshake %s,%s\n", r.line.c_str(), r.ok ? "PASS" : "FAIL", o.game[0].c_str(), o.game[1].c_str());
+        return r.ok ? 0 : 1;
+    }
     int passed = 0;
     for (int run = 1; run <= o.runs; run++) {
         const Result r = run_one(o, run, roms);

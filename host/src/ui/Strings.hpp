@@ -799,6 +799,22 @@ enum class Str : int {
     DexCardMore,
     HintGeneration,
     DexUnknownName,
+    CopyItem,
+    CopyName,
+    CopyAchievementsOff,
+    CopyKicker,
+    CopyTitle,
+    CopyIntro,
+    CopyNewSave,
+    CopyNewSaveMeta,
+    CopyConnect,
+    CopyNewSaveFailed,
+    CopyNoneFree,
+    CopySaveNumber,
+    CopyItemAnother,
+    CopyKickerAnother,
+    CopyWithAchievements,
+    CopyWithoutAchievements,
     Count
 };
 

@@ -1351,6 +1351,37 @@ SaveEdit SaveLibrary::create_save(const std::string& game_id, std::string* new_i
     return add_save_locked(game_id, nullptr, "", true, new_id, err);
 }
 
+SaveEdit SaveLibrary::create_loose_save(const std::string& game_id, std::string* new_id, std::string* err) {
+    if (refuse_missing_game(game_id, err)) return SaveEdit::WrongGame;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return add_save_locked(game_id, nullptr, "", false, new_id, err);
+}
+
+SaveEdit SaveLibrary::discard_new_save(const std::string& save_id, std::string* err) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_saves.find(save_id);
+    if (it == m_saves.end() || it->second.deleted) return SaveEdit::NoSuchSave;
+    if (m_locks.count(save_id)) return SaveEdit::Locked;
+    if (in_cartridge_locked(save_id)) return SaveEdit::InCartridge;
+    const fs::path p = canonical_locked(it->second);
+    std::error_code ec;
+    const bool has_bytes = fs::is_regular_file(p, ec) && fs::file_size(p, ec) > 0;
+    if (has_bytes || !scan_backups(backups_dir_locked(save_id)).empty()) {
+        if (err) *err = save_id + " has data now";
+        return SaveEdit::WrongGame;
+    }
+    const SaveRecord keep = it->second;
+    m_saves.erase(it);
+    if (!persist_locked(err)) {
+        m_saves[save_id] = keep;
+        return SaveEdit::WriteFailed;
+    }
+    touch();
+    fs::remove(p, ec);
+    PV_LOG("save '%s' taken back: it never ran", save_id.c_str());
+    return SaveEdit::Ok;
+}
+
 SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& file, std::string* new_id,
                                   std::string* err) {
     if (refuse_missing_game(game_id, err)) return SaveEdit::WrongGame;

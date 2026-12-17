@@ -26,6 +26,7 @@
 #include "../app/ControlLabels.hpp"
 #include "../app/DexPictures.hpp"
 #include "../app/DolphinSession.hpp"
+#include "../app/GameCopies.hpp"
 #include "../app/Gen3Link.hpp"
 #include "../app/LaunchPlan.hpp"
 #include "../app/LinkRules.hpp"
@@ -114,7 +115,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -122,6 +123,9 @@ private:
     struct Handheld {
         uint64 serial = 0; // stable while indices shift
         int game = -1;     // index into m_games
+        // Its copy of the game: 1, or 2 for a second copy of a game whose cable group links it with
+        // itself (its own save, achievements off). Kept across restarts on another core.
+        int copy = 1;
         std::unique_ptr<app::Session> session;
         DynamicTexture tex;
         Image img;
@@ -191,7 +195,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -521,13 +525,35 @@ private:
     // `cable`: it starts for a link cable (Red and Blue then on Gambatte, not as a Super Game Boy).
     // `link`: a Game Boy Advance cart started connected: it boots on the link core at once.
     bool start_game(int index, bool cable = false, const LinkStart* link = nullptr);
-    bool start_session(int index, std::vector<app::PakCart> paks, bool cable = false, const LinkStart* link = nullptr);
+    // A copy of a game that is not its first: which copy, and the save it plays (never the cartridge's
+    // unless the player picked it). Without one a start is the game's first copy on its cartridge's save.
+    using CopyStart = app::copies::Start;
+    bool start_session(int index, std::vector<app::PakCart> paks, bool cable = false, const LinkStart* link = nullptr,
+                       const CopyStart* copy = nullptr);
     // A session for cart `index` in the game runtime, its window sized for that stage slot, with that controller
     // slot, numbered `link_id` on the cable relay; nullptr (and a toast) when it cannot start.
     // `chosen`: the core it starts on.
     std::unique_ptr<app::Session> make_session(int index, std::vector<app::PakCart> paks, bool cable, app::StageSlot slot,
                                                int controller_index, uint64 link_id, app::LaunchPlan* chosen,
-                                               const LinkStart* link = nullptr);
+                                               const LinkStart* link = nullptr, const CopyStart* copy = nullptr);
+    // Two copies of one game (HostCopies.cpp): the running copies of cart `game`, the second copy's
+    // save picker and its start (on its own, or connected to the first copy).
+    int copies_running(int game) const;
+    bool second_copy_offered(const Handheld& h) const; // its menu offers Play a second copy
+    bool copy_source_live(const Handheld& h) const;    // running, not turning off or restarting (as cable_side's live)
+    int next_copy_of(int game) const;                  // the copy number a new start of it takes (0: none free)
+    void open_second_copy(const Handheld& h, const char* how);
+    void draw_second_copy_modal(double scale);
+    void start_second_copy(const char* how);
+    String copy_name(const String& name, int copy) const; // "Trading Card Game (2)": the second copy's name
+    void draw_copy_mark(const Vec2& center, double r, int copy) const; // its number in a dark disc ("2")
+    uint64 m_copy_of = 0;                         // the picker's first copy (handheld serial)
+    app::HeldGame m_copy_game;                    // ... its game, by id
+    std::vector<app::copies::SaveChoice> m_copy_rows; // ... its rows: a new empty save, then every save of the game
+    int m_copy_row = 0;                           // ... the row picked
+    uint64_t m_copy_rev = 0;                      // ... the save library's revision its rows were read at
+    bool m_copy_connect = false;                  // ... its switch: start connected to the first copy by the cable
+    int m_copy_test = 0;                          // --then-open copy-start / copy-start-connected: 1 / 2 on its next frame
     // How cart `index` starts: alone, for the cable, or with its part in a Game Boy Advance link
     // (the same arguments as start_session), or with `request` given as it is. The dialog that asks
     // first and the start resolve it alike; `save` gives what the saves say for its warning.
@@ -712,7 +738,9 @@ private:
     bool page_has_keys() const { return m_modal == Modal::None && !m_dex_open && !(m_bc_open && (m_bc_keys || bc_overlay())); }
     bool game_has_keyboard() const;
     bool running() const { return !m_hh.empty(); }
-    int handheld_of_game(int game) const;     // -1 when that cart is not playing
+    // -1 when that cart is not playing; with two copies of it, the focused live one, else any live
+    // one, else one turning off.
+    int handheld_of_game(int game) const;
     Handheld* handheld_by_serial(uint64 serial);
     bool at_cap() const;
     RectF content_area() const;
@@ -744,7 +772,7 @@ private:
     RectF m_flight_from;       // the selected cart on the shelf
     std::vector<RectF> m_row_carts; // top-row cart rects, per game, as last drawn
     app::PendingStart m_pending; // starts once every running game is off
-    std::deque<std::pair<std::string, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close (game id)
+    std::deque<std::pair<std::string, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close (session id: app::copies::session_id)
     double m_fps_t = 0;
     double m_slow_frame = 0, m_slow_work = 0; // slowest UI frame since the last frame-rate line (s)
     double m_frame_stamp = -1;

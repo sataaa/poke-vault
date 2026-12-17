@@ -165,8 +165,10 @@ bool HostApp::relaunch(Handheld& h) {
         }
     }
     app::LaunchPlan chosen;
+    // The same copy on the same save (a second copy never lands on the cartridge's save).
+    const CopyStart copy = app::copies::restart_of(h.copy, h.session ? h.session->save_id() : std::string());
     auto next = make_session(h.game, {}, to == Handheld::Restart::ToGambatte, place, h.controller_index, h.serial, &chosen,
-                             link ? &*link : nullptr);
+                             link ? &*link : nullptr, &copy);
     if (!next) {
         PV_LOG("restart: %s could not start again", old.c_str());
         return false;
