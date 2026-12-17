@@ -4116,6 +4116,9 @@ private:
             acc.set("label", all[k].title);
             acc.set("romSize", (double)bytes.size());
             acc.set("romSha1", platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()));
+            // A made-up MD5 too (the service is never asked about these): the achievements of a check
+            // can then be held for them.
+            acc.set("romMd5", platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()).substr(0, 32));
             app::Json accepted = app::Json::array();
             accepted.push_back(acc);
             app::Json g = app::Json::object();
@@ -4341,6 +4344,106 @@ private:
                 m_roms_override.clear();
             });
         }
+        // The achievement marks on the made-up shelf of sixty, from lists made up in memory (nothing is
+        // asked of any service): strips, pins, plaques and a notched plaque at 1280x720 and maximised
+        // in both themes, the selected game's card line, a board of spines, a mastery reached away from
+        // the Library landing on it, the switch off, signed out (no marks), and Settings' switch.
+        scene("marks", [&] {
+            const fs::path dir = o.out / "made-up-60";
+            const fs::path roms = dir / "roms", catalogue = dir / "games.json";
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+            fs::create_directories(roms);
+            const std::string last = made_up_shelf(60, roms, catalogue);
+            m_roms_override = roms;
+            auto check = [&](bool ok, const std::string& what) {
+                say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+                if (!ok) failures++;
+            };
+            auto after_mark = [&](const std::string& name, int seconds) {
+                const std::string m = "--then-open mark-" + name;
+                const std::string log = wait_new(m, seconds);
+                Sleep(900);
+                return log_since_start().substr(log.rfind(m));
+            };
+            auto two_sizes = [&](HWND w, const std::string& name) {
+                resize_client(w, 1280, 720);
+                Sleep(1200);
+                require(capture(w, name + "-1280x720"), "the picture " + name + " is empty");
+                PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+                for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+                Sleep(1300);
+                require(capture(w, name + "-maximised"), "the picture " + name + " is empty");
+                PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+                Sleep(600);
+                resize_client(w, 1280, 720);
+            };
+            for (const char* theme : {"light", "dark"}) {
+                const std::string th = theme;
+                fresh_profile(true);
+                set_theme(th == "dark" ? "ultraball" : "pokeball");
+                const HWND w = start(L" --mute --catalogue " + quoted(catalogue.wstring()) +
+                                     L" --then-open select-pokered,wait-2,marks-fake,mark-marks,wait-12,select-pokesilver,mark-notched,wait-5"
+                                     L",select-pokeyellow,mark-line,wait-5,select-" + wide(last) + L",mark-spines,wait-6"
+                                     L",select-pokecrystal,wait-2,saves,wait-1,marks-reach-pokecrystal,mark-away,wait-4,library,mark-landed,wait-5"
+                                     L",marks-off,mark-off,wait-5,marks-on,achievements-settings,mark-settings,wait-5,library"
+                                     L",marks-signed-out,mark-signed-out,wait-6,mark-end");
+                resize_client(w, 1280, 720);
+                std::string log = after_mark("marks", 90);
+                {
+                    const std::string line = last_line(log_since_start(), "shelf marks: ");
+                    say("  %s: %s", th.c_str(), line.c_str());
+                    check(line.find("signed in") != std::string::npos && line.find("pin(s)") != std::string::npos &&
+                              line.find(" 0 pin(s)") == std::string::npos && line.find(" 0 plaque(s)") == std::string::npos &&
+                              line.find("(0 notched)") == std::string::npos && line.find("pokered mastered gold") != std::string::npos,
+                          th + ": strips, pins, plaques and a notched plaque, Red mastered");
+                    check(last_line(log_since_start(), "card line: ").find("pokered Mastered 1") != std::string::npos,
+                          th + ": Red's card line: " + last_line(log_since_start(), "card line: "));
+                }
+                two_sizes(w, "marks-" + th);
+                after_mark("notched", 30);
+                require(capture(w, "marks-notched-" + th + "-1280x720"), "empty picture");
+                after_mark("line", 30);
+                {
+                    const std::string line = last_line(log_since_start(), "card line: ");
+                    check(line.find("pokeyellow ") != std::string::npos && line.find(" / 20 · ") != std::string::npos, th + ": Yellow's card line: " + line);
+                }
+                require(capture(w, "marks-line-" + th + "-1280x720"), "empty picture");
+                after_mark("spines", 30);
+                two_sizes(w, "marks-spines-" + th);
+                after_mark("landed", 30);
+                {
+                    const std::string since = log_after("--then-open marks-reach-pokecrystal");
+                    const size_t lib = since.find("--then-open mark-away"); // still on Saves 4 s before the Library
+                    const size_t lands = since.find("shelf mark lands: pokecrystal mastered");
+                    check(since.find("marks-reach-pokecrystal: mastered") != std::string::npos && lands != std::string::npos &&
+                              lib != std::string::npos && lands > lib,
+                          th + ": Crystal mastered on the Saves page lands only once the Library shows");
+                }
+                require(capture(w, "marks-landed-" + th + "-1280x720"), "empty picture");
+                after_mark("off", 30);
+                check(last_line(log_since_start(), "shelf marks: ").find("shelf marks: off; 0 strip(s)") != std::string::npos,
+                      th + ": switch off: " + last_line(log_since_start(), "shelf marks: "));
+                require(capture(w, "marks-off-" + th + "-1280x720"), "empty picture");
+                after_mark("settings", 30);
+                require(capture(w, "marks-settings-" + th + "-1280x720"), "empty picture");
+                {
+                    const std::string line = last_line(log_since_start(), "game runtime page: content ends at ");
+                    check(line.find("all shown") != std::string::npos, th + ": " + line);
+                }
+                after_mark("signed-out", 30);
+                {
+                    const std::string line = last_line(log_since_start(), "shelf marks: ");
+                    check(line.find("signed out; 0 strip(s), 0 pin(s), 0 plaque(s)") != std::string::npos,
+                          th + ": signed out, no marks at all: " + line);
+                    check(last_line(log_since_start(), "card line: ").find(" none") != std::string::npos, th + ": no card line signed out");
+                }
+                require(capture(w, "marks-signed-out-" + th + "-1280x720"), "empty picture");
+                after_mark("end", 30);
+                close_normally(w, 40);
+            }
+            m_roms_override.clear();
+        });
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window shelves");
     }

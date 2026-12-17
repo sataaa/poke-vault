@@ -315,6 +315,12 @@ double HostApp::draw_achievements_row(double x0, double y, double cw, std::vecto
     if (m_ra && m_ra_refused) line = tr(Str::RaRefusedLine);
     if (m_ra_signing_out) line = tr(Str::RaErrForget);
     text_left_center(line, 18, Vec2{x0 + px(8), y + px(16)}, t.ink_muted);
+    // Settings' "Show progress on the shelf", on a line of its own (signed in or not: it also hides the grey strips).
+    y += px(44);
+    const String shelf = tr(Str::RaShelfSwitch);
+    text_left_center(shelf, 20, Vec2{x0 + px(8), y + px(18)}, t.ink);
+    const RectF sw{x0 + px(8) + text_width(shelf, 20) + px(16), y, px(64), px(36)};
+    buttons.push_back({sw, U"", ButtonKind::Secondary, true, kRaShelf, 20, true, m_cfg.achievements_on_shelf});
     return y + px(40);
 }
 
@@ -323,6 +329,11 @@ void HostApp::achievements_page_press(int id) {
     case kRaSignIn: open_sign_in(); break;
     case kRaSignOut: sign_out(); break;
     case kRaList: open_achievement_list(); break;
+    case kRaShelf:
+        m_cfg.achievements_on_shelf = !m_cfg.achievements_on_shelf;
+        save_config();
+        PV_LOG("RetroAchievements: progress on the shelf %s", m_cfg.achievements_on_shelf ? "shown" : "hidden");
+        break;
     case kRaHardcore:
         if (running() || !m_ra) break;
         m_cfg.achievements_hardcore = !m_cfg.achievements_hardcore;
@@ -359,6 +370,8 @@ const std::vector<app::cheevos::GameAsk>& HostApp::progress_asks() {
 void HostApp::forget_progress() {
     m_rp_job.reset();
     m_rp.clear();
+    m_marks_waiting.clear(); // nothing lands for an account that has gone
+    m_mark_land.clear();
     m_rp_updated.clear();
     m_rp_line.clear();
     m_rp_logged.clear();
@@ -494,6 +507,9 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
                 }
         }
     const mo::Moment moment = mo::moment_of(before, u.hardcore, after);
+    // A game beaten, completed or mastered: its mark lands on the shelf the next time the Library shows.
+    if (moment == mo::Moment::Beaten || moment == mo::Moment::Completed || moment == mo::Moment::Mastered)
+        app::marks::note_reached(m_marks_waiting, game, after);
     app::toast::Toast tt{0, app::toast::Kind::Unlock, format_str(tr(Str::RaUnlockToast), {u8(u.title)}).toUTF8(), detail.toUTF8(),
                          mo::toast_length(moment, (int)m_toasts.waiting.size())};
     tt.badge = badge;
@@ -584,7 +600,10 @@ void HostApp::poll_progress() {
         if (!g.failed)
             if (const auto it = m_rp_ran.find(g.game); it != m_rp_ran.end() && it->second <= m_rp_job_seq) m_rp_ran.erase(it);
     const std::string now = platform::timestamp_human();
+    const std::vector<app::cheevos::GameProgress> held_before = m_rp;
     app::cheevos::merge_progress(m_rp, std::move(r.games), since, now);
+    // A level the service shows for the first time (reached on another device) lands on the shelf too.
+    app::marks::note_raised(m_marks_waiting, held_before, m_rp);
     app::cheevos::apply_early(m_rp_early, m_rp, now);
     // A look that took too long or was asked to slow down is not offline.
     const bool was_offline = m_bc_offline;

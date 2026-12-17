@@ -104,6 +104,7 @@ struct HintPage {
     bool badges = false;        // the achievements panel has the keys
     bool badges_docked = false; // ... docked beside the shelf (Right goes to it)
     bool badges_beside = false; // ... open beside the games (Esc gives the game its keys back)
+    bool detail_line = false;   // the keys on the selected game's achievements line: Enter opens the panel
 };
 std::vector<HintItem> hint_items(const HintPage& p);
 // Tab and Shift+Tab move as the arrows do: across a row of stops (the tabs, the top row, a
@@ -134,6 +135,11 @@ int footer_first_focus(bool action_loses, int extra = 0);
 // The library page's keys stay on the shelf tabs (-2) only while they are on that page's content
 // with tabs to stand on: else they go back to the carts (-1). Other values pass through.
 int shelf_detail_focus(int focus, bool on_library_content, bool tabs);
+// The selected game's card: its stops from left to right are the achievements line (2, when it
+// shows), Manage save (0, a Game Boy cart) and Play (1). Left and Right go along them, Up goes
+// back to the carts (-1); a stop that is gone gives way to Play.
+constexpr int kDetailLine = 2;
+int detail_focus_step(int focus, bool left, bool right, bool up, bool manage, bool line);
 // The library selection is moved onto the shown shelf only when that shelf or its carts changed,
 // with no dialog open, no game running, no start waiting and no Transfer Pak picker using it.
 bool snap_selection_to_shelf(bool shelf_changed, bool selected_shown, bool modal, bool running, bool pending);

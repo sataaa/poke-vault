@@ -180,7 +180,7 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     } else if (p.shelf && p.shelves) {
         h = {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Tabs}};
     } else {
-        h.push_back({Button::Confirm, p.shelf ? HintLabel::Play : HintLabel::Choose});
+        h.push_back({Button::Confirm, p.shelf && p.detail_line ? HintLabel::Achievements : p.shelf ? HintLabel::Play : HintLabel::Choose});
         if (p.shelf && p.manage) h.push_back({Button::Extra, HintLabel::Manage});
         h.push_back({Button::TabNext, p.shelf && p.boards ? HintLabel::Shelves : HintLabel::ChangeTab});
         h.push_back({Button::Menu, HintLabel::Tabs});
@@ -216,6 +216,23 @@ int footer_first_focus(bool action_loses, int extra) { return action_loses ? ext
 
 int shelf_detail_focus(int focus, bool on_library_content, bool tabs) {
     return focus == -2 && !(on_library_content && tabs) ? -1 : focus;
+}
+
+int detail_focus_step(int focus, bool left, bool right, bool up, bool manage, bool line) {
+    if (focus == kDetailLine && !line) focus = 1;
+    if (focus == 0 && !manage) focus = 1;
+    if (up) return -1;
+    // The stops in order, left to right.
+    int order[3], n = 0;
+    if (line) order[n++] = kDetailLine;
+    if (manage) order[n++] = 0;
+    order[n++] = 1;
+    int at = n - 1;
+    for (int k = 0; k < n; k++)
+        if (order[k] == focus) at = k;
+    if (left && at > 0) at--;
+    if (right && at + 1 < n) at++;
+    return order[at];
 }
 
 bool snap_selection_to_shelf(bool shelf_changed, bool selected_shown, bool modal, bool running, bool pending) {

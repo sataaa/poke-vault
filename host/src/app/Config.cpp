@@ -80,6 +80,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->animations = j["animations"].as_bool(true);
     out->achievements_hardcore = j["achievementsHardcore"].as_bool(true);
     out->achievements_sort = j["achievementsSort"].as_string("set");
+    out->achievements_on_shelf = j["achievementsOnShelf"].as_bool(true);
     // Existing profiles keep their Game Boy level as the shared default.
     out->app_volume = std::clamp(j["appVolume"].as_int(j["gameVolume"].as_int(80)), 0, 100);
     out->last_app_volume = std::clamp(j["lastAppVolume"].as_int(out->app_volume ? out->app_volume : 80), 1, 100);
@@ -124,6 +125,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("animations", c.animations);
     j.set("achievementsHardcore", c.achievements_hardcore);
     j.set("achievementsSort", c.achievements_sort);
+    j.set("achievementsOnShelf", c.achievements_on_shelf);
     j.set("appVolume", c.app_volume);
     j.set("lastAppVolume", c.last_app_volume);
     Json ctl = Json::object();

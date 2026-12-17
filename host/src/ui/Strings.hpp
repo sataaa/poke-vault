@@ -732,6 +732,11 @@ enum class Str : int {
     RaFsSummary,
     RaFsSummaryDetail,
     RaFsSummaryTip,
+    ShelfLineCount,
+    ShelfMasteredOn,
+    ShelfCompletedOn,
+    ShelfLineTip,
+    RaShelfSwitch,
     Count
 };
 

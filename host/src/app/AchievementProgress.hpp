@@ -93,6 +93,13 @@ struct Achievement {
     bool is_new = false;                // came with a set update; until the panel has shown it
 };
 
+// A game's progress: Mastered, everything unlocked in hardcore; Completed, everything unlocked,
+// some only in softcore; Beaten, every progression achievement and at least one win condition
+// unlocked (a set with progression but no win: every progression; with neither: never beaten).
+enum class Ribbon { None, Beaten, Completed, Mastered };
+const char* ribbon_name(Ribbon r);           // "", "beaten", "completed", "mastered"
+Ribbon ribbon_from_name(const std::string& s); // unknown: None
+
 struct GameProgress {
     std::string game;     // the catalogue's id ("pokered")
     std::string md5;      // the ROM's hash it was asked by
@@ -104,12 +111,17 @@ struct GameProgress {
     std::string set_ids;     // a hash of the set's ids, to tell a set update
     std::string set_fetched; // the local day its set was last read ("2026-12-17")
     int set_added = 0;       // achievements the last set update added (0: none)
+    // The furthest this ROM's list has come (kept when a set update re-opens the game; never lowered).
+    Ribbon best = Ribbon::None;
 
     int unlocked() const;
     int unlocked_hardcore() const;
     uint32_t points() const;          // of every achievement
     uint32_t points_unlocked() const;
 };
+
+// The game's ribbon from its list as it is now (pending unlocks count).
+Ribbon ribbon_of(const GameProgress& g);
 
 enum class FetchResult {
     Ok,
@@ -173,7 +185,7 @@ struct SeenUnlock {
     std::string game;
     Unlock unlock;
 };
-// Marks an unlock seen in a game's log (pending); true when it changed the list. `now` (local time,
+// Marks an unlock seen in a game's log (pending), raising the game's `best`; true when it changed the list. `now` (local time,
 // "2026-12-17 21:04"; empty: not dated) goes into the diary as the moment it was seen.
 bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u, const std::string& now = {});
 // The service's answer into what the view holds: each game read replaces its entry (one that

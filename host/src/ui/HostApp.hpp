@@ -39,6 +39,7 @@
 #include "../app/Stage.hpp"
 #include "../app/ToastQueue.hpp"
 #include "../app/UnlockMoments.hpp"
+#include "../app/ShelfMarks.hpp"
 #include "../app/PanelKeys.hpp"
 #include "../app/TransferPak.hpp"
 #include "../app/WindowFrame.hpp"
@@ -272,6 +273,16 @@ private:
     void lay_out_shelf();                                     // the boards of the shown shelf (m_shelf_layout)
     double shelf_plaque_size() const;                         // the consoles' names on the boards (reference px)
     double shelf_width() const;                               // the library's content width (reference px)
+    // --- the shelf's achievement marks (from the kept lists only)
+    const app::marks::Mark& shelf_mark(int game);              // this frame's mark of a game (none: an empty one)
+    void update_shelf_marks();                                 // m_marks for this frame
+    void draw_shelf_mark(int game, const RectF& base, const RectF& front, const ColorF& board, bool live); // strip, pin, plaque
+    void land_shelf_marks();                                   // the waiting moments land (the Library shows)
+    bool mark_settling(const std::string& game) const;          // its mark still waits or lands
+    bool marks_signed_in() const { return m_ra.has_value() && !m_ra_signing_out; }
+    app::marks::Line detail_line();                            // the selected game's card line (one rule for focus and drawing)
+    bool draw_detail_line(const Vec2& left_center, double max_w, bool focused); // the card's line; true: pressed
+    void open_detail_line(const char* how);                    // the line pressed: the achievements panel opens (or takes the keys)
     void draw_stage();
     void draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
@@ -392,7 +403,7 @@ private:
     // The Firewall rule row of the Game runtime page and the lines under it; returns the next y.
     double draw_firewall_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
     // RetroAchievements (HostAchievements.cpp)
-    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803;
+    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803, kRaShelf = 804;
     void init_achievements();
     void poll_achievements();
     double draw_achievements_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
@@ -791,7 +802,16 @@ private:
     int m_selected = 0;
     int m_select_tries = 0; // --then-open select-<id> while the shelf is still being read
     std::string m_select_token; // the select-<id> those tries are for
-    int m_detail_focus = -1; // -2 the shelf tabs, -1 shelf, 0 Manage save, 1 Play
+    int m_detail_focus = -1; // -2 the shelf tabs, -1 shelf, 0 Manage save, 1 Play, 2 the achievements line
+    std::vector<app::marks::Mark> m_marks;     // per game, this frame (update_shelf_marks)
+    int32 m_marks_frame = -1;
+    std::map<std::string, app::cheevos::Ribbon> m_marks_waiting; // moments to land on the shelf (game id)
+    std::map<std::string, double> m_mark_land; // game id: seconds since its mark began to land
+    std::string m_mark_sweep_game;             // the game whose plaque the light crosses (just selected)
+    double m_mark_sweep_t = 1;
+    std::string m_mark_sel_seen;               // the selection (game id) the light last followed
+    int32 m_marks_live_frame = -10;            // the last frame the Library's shelf was drawn live
+    std::string m_marks_logged, m_detail_line_logged;
     std::vector<app::Shelf> m_shelf_tabs;      // All and each console with cartridges; empty: no tabs
     app::Shelf m_shelf_shown = app::kShelfAll; // the chosen shelf, or All when it has no cartridges now
     std::vector<int> m_on_shelf;               // the games on the shown shelf, in order
