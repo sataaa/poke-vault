@@ -501,8 +501,10 @@ void HostApp::save_config() {
     if (!app::save_config(m_paths.config(), m_cfg, &err)) PV_LOG("cannot save config.json: %s", err.c_str());
 }
 
-void HostApp::show_toast(const String& s) {
-    m_toasts.show({0, app::toast::Kind::Plain, s.toUTF8(), {}, kToast});
+void HostApp::show_toast(const String& s, bool quiet) {
+    app::toast::Toast t{0, app::toast::Kind::Plain, s.toUTF8(), {}, kToast};
+    t.quiet = quiet;
+    m_toasts.show(t);
 }
 
 void HostApp::show_link_toast(const String& message, const String& games) {
@@ -2780,7 +2782,7 @@ void HostApp::draw_toast() {
             const char* kind = tt.kind == Kind::Link ? "link toast" : tt.kind == Kind::Unlock ? "achievement toast" : "toast";
             char size[64] = "";
             if (m_toast_scale < 1) snprintf(size, sizeof size, ", fullscreen margin at %.0f %%, text %.1f px", m_toast_scale * 100, text_px(20));
-            PV_LOG("%s '%s' at %.0f,%.0f,%.0fx%.0f (place %zu of %zu%s); game screens%s; %s", kind, tt.message.c_str(), place.x, place.y,
+            PV_LOG("%s '%s' at %.0f,%.0f,%.0fx%.0f (place %zu of %zu%s); game screens%s; %s", kind, tt.quiet ? "(not logged)" : tt.message.c_str(), place.x, place.y,
                    place.w, place.h, i + 1, m_toasts.shown.size(), size, screens.empty() ? " none" : screens.c_str(),
                    covers ? "COVERS A SCREEN" : "clear of every screen");
         }

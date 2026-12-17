@@ -239,7 +239,7 @@ void HostApp::poll_achievements() {
             wipe(m_ra_pass);
             m_ra_line.clear();
             if (m_modal == Modal::SignIn) m_modal = Modal::None;
-            show_toast(tr(Str::RaSignedIn).replaced(U"{}", u8(m_ra->user)));
+            show_toast(tr(Str::RaSignedIn).replaced(U"{}", u8(m_ra->user)), true);
             g_ui.play(Sfx::Chime);
             m_rt_focus = kRaSignOut;
             return;

@@ -21,6 +21,7 @@ struct Toast {
     double len = 0;              // seconds it shows
     double t = 0;                // seconds shown so far
     bool logged = false;         // host.log has said where it is
+    bool quiet = false;          // host.log leaves its words out (they name the account)
     bool announced = false;      // its sound has played
     int count = 1;               // an unlock: how many unlocks it stands for
 };

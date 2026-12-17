@@ -532,7 +532,7 @@ private:
     void move_saves_to(const std::filesystem::path& target);
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
     String outcome_details(const app::SessionOutcome& o) const;
-    void show_toast(const String& s);
+    void show_toast(const String& s, bool quiet = false); // quiet: host.log leaves the words out
     // A toast that offers Undo for 6 s (a save put in a cartridge, a save deleted).
     enum class UndoKind { None, Swap, Delete };
     void show_undo_toast(const String& s, UndoKind kind, const std::string& game_id, const std::string& save_id,
