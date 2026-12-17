@@ -81,7 +81,7 @@ uint32_t dialog_gb_buttons(uint32_t nav);
 // The achievements panel: Expand (Enter), Show (LB/RB), Sort (X), Refresh (Y), Shelf (Right, docked),
 // Achievements (Ctrl+A / View: open or close it), TypeJump (letters: no button).
 enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves, ChangeTab, ChooseGame, ToGame,
-                       Expand, Show, Sort, Refresh, Shelf, Achievements, TypeJump, Count };
+                       Expand, Show, Sort, Refresh, Shelf, Achievements, TypeJump, Section, OpenGame, Count };
 const char* hint_label_name(HintLabel l); // for host.log
 struct HintItem {
     Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, Count: F1-F4, others none) or printed button
@@ -105,6 +105,8 @@ struct HintPage {
     bool badges_docked = false; // ... docked beside the shelf (Right goes to it)
     bool badges_beside = false; // ... open beside the games (Esc gives the game its keys back)
     bool detail_line = false;   // the keys on the selected game's achievements line: Enter opens the panel
+    bool card = false;          // the Trainer Card is open: LB/RB (Tab) the sections, Enter opens a game, Esc closes
+    bool card_games = false;    // ... with rows that open a game
 };
 std::vector<HintItem> hint_items(const HintPage& p);
 // Tab and Shift+Tab move as the arrows do: across a row of stops (the tabs, the top row, a
@@ -168,8 +170,10 @@ Use pad_use(const Gate& g, ControllerKind kind, int index, int key);
 int next_game(const std::vector<bool>& live, int focus, int dir);
 
 // The top bar's stops for Left (dir -1) and Right (+1): the three tabs (0-2), then the RetroAchievements
-// mark (kTabStopMark, only while it shows), then the Pokédex dock (3). The ends stay where they are.
+// mark (kTabStopMark, only while it shows), the profile badge (kTabStopProfile: the Trainer Card),
+// then the Pokédex dock (3). The ends stay where they are.
 constexpr int kTabStopMark = 4;
+constexpr int kTabStopProfile = 5;
 int tab_stop(int focus, int dir, bool mark);
 
 } // namespace pv::app::nav

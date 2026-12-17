@@ -19,7 +19,7 @@
 //                  Continue once), on Settings -> Game runtime, on Settings, on Saves, or with the
 //                  Not recognised list of the ROMs folder open (not-recognised); on the Game runtime
 //                  page at its RetroAchievements block (achievements), with the sign-in card open
-//                  (sign-in) or with the achievements view open (achievement-list)
+//                  (sign-in) or with the Trainer Card open (achievement-list)
 // --roms-dir       read the games from DIR in this run, without storing it as the ROMs folder
 // --catalogue      test option (with --data-dir): read the games from this games.json instead of the
 //                  one beside the app (a made-up shelf for the checks)

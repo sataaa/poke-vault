@@ -380,7 +380,7 @@ void HostApp::init() {
             m_rt_at_ra = true;
             open_runtime_page();
             if (m_opts.open == "sign-in") open_sign_in();
-            if (m_opts.open == "achievement-list") open_achievement_list();
+            if (m_opts.open == "achievement-list") open_trainer_card("--open achievement-list", RectF{});
         }
         else if (m_opts.open == "settings") switch_tab(Tab::Settings);
         else if (m_opts.open == "saves") switch_tab(Tab::Saves);
@@ -549,7 +549,7 @@ app::nav::TabAxis HostApp::tab_axis() const {
     // Pages that take Tab themselves (the setup steps, the Game runtime page, the achievements view),
     // typing and binding, and a game with the keyboard: Tab is theirs.
     if (m_onboarding || m_edit != Edit::None || m_capture_row >= 0 || game_has_keyboard()) return A::None;
-    if (m_modal == Modal::Achievements || m_modal == Modal::SignIn || m_modal == Modal::TransferPak) return A::None;
+    if (m_modal == Modal::TrainerCard || m_modal == Modal::SignIn || m_modal == Modal::TransferPak) return A::None;
     if (m_modal == Modal::Backups || m_modal == Modal::NotRecognised) return A::Down; // a list: down its rows to the button
     if (m_modal != Modal::None) return A::Across; // a dialog's buttons
     if (m_menu_open || m_cart_menu >= 0 || m_cable_menu != 0) return A::Down;
@@ -584,7 +584,7 @@ bool HostApp::game_has_keyboard() const {
 void HostApp::update_layout() {
     const double w = page_w(), h = page_h();
     g_ui.u = std::clamp(std::min(w / 1920.0, h / 1080.0), 2.0 / 3.0, 3.0);
-    g_ui.display = app::page::display_scale(m_frame_dpi);
+    g_ui.display = app::page::display_scale(m_test_dpi ? m_test_dpi : m_frame_dpi);
 }
 
 void HostApp::frame() {
@@ -938,6 +938,126 @@ void HostApp::run_then_open(bool setup) {
         m_rt_at_ra = true;
         open_runtime_page();
         PV_LOG("--then-open achievements-settings: open");
+    } else if (test && tab.rfind("card-", 0) == 0) {
+        // The Trainer Card, as its door, chips, keys and rows work it.
+        namespace cdn = app::card;
+        const std::string w = tab.substr(5);
+        if (w == "fake") {
+            // Made-up lists for the games on the shelf, made in memory (nothing is asked; the check's own data
+            // folder may keep them), dated from today: in turn mastered (its first unlocks from before the diary),
+            // beaten in hardcore, under way in both modes, completed in softcore, beaten in softcore, mastered
+            // before a set update, untouched, no set, just started, most of the way with missables still locked.
+            using namespace app::cheevos;
+            const std::string today = platform::timestamp_human().substr(0, 10);
+            static const char* kSteps[] = {"Boulder Badge", "Cascade Badge", "Thunder Badge", "Rainbow Badge"};
+            static const char* kMiss[] = {"Catch Mew", "Trade for Farfetch'd", "The Old Amber"};
+            m_rp.clear();
+            int k = 0;
+            for (const GameAsk& a : progress_asks()) {
+                GameProgress g;
+                g.game = a.game;
+                g.md5 = a.md5;
+                g.ra_id = 7000 + (uint32_t)k;
+                g.title = a.game;
+                g.unlocks_known = true;
+                g.set_fetched = today;
+                const int state = k++ % 10;
+                if (state == 7) {
+                    g.ra_id = 0;
+                    m_rp.push_back(std::move(g));
+                    continue;
+                }
+                for (int n = 0; n < 20; n++) {
+                    Achievement x;
+                    x.id = g.ra_id * 100 + (uint32_t)n;
+                    x.title = n < 4 ? kSteps[n] : n == 4 ? "Champion" : n < 8 ? kMiss[n - 5] : "Extra " + std::to_string(n);
+                    x.description = n < 4 ? "Earn this badge on your journey" : n == 4 ? "Beat the Elite Four" : n < 8 ? "Can be missed for good"
+                                                                                                                    : "A made-up achievement";
+                    x.points = n == 4 ? 25 : n < 8 && n > 4 ? 10 : 5;
+                    x.type = n < 4 ? AchType::Progression : n == 4 ? AchType::Win : n < 8 ? AchType::Missable : AchType::Standard;
+                    const bool all = state == 0 || state == 3 || state == 5;
+                    const bool beat = state == 1 || state == 4;
+                    x.unlocked = all || (beat && (n <= 4 || n >= 12)) || (state == 2 && (n % 4 != 3)) || (state == 8 && (n == 0 || n == 9)) ||
+                                 (state == 9 && n != 3 && n != 5 && n != 6 && n != 4);
+                    x.hardcore = x.unlocked && (state == 0 || state == 5 || state == 1 || (state == 2 && n % 2 == 0));
+                    if (x.unlocked && !(state == 0 && n < 6)) {
+                        const std::string day = cdn::days_before(today, (k * 3 + n) % 16);
+                        char hm[8];
+                        snprintf(hm, sizeof hm, " %02d:%02d", 9 + (k + n) % 13, (k * 7 + n * 11) % 60);
+                        x.unlocked_at = day + hm;
+                        x.unlocked_src = DateSource::Seen;
+                        if (x.hardcore) x.hc_at = x.unlocked_at;
+                    }
+                    g.achievements.push_back(std::move(x));
+                }
+                if (state == 5) { // mastered, then the set gained two: open again
+                    g.best = Ribbon::Mastered;
+                    for (int n = 20; n < 22; n++) {
+                        Achievement x;
+                        x.id = g.ra_id * 100 + (uint32_t)n;
+                        x.title = "New " + std::to_string(n);
+                        x.description = "Added by a set update";
+                        x.points = 5;
+                        x.is_new = true;
+                        g.achievements.push_back(std::move(x));
+                    }
+                    g.set_added = 2;
+                }
+                g.best = std::max(g.best, ribbon_of(g));
+                m_rp.push_back(std::move(g));
+            }
+            if (!m_ra) m_ra = app::cheevos::Account{"RedAce99", "made-up"};
+            m_ra->score = 4880;
+            m_ra->softcore_score = 310;
+            m_ra_live = std::make_shared<std::atomic<bool>>(true);
+            m_ra_refused = false;
+            m_rp_updated = platform::timestamp_human();
+            PV_LOG("--then-open card-fake: %zu made-up list(s) in memory, a made-up account (never stored)", m_rp.size());
+        } else if (w == "open") {
+            open_trainer_card("--then-open", m_profile_rect);
+        } else if (w == "close") {
+            close_trainer_card("--then-open");
+        } else if (w.rfind("section-", 0) == 0) {
+            m_tc_section = cdn::section_from_id(w.substr(8));
+            m_tc_row = 0;
+            m_tc_sc.s.jump(0);
+        } else if (w.rfind("search-", 0) == 0) {
+            m_tc_section = cdn::Section::Search;
+            m_tc_query = Unicode::FromUTF8(w.substr(7));
+            m_tc_row = 0;
+            m_tc_sc.s.jump(0);
+        } else if (w == "earlier") {
+            m_tc_earlier = !m_tc_earlier;
+        } else if (w == "enter") {
+            m_tc_test_enter = true; // the focused row, as Enter opens it
+        } else if (w == "hold-queue") {
+            // Refresh all held at its 12th game of the shelf (nothing is asked), for a picture of its pill.
+            std::vector<std::string> ids;
+            for (const auto& a : progress_asks()) ids.push_back(a.game);
+            m_tc_hold = true;
+            m_tc_queue.start(ids, true);
+            for (int i = 0; i < 11 && m_tc_queue.active(); i++) m_tc_queue.answered(app::cheevos::FetchResult::Ok);
+        } else if (w == "release-queue") {
+            m_tc_hold = false;
+            m_tc_queue.cancel();
+        } else if (w.rfind("dpi-", 0) == 0) {
+            // The display taken as this many dpi (144: 150 %), for the text floors of a high-dpi screen.
+            m_test_dpi = (unsigned)std::clamp(std::atoi(w.c_str() + 4), 0, 480);
+        } else if (w == "offline") {
+            m_bc_offline = true; // as when the service cannot be reached: the lists as seen last
+        } else if (w == "empty") {
+            // Signed in with nothing kept yet (a first use): no lists, never asked.
+            m_bc_offline = false;
+            m_rp.clear();
+            m_rp_updated.clear();
+            m_tc_row = 0;
+            m_tc_sc.s.jump(0);
+        } else if (w.rfind("pick-", 0) == 0) {
+            // card-pick-<game>-<achievement id>: that row pressed.
+            const size_t dash = w.rfind('-');
+            tc_open_game(game_index(w.substr(5, dash - 5)), (uint32_t)std::strtoul(w.c_str() + dash + 1, nullptr, 10));
+        }
+        PV_LOG("--then-open %s", tab.c_str());
     } else if (test && tab == "marks-fake") {
         // Made-up lists for the games on the shelf, made in memory (the service is never asked; the
         // check's own data folder may keep them): in turn mastered, beaten in hardcore, under way in
@@ -1613,6 +1733,14 @@ void HostApp::handle_global_keys() {
         if (m_modal == Modal::ConfirmClose) {
             m_modal = Modal::None;
             PV_LOG("close confirmation answered: Cancel");
+        } else if (m_modal == Modal::TrainerCard) {
+            // Esc clears the search's words first, then closes the card.
+            if (esc && m_tc_section == app::card::Section::Search && !m_tc_query.isEmpty()) {
+                m_tc_query.clear();
+                m_keys_used_frame = Scene::FrameCount();
+            } else {
+                close_trainer_card(esc ? "Esc" : "B");
+            }
         } else if (m_volume_serial) {
             close_volume();
         } else if (m_bc_open && m_modal == Modal::None && !m_dex_open && (m_bc_keys || bc_overlay())) {
@@ -1750,6 +1878,7 @@ void HostApp::handle_global_keys() {
         if (nav_enter() || key_space()) {
             if (m_tab_focus == 3) open_dex();
             else if (m_tab_focus == app::nav::kTabStopMark) open_sign_in_mark();
+            else if (m_tab_focus == app::nav::kTabStopProfile) open_trainer_card("the profile badge (keys)", m_profile_rect);
             else switch_tab((Tab)m_tab_focus);
         }
         if (nav_down()) m_zone = Zone::Content;
@@ -2026,12 +2155,24 @@ RectF HostApp::draw_profile(const Vec2& rc) {
     const double h = px(52);
     const double w = profile_width();
     const RectF r{rc.x - w, rc.y - h / 2, w, h};
+    m_profile_rect = r;
+    // A button: "Your Trainer Card" (every game's achievements).
+    note_clickable(r);
+    const Feel f = feel(tipkey::kProfile, r.mouseOver() && !g_ui.mouse_consumed);
     r.rounded(h / 2).draw(ColorF{1, 0.08});
+    draw_feel(r.rounded(h / 2), f, true);
     const Vec2 ac = profile_name_shown() ? Vec2{r.x + px(6 + 20), rc.y} : r.center();
     Circle{ac, px(20)}.draw(t.accent);
     text_center(name.isEmpty() ? U"?" : name.substr(0, 1).uppercased(), 20, ac, t.accent_ink);
     if (profile_name_shown()) text_left_center(name, 20, Vec2{ac.x + px(20 + 12), rc.y}, t.band_ink);
-    else if (r.mouseOver() && !g_ui.mouse_consumed && !name.isEmpty()) tooltip_offer(tipkey::kProfile, r, name, false);
+    const bool focused = m_zone == Zone::Tabs && m_tab_focus == app::nav::kTabStopProfile && page_has_keys();
+    if (focused) focus_ring(r.rounded(h / 2));
+    if (f.over || focused) {
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        const String tip = profile_name_shown() || name.isEmpty() ? tr(Str::TcProfileTip) : name + U" · " + tr(Str::TcProfileTip);
+        tooltip_offer(tipkey::kProfile, r, tip, focused && !f.over);
+    }
+    if (f.fired) open_trainer_card("the profile badge", r);
     return r;
 }
 
@@ -3032,7 +3173,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);
-    if (m_modal == Modal::Achievements) return draw_achievement_list_modal(scale);
+    if (m_modal == Modal::TrainerCard) return draw_trainer_card(scale);
 
     if (m_modal == Modal::MidSave) {
         const RectF card{W / 2 - px(430), H / 2 - px(200), px(860), px(400)};

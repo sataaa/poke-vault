@@ -2548,6 +2548,7 @@ static void test_json() {
 #include "badge_case_tests.hpp"
 #include "unlock_moments_tests.hpp"
 #include "shelf_marks_tests.hpp"
+#include "trainer_card_tests.hpp"
 
 static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
@@ -5582,6 +5583,18 @@ int main(int argc, char** argv) {
         {"unlock_moment_fullscreen", unlock_moments_tests::test_fullscreen_hold_and_summary},
         {"unlock_moment_held_bounded", unlock_moments_tests::test_held_bounded},
         {"unlock_moment_panel_keys", unlock_moments_tests::test_panel_keys},
+        {"trainer_card_recent", trainer_card_tests::test_recent_grouping},
+        {"trainer_card_almost_there", trainer_card_tests::test_almost_there_order},
+        {"trainer_card_dont_miss", trainer_card_tests::test_dont_miss_selection},
+        {"trainer_card_hall_of_fame", trainer_card_tests::test_hall_of_fame},
+        {"trainer_card_by_console", trainer_card_tests::test_by_console_and_totals},
+        {"trainer_card_stars", trainer_card_tests::test_stars},
+        {"trainer_card_search", trainer_card_tests::test_search},
+        {"trainer_card_sections_layout", trainer_card_tests::test_sections_and_layout},
+        {"trainer_card_refresh_queue", trainer_card_tests::test_refresh_queue},
+        {"trainer_card_asks", trainer_card_tests::test_asks},
+        {"trainer_card_days_across_midnight", trainer_card_tests::test_days_across_midnight},
+        {"trainer_card_cache_many_games", trainer_card_tests::test_card_cache_many_games},
         {"shelf_marks_strip", shelf_marks_tests::test_strip_shares},
         {"shelf_marks_levels", shelf_marks_tests::test_levels},
         {"shelf_marks_set_update", shelf_marks_tests::test_set_update_notch},

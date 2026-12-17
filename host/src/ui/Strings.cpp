@@ -516,27 +516,13 @@ constexpr const char32_t* kEnglish[] = {
     U"You signed out while the game started, so it plays without achievements.",
     U"The game was turned off: its achievements sign-in could not be cleared from its settings.",
     U"Achievements",
-    U"Your achievements",
-    U"Asking RetroAchievements…",
-    U"From RetroAchievements · updated {}",
-    U"Not asked yet. Press Refresh to see your progress.",
-    U"Refresh",
     U"Put games on the shelf to see their achievements here.",
-    U"RetroAchievements has no achievements for this ROM.",
-    U"Not asked yet",
-    U"{0} of {1} unlocked",
-    U"{0} of {1} points",
-    U"{} in hardcore",
     U"Could not reach RetroAchievements. This is what was seen last.",
     U"RetroAchievements could not answer just now. This is what was seen last.",
-    U"Unlocked in hardcore",
-    U"Unlocked in softcore",
     U"Achievement unlocked: {}",
     U"{0} · {1} points",
     U"{0} · 1 point",
     U"{} achievements unlocked",
-    U"{0} of {1} points · {2} in hardcore",
-    U"Could not be read just now",
     U"The secure connection to RetroAchievements failed. Check the PC's date and time.",
     U"RetroAchievements' answer was too large to read.",
     U"RetroAchievements took too long. This is what was seen last.",
@@ -765,6 +751,56 @@ constexpr const char32_t* kEnglish[] = {
     U"Completed {0}", // ShelfCompletedOn
     U"See this game's achievements", // ShelfLineTip
     U"Show progress on the shelf", // RaShelfSwitch
+    U"RetroAchievements", // TcKicker
+    U"{0}'s Trainer Card", // TcTitle
+    U"Your Trainer Card", // TcTitleNone
+    U"Your Trainer Card", // TcProfileTip
+    U"Recent", // TcRecent
+    U"Almost there", // TcAlmost
+    U"Don't miss", // TcDontMiss
+    U"Hall of Fame", // TcHall
+    U"Search", // TcSearch
+    U"Refresh all", // TcRefreshAll
+    U"Checking {0} of {1} games", // TcChecking
+    U"{0} pts hardcore", // TcHardcorePts
+    U"{0} pts softcore", // TcSoftcorePts
+    U"Site total {0}", // TcSiteTotal
+    U"{0} unlocked", // TcUnlocked
+    U"This week: {0}", // TcThisWeek
+    U"{0} beaten · {1} mastered", // TcBeatenMastered
+    U"By console", // TcByConsole
+    U"Earlier · date not known ({0})", // TcEarlierFooter
+    U"Unlocks you earn from now on appear here with their date.", // TcFirstUse
+    U"{0}/{1} · {2} to go · {3} pts", // TcAlmostLine
+    U"{0}/{1} · {2} to master in hardcore", // TcAlmostMaster
+    U"No game is half done yet. The games you play most show up here.", // TcAlmostEmpty
+    U"Missables you have not unlocked yet. Poke Vault can't see where you are in the game.", // TcMissNote
+    U"{0} left", // TcMissLeft
+    U"No missable achievements at risk in the games you have started.", // TcMissEmpty
+    U"Mastered before the update", // TcMasteredBefore
+    U"Completed before the update", // TcCompletedBefore
+    U"+{0} new", // TcHallNew
+    U"Beat a game and its plaque comes here.", // TcHallEmpty
+    U"Type to search every game's achievements", // TcSearchHint
+    U"Nothing matches “{0}”.", // TcSearchNone
+    U"{0} found", // TcSearchCount
+    U"Beat a game", // TcStar1
+    U"Complete or master a game", // TcStar2
+    U"Beat five games", // TcStar3
+    U"Unlock an achievement in every game that has a set", // TcStar4
+    U"Master a game (every achievement in hardcore)", // TcStar5
+    U"No stars yet", // TcTierPlain
+    U"Bronze card", // TcTierBronze
+    U"Copper card", // TcTierCopper
+    U"Silver card", // TcTierSilver
+    U"Gold card", // TcTierGold
+    U"Black card", // TcTierBlack
+    U"Nothing asked yet. Press Refresh all to see your progress.", // TcNothingAsked
+    U"All games ▶", // TcAllGames
+    U"Your Trainer Card: every game's achievements", // TcAllGamesTip
+    U"RetroAchievements asked to slow down. Try again in a minute.", // TcSlowDown
+    U"Section", // HintSection
+    U"Open game", // HintOpenGame
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

@@ -40,6 +40,7 @@
 #include "../app/ToastQueue.hpp"
 #include "../app/UnlockMoments.hpp"
 #include "../app/ShelfMarks.hpp"
+#include "../app/TrainerCard.hpp"
 #include "../app/PanelKeys.hpp"
 #include "../app/TransferPak.hpp"
 #include "../app/WindowFrame.hpp"
@@ -112,7 +113,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Achievements, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -413,17 +414,27 @@ private:
     void sign_out();
     void clear_sign_in_card(); // the job dropped and the password cleared: the card is gone
     std::optional<app::SessionAccount> session_account() const; // what a game started now plays with
-    // The achievements view (a card over the Game runtime page) and the unlocks of running games.
-    void open_achievement_list();
-    // Asks the service about the shelf's games that may have changed (`all`: every game), at most
-    // once a minute each (10 s with `all`). Signed in only; a muted run asks only its pretend service.
-    void refresh_progress(bool all);
+    // The unlocks of running games, and the looks at the service.
     void poll_progress();                 // the look at the service, the unlocks the games report, their toasts
     bool take_session_unlocks(Handheld& h);
     bool note_unlock(const std::string& game, int game_index, const app::cheevos::Unlock& u); // its session's new unlocks: toasts and the view's list (true: it changed)
     void forget_progress();               // signed out: the view's file and the waiting toasts go
     const std::vector<app::cheevos::GameAsk>& progress_asks(); // the shelf's games and their ROMs' hashes (kept until the shelf changes)
-    void draw_achievement_list_modal(double scale);
+    // The Trainer Card (HostTrainerCard.cpp): every owned game's achievements over the page, opened
+    // from the profile badge, the RetroAchievements mark, the panel's "All games" and Settings.
+    void open_trainer_card(const char* how, const RectF& from);
+    void close_trainer_card(const char* how);
+    void draw_trainer_card(double scale);
+    std::vector<app::card::Owned> tc_owned();
+    // Asks the service about the shelf's games, one game at a time: those that may have changed
+    // (at most once a minute each, within the session's cap on opening), or every game (`all`:
+    // Refresh all). Signed in only; a muted run asks only its pretend service.
+    void tc_refresh(bool all);
+    void tc_next_look();                   // the queue's next game, once no look is on its way
+    void tc_open_game(int game, uint32_t ach); // closes the card and opens the game's panel at that achievement
+    void tc_want_pictures(const std::vector<const app::cheevos::Achievement*>& want);
+    void tc_cancel_queue(); // Refresh all stops; only its own look on its way is closed
+    bool tc_has_keys() const { return m_modal == Modal::TrainerCard; }
     void queue_unlock_toast(app::toast::Toast tt);
     void firewall_page_press(int id);
     void finish_onboarding();
@@ -973,10 +984,7 @@ private:
     std::vector<app::cheevos::GameProgress> m_rp;         // what the achievements view shows (achievements.json)
     std::string m_rp_updated;                             // when the service was last asked ("" never)
     std::unique_ptr<app::cheevos::ProgressJob> m_rp_job;  // a look at the service on its way
-    bool m_rp_auto = false;                               // the view opened: ask once the shelf's games are known
     String m_rp_line;                                     // the view's line after a failed look
-    int m_rp_sel = 0;                                     // the game picked in the view
-    int m_rp_focus = 0;                                   // 0 the games, 1 the list, 2 Refresh (or Sign in again), 3 Close
     std::vector<app::cheevos::GameAsk> m_rp_asks;         // progress_asks(), kept
     bool m_rp_asks_dirty = true;                          // the shelf changed: computed again
     std::map<std::string, double> m_rp_asked_at;          // per game: when it was last asked (UI clock)
@@ -986,8 +994,37 @@ private:
     std::vector<app::cheevos::EarlySeen> m_rp_early; // unlocks seen before their game's list was held (dated when it comes)
     uint64 m_rp_seq = 0, m_rp_job_seq = 0;                // the last unlock's number; the last one before the look began
     std::vector<std::string> m_rp_job_games;              // what the look on its way asks about
-    ScrollArea m_rp_games_sc, m_rp_list_sc;
-    std::string m_rp_logged;                              // what host.log last said the view shows
+    // The Trainer Card
+    app::card::Section m_tc_section = app::card::Section::Recent;
+    int m_tc_row = 0;               // the focused row or card (among those that open a game)
+    int m_tc_ctl = -1;              // the header's buttons with the keys: 0 Refresh all (or Cancel), 1 close (-1: the list)
+    ScrollArea m_tc_sc;
+    bool m_tc_earlier = false;      // Recent's "Earlier" footer opened
+    String m_tc_query;              // Search's words
+    RectF m_tc_from;                // where it turns over from (the profile badge or the mark)
+    bool m_tc_auto = false;         // just opened: ask about what may have changed
+    int m_tc_auto_asked = 0;        // games asked on opening, this run (capped)
+    app::card::RefreshQueue m_tc_queue;
+    int m_tc_failed = 0;            // games the queue could not read
+    bool m_rp_job_queue = false;    // the look on its way is the queue's
+    bool m_tc_hold = false;         // checks: the queue holds still (nothing asked)
+    bool m_tc_test_enter = false;   // checks: the focused row opens, as Enter does
+    RectF m_mark_rect;              // the RetroAchievements mark as last drawn
+    std::string m_tc_logged, m_tc_want_sig;
+    int m_tc_scroll_to = -1;        // keys moved: bring this row into view
+    std::vector<RectF> m_tc_star_rects;
+    std::vector<app::card::Owned> m_tc_owned; // the shelf's games and their lists, kept while the lists stay the same
+    std::vector<int> m_tc_gi;                  // their places in m_games
+    uint64_t m_tc_owned_stamp = 0;
+    bool m_tc_owned_ok = false;
+    app::card::CardCache m_tc_cache;           // every section's lists, worked out once per change
+    String m_tc_typed_early;                   // letters typed while the card was still turning over
+    ScrollArea m_tc_side_sc;                   // the side column, when the window is too low for all of it
+    unsigned m_test_dpi = 0;                   // checks: the display's dpi taken as this (0: the window's own)
+    uint32_t m_bc_expand_pending = 0; // the panel opens on this achievement of m_bc_expand_game (from the card)
+    std::string m_bc_expand_game;
+    bool m_bc_expand_scroll = false;
+    RectF m_profile_rect;           // the profile badge as last drawn
     int m_rt_return_row = kSettingsRuntimeRow;            // the Settings row Back returns to
     int m_rt_logged_end = -1;                             // where host.log last said the page's content ends
     bool m_autostart_waiting = false; // --play waits for the ROMs folder scan
