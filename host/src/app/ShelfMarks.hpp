@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "AchievementProgress.hpp"
+#include "UnlockDates.hpp"
 
 namespace pv::app::marks {
 
@@ -45,12 +46,12 @@ struct Line {
     bool reopened = false;      // Progress: a set update re-opened a completed or mastered game
     Ribbon level = Ribbon::None; // Done: Completed or Mastered
     bool gold = false;
-    std::string day;            // Done: the day it was reached ("2026-12-17"; empty: not known)
+    std::string day;            // Done: the day it was reached ("2026-12-17"; empty: not known in this run)
 };
 // The one rule for whether the card shows the line (and so has its stop): its kind is not None.
-// None with the switch off, signed out, or without a set; Done once completed or mastered (its day:
-// the last dated unlock, in hardcore for mastered; never made up for undated unlocks); else Progress.
-Line line_of(const GameProgress* p, bool show, bool signed_in);
+// None with the switch off, signed out, or without a set; Done once completed or mastered (its day
+// only when the unlock times known in this run, `d`, show it; never made up); else Progress.
+Line line_of(const GameProgress* p, bool show, bool signed_in, const dates::GameDates* d = nullptr);
 inline bool has_line(const Line& l) { return l.kind != Line::Kind::None; }
 
 // --- motion (seconds)
@@ -68,7 +69,7 @@ double sweep_at(double t, bool animations);
 // completed or mastered. Each game keeps its highest moment until then.
 void note_reached(std::map<std::string, Ribbon>& waiting, const std::string& game, Ribbon level);
 // After a look at the service: each game whose `best` rose over what was held before it (a level
-// reached on another device, or before the diary) waits to land too. A game not held before (its
+// reached on another device, or before this PC looked) waits to land too. A game not held before (its
 // first look) lands nothing; a level already held never lands again.
 void note_raised(std::map<std::string, Ribbon>& waiting, const std::vector<GameProgress>& before,
                  const std::vector<GameProgress>& after);

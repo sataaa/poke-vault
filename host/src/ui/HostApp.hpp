@@ -133,6 +133,9 @@ private:
         bool seat_played = false, power_played = false;
         app::AchievementsNote ra_note = app::AchievementsNote::None; // the last one told to the player
         bool ra_end_seen = false; // its end made the achievements view ask again
+        bool ra_times_asked = false; // its session start with the service has been sent (once a session)
+        uint32_t ra_test_loaded = 0; // the checks: as if RetroArch said "Game N loaded" with the account
+        std::string ra_test_user;    // the checks: the account signed in at that moment
         std::optional<app::SessionOutcome> ended;
         std::optional<app::ControllerChoice> pad; // its own controller ("Use another controller")
         double x = 0, y = 0; // animated shell top left
@@ -417,8 +420,12 @@ private:
     std::optional<app::SessionAccount> session_account() const; // what a game started now plays with
     // The unlocks of running games, and the looks at the service.
     void poll_progress();                 // the look at the service, the unlocks the games report, their toasts
+    void poll_session_times();             // a started game's session start with the service: its unlock times, this run only
+    void close_session_times();            // the account changed or went: running games no longer ask
     bool take_session_unlocks(Handheld& h);
     bool note_unlock(const std::string& game, int game_index, const app::cheevos::Unlock& u); // its session's new unlocks: toasts and the view's list (true: it changed)
+    void load_rp();                       // the view's file for the signed-in account
+    bool save_rp();                       // written (not when held); false when not written
     void forget_progress();               // signed out: the view's file and the waiting toasts go
     const std::vector<app::cheevos::GameAsk>& progress_asks(); // the shelf's games and their ROMs' hashes (kept until the shelf changes)
     // The Trainer Card (HostTrainerCard.cpp): every owned game's achievements over the page, opened
@@ -486,7 +493,7 @@ private:
     void bc_list_keys(const app::cheevos::GameProgress& g, const std::vector<app::badges::Entry>& rows, const std::vector<double>& ys,
                       const RectF& view, int& pressed, bool& jump_next, int next, app::badges::Sort& sort,
                       const std::vector<app::badges::Sort>& sorts, bool& close);
-    void draw_bc_sort_menu(const std::vector<app::badges::Sort>& sorts, app::badges::Sort sort);
+    void draw_bc_sort_menu(const std::vector<app::badges::Sort>& sorts, app::badges::Sort sort, const app::dates::GameDates* d);
     void bc_log(const std::string& said);
     app::cheevos::Achievement* bc_achievement(int game, int index);
     void draw_modal();
@@ -991,6 +998,9 @@ private:
     bool m_rt_at_ra = false;                              // the page opens with the RetroAchievements block focused
     std::vector<app::cheevos::GameProgress> m_rp;         // what the achievements view shows (achievements.json)
     std::string m_rp_updated;                             // when the service was last asked ("" never)
+    bool m_rp_held = false;      // its file could not be read nor set aside: never written in this run
+    bool m_rp_rewrite = false;   // an older file's unlock dates are still on disk (its rewrite failed)
+    double m_rp_rewrite_at = 0;  // when that rewrite is tried again
     std::unique_ptr<app::cheevos::ProgressJob> m_rp_job;  // a look at the service on its way
     String m_rp_line;                                     // the view's line after a failed look
     std::vector<app::cheevos::GameAsk> m_rp_asks;         // progress_asks(), kept
@@ -999,7 +1009,12 @@ private:
     std::map<std::string, uint64> m_rp_ran;               // games that ran or unlocked since last asked (the event's number)
     bool m_rp_line_warn = true;                           // the view's line is a warning (else plain)
     std::vector<std::pair<uint64, app::cheevos::SeenUnlock>> m_rp_seen; // unlocks seen, numbered
-    std::vector<app::cheevos::EarlySeen> m_rp_early; // unlocks seen before their game's list was held (dated when it comes)
+    app::dates::RunDates m_rp_dates; // unlock times known in this run (never written)
+    std::unique_ptr<app::cheevos::SessionTimesJob> m_rt_job; // a session start's unlock times on their way
+    std::string m_rt_job_game;       // the game it is for
+    std::string m_run_since;         // when this run began ("2026-12-17 21:04"): "This session" on the Trainer Card
+    uint64 m_played_rev = 0;         // counts games that ended (their saves' last play moved)
+    std::map<std::string, std::string> m_tc_fake_played; // the checks' made-up last plays (card-fake), else empty
     uint64 m_rp_seq = 0, m_rp_job_seq = 0;                // the last unlock's number; the last one before the look began
     std::vector<std::string> m_rp_job_games;              // what the look on its way asks about
     // The Trainer Card
@@ -1007,7 +1022,6 @@ private:
     int m_tc_row = 0;               // the focused row or card (among those that open a game)
     int m_tc_ctl = -1;              // the header's buttons with the keys: 0 Refresh all (or Cancel), 1 close (-1: the list)
     ScrollArea m_tc_sc;
-    bool m_tc_earlier = false;      // Recent's "Earlier" footer opened
     String m_tc_query;              // Search's words
     RectF m_tc_from;                // where it turns over from (the profile badge or the mark)
     bool m_tc_auto = false;         // just opened: ask about what may have changed

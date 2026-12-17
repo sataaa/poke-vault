@@ -88,9 +88,12 @@ std::vector<Sort> sorts_for(const GameProgress& g) {
     return out;
 }
 
-std::string latest_date(const Achievement& a) {
-    if (!a.unlocked) return {};
-    return std::max(a.unlocked_at, a.hc_at);
+bool sort_enabled(Sort s, const dates::GameDates* d) { return s != Sort::Newest || dates::has_dates(d); }
+
+Sort sort_in_use(Sort chosen, const GameProgress& g, const dates::GameDates* d) {
+    const std::vector<Sort> offered = sorts_for(g);
+    if (std::find(offered.begin(), offered.end(), chosen) == offered.end() || !sort_enabled(chosen, d)) return Sort::SetOrder;
+    return chosen;
 }
 
 std::string day_before(const std::string& day) {
@@ -105,7 +108,9 @@ std::string day_before(const std::string& day) {
     return b;
 }
 
-std::vector<Entry> list_rows(const GameProgress& g, Show show, unsigned types, Sort sort, const std::string& today) {
+std::vector<Entry> list_rows(const GameProgress& g, Show show, unsigned types, Sort sort, const std::string& today,
+                             const dates::GameDates* d) {
+    if (sort == Sort::Newest && !dates::has_dates(d)) sort = Sort::SetOrder; // no times: never a made-up order
     std::vector<int> idx;
     for (int i = 0; i < (int)g.achievements.size(); i++)
         if (shown_by(g.achievements[i], show, types)) idx.push_back(i);
@@ -130,11 +135,13 @@ std::vector<Entry> list_rows(const GameProgress& g, Show show, unsigned types, S
         break;
     }
     case Sort::Newest: {
-        // Dated unlocks newest first, then the undated ones (Earlier), then the locked ones.
-        auto rank = [&](int i) { return !A[i].unlocked ? 2 : latest_date(A[i]).empty() ? 1 : 0; };
+        // Dated unlocks newest first, then those without a time, then the locked ones.
+        std::vector<std::string> when(A.size());
+        for (int i : idx) when[(size_t)i] = dates::latest(A[i], d);
+        auto rank = [&](int i) { return !A[i].unlocked ? 2 : when[(size_t)i].size() < 10 ? 1 : 0; };
         std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) {
             if (rank(a) != rank(b)) return rank(a) < rank(b);
-            if (rank(a) == 0) return latest_date(A[a]) > latest_date(A[b]);
+            if (rank(a) == 0) return when[(size_t)a] > when[(size_t)b];
             return false;
         });
         const std::string yesterday = day_before(today);
@@ -142,10 +149,10 @@ std::vector<Entry> list_rows(const GameProgress& g, Show show, unsigned types, S
         for (int i : idx) {
             std::string key;
             if (rank(i) == 0) {
-                const std::string day = latest_date(A[i]).substr(0, 10);
+                const std::string day = when[(size_t)i].substr(0, 10);
                 key = day == today ? "today" : day == yesterday ? "yesterday" : "day:" + day;
             } else if (rank(i) == 1) {
-                key = "earlier";
+                key = "nodate";
             } else {
                 key = "locked";
             }

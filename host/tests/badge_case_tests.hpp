@@ -1,5 +1,5 @@
 // The achievements panel's rules: the set's types, badges and rarity kept from the service's
-// answer, the file's newer version read beside the older one, the unlock diary, set updates, the
+// answer, the file's newer version read beside the older one, no unlock dates kept (this run's times apart, the session start), set updates, the
 // game's ribbon, the badge frames, the badge picture cache, the list's filters and sorts, the
 // panel's sizes, the stage tab and the Ctrl+A rule.
 #pragma once
@@ -55,51 +55,142 @@ inline void test_answer_fields() {
     CHECK(cv::ach_type_of("WIN_CONDITION") == cv::AchType::Win && std::string(cv::ach_type_name(cv::AchType::Missable)) == "missable");
 }
 
+// No unlock date is ever written: none of the achievements' entries carries one, and there is no
+// list of seen moments. (The file's own "updated" time and a set's "setFetched" day are not unlock dates.)
+inline bool file_has_unlock_dates(const fs::path& file) {
+    const pv::app::Json root = pv::app::Json::parse(pv::platform::read_text(file));
+    if (!root.is_object()) return true;
+    if (root["early"].is_array() || root["diary"].is_array()) return true;
+    for (const auto& g : root["games"].items())
+        for (const auto& a : g["achievements"].items())
+            for (const char* key : {"unlockedAt", "unlockedSrc", "hcAt", "at", "when", "date", "seen"})
+                if (!a[key].is_null()) return true;
+    // Nothing in the whole text looks like a time of day either, but the file's own "updated".
+    std::string text = pv::platform::read_text(file);
+    const size_t up = text.find("\"updated\"");
+    if (up != std::string::npos) text.erase(up, text.find(',', up) - up);
+    for (size_t i = 0; i + 5 <= text.size(); i++)
+        if (std::isdigit((unsigned char)text[i]) && std::isdigit((unsigned char)text[i + 1]) && text[i + 2] == ':' &&
+            std::isdigit((unsigned char)text[i + 3]) && std::isdigit((unsigned char)text[i + 4]))
+            return true;
+    return false;
+}
+
 inline void test_file_versions() {
     const fs::path dir = fresh_dir("badge_case_file");
     const fs::path file = cv::progress_file(dir);
     std::string err, updated;
-    // The older file (version 2) still reads, with no types or diary.
     std::vector<cv::GameProgress> games{parsed()};
     games[0].achievements[0].unlocked = true;
     CHECK(cv::save_progress(file, games, "2026-12-17 10:00", "Red_01", &err));
     std::string text = pv::platform::read_text(file);
-    CHECK(text.find("\"version\": 3") != std::string::npos || text.find("\"version\":3") != std::string::npos);
-    const size_t at = text.find("\"version\"");
-    if (at != std::string::npos) text.replace(text.find('3', at), 1, "2");
-    write_file(file, text);
-    auto back = cv::load_progress(file, "Red_01", &updated);
-    CHECK(back.size() == 1 && back[0].achievements.size() == 5);
+    CHECK(text.find("\"version\": 4") != std::string::npos || text.find("\"version\":4") != std::string::npos);
+    bool older = true;
+    auto back = cv::load_progress(file, "Red_01", &updated, &older);
+    CHECK(back.size() == 1 && back[0].achievements.size() == 5 && !older);
     // Every field round-trips.
-    games[0].achievements[0].unlocked_at = "2026-12-17 21:04";
-    games[0].achievements[0].unlocked_src = cv::DateSource::Seen;
-    games[0].achievements[0].hc_at = "2026-12-17 21:05";
     games[0].achievements[1].is_new = true;
     games[0].set_ids = "abc";
     games[0].set_fetched = "2026-12-17";
     games[0].set_added = 2;
+    games[0].best = cv::Ribbon::Beaten;
     CHECK(cv::save_progress(file, games, "2026-12-17 10:00", "Red_01", &err));
+    CHECK(!file_has_unlock_dates(file));
     back = cv::load_progress(file, "Red_01", &updated);
     CHECK(back.size() == 1);
     if (back.size() == 1 && back[0].achievements.size() == 5) {
         const auto& a = back[0].achievements;
         CHECK(a[0].type == cv::AchType::Progression && a[0].badge == "250336" && a[0].badge_url == games[0].achievements[0].badge_url);
         CHECK(a[0].rarity == 61.2 && a[0].rarity_hc == 30.5 && a[1].rarity_hc < 0);
-        CHECK(a[0].unlocked_at == "2026-12-17 21:04" && a[0].unlocked_src == cv::DateSource::Seen && a[0].hc_at == "2026-12-17 21:05");
-        CHECK(a[1].is_new && !a[0].is_new);
-        CHECK(back[0].set_ids == "abc" && back[0].set_fetched == "2026-12-17" && back[0].set_added == 2);
+        CHECK(a[1].is_new && !a[0].is_new && a[0].unlocked);
+        CHECK(back[0].set_ids == "abc" && back[0].set_fetched == "2026-12-17" && back[0].set_added == 2 && back[0].best == cv::Ribbon::Beaten);
     }
-    // A file of a version it does not know is not read.
+    // A file of a version it does not know (a newer app's) is not read, and is kept aside, never
+    // written over: one copy, the latest.
     text = pv::platform::read_text(file);
-    text.replace(text.find('3', text.find("\"version\"")), 1, "9");
+    text.replace(text.find('4', text.find("\"version\"")), 1, "9");
     write_file(file, text);
-    CHECK(cv::load_progress(file, "Red_01", &updated).empty());
+    {
+        bool aside = false, held = false;
+        CHECK(cv::load_progress(file, "Red_01", &updated, nullptr, &aside, &held).empty());
+        CHECK(aside && !held && !fs::exists(file));
+        const fs::path bad = cv::progress_set_aside(file);
+        CHECK(pv::platform::read_text(bad) == text);
+        // Written again afterwards: the copy stays as it was.
+        CHECK(cv::save_progress(file, back, "2026-12-17 10:00", "Red_01", nullptr));
+        CHECK(pv::platform::read_text(bad) == text);
+        // A broken file later replaces that copy (one copy, not a pile).
+        write_file(file, "{\"version\":4,\"games\":[");
+        aside = false;
+        CHECK(cv::load_progress(file, "Red_01", &updated, nullptr, &aside, &held).empty());
+        CHECK(aside && !held && pv::platform::read_text(bad) == "{\"version\":4,\"games\":[");
+        int copies = 0;
+        for (const auto& e : fs::directory_iterator(file.parent_path()))
+            if (e.path().filename().string().find(".bad") != std::string::npos) copies++;
+        CHECK(copies == 1);
+        // Sign out takes the copy too.
+        CHECK(cv::forget_progress(file) && !fs::exists(bad));
+    }
+}
+
+// An older file (versions 2 and 3) with the unlock diary loads, its dates dropped; written again,
+// none is left.
+inline void test_older_file_with_diary() {
+    const fs::path dir = fresh_dir("badge_case_old_diary");
+    const fs::path file = cv::progress_file(dir);
+    std::string err, updated;
+    std::vector<cv::GameProgress> games{parsed()};
+    games[0].achievements[0].unlocked = games[0].achievements[0].hardcore = true;
+    games[0].achievements[2].unlocked = true;
+    CHECK(cv::save_progress(file, games, "2026-12-17 10:00", "Red_01", &err));
+    // The same file as version 3 wrote it: dates on two unlocks and a seen moment kept for later.
+    pv::app::Json root = pv::app::Json::parse(pv::platform::read_text(file));
+    for (int v : {3, 2}) {
+        pv::app::Json old = root;
+        old.set("version", v);
+        pv::app::Json list = pv::app::Json::array();
+        for (const auto& g : old["games"].items()) {
+            pv::app::Json gg = g;
+            pv::app::Json as = pv::app::Json::array();
+            int k = 0;
+            for (const auto& a : g["achievements"].items()) {
+                pv::app::Json x = a;
+                if (k == 0) x.set("unlockedAt", "2026-12-17 21:04"), x.set("unlockedSrc", "seen"), x.set("hcAt", "2026-12-17 21:05");
+                if (k == 2) x.set("unlockedAt", "2026-12-18 09:00"), x.set("unlockedSrc", "noticed");
+                as.push_back(x);
+                k++;
+            }
+            gg.set("achievements", as);
+            list.push_back(gg);
+        }
+        old.set("games", list);
+        pv::app::Json early = pv::app::Json::array();
+        pv::app::Json e = pv::app::Json::object();
+        e.set("game", "pokered"), e.set("id", (int64_t)4), e.set("hardcore", false), e.set("at", "2026-12-17 22:00");
+        early.push_back(e);
+        old.set("early", early);
+        write_file(file, old.dump(1));
+        CHECK(file_has_unlock_dates(file));
+        bool older = false;
+        auto back = cv::load_progress(file, "Red_01", &updated, &older);
+        CHECK(older && back.size() == 1 && back[0].achievements.size() == 5);
+        if (back.size() == 1 && back[0].achievements.size() == 5) {
+            CHECK(back[0].achievements[0].unlocked && back[0].achievements[0].hardcore && back[0].achievements[2].unlocked);
+            CHECK(!back[0].achievements[3].unlocked); // the kept moment does not unlock anything
+        }
+        // Written again (as the app does at once): no date left.
+        CHECK(cv::save_progress(file, back, updated, "Red_01", &err));
+        CHECK(!file_has_unlock_dates(file));
+        bool again = true;
+        cv::load_progress(file, "Red_01", &updated, &again);
+        CHECK(!again);
+    }
 }
 
 inline cv::GameProgress fresh_copy(const cv::GameProgress& g, std::initializer_list<uint32_t> unlocked, std::initializer_list<uint32_t> hard) {
     cv::GameProgress f = g;
     for (auto& a : f.achievements) {
-        a.unlocked_at.clear(), a.hc_at.clear(), a.unlocked_src = cv::DateSource::None, a.is_new = false;
+        a.is_new = false;
         a.hardcore = std::find(hard.begin(), hard.end(), a.id) != hard.end();
         a.unlocked = a.hardcore || std::find(unlocked.begin(), unlocked.end(), a.id) != unlocked.end();
     }
@@ -107,54 +198,43 @@ inline cv::GameProgress fresh_copy(const cv::GameProgress& g, std::initializer_l
     return f;
 }
 
+// No look and no unlock dates anything: the lists hold no time; this run's times live apart, in memory.
 inline void test_diary() {
     const cv::GameProgress base = parsed();
     std::vector<cv::GameProgress> held;
-    // A game's first look stamps nothing (years-old unlocks are not today's).
     cv::merge_progress(held, {fresh_copy(base, {1, 2}, {})}, {}, "2026-12-17 20:00");
-    CHECK(held.size() == 1 && held[0].achievements[0].unlocked && held[0].achievements[0].unlocked_at.empty());
+    CHECK(held.size() == 1 && held[0].achievements[0].unlocked);
     CHECK(held[0].set_fetched == "2026-12-17" && !held[0].set_ids.empty() && held[0].set_added == 0);
-    for (const auto& a : held[0].achievements) CHECK(!a.is_new && a.unlocked_src == cv::DateSource::None);
-    // Seen in a game's log: dated as it happened.
-    CHECK(cv::apply_unlock(held, "pokered", {3, "Champion", false}, "2026-12-17 21:04"));
-    CHECK(held[0].achievements[2].unlocked_at == "2026-12-17 21:04" && held[0].achievements[2].unlocked_src == cv::DateSource::Seen);
-    CHECK(held[0].achievements[2].hc_at.empty());
-    // Hardcore later: its own date; the first stays.
-    CHECK(cv::apply_unlock(held, "pokered", {3, "Champion", true}, "2026-12-17 22:00"));
-    CHECK(held[0].achievements[2].unlocked_at == "2026-12-17 21:04" && held[0].achievements[2].hc_at == "2026-12-17 22:00");
-    // The next look: the seen one keeps its date; one earned elsewhere is noticed now.
+    for (const auto& a : held[0].achievements) CHECK(!a.is_new);
+    // Seen in a game's log: pending until the service is asked; its time goes to the run's store only.
+    pv::app::dates::RunDates run;
+    CHECK(cv::apply_unlock(held, "pokered", {3, "Champion", false}));
+    CHECK(run.seen("pokered", 3, false, false, false, "2026-12-17 21:04"));
+    CHECK(held[0].achievements[2].pending);
+    // Hardcore later: its own time; the first stays.
+    CHECK(cv::apply_unlock(held, "pokered", {3, "Champion", true}));
+    CHECK(run.seen("pokered", 3, true, true, false, "2026-12-17 22:00"));
+    CHECK(!run.seen("pokered", 3, true, true, true, "2026-12-17 23:00")); // the same again: nothing
+    const auto* d = run.of("pokered");
+    CHECK(d && d->of(3) && d->of(3)->soft == "2026-12-17 21:04" && d->of(3)->hard == "2026-12-17 22:00" && !d->from_service);
+    CHECK(pv::app::dates::latest(held[0].achievements[2], d) == "2026-12-17 22:00");
+    CHECK(pv::app::dates::latest(held[0].achievements[0], d).empty()); // unlocked before: no time known
+    // A look later: one earned elsewhere is not given a made-up time.
     cv::merge_progress(held, {fresh_copy(base, {1, 2, 3, 5}, {3})}, {}, "2026-12-18 09:00");
-    const auto& a = held[0].achievements;
-    CHECK(a[2].unlocked_at == "2026-12-17 21:04" && a[2].unlocked_src == cv::DateSource::Seen && a[2].hc_at == "2026-12-17 22:00");
-    CHECK(a[4].unlocked_at == "2026-12-18 09:00" && a[4].unlocked_src == cv::DateSource::Noticed);
-    CHECK(a[0].unlocked_at.empty() && a[1].unlocked_at.empty()); // undated: Earlier
+    CHECK(held[0].achievements[4].unlocked && pv::app::dates::latest(held[0].achievements[4], run.of("pokered")).empty());
     CHECK(held[0].set_fetched == "2026-12-18");
-    // Upgraded to hardcore elsewhere: its hardcore date is noticed, its first stays undated.
-    cv::merge_progress(held, {fresh_copy(base, {1, 2, 3, 5}, {1, 3})}, {}, "2026-12-18 10:00");
-    CHECK(held[0].achievements[0].hc_at == "2026-12-18 10:00" && held[0].achievements[0].unlocked_at.empty());
-    // A failed look keeps the diary.
-    cv::GameProgress broken;
-    broken.game = "pokered";
-    broken.md5 = base.md5;
-    broken.failed = true;
-    cv::merge_progress(held, {broken}, {}, "2026-12-18 11:00");
-    CHECK(held[0].achievements[4].unlocked_src == cv::DateSource::Noticed && held[0].failed);
-    // Another ROM of the game is a first look: nothing carries over.
-    cv::GameProgress other = fresh_copy(base, {1, 2, 3, 4, 5}, {});
-    other.md5 = "00000000000000000000000000000000";
-    cv::merge_progress(held, {other}, {}, "2026-12-18 12:00");
-    for (const auto& x : held[0].achievements) CHECK(x.unlocked_at.empty() && !x.is_new);
-    // A cache reset (nothing held): a first look again.
-    held.clear();
-    cv::merge_progress(held, {fresh_copy(base, {1, 2, 3, 4, 5}, {})}, {}, "2026-12-19 08:00");
-    for (const auto& x : held[0].achievements) CHECK(x.unlocked_at.empty());
+    // Saved: no date in the file.
+    const fs::path dir = fresh_dir("badge_case_no_diary");
+    std::string err;
+    CHECK(cv::save_progress(cv::progress_file(dir), held, "2026-12-18 09:00", "Red_01", &err));
+    CHECK(!file_has_unlock_dates(cv::progress_file(dir)));
     // Unlocks only (the set was read today): the list held is asked for its unlocks.
     held.clear();
     cv::merge_progress(held, {fresh_copy(base, {1}, {})}, {}, "2026-12-19 08:00");
     cv::GameProgress unlocks_only = fresh_copy(base, {1, 2}, {});
     unlocks_only.set_fetched.clear();
     cv::merge_progress(held, {unlocks_only}, {}, "2026-12-19 09:00");
-    CHECK(held[0].set_fetched == "2026-12-19" && held[0].achievements[1].unlocked_src == cv::DateSource::Noticed);
+    CHECK(held[0].set_fetched == "2026-12-19" && held[0].achievements[1].unlocked);
 }
 
 inline void test_set_update() {
@@ -184,9 +264,9 @@ inline void test_set_update() {
     other.md5 = "other";
     held.push_back(other);
     cv::merge_progress(held, {other}, {}, "2026-12-19 21:30");
-    held[1].achievements[0].unlocked_at = "2026-12-19 21:40";
+    held[1].achievements[0].is_new = true;
     cv::merge_progress(held, {fresh_copy(base, {1, 3}, {})}, {}, "2026-12-20 10:00");
-    CHECK(held.size() == 2 && held[1].game == "pokeblue" && held[1].unlocked() == 2 && held[1].achievements[0].unlocked_at == "2026-12-19 21:40");
+    CHECK(held.size() == 2 && held[1].game == "pokeblue" && held[1].unlocked() == 2 && held[1].achievements[0].is_new);
 }
 
 inline void test_ribbon_and_frames() {
@@ -353,7 +433,7 @@ inline void test_unlocks_only() {
     const cv::Account acc{"Red_01", "Tok42"};
     std::vector<cv::GameProgress> held;
     cv::merge_progress(held, {fresh_copy(base, {1}, {})}, {}, "2026-12-17 20:00");
-    CHECK(cv::apply_unlock(held, "pokered", {2, "Cascade Badge", false}, "2026-12-17 21:04"));
+    CHECK(cv::apply_unlock(held, "pokered", {2, "Cascade Badge", false}));
     CHECK(held[0].achievements[1].pending);
     cv::GameAsk ask{"pokered", base.md5};
     ask.set = held[0].achievements;
@@ -374,7 +454,7 @@ inline void test_unlocks_only() {
     CHECK(r.result == cv::FetchResult::Ok && sets == 0 && unlocks == 2 && r.games.size() == 1);
     cv::merge_progress(held, std::move(r.games), {}, "2026-12-17 21:10");
     const cv::Achievement& c = held[0].achievements[1];
-    CHECK(c.unlocked && !c.pending && c.unlocked_at == "2026-12-17 21:04" && c.unlocked_src == cv::DateSource::Seen);
+    CHECK(c.unlocked && !c.pending);
     for (const auto& a : held[0].achievements) CHECK(!a.pending);
 }
 
@@ -416,51 +496,154 @@ inline void test_busy() {
     CHECK(cv::request_pause_left() == 0);
 }
 
-// An unlock seen before the game's first look: its moment waits in the diary for the list.
-inline void test_early_seen() {
-    const cv::GameProgress base = parsed();
-    std::vector<cv::GameProgress> held;
-    std::vector<cv::EarlySeen> early;
-    CHECK(!cv::apply_unlock(held, "pokered", {2, "Cascade Badge", false}, "2026-12-17 21:04"));
-    CHECK(cv::keep_early(early, held, "pokered", {2, "Cascade Badge", false}, "2026-12-17 21:04") && early.size() == 1);
-    CHECK(cv::keep_early(early, held, "pokered", {2, "Cascade Badge", true}, "2026-12-17 21:06") && early.size() == 1);
-    CHECK(early[0].hardcore && early[0].at == "2026-12-17 21:04");
-    // Kept in the file.
-    const fs::path dir = fresh_dir("badge_early");
-    std::string err;
-    CHECK(cv::save_progress(dir / "achievements.json", held, "u", "Red_01", &err, &early));
-    std::vector<cv::EarlySeen> back;
-    cv::load_progress(dir / "achievements.json", "Red_01", nullptr, &back);
-    CHECK(back.size() == 1 && back[0].game == "pokered" && back[0].id == 2 && back[0].hardcore && back[0].at == "2026-12-17 21:04");
-    // The first look comes: the moment dates the unlock (seen), and goes.
-    cv::merge_progress(held, {fresh_copy(base, {2}, {2})}, {}, "2026-12-17 21:10");
-    CHECK(held[0].achievements[1].unlocked_at.empty());
-    CHECK(cv::apply_early(early, held, "2026-12-17 21:10"));
-    const cv::Achievement& c = held[0].achievements[1];
-    CHECK(c.unlocked_at == "2026-12-17 21:04" && c.unlocked_src == cv::DateSource::Seen && c.hc_at == "2026-12-17 21:04" && early.empty());
-    for (size_t i = 0; i < held[0].achievements.size(); i++)
-        if (i != 1) CHECK(held[0].achievements[i].unlocked_at.empty());
-    // A list held: apply_unlock dates it, nothing is kept.
-    CHECK(!cv::keep_early(early, held, "pokered", {3, "Champion", false}, "2026-12-17 22:00") && early.empty());
-    // Not counted by the service yet: kept for the day, then dropped.
-    early.push_back({"pokered", 3, false, "2026-12-17 22:00"});
-    CHECK(!cv::apply_early(early, held, "2026-12-17 22:05") && early.size() == 1);
-    CHECK(!cv::apply_early(early, held, "2026-12-18 08:00") && early.empty());
-    // An id the list does not have goes; a game with no list yet waits for the day.
-    early.push_back({"pokered", 77, false, "2026-12-18 08:00"});
-    early.push_back({"pokeblue", 9, false, "2026-12-18 08:00"});
-    cv::apply_early(early, held, "2026-12-18 08:01");
-    CHECK(early.size() == 1 && early[0].game == "pokeblue");
+// The service's session start: its form (the account in the body only), its answer's times, and
+// the store that holds them for this run.
+inline void test_session_times() {
+    const cv::Account acc{"Red_01", "Tok42"};
+    const std::string form = cv::start_session_form(acc, 724, false, "3d45c1ee9abd5738df46d2bdda8b57dc");
+    CHECK(form == "r=startsession&u=Red_01&t=Tok42&g=724&h=0&m=3d45c1ee9abd5738df46d2bdda8b57dc");
+    CHECK(cv::start_session_form(acc, 724, true, "").find("&h=1") != std::string::npos);
+    cv::SessionTimes t;
+    std::string detail;
+    // As the service answers (rcheevos reads "Unlocks" and "HardcoreUnlocks", each {ID, When}).
+    const std::string body = R"({"Success":true,"HardcoreUnlocks":[{"ID":4401,"When":1734460000}],)"
+                             R"("Unlocks":[{"ID":4402,"When":1734470000},{"ID":101000001,"When":1734470000},{"ID":0,"When":1},{"ID":4403,"When":12}],"ServerNow":1734480000})";
+    CHECK(cv::read_start_session_reply(200, body, t, &detail) == cv::FetchResult::Ok);
+    CHECK(t.dated && t.hardcore.size() == 1 && t.softcore.size() == 1 && t.softcore[0].id == 4402 && t.softcore[0].when == 1734470000);
+    CHECK(detail.find("Tok42") == std::string::npos && detail.find("Red_01") == std::string::npos);
+    // What was left out, by reason, counts only (no ids or times in the line).
+    CHECK(t.dropped_warning == 1 && t.dropped_id == 1 && t.dropped_time == 1);
+    CHECK(detail.find("left out: 1 warning entry, 1 without an id, 1 with a time out of range") != std::string::npos);
+    CHECK(detail.find("101000001") == std::string::npos && detail.find("1734470000") == std::string::npos);
+    // No lists: no dates (the app then shows none).
+    CHECK(cv::read_start_session_reply(200, R"({"Success":true})", t, &detail) == cv::FetchResult::Ok && !t.dated);
+    CHECK(cv::read_start_session_reply(401, R"({"Success":false,"Code":"invalid_credentials"})", t, &detail) == cv::FetchResult::Refused);
+    CHECK(cv::read_start_session_reply(200, R"({"Success":false,"Code":"expired_token","Error":"x"})", t, &detail) == cv::FetchResult::Refused);
+    CHECK(cv::read_start_session_reply(200, "<html>", t, &detail) == cv::FetchResult::Malformed);
+    // One request, the account never in the detail.
+    int posts = 0;
+    std::string sent;
+    auto post = [&](const std::string& f) {
+        posts++;
+        sent = f;
+        pv::platform::HttpReply h;
+        h.result = pv::platform::HttpResult::Ok;
+        h.status = 200;
+        h.body = body;
+        return h;
+    };
+    const cv::SessionTimesReply r = cv::fetch_session_times(post, acc, 724, false, "");
+    CHECK(posts == 1 && sent.rfind("r=startsession&", 0) == 0 && r.result == cv::FetchResult::Ok && r.times.dated);
+    // Held for this run: the service's times, a seen moment it does not list yet kept.
+    pv::app::dates::RunDates run;
+    run.seen("pokered", 4404, false, false, false, "2030-01-01 10:00");
+    run.set_service("pokered", r.times);
+    const auto* d = run.of("pokered");
+    CHECK(d && d->from_service && d->of(4401) && d->of(4402) && d->of(4404) && d->of(4404)->soft == "2030-01-01 10:00");
+    CHECK(d->of(4401)->hard == pv::app::dates::local_time(1734460000) && d->of(4401)->soft == d->of(4401)->hard);
+    CHECK(pv::app::dates::local_time(1734460000).size() == 16 && pv::app::dates::local_time(0).empty());
+    // An answer without times changes nothing.
+    const uint64_t v = run.version();
+    run.set_service("pokeblue", cv::SessionTimes{});
+    CHECK(!run.of("pokeblue") && run.version() == v);
+    run.clear();
+    CHECK(!run.of("pokered"));
+}
+
+// When the session start may go: only for a game the player started in this run, after RetroArch's
+// own session start, while it runs with the account, once a session, while signed in.
+inline void test_session_times_plan() {
+    namespace dt = pv::app::dates;
+    // RetroArch's line after its own session start.
+    const std::string log = "[INFO] [RCHEEVOS] Starting session for game 724\n[INFO] [RCHEEVOS] 359/359 memory addresses valid\n"
+                            "[INFO] [RCHEEVOS] Game 724 loaded, hardcore disabled\n[INFO] [RCHEEVOS] You have 3 of 93 achievements unlocked\n";
+    cv::GameLoaded g = cv::game_loaded_in_log(log);
+    CHECK(g.ra_id == 724 && !g.hardcore);
+    CHECK(cv::game_loaded_in_log("[INFO] [RCHEEVOS] Game 515 loaded, hardcore enabled\n").hardcore);
+    CHECK(cv::game_loaded_in_log("[INFO] [RCHEEVOS] Starting session for game 724\n").ra_id == 0); // its own start, not yet loaded
+    CHECK(cv::game_loaded_in_log("[INFO] [RCHEEVOS] Unloading game 724\n").ra_id == 0);
+    CHECK(cv::game_loaded_in_log("[INFO] [Core] Game 724 loaded, hardcore enabled\n").ra_id == 0);
+    // Two in one chunk: the first counts, as across chunks.
+    {
+        const cv::GameLoaded two = cv::game_loaded_in_log("[INFO] [RCHEEVOS] Game 724 loaded, hardcore disabled\n"
+                                                          "[INFO] [RCHEEVOS] Game 515 loaded, hardcore enabled\n");
+        CHECK(two.ra_id == 724 && !two.hardcore);
+    }
+    const std::string me = "player", other = "someone";
+    dt::StartedGame s{"pokered", 724, false, true, true, false, me};
+    CHECK(dt::may_ask(s, &me, false));
+    CHECK(!dt::may_ask(s, nullptr, false)); // signed out
+    CHECK(!dt::may_ask(s, &me, true));      // the saved sign-in refused
+    CHECK(!dt::may_ask(s, &other, false));  // another account signed in since the game started
+    {
+        dt::StartedGame x = s;
+        x.started_user.clear(); // the account it started with is not known
+        CHECK(!dt::may_ask(x, &me, false));
+    }
+    auto with = [&](auto f) {
+        dt::StartedGame x = s;
+        f(x);
+        return dt::may_ask(x, &me, false);
+    };
+    CHECK(!with([](dt::StartedGame& x) { x.ra_id = 0; }));             // RetroArch has not started its session yet
+    CHECK(!with([](dt::StartedGame& x) { x.session_account = false; })); // started without the account (or achievements off)
+    CHECK(!with([](dt::StartedGame& x) { x.running = false; }));        // ended or ending
+    CHECK(!with([](dt::StartedGame& x) { x.asked = true; }));           // once a session
+    CHECK(!with([](dt::StartedGame& x) { x.game.clear(); }));
+    // The plan over a run: games looked at, browsed in the panel or on the card are never sessions,
+    // so only the started one is asked, once.
+    struct Hh {
+        dt::StartedGame s;
+    };
+    std::vector<Hh> games{{{"pokered", 0, false, true, true, false, me}}, {{"pokeblue", 0, false, false, true, false, me}}};
+    int asked = 0;
+    std::vector<std::string> who;
+    auto frame = [&] {
+        for (auto& h : games) {
+            if (h.s.asked || h.s.ra_id == 0) continue;
+            if (dt::may_ask(h.s, &me, false)) asked++, who.push_back(h.s.game);
+            h.s.asked = true; // once a session, whatever the answer
+        }
+    };
+    frame();
+    CHECK(asked == 0); // nobody's session started yet
+    games[0].s.ra_id = 724;
+    frame();
+    frame();
+    games[1].s.ra_id = 0; // Blue runs without the account: RetroArch never says it loaded
+    frame();
+    CHECK(asked == 1 && who.size() == 1 && who[0] == "pokered");
+    // Signed in as another account while a game runs: the running games are marked asked at the
+    // change, and a game whose session loads afterwards still carries the old account: nothing goes.
+    std::vector<Hh> later{{{"pokeyellow", 0, false, true, true, false, me}}};
+    for (auto& h : later) h.s.asked = true; // the account changed
+    later[0].s.ra_id = 1234;
+    int later_asked = 0;
+    for (auto& h : later)
+        if (!h.s.asked && dt::may_ask(h.s, &other, false)) later_asked++;
+    CHECK(later_asked == 0);
+    later[0].s.asked = false;
+    CHECK(!dt::may_ask(later[0].s, &other, false));
 }
 
 inline cv::GameProgress listed() {
     cv::GameProgress g = parsed();
     auto& a = g.achievements;
-    a[0].unlocked = true;                                         // undated
-    a[1].unlocked = true, a[1].unlocked_at = "2026-12-17 21:04";  // today
-    a[2].unlocked = a[2].hardcore = true, a[2].unlocked_at = "2026-12-16 08:00", a[2].hc_at = "2026-12-16 09:00"; // yesterday
-    a[4].unlocked = true, a[4].unlocked_at = "2026-12-14 10:00";  // an earlier day
+    a[0].unlocked = true;
+    a[1].unlocked = true;
+    a[2].unlocked = a[2].hardcore = true;
+    a[4].unlocked = true;
     return g;
+}
+
+// The times this run knows for listed(): from the service, but none for the first unlock.
+inline pv::app::dates::GameDates listed_dates() {
+    pv::app::dates::GameDates d;
+    d.from_service = true;
+    d.at[2] = {"2026-12-17 21:04", ""};                 // today
+    d.at[3] = {"2026-12-16 08:00", "2026-12-16 09:00"}; // yesterday
+    d.at[5] = {"2026-12-14 10:00", ""};                 // an earlier day
+    return d;
 }
 
 inline std::string order(const std::vector<bc::Entry>& rows) {
@@ -483,9 +666,19 @@ inline void test_filters_and_sorts() {
     CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::UnlockedFirst, today)) == "0 1 2 4 3");
     CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Points, today)) == "3 2 0 1 4");
     CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Rarest, today)) == "2 1 0 3 4");
-    // Newest first: by day (the later of the two dates), then Earlier, then the locked ones.
-    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today)) ==
-          "[today] 1 [yesterday] 2 [day:2026-12-14] 4 [earlier] 0 3");
+    // Newest first: by day (the later of the two times), then those without a time, then the locked ones.
+    const auto d = listed_dates();
+    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today, &d)) ==
+          "[today] 1 [yesterday] 2 [day:2026-12-14] 4 [nodate] 0 3");
+    // Without the service's times in this run: Set order, no day groups (never a made-up order).
+    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today)) == "0 1 2 3 4");
+    pv::app::dates::GameDates seen_only = d;
+    seen_only.from_service = false; // only moments seen in this run
+    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today, &seen_only)) == "0 1 2 3 4");
+    CHECK(!bc::sort_enabled(bc::Sort::Newest, nullptr) && !bc::sort_enabled(bc::Sort::Newest, &seen_only) && bc::sort_enabled(bc::Sort::Newest, &d));
+    CHECK(bc::sort_enabled(bc::Sort::Points, nullptr));
+    CHECK(bc::sort_in_use(bc::Sort::Newest, g, nullptr) == bc::Sort::SetOrder && bc::sort_in_use(bc::Sort::Newest, g, &d) == bc::Sort::Newest);
+    CHECK(bc::sort_in_use(bc::Sort::Points, g, nullptr) == bc::Sort::Points);
     CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::ByType, today)) ==
           "[type:progression] 0 1 [type:win_condition] 2 [type:missable] 3 [type:] 4");
     CHECK(bc::day_before("2026-03-01") == "2026-02-28" && bc::day_before("2024-03-01") == "2024-02-29" &&
@@ -501,9 +694,9 @@ inline void test_filters_and_sorts() {
     CHECK(bc::jump_to(rows, g, "ch", 1, false) == 2);
     CHECK(bc::jump_to(rows, g, "CA", 1, false) == 1);
     CHECK(bc::jump_to(rows, g, "z", 0, true) == -1);
-    const auto grouped = bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today);
+    const auto grouped = bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today, &d);
     CHECK(bc::jump_to(grouped, g, "b", 0, true) == 5); // Bike Ride (headers skipped)
-    CHECK(bc::jump_to(grouped, g, "b", 5, true) == 7); // then Boulder, under Earlier
+    CHECK(bc::jump_to(grouped, g, "b", 5, true) == 7); // then Boulder, with no time known
 }
 
 inline void test_layout() {

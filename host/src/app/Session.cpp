@@ -339,6 +339,15 @@ void Session::runtime_worker() {
             PV_LOG("[%s] RetroAchievements refused the saved sign-in", instance.c_str());
             m_ra_note = AchievementsNote::Refused;
         }
+        if (watch_sign_in) {
+            const cheevos::GameLoaded loaded = cheevos::game_loaded_in_log(lines);
+            if (loaded.ra_id != 0 && m_ra_loaded_id.load() == 0) {
+                PV_LOG("[%s] RetroAchievements session started (game %u, %s)", instance.c_str(), (unsigned)loaded.ra_id,
+                       loaded.hardcore ? "hardcore" : "softcore");
+                m_ra_loaded_hc = loaded.hardcore;
+                m_ra_loaded_id = loaded.ra_id;
+            }
+        }
         for (cheevos::Unlock u : cheevos::unlocks_in_log(lines, &log_hardcore)) {
             if (!told.insert(u.id).second) continue;
             PV_LOG("[%s] achievement unlocked: %u (%s)", instance.c_str(), (unsigned)u.id, u.hardcore ? "hardcore" : "casual");

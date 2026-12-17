@@ -186,6 +186,14 @@ public:
     // The unlocks RetroArch wrote to its log since the last call (a game with the account: its
     // log is read about once a second while it runs, and once more when it has ended).
     std::vector<cheevos::Unlock> take_unlocks();
+    // RetroArch's own session start with the service for this game, as its log says ("Game N loaded"):
+    // only for a game that started with the account and achievements on; ra_id 0 until then.
+    cheevos::GameLoaded ra_loaded() const { return {m_ra_loaded_id.load(), m_ra_loaded_hc.load()}; }
+    // The account this session started with (achievements on), empty without one. Set once, at the start.
+    std::string started_user() const {
+        const auto& rt = m_settings.runtime;
+        return rt && rt->account && rt->account->achievements() ? rt->account->user : std::string();
+    }
     bool turn_off_requested() const { return m_turn_off.load(); }
     bool finished() const { return m_phase.load() == SessionPhase::Ended; }
     double seconds_since_start() const;
@@ -258,6 +266,8 @@ private:
     std::atomic<uint16_t> m_netplay_port{0};
     std::atomic<NetplayState> m_netplay_state{NetplayState::Waiting};
     std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};
+    std::atomic<uint32_t> m_ra_loaded_id{0};
+    std::atomic<bool> m_ra_loaded_hc{false};
     mutable std::mutex m_unlock_mutex; // guards m_unlocks
     std::vector<cheevos::Unlock> m_unlocks;
     std::atomic<int64_t> m_start_ms{0};

@@ -43,7 +43,7 @@ inline Moment unlock(cv::GameProgress& g, uint32_t id, bool hard) {
     cv::Unlock u;
     u.id = id;
     u.hardcore = hard;
-    cv::apply_unlock(list, g.game, u, "2026-12-17 21:04");
+    cv::apply_unlock(list, g.game, u);
     g = list[0];
     return mo::moment_of(b, hard, bc::ribbon_of(g));
 }

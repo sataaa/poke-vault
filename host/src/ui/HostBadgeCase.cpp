@@ -1,8 +1,8 @@
 // The Badge Case: the selected game's achievements in a panel that slides out of a tab on the left
 // window edge (the mirror of the Pokédex dock). On the Library it docks beside the shelf and
 // follows the selection; on Saves and the stage it opens over the page. The badges come from
-// RetroAchievements' media host while the player is signed in, kept on this PC; the unlock diary
-// dates what Poke Vault saw.
+// RetroAchievements' media host while the player is signed in, kept on this PC. Unlock dates show
+// only for a game whose times this run knows (never kept).
 #include <algorithm>
 #include <cmath>
 
@@ -242,9 +242,7 @@ void HostApp::save_badge_case_state() {
     // NEW tags the panel has shown are kept as seen.
     if (!m_bc_seen_dirty || !m_ra) return;
     m_bc_seen_dirty = false;
-    std::string err;
-    if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err, &m_rp_early))
-        PV_LOG("achievements view: its file not written: %s", err.c_str());
+    save_rp();
 }
 
 // --- asking the service -------------------------------------------------------------------------
@@ -790,31 +788,64 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
     follow();
 }
 
-void HostApp::draw_bc_sort_menu(const std::vector<bc::Sort>& sorts, bc::Sort sort) {
+void HostApp::draw_bc_sort_menu(const std::vector<bc::Sort>& sorts, bc::Sort sort, const app::dates::GameDates* d) {
     const Theme& t = T();
     static const Str names[] = {Str::BcSortSet, Str::BcSortUnlocked, Str::BcSortNewest, Str::BcSortPoints, Str::BcSortRarest, Str::BcSortType};
+    // Newest first without this run's times: shown greyed with its reason, never picked.
+    auto usable = [&](size_t i) { return bc::sort_enabled(sorts[i], d); };
+    const double pad_w = px(8);
     double w = px(220);
     for (bc::Sort s : sorts) w = std::max(w, text_width(tr(names[(int)s]), 18) + px(64));
+    for (size_t i = 0; i < sorts.size(); i++)
+        if (!usable(i)) w = std::max(w, text_width(tr(Str::BcNewestOff), 14) + px(42) + pad_w * 2 + px(4));
     const double ih = std::max(px(44), line_height(18) + px(16)), pad = px(8);
-    const RectF menu{m_bc_sort_anchor.x + m_bc_sort_anchor.w - w, m_bc_sort_anchor.y + m_bc_sort_anchor.h + px(6), w, pad * 2 + ih * sorts.size()};
+    const double ih_off = std::max(ih, line_height(18) + line_height(14) + px(14)); // a greyed row with its reason
+    double menu_h = pad * 2;
+    for (size_t i = 0; i < sorts.size(); i++) menu_h += usable(i) ? ih : ih_off;
+    const RectF menu{m_bc_sort_anchor.x + m_bc_sort_anchor.w - w, m_bc_sort_anchor.y + m_bc_sort_anchor.h + px(6), w, menu_h};
     const RoundRect mr = menu.rounded(px(14));
     mr.drawShadow(Vec2{0, px(8)}, px(20), 0, t.modal_shadow);
     mr.draw(t.surface);
     mr.drawFrame(px(1.5), 0, with_alpha(t.ink_muted, 0.3));
     const bool keys = bc_panel_keys() && Scene::FrameCount() != m_keys_used_frame;
+    // The focus never rests on a greyed row: the keys step over it.
+    auto step = [&](int from, int dir) {
+        for (int i = from + dir; i >= 0 && i < (int)sorts.size(); i += dir)
+            if (usable((size_t)i)) return i;
+        return from;
+    };
+    if (m_bc_sort_focus < 0 || m_bc_sort_focus >= (int)sorts.size() || !usable((size_t)m_bc_sort_focus)) {
+        const int fwd = step(std::max(-1, std::min(m_bc_sort_focus, (int)sorts.size() - 1)), 1);
+        m_bc_sort_focus = fwd >= 0 && fwd < (int)sorts.size() && usable((size_t)fwd) ? fwd : 0;
+    }
     if (keys) {
-        if (nav_down() && m_bc_sort_focus + 1 < (int)sorts.size()) m_bc_sort_focus++, g_ui.play(Sfx::Tick);
-        if (nav_up() && m_bc_sort_focus > 0) m_bc_sort_focus--, g_ui.play(Sfx::Tick);
+        if (nav_down()) {
+            const int to = step(m_bc_sort_focus, 1);
+            if (to != m_bc_sort_focus) m_bc_sort_focus = to, g_ui.play(Sfx::Tick);
+        }
+        if (nav_up()) {
+            const int to = step(m_bc_sort_focus, -1);
+            if (to != m_bc_sort_focus) m_bc_sort_focus = to, g_ui.play(Sfx::Tick);
+        }
     }
     int chosen = -1;
-    if (keys && (nav_enter() || key_space())) chosen = m_bc_sort_focus;
+    if (keys && (nav_enter() || key_space()) && usable((size_t)m_bc_sort_focus)) chosen = m_bc_sort_focus;
+    double ry = menu.y + pad;
     for (size_t i = 0; i < sorts.size(); i++) {
-        const RectF r{menu.x + pad, menu.y + pad + i * ih, menu.w - 2 * pad, ih};
-        const Feel f = feel(r);
+        const bool ok = usable(i);
+        const RectF r{menu.x + pad, ry, menu.w - 2 * pad, ok ? ih : ih_off};
+        ry += r.h;
+        const Feel f = feel(ok ? r : RectF{});
         const bool on = sorts[i] == sort;
         if (f.hover > 0) r.rounded(px(10)).draw(with_alpha(t.surface_alt, f.hover));
         if (on) Circle{r.x + px(18), r.center().y, px(5)}.draw(t.accent);
-        text_left_center(tr(names[(int)sorts[i]]), 18, Vec2{r.x + px(34), r.center().y}, t.ink);
+        if (ok) {
+            text_left_center(tr(names[(int)sorts[i]]), 18, Vec2{r.x + px(34), r.center().y}, t.ink);
+        } else {
+            const double l1 = line_height(18), l2 = line_height(14), top = r.center().y - (l1 + l2) / 2;
+            text_left_center(tr(names[(int)sorts[i]]), 18, Vec2{r.x + px(34), top + l1 / 2}, with_alpha(t.ink_muted, 0.75));
+            text_fit(tr(Str::BcNewestOff), 14, 12, Vec2{r.x + px(34), top + l1 + l2 / 2}, r.w - px(42), t.ink_muted);
+        }
         if ((int)i == m_bc_sort_focus && keys) focus_ring(r.rounded(px(10)));
         if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired) chosen = (int)i;
@@ -1120,8 +1151,9 @@ void HostApp::draw_badge_case() {
 
     // --- the control rows
     const std::vector<bc::Sort> sorts = bc::sorts_for(*p);
-    bc::Sort sort = bc::sort_from_id(m_cfg.achievements_sort);
-    if (std::find(sorts.begin(), sorts.end(), sort) == sorts.end()) sort = bc::Sort::SetOrder;
+    // The unlock times known in this run (never kept): Newest first only with the service's.
+    const app::dates::GameDates* const bd = m_rp_dates.of(m_games[game].game.id);
+    bc::Sort sort = bc::sort_in_use(bc::sort_from_id(m_cfg.achievements_sort), *p, bd);
     const bool types_shown = bc::has_types(*p);
     const RectF row1{body.x + pad, prog.y + prog.h, body.w - 2 * pad, L.control};
     const RectF row2{row1.x, row1.y + L.control, row1.w, L.control};
@@ -1208,7 +1240,7 @@ void HostApp::draw_badge_case() {
 
     // --- the list
     const std::string today = platform::timestamp_human().substr(0, 10);
-    const std::vector<bc::Entry> rows = bc::list_rows(*p, m_bc_show, m_bc_types, sort, today);
+    const std::vector<bc::Entry> rows = bc::list_rows(*p, m_bc_show, m_bc_types, sort, today, bd);
     const double list_y = row2.y + row2.h + px(6);
     const RectF view{body.x, list_y, body.w - px(14), body.y + body.h - list_y - px(8)};
     const double header_h = std::max(px(34), line_height(17) + px(12));
@@ -1224,13 +1256,13 @@ void HostApp::draw_badge_case() {
             String lines = u8(a.description);
             const String mode = tr(a.hardcore ? Str::BcHardcore : Str::BcSoftcore);
             if (a.unlocked) {
-                const std::string when = a.hardcore && !a.hc_at.empty() ? a.hc_at : a.unlocked_at;
+                // A time only when this run knows it (the service's, or seen as it happened); never kept.
+                const std::string when = app::dates::latest(a, bd);
                 String date;
-                if (a.pending) date = tr(Str::BcPendingLine);
-                else if (when.empty()) date = fill(tr(Str::BcUnlockedUnknown), mode);
-                else if (a.unlocked_src == app::cheevos::DateSource::Noticed && when == a.unlocked_at)
-                    date = format_str(tr(Str::BcUnlockedBy), {u8(bc::short_date(when, false)), mode});
-                else date = format_str(tr(Str::BcUnlockedAt), {u8(bc::short_date(when, true)), mode});
+                if (!when.empty()) date = format_str(tr(Str::BcUnlockedAt), {u8(bc::short_date(when, true)), mode});
+                else if (a.pending) date = tr(Str::BcPendingLine);
+                else date = fill(tr(Str::BcUnlockedUnknown), mode);
+                if (a.pending && !when.empty()) date += U"\n" + tr(Str::BcPendingLine);
                 lines += U"\n" + date;
             }
             if (a.type == AchType::Missable) lines += U"\n" + tr(Str::BcTypeMissable);
@@ -1290,7 +1322,7 @@ void HostApp::draw_badge_case() {
                 String label;
                 if (g == "today") label = tr(Str::BcToday);
                 else if (g == "yesterday") label = tr(Str::BcYesterday);
-                else if (g == "earlier") label = tr(Str::BcEarlier);
+                else if (g == "nodate") label = tr(Str::BcDateUnknown);
                 else if (g.rfind("day:", 0) == 0) label = u8(bc::short_date(g.substr(4), false));
                 else if (g == "type:progression") label = tr(Str::BcProgression);
                 else if (g == "type:win_condition") label = tr(Str::BcWin);
@@ -1360,7 +1392,7 @@ void HostApp::draw_badge_case() {
     if (max_ref > 0) scrollbar(RectF{view.x + view.w, view.y + px(4), px(8), view.h - px(8)}, m_bc_sc, view.h / px(1), live);
     wanted.insert(wanted.end(), ahead.begin(), ahead.end());
     bc_want_pictures(*p, wanted);
-    if (m_bc_sort_open) draw_bc_sort_menu(sorts, sort);
+    if (m_bc_sort_open) draw_bc_sort_menu(sorts, sort, bd);
 
     // For the checks: what the panel shows, once each time it changes.
     {
@@ -1372,10 +1404,11 @@ void HostApp::draw_badge_case() {
             if (bc_picture(p->achievements[(size_t)i], false)) pictures++;
         char b[520];
         snprintf(b, sizeof b,
-                 "%s %d of %d (%d hardcore), %zu row(s), show %s, types %u, sort %s, ribbon %d, next %d, frames locked %d softcore %d "
+                 "%s %d of %d (%d hardcore), %zu row(s), show %s, types %u, sort %s%s, ribbon %d, next %d, frames locked %d softcore %d "
                  "hardcore %d pending %d, set update %d, %s, %d of %zu badge picture(s), panel %.0fx%.0f, badges %.0f px, rows %.0f px, "
                  "title %.1f px, text %.1f px%s%s",
-                 m_games[game].game.id.c_str(), got, n, hc, rows.size(), show_names[(int)m_bc_show], m_bc_types, bc::sort_id(sort), (int)ribbon,
+                 m_games[game].game.id.c_str(), got, n, hc, rows.size(), show_names[(int)m_bc_show], m_bc_types, bc::sort_id(sort),
+                 app::dates::has_dates(bd) ? " (dates of this run)" : " (no dates)", (int)ribbon,
                  next, frames[0], frames[1], frames[2], frames[3] + frames[4], p->set_added, m_bc_offline ? "offline" : "online", pictures,
                  wanted.size(), panel.w, panel.h, L.badge, L.row, L.title_px, L.desc_px, docked ? ", docked" : ", over the page",
                  m_bc_expanded ? ", a row open" : "");

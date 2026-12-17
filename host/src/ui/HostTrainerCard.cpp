@@ -84,6 +84,11 @@ std::vector<card::Owned> HostApp::tc_owned() {
         o.game = g.id;
         o.shelf = app::shelf_of(g);
         if (const auto it = md5_of.find(g.id); it != md5_of.end()) o.p = held.find(g.id, *it->second);
+        o.dates = m_rp_dates.of(g.id);
+        // Its last play on this PC: the latest of its saves' (the checks may make one up).
+        if (const auto f = m_tc_fake_played.find(g.id); f != m_tc_fake_played.end()) o.played = f->second;
+        else if (m_library)
+            for (const auto& rec : m_library->saves_for_game(g.id)) o.played = std::max(o.played, rec.last_played);
         out.push_back(o);
     }
     return out;
@@ -326,7 +331,6 @@ void HostApp::draw_trainer_card(double scale) {
         return;
     }
     const bool live = m_modal == Modal::TrainerCard && Scene::FrameCount() != m_keys_used_frame;
-    const std::string today = platform::timestamp_human().substr(0, 10);
 
     // What it shows: the games and their lists are found again only when the lists, the shelf or the
     // ROMs change, and every section's lists are worked out once per change (or of the words).
@@ -340,6 +344,9 @@ void HostApp::draw_trainer_card(double scale) {
         for (const auto& a : asks_now) mix(std::hash<std::string>{}(a.md5));
         mix(m_consoles.size());
         for (const auto& g : m_games) mix(std::hash<std::string>{}(g.game.id));
+        mix(m_rp_dates.version()); // unlock times of this run (not in the lists)
+        mix(m_played_rev);         // a game ended: its saves' last play moved
+        mix(m_tc_fake_played.size());
     }
     if (!m_tc_owned_ok || stamp != m_tc_owned_stamp) {
         m_tc_owned = tc_owned();
@@ -355,13 +362,12 @@ void HostApp::draw_trainer_card(double scale) {
     std::vector<std::string> console_order;
     for (const auto& c : m_consoles) console_order.push_back(c.id);
     auto derived = [&]() -> const card::Derived& {
-        return signed_in ? m_tc_cache.get(owned, stamp, today, m_tc_earlier, m_tc_query.toUTF8(), console_order) : kNothing;
+        return signed_in ? m_tc_cache.get(owned, stamp, m_run_since, m_tc_query.toUTF8(), console_order) : kNothing;
     };
     const card::Derived& dv = derived();
     const card::Totals tot = dv.tot;
     const card::Stars stars = dv.stars;
     const card::Tier tier = card::tier_of(stars.count);
-    const int week = dv.week;
     int not_asked = 0;
     for (const card::Owned& o : owned) not_asked += o.p ? 0 : 1;
 
@@ -572,7 +578,7 @@ void HostApp::draw_trainer_card(double scale) {
         if (m_ra->score >= 0) line(format_str(tr(Str::TcSiteTotal), {grouped(m_ra->score)}), muted);
         else ly += 0;
         line(format_str(tr(Str::TcUnlocked), {grouped(tot.unlocked)}), ink);
-        line(format_str(tr(Str::TcThisWeek), {Format(week)}), ink);
+        line(format_str(tr(Str::TcStartedGames), {Format(tot.started), Format(tot.with_set)}), ink);
         line(format_str(tr(Str::TcBeatenMastered), {Format(tot.beaten), Format(tot.mastered)}), ink);
         sy = std::max(cardf.y + cardf.h, ly + px(10)) + px(18);
     }
@@ -642,7 +648,7 @@ void HostApp::draw_trainer_card(double scale) {
     const RectF view{area.x, area.y + L.chips + px(4), area.w, area.y + area.h - (area.y + L.chips + px(4))};
 
     // The section's lines, laid out top to bottom (or in two columns of cards).
-    enum Kind { Header, Unlock, Footer, Note, AlmostTile, MissHeader, Miss, PlaqueTile, SearchBox, Empty };
+    enum Kind { Header, Unlock, PlayedGame, Note, AlmostTile, MissHeader, Miss, PlaqueTile, SearchBox, Empty };
     struct Item {
         Kind kind;
         int game = -1, ach = -1; // owned index; achievement index
@@ -650,7 +656,7 @@ void HostApp::draw_trainer_card(double scale) {
         RectF r;                 // in list coordinates (y from the list's top, physical px)
         card::Almost almost;
         card::Plaque plaque;
-        bool opens() const { return kind == Unlock || kind == AlmostTile || kind == Miss || kind == PlaqueTile || kind == Footer; }
+        bool opens() const { return kind == Unlock || kind == AlmostTile || kind == Miss || kind == PlaqueTile || kind == PlayedGame; }
     };
     std::vector<Item> items;
     const double rw = view.w - px(14);
@@ -672,7 +678,7 @@ void HostApp::draw_trainer_card(double scale) {
             if (c == cols - 1 || i + 1 == list.size()) y += L.tile + gap;
         }
     };
-    int recent_undated = 0, search_hits = 0;
+    int search_hits = 0;
     std::vector<int> stops; // the items that open something, in key order
     // Laid out from the cached lists; again in the same frame when the section or the words change.
     auto build_list = [&] {
@@ -681,30 +687,26 @@ void HostApp::draw_trainer_card(double scale) {
         const card::Derived& lists = derived();
         switch (m_tc_section) {
         case card::Section::Recent: {
+            // This session's unlocks with their times (known in this run only), then the games by their
+            // last play on this PC, each with its count. No date is ever kept or made up.
             const card::Recent& r = lists.recent;
-            recent_undated = r.undated;
-            bool any_dated = false;
-            for (const auto& row : r.rows) any_dated = any_dated || (row.ach >= 0 && !row.at.empty());
-            if (!any_dated) add({Note}, note_h);
+            if (r.session == 0) add({Note}, note_h);
             for (const auto& row : r.rows) {
-                if (row.group == "earlier") continue; // the footer stands for it
-                if (row.ach < 0) {
+                if (!row.group.empty()) {
                     Item h{Header};
                     h.group = row.group;
                     add(h, header_h);
-                } else if (!row.at.empty()) {
+                } else if (row.ach >= 0) {
                     Item u{Unlock, row.game, row.ach};
                     u.group = row.at;
                     add(u, L.row);
+                } else {
+                    Item g{PlayedGame, row.game};
+                    g.group = row.at;
+                    add(g, std::max(L.row * 0.8, line_height(19) + line_height(16) + px(16)));
                 }
             }
-            if (r.undated > 0) {
-                add({Footer}, header_h + px(8));
-                if (m_tc_earlier)
-                    for (const auto& row : r.rows)
-                        if (row.ach >= 0 && row.at.empty()) add({Unlock, row.game, row.ach}, L.row);
-            }
-            if (r.rows.empty() && r.undated == 0 && not_asked == (int)owned.size()) add({Empty}, note_h);
+            if (r.rows.empty()) add({Empty}, note_h);
             break;
         }
         case card::Section::Almost: {
@@ -866,17 +868,14 @@ void HostApp::draw_trainer_card(double scale) {
             if (it.opens() && view.mouseOver()) f = feel(rr);
             switch (it.kind) {
             case Header: {
-                String label;
-                if (it.group == "today") label = tr(Str::BcToday);
-                else if (it.group == "yesterday") label = tr(Str::BcYesterday);
-                else label = u8(app::badges::short_date(it.group.substr(4), false));
+                const String label = tr(it.group == "session" ? Str::TcThisSession : Str::TcRecentlyPlayed);
                 const double lw = text_width(label, 17);
                 text_left_center(label, 17, Vec2{r.x + px(8), r.y + r.h * 0.6}, t.ink_muted);
                 RectF{r.x + px(8) + lw + px(12), r.y + r.h * 0.6, r.w - lw - px(28), px(1)}.draw(with_alpha(t.ink_muted, 0.3));
                 break;
             }
             case Note: {
-                const String note = m_tc_section == card::Section::DontMiss ? tr(Str::TcMissNote) : tr(Str::TcFirstUse);
+                const String note = m_tc_section == card::Section::DontMiss ? tr(Str::TcMissNote) : tr(Str::TcRecentNote);
                 text_box(note, 16, RectF{r.x + px(8), r.y + px(6), r.w - px(16), r.h}, t.ink_muted);
                 break;
             }
@@ -908,16 +907,21 @@ void HostApp::draw_trainer_card(double scale) {
                 if (hovered(fr)) Cursor::RequestStyle(CursorStyle::IBeam);
                 break;
             }
-            case Footer: {
-                if (f.hover > 0) rr.rounded(px(12)).draw(with_alpha(t.surface_alt, f.hover));
-                const String s = format_str(tr(Str::TcEarlierFooter), {Format(recent_undated)});
-                text_left_center(s, 17, Vec2{r.x + px(10), r.center().y}, t.ink_muted);
-                // A drawn caret: right when closed, down when open.
-                const Vec2 c{r.x + r.w - px(24), r.center().y};
-                const double s2 = px(6);
-                if (m_tc_earlier) Triangle{c.movedBy(-s2, -s2 * 0.5), c.movedBy(s2, -s2 * 0.5), c.movedBy(0, s2 * 0.7)}.draw(t.ink_muted);
-                else Triangle{c.movedBy(-s2 * 0.5, -s2), c.movedBy(s2 * 0.7, 0), c.movedBy(-s2 * 0.5, s2)}.draw(t.ink_muted);
-                if (focused) focus_ring(rr.rounded(px(12)));
+            case PlayedGame: {
+                // The game's ball, its name, its count and its last play on this PC (a play, not an unlock).
+                if (f.hover > 0) rr.rounded(px(14)).draw(with_alpha(t.surface_alt, f.hover));
+                draw_pressed(rr.rounded(px(14)), f);
+                ball_icon(Vec2{r.x + px(26), r.center().y}, px(13), game_color(owned[(size_t)it.game].game));
+                const double x0 = r.x + px(52), w0 = r.w - px(66);
+                const int got = p ? p->unlocked() : 0, total = p ? (int)p->achievements.size() : 0;
+                const String cnt = format_str(tr(Str::TcPlayedCount), {Format(got), Format(total)});
+                const double cw = text_width(cnt, 16) + px(8);
+                text_fit(gname, 19, 14, Vec2{x0, r.y + r.h * 0.34}, w0 - cw, t.ink);
+                text_left_center(cnt, 16, Vec2{r.x + r.w - px(14) - cw + px(8), r.y + r.h * 0.34}, t.ink);
+                const String when = it.group.empty() ? tr(Str::TcNotPlayedHere)
+                                                     : tr(Str::DetailLastPlayed).replaced(U"{}", u8(app::badges::short_date(it.group, true)));
+                text_fit(when, 16, 12, Vec2{x0, r.y + r.h * 0.72}, w0, t.ink_muted);
+                if (focused) focus_ring(rr.rounded(px(14)));
                 break;
             }
             case MissHeader: {
@@ -1039,13 +1043,18 @@ void HostApp::draw_trainer_card(double scale) {
         std::string cons;
         for (const auto& c : consoles) cons += " " + c.shelf + " " + std::to_string(c.percent()) + "%";
         snprintf(b, sizeof b,
-                 "%s, %zu row(s), %s%s%s, stars %d (%s), hardcore %u pts, softcore %u pts, site total %s, unlocked %d, this week %d, "
+                 "%s, %zu row(s), %s%s%s, stars %d (%s), hardcore %u pts, softcore %u pts, site total %s, unlocked %d, started %d of %d, "
                  "beaten %d, mastered %d, by console%s, card %.0fx%.0f, side %.0f, badges %.0f px, rows %.0f px, %s, %s, %s",
                  card::section_id(m_tc_section), stops.size(), state_said.c_str(), pill_said.empty() ? "" : ", ", pill_said.c_str(),
                  stars.count, card::tier_name(tier), tot.hardcore_points, tot.softcore_points, m_ra->score >= 0 ? "shown" : "none", tot.unlocked,
-                 week, tot.beaten, tot.mastered, cons.c_str(), cr.w, cr.h, L.side_w, L.badge, L.row, L.two_columns ? "two columns" : "one column",
+                 tot.started, tot.with_set, tot.beaten, tot.mastered, cons.c_str(), cr.w, cr.h, L.side_w, L.badge, L.row, L.two_columns ? "two columns" : "one column",
                  chips_squeezed ? "chips share the row" : "chips at their size", side_max > 0 ? "side column scrolls" : "side column fits");
         std::string said = b;
+        {
+            int played = 0;
+            for (const auto& row : dv.recent.rows) played += row.group.empty() && row.ach < 0 && !row.at.empty() ? 1 : 0;
+            said += "; recent " + std::to_string(dv.recent.session) + " this session, " + std::to_string(played) + " played";
+        }
         for (const card::Owned& o : owned) {
             said += "; " + o.game;
             if (!o.p) said += " not asked";
@@ -1059,10 +1068,7 @@ void HostApp::draw_trainer_card(double scale) {
 
     if (open_item >= 0) {
         const Item& it = items[(size_t)open_item];
-        if (it.kind == Footer) {
-            m_tc_earlier = !m_tc_earlier;
-            g_ui.play(Sfx::Tick);
-        } else if (it.game >= 0 && gi_of[(size_t)it.game] >= 0) {
+        if (it.game >= 0 && gi_of[(size_t)it.game] >= 0) {
             g_ui.play(Sfx::Tick);
             uint32_t id = 0;
             const GameProgress* p = owned[(size_t)it.game].p;

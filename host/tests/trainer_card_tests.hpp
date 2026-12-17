@@ -1,4 +1,4 @@
-// The Trainer Card: the recent unlocks by day, Almost there's order, the Don't miss selection,
+// The Trainer Card: Recent (this session's unlocks, then the games by their last play), Almost there's order, the Don't miss selection,
 // the Hall of Fame's levels and its "+n new" after a set update, the totals by console, the
 // stars, the search, the card's sizes, and the queue that asks about many games one at a time.
 #pragma once
@@ -11,6 +11,7 @@ namespace trainer_card_tests {
 
 namespace cv = pv::app::cheevos;
 namespace cd = pv::app::card;
+namespace dt = pv::app::dates;
 using cv::Ribbon;
 
 // `n` achievements: two progression, a win condition, a missable, the rest plain.
@@ -32,12 +33,15 @@ inline cv::GameProgress game(const std::string& id, int n = 6) {
     return g;
 }
 
-inline void unlock(cv::GameProgress& g, int i, bool hard, const std::string& at = {}) {
+// `at` goes into `d` (this run's times), never into the list.
+inline void unlock(cv::GameProgress& g, int i, bool hard, const std::string& at = {}, dt::GameDates* d = nullptr) {
     cv::Achievement& a = g.achievements[(size_t)i];
     a.unlocked = true;
     a.hardcore = a.hardcore || hard;
-    if (!at.empty()) a.unlocked_at = at;
-    if (hard && !at.empty()) a.hc_at = at;
+    if (d && !at.empty()) {
+        d->at[a.id].soft = at;
+        if (hard) d->at[a.id].hard = at;
+    }
 }
 
 inline std::vector<cd::Owned> owned(const std::vector<cv::GameProgress>& held, const std::string& shelf = "gb") {
@@ -47,39 +51,48 @@ inline std::vector<cd::Owned> owned(const std::vector<cv::GameProgress>& held, c
 }
 
 inline void test_recent_grouping() {
-    std::vector<cv::GameProgress> held{game("pokered"), game("pokeblue")};
-    unlock(held[0], 0, false, "2026-12-17 21:04");
-    unlock(held[0], 1, false, "2026-12-16 20:00");
-    unlock(held[1], 0, true, "2026-12-17 22:10");
-    unlock(held[1], 1, false, "2026-12-10 09:00");
-    unlock(held[1], 4, false); // undated: before the diary
-    unlock(held[0], 5, false);
-    const auto games = owned(held);
-    cd::Recent r = cd::recent(games, "2026-12-17", false);
-    CHECK(r.undated == 2);
-    CHECK(r.rows.size() == 7); // today (2), yesterday (1), 10 Dec (1): 3 headers + 4 unlocks
-    CHECK(r.rows[0].group == "today" && r.rows[0].ach == -1);
-    CHECK(r.rows[1].game == 1 && r.rows[1].ach == 0); // 22:10 before 21:04
+    std::vector<cv::GameProgress> held{game("pokered"), game("pokeblue"), game("pokeyellow"), game("pokegold")};
+    dt::GameDates red, blue;
+    red.from_service = blue.from_service = true;
+    // This run began at 21:00: the service's older times are not this session's.
+    unlock(held[0], 0, false, "2026-12-17 21:04", &red);
+    unlock(held[0], 1, false, "2026-12-16 20:00", &red);
+    unlock(held[1], 0, true, "2026-12-17 22:10", &blue);
+    unlock(held[1], 1, false, "2023-05-10 09:00", &blue);
+    unlock(held[1], 4, false); // no time known
+    unlock(held[2], 5, false); // Yellow: unlocks, never played here
+    auto games = owned(held);
+    games[0].dates = &red;
+    games[1].dates = &blue;
+    games[0].played = "2026-12-17 21:30";
+    games[1].played = "2026-12-17 22:40";
+    games[3].played = "2026-12-01 08:00"; // Gold: played, no unlock yet
+    cd::Recent r = cd::recent(games, "2026-12-17 21:00");
+    CHECK(r.session == 2);
+    CHECK(r.rows.size() == 8); // session header, 2 unlocks, played header, 4 games
+    CHECK(r.rows[0].group == "session" && r.rows[0].ach == -1);
+    CHECK(r.rows[1].game == 1 && r.rows[1].ach == 0 && r.rows[1].at == "2026-12-17 22:10"); // 22:10 before 21:04
     CHECK(r.rows[2].game == 0 && r.rows[2].ach == 0);
-    CHECK(r.rows[3].group == "yesterday");
-    CHECK(r.rows[5].group == "day:2026-12-10");
-    // The footer opened: the undated ones follow under Earlier, in shelf order.
-    r = cd::recent(games, "2026-12-17", true);
-    CHECK(r.rows.size() == 10 && r.rows[7].group == "earlier" && r.rows[8].game == 0 && r.rows[9].game == 1);
-    // At most `max` dated unlocks.
-    CHECK(cd::recent(games, "2026-12-17", false, 1).rows.size() == 2);
-    // This week: the last seven days, today included (10 Dec is eight days back).
-    CHECK(cd::this_week(games, "2026-12-17") == 3);
-    CHECK(cd::this_week(games, "2026-12-16") == 2); // 16 Dec and the 10th; tomorrow's do not count
+    CHECK(r.rows[3].group == "played");
+    CHECK(r.rows[4].game == 1 && r.rows[4].ach == -1 && r.rows[4].at == "2026-12-17 22:40"); // by last play
+    CHECK(r.rows[5].game == 0 && r.rows[6].game == 3 && r.rows[6].at == "2026-12-01 08:00");
+    CHECK(r.rows[7].game == 2 && r.rows[7].at.empty()); // not played here: after, in shelf order
+    // At most `max` unlocks of this session.
+    CHECK(cd::recent(games, "2026-12-17 21:00", 1).session == 1);
+    // No times known in this run: no session part, never a made-up date.
+    for (auto& g : games) g.dates = nullptr;
+    r = cd::recent(games, "2026-12-17 21:00");
+    CHECK(r.session == 0 && r.rows[0].group == "played");
+    for (const auto& row : r.rows) CHECK(row.ach == -1);
     CHECK(cd::days_before("2026-03-01", 1) == "2026-02-28" && cd::days_before("2026-01-03", 6) == "2025-12-28");
     // A game with no set, or not read, adds nothing.
     cv::GameProgress none = game("pokegreen");
     none.ra_id = 0;
-    unlock(none, 0, false, "2026-12-17 10:00");
+    unlock(none, 0, false);
     std::vector<cd::Owned> with_none = games;
-    with_none.push_back({"pokegreen", "gb", &none, {}});
-    with_none.push_back({"pokeyellow", "gb", nullptr, {}});
-    CHECK(cd::recent(with_none, "2026-12-17", false).rows.size() == 7);
+    with_none.push_back({"pokegreen", "gb", &none, "2026-12-17 23:00"});
+    with_none.push_back({"pokesilver", "gb", nullptr, "2026-12-17 23:00"});
+    CHECK(cd::recent(with_none, "2026-12-17 21:00").rows.size() == r.rows.size());
 }
 
 inline void test_almost_there_order() {
@@ -105,11 +118,14 @@ inline void test_almost_there_order() {
 
 inline void test_dont_miss_selection() {
     std::vector<cv::GameProgress> held{game("started"), game("untouched"), game("beaten"), game("recent"), game("got-it")};
-    unlock(held[0], 0, false, "2026-12-01 10:00");
-    for (int i : {0, 1, 2}) unlock(held[2], i, false, "2026-12-02 10:00"); // beaten: its missable no longer at risk
-    unlock(held[3], 4, false, "2026-12-15 10:00");
-    unlock(held[4], 3, false, "2026-12-16 10:00"); // its missable unlocked: nothing to show
+    unlock(held[0], 0, false);
+    for (int i : {0, 1, 2}) unlock(held[2], i, false); // beaten: its missable no longer at risk
+    dt::GameDates recent;
+    unlock(held[3], 4, false, "2026-12-15 10:00", &recent); // a time known in this run
+    unlock(held[4], 3, false); // its missable unlocked: nothing to show
     auto games = owned(held);
+    games[3].dates = &recent;
+    games[0].played = "2026-12-01 10:00";
     auto rows = cd::dont_miss(games);
     CHECK(rows.size() == 4);
     CHECK(rows[0].game == 3 && rows[0].ach == -1 && rows[1].ach == 3); // played most recently first
@@ -122,10 +138,12 @@ inline void test_dont_miss_selection() {
 
 inline void test_hall_of_fame() {
     std::vector<cv::GameProgress> held{game("beat"), game("comp"), game("mast"), game("reopened"), game("none")};
-    for (int i : {0, 1, 2}) unlock(held[0], i, false, "2026-12-10 10:00");
-    for (int i = 0; i < 6; i++) unlock(held[1], i, i == 0, "2026-12-12 10:00");
-    for (int i = 0; i < 6; i++) unlock(held[2], i, true, "2026-12-14 1" + std::to_string(i) + ":00");
-    for (int i = 0; i < 6; i++) unlock(held[3], i, true, "2026-12-05 10:00");
+    dt::GameDates mast, reo;
+    mast.from_service = reo.from_service = true;
+    for (int i : {0, 1, 2}) unlock(held[0], i, false);
+    for (int i = 0; i < 6; i++) unlock(held[1], i, i == 0);
+    for (int i = 0; i < 6; i++) unlock(held[2], i, true, "2026-12-14 1" + std::to_string(i) + ":00", &mast);
+    for (int i = 0; i < 6; i++) unlock(held[3], i, true, "2026-12-05 10:00", &reo);
     // A set update added two achievements to a mastered game.
     held[3].best = Ribbon::Mastered;
     for (int i = 0; i < 2; i++) {
@@ -135,13 +153,18 @@ inline void test_hall_of_fame() {
         held[3].achievements.push_back(x);
     }
     unlock(held[4], 4, false);
-    const auto hall = cd::hall_of_fame(owned(held));
+    auto games = owned(held);
+    games[2].dates = &mast;
+    games[3].dates = &reo;
+    games[3].played = "2026-12-17 20:00"; // played more recently than the other mastered game
+    const auto hall = cd::hall_of_fame(games);
     CHECK(hall.size() == 4);
-    CHECK(hall[0].game == 2 && hall[0].level == Ribbon::Mastered && hall[0].at == "2026-12-14 15:00");
-    CHECK(hall[1].game == 1 && hall[1].level == Ribbon::Completed);
-    CHECK(hall[2].game == 0 && hall[2].level == Ribbon::Beaten && hall[2].reopened == 0);
-    CHECK(hall[3].game == 3 && hall[3].level == Ribbon::Mastered && hall[3].now == Ribbon::Beaten && hall[3].reopened == 2);
-    CHECK(hall[3].at == "2026-12-05 10:00"); // the day it was mastered, before the update
+    // Mastered first (by last play), then completed, then beaten.
+    CHECK(hall[0].game == 3 && hall[0].level == Ribbon::Mastered && hall[0].now == Ribbon::Beaten && hall[0].reopened == 2);
+    CHECK(hall[0].at.empty()); // re-opened: the day it was mastered is not shown
+    CHECK(hall[1].game == 2 && hall[1].level == Ribbon::Mastered && hall[1].at == "2026-12-14"); // this run's times show it
+    CHECK(hall[2].game == 1 && hall[2].level == Ribbon::Completed && hall[2].at.empty()); // no times: no day
+    CHECK(hall[3].game == 0 && hall[3].level == Ribbon::Beaten && hall[3].reopened == 0);
 }
 
 inline void test_by_console_and_totals() {
@@ -306,25 +329,19 @@ inline void test_asks() {
     CHECK(cd::may_have_changed({"red", "m"}, &h, false, false));
 }
 
-// The diary's dates are the PC's own clock (local time, as the app saw or noticed each unlock; the
-// service's answers carry no dates), and today is the same clock: days turn at local midnight.
+// This session's unlocks are those at or after the run's start (the PC's own clock, as the times are
+// shown in local time); the service's older times are not.
 inline void test_days_across_midnight() {
     std::vector<cv::GameProgress> held{game("pokered")};
-    unlock(held[0], 0, false, "2026-12-17 23:59");
-    unlock(held[0], 1, false, "2026-12-18 00:00");
-    unlock(held[0], 4, false, "2026-12-11 23:59"); // seven days before the 18th: out of the week
-    unlock(held[0], 5, false, "2026-12-12 00:01"); // six days before: in it
-    const auto games = owned(held);
-    const cd::Recent r = cd::recent(games, "2026-12-18", false);
-    CHECK(r.rows.size() == 8);
-    CHECK(r.rows[0].group == "today" && r.rows[1].at == "2026-12-18 00:00");
-    CHECK(r.rows[2].group == "yesterday" && r.rows[3].at == "2026-12-17 23:59");
-    CHECK(r.rows[4].group == "day:2026-12-12" && r.rows[6].group == "day:2026-12-11");
-    CHECK(cd::this_week(games, "2026-12-18") == 3);
-    // A minute earlier (still the 17th): the 00:00 unlock is tomorrow's and not counted yet.
-    CHECK(cd::this_week(games, "2026-12-17") == 3); // 17th 23:59, 12th, 11th; not the 18th
-    CHECK(cd::recent(games, "2026-12-17", false).rows[0].group == "day:2026-12-18");
-    // Across a year and a month end.
+    dt::GameDates d;
+    d.from_service = true;
+    unlock(held[0], 0, false, "2026-12-17 23:59", &d);
+    unlock(held[0], 1, false, "2026-12-18 00:00", &d);
+    unlock(held[0], 4, false, "2026-12-17 23:58", &d); // before the run began
+    auto games = owned(held);
+    games[0].dates = &d;
+    const cd::Recent r = cd::recent(games, "2026-12-17 23:59");
+    CHECK(r.session == 2 && r.rows[1].at == "2026-12-18 00:00" && r.rows[2].at == "2026-12-17 23:59");
     CHECK(cd::days_before("2027-01-01", 1) == "2026-12-31" && cd::days_before("2028-03-01", 1) == "2028-02-29");
 }
 
@@ -335,7 +352,7 @@ inline void test_card_cache_many_games() {
     for (int g = 0; g < 150; g++) {
         held.push_back(game("game" + std::to_string(g), 30));
         held.back().md5 = "m" + std::to_string(g);
-        for (int i = 0; i < 30; i += (g % 3) + 1) unlock(held.back(), i, g % 2 == 0, i % 4 ? "2026-12-1" + std::to_string(i % 8) + " 10:00" : "");
+        for (int i = 0; i < 30; i += (g % 3) + 1) unlock(held.back(), i, g % 2 == 0);
     }
     held.push_back(game("other", 6));
     held.back().md5 = "x";
@@ -349,32 +366,35 @@ inline void test_card_cache_many_games() {
     const uint64_t s0 = cd::progress_stamp(held);
     CHECK(s0 == cd::progress_stamp(held));
     const auto t0 = std::chrono::steady_clock::now();
-    const cd::Derived& d = cache.get(games, s0, "2026-12-17", false, "", order);
+    const cd::Derived& d = cache.get(games, s0, "2026-12-17 21:00", "", order);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     CHECK(ms < 250); // a whole rebuild of 4500 achievements (a frame is 16 ms; this happens only on a change)
     CHECK(cache.builds() == 1 && !d.recent.rows.empty() && !d.almost.empty() && d.consoles.size() == 2 && d.hits.empty());
-    for (int i = 0; i < 100; i++) cache.get(games, cd::progress_stamp(held), "2026-12-17", false, "", order);
+    for (int i = 0; i < 100; i++) cache.get(games, cd::progress_stamp(held), "2026-12-17 21:00", "", order);
     CHECK(cache.builds() == 1 && cache.search_builds() == 1);
     // Words: only the search runs again, once per change; the same words again cost nothing.
     const auto t1 = std::chrono::steady_clock::now();
-    CHECK(cache.get(games, s0, "2026-12-17", false, "badge", order).hits.size() == 200); // the cap
+    CHECK(cache.get(games, s0, "2026-12-17 21:00", "badge", order).hits.size() == 200); // the cap
     const double search_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
     CHECK(search_ms < 50);
-    cache.get(games, s0, "2026-12-17", false, "badge", order);
+    cache.get(games, s0, "2026-12-17 21:00", "badge", order);
     CHECK(cache.builds() == 1 && cache.search_builds() == 2);
-    CHECK(cache.get(games, s0, "2026-12-17", false, "Catch MEW", order).hits.size() == 150);
+    CHECK(cache.get(games, s0, "2026-12-17 21:00", "Catch MEW", order).hits.size() == 150);
     // Same results as the plain search.
-    CHECK(cache.get(games, s0, "2026-12-17", false, "cascade", order).hits.size() == cd::search(games, "cascade").size());
-    // An unlock (or its date) changes the stamp: the lists are worked out again.
-    unlock(held[3], 1, true, "2026-12-17 23:00");
+    CHECK(cache.get(games, s0, "2026-12-17 21:00", "cascade", order).hits.size() == cd::search(games, "cascade").size());
+    // An unlock changes the stamp: the lists are worked out again.
+    unlock(held[3], 1, true);
     const uint64_t s1 = cd::progress_stamp(held);
     CHECK(s1 != s0);
-    cache.get(games, s1, "2026-12-17", false, "cascade", order);
+    cache.get(games, s1, "2026-12-17 21:00", "cascade", order);
     CHECK(cache.builds() == 2);
-    held[3].achievements[1].unlocked_at = "2026-12-17 23:01";
-    CHECK(cd::progress_stamp(held) != s1);
-    // The day turning or Earlier opening re-sorts Recent only.
-    const size_t before = cache.get(games, s1, "2026-12-17", true, "cascade", order).recent.rows.size();
+    // A run's times are not in the lists (the caller mixes RunDates::version into the stamp).
+    dt::RunDates run;
+    const uint64_t v0 = run.version();
+    run.seen("game3", 1001, true, false, false, "2026-12-17 23:01");
+    CHECK(run.version() != v0 && cd::progress_stamp(held) == s1);
+    // Another start of the run re-sorts Recent only.
+    const size_t before = cache.get(games, s1, "2026-12-17 22:00", "cascade", order).recent.rows.size();
     CHECK(cache.builds() == 2 && before > 0);
 }
 
