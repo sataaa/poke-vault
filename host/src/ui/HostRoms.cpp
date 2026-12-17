@@ -126,38 +126,82 @@ void HostApp::rebuild_games() {
         m_games_stale = false;
         return;
     }
-    // Another set of carts changes every index: wait until nothing on the stage or in the
-    // Transfer Pak picker refers to one.
-    if (running() || m_modal == Modal::TransferPak || m_modal == Modal::BoxWarn || m_modal == Modal::CenterNote || m_pak_game >= 0) {
+    // Another set of carts changes every index. Dialogs and a waiting start hold their game by id
+    // and look it up at the answer; the running games hold theirs by index, so the new set waits
+    // until none runs.
+    if (running()) {
         m_games_stale = true;
         return;
     }
     m_games_stale = false;
     for (const std::string& d : duplicates) PV_LOG("ROMs folder: %s is another dump of a game already on the shelf", d.c_str());
-    const std::string selected = m_selected >= 0 && m_selected < (int)m_games.size() ? m_games[m_selected].game.id : "";
+    std::vector<std::string> before;
+    for (const app::InstalledGame& g : m_games) before.push_back(g.game.id);
     std::map<std::string, std::pair<motion::Spring, motion::Spring>> lifts;
     for (size_t i = 0; i < m_games.size() && i < m_lift.size() && i < m_row_lift.size(); i++)
         lifts[m_games[i].game.id] = {m_lift[i], m_row_lift[i]};
     m_games = std::move(carts);
+    // What the page shows and follows (the selection, the open cartridge on the Saves page, the
+    // achievements panel's game) stays on the same game where it is still there.
+    auto moved = [&](int index) { return index >= 0 && index < (int)before.size() ? game_index(before[(size_t)index]) : -1; };
+    const int selected = moved(m_selected);
+    const bool selected_gone = selected < 0;
+    m_selected = std::max(0, selected);
+    m_sv_cart = std::max(0, moved(m_sv_cart));
+    if (m_bc_shown_game >= 0 && (m_bc_shown_game = moved(m_bc_shown_game)) < 0) m_bc_shown_game = -3; // follow again
+    if (m_bc_ask_game >= 0) m_bc_ask_game = moved(m_bc_ask_game);
+    if (m_bc_ask_wait >= 0) m_bc_ask_wait = moved(m_bc_ask_wait);
+    else if (m_bc_ask_wait <= -2) m_bc_ask_wait = moved(-2 - m_bc_ask_wait) >= 0 ? -2 - moved(-2 - m_bc_ask_wait) : -1;
     m_rp_asks_dirty = true;
     m_library->set_installed(m_games);
     m_lift.assign(m_games.size(), motion::Spring{});
     m_row_lift.assign(m_games.size(), motion::Spring{});
-    m_selected = 0;
-    for (size_t i = 0; i < m_games.size(); i++) {
+    for (size_t i = 0; i < m_games.size(); i++)
         if (const auto it = lifts.find(m_games[i].game.id); it != lifts.end()) m_lift[i] = it->second.first, m_row_lift[i] = it->second.second;
-        if (m_games[i].game.id == selected) m_selected = (int)i;
-    }
     m_sv_cart = std::clamp(m_sv_cart, 0, std::max(0, (int)m_games.size() - 1));
-    if (m_row_focus >= 0 || app::shelf_tabs(m_games, m_consoles).empty()) // -1: the shelf switcher, kept while there are shelves
-        m_row_focus = std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
+    if (m_row_focus >= 0 || app::shelf_tabs(m_games, m_consoles).empty()) { // -1: the shelf switcher, kept while there are shelves
+        const int row = moved(m_row_focus); // the same cart keeps the keys; clamped only when it went
+        m_row_focus = row >= 0 ? row : std::clamp(m_row_focus, 0, std::max(0, (int)m_games.size() - 1));
+    }
     m_cart_menu = -1;
     m_detail_focus = -1;
     refresh_shelves(true); // the shelves hold indices into the new carts
+    // The selected game left: the selection goes to the first game of the shown shelf, also while a
+    // dialog is open (a dialog holds its own game by id, never the selection).
+    if (selected_gone) {
+        m_selected = m_on_shelf.empty() ? 0 : m_on_shelf.front();
+        m_shelf_snap = true;
+    }
     m_dex_rev = 0; // the Pokédex's size follows the games
     PV_LOG("shelf: %zu cartridge(s) from %s", m_games.size(), m_rv.folder.empty() ? "no ROMs folder" : m_rv.folder.c_str());
+    log_held_games();
+    // The Transfer Pak picker lists cartridges by their place: listed again from the new games (one
+    // whose cartridge left is taken out, and the picker says so).
+    if (m_modal == Modal::TransferPak) refresh_pak();
     const auto sources = app::dex::picture_sources(m_games);
     if (!sources.empty() && sources[0].game.id != m_dex_source) load_dex_pictures();
+}
+
+// host.log, after the games changed: what the open dialog or a waiting start holds, and whether that
+// game is still on the shelf (it is looked up again at the answer).
+void HostApp::log_held_games() {
+    struct Held {
+        const char* what;
+        bool open; // its dialog is open (or the start waits)
+        const app::HeldGame& game;
+    };
+    const Held held[] = {{"the waiting start", m_pending.waiting(), m_pending.game()},
+                         {"Play", m_modal == Modal::ConfirmStadium, m_confirm_start},
+                         {"Transfer Pak", m_modal == Modal::TransferPak, m_pak_game},
+                         {"restart", m_modal == Modal::Relink, m_relink_ask.start_game},
+                         {"link", m_modal == Modal::Gen3Link, m_link_ask.start_game},
+                         {"catch warning", m_modal == Modal::CatchWarn, m_catch_ask.start},
+                         {"Pokémon Box warning", m_modal == Modal::BoxWarn, m_box_start},
+                         {"Pokémon Center reminder", m_modal == Modal::CenterNote, m_center_start}};
+    for (const Held& h : held)
+        if (h.open && h.game.held())
+            PV_LOG("held by id: %s, %s %s", h.what, h.game.id.c_str(),
+                   app::find_game(m_games, h.game) >= 0 ? "still on the shelf" : "no longer on the shelf");
 }
 
 void HostApp::choose_roms_folder(const std::string& folder) {

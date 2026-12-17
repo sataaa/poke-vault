@@ -4591,6 +4591,75 @@ private:
             }
             m_roms_override.clear();
         });
+        // The ROMs folder changes while a dialog is open. The Transfer Pak picker holds Stadium by its
+        // id: a game comes in (every place on the shelf after it moves) and the shelf follows at once,
+        // the picker staying on Stadium; then Stadium's dump goes, and "No thanks" is cancelled with a
+        // toast, nothing starting. --roms is a small folder holding Red, Blue, Gold and Stadium; they
+        // are copied under --out (Gold comes in later), the folder itself is only read.
+        scene("rescan-dialog", [&] {
+            const fs::path roms = o.out / "roms-rescan";
+            std::error_code ec;
+            fs::remove_all(roms, ec);
+            fs::create_directories(roms);
+            const std::string before_src = listing(o.roms);
+            // Red, Blue and Stadium (USA) from --roms (its subfolders too); Gold comes in later.
+            fs::path gold, stadium;
+            int copied = 0;
+            for (auto it = fs::recursive_directory_iterator(o.roms, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (!it->is_regular_file()) continue;
+                const std::string name = platform::path_utf8(it->path().filename());
+                if (name.rfind("Pokemon - Gold Version (USA, Europe)", 0) == 0) {
+                    gold = it->path();
+                    continue;
+                }
+                const bool stadium_dump = name.rfind("Pokemon Stadium (USA).", 0) == 0;
+                if (!stadium_dump && name.rfind("Pokemon - Red Version (USA, Europe)", 0) != 0 &&
+                    name.rfind("Pokemon - Blue Version (USA, Europe)", 0) != 0)
+                    continue;
+                if (stadium_dump) stadium = roms / it->path().filename();
+                require(CopyFileW(it->path().c_str(), (roms / it->path().filename()).c_str(), TRUE) != 0, "cannot copy " + name);
+                copied++;
+            }
+            require(copied == 3 && !gold.empty() && !stadium.empty(), "--roms needs Red, Blue, Gold and Stadium (USA)");
+            m_roms_override = roms;
+            fresh_profile(true);
+            const HWND w = start(L" --mute --then-open select-pokestadium,play-pokestadium,wait-shelf-4,mark-added,wait-shelf-3,"
+                                 L"mark-removed,pad-1-a,wait-3,mark-end");
+            std::string log = wait_new(" save(s) offered", 90);
+            say("  %s", last_line(log, "Transfer Pak: ").c_str());
+            resize_client(w, 1280, 720);
+            Sleep(800);
+            require(CopyFileW(gold.c_str(), (roms / gold.filename()).c_str(), TRUE) != 0, "cannot copy Gold in");
+            log = wait_new("--then-open mark-added", 60);
+            auto check = [&](bool ok, const std::string& what) {
+                say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+                if (!ok) failures++;
+            };
+            const size_t offered = log.find(" save(s) offered");
+            const size_t four = log.find("shelf: 4 cartridge(s)", offered);
+            check(four != std::string::npos, "Gold came in while the picker was open: the shelf followed at once (4 carts)");
+            check(log.find("held by id: Transfer Pak, pokestadium still on the shelf", offered) != std::string::npos,
+                  "the picker still holds Stadium after the places moved");
+            Sleep(900);
+            require(capture(w, "rescan-picker-game-added-1280x720"), "the picture is empty");
+            fs::remove(stadium, ec);
+            require(!ec, "cannot take Stadium's dump out of " + roms.string());
+            wait_new("is no longer on the shelf, nothing happens", 60);
+            Sleep(500); // the toast has come in
+            require(capture(w, "rescan-picker-cancelled-1280x720"), "the picture is empty");
+            log = wait_new("--then-open mark-end", 60);
+            const size_t removed = log.find("--then-open mark-removed");
+            check(log.find("held by id: Transfer Pak, pokestadium no longer on the shelf", offered) != std::string::npos,
+                  "the shelf followed Stadium's dump going (3 carts), the picker holding its id");
+            check(log.find("Transfer Pak: pokestadium is no longer on the shelf, nothing happens", removed) != std::string::npos,
+                  "No thanks after Stadium left: cancelled with the toast");
+            check(log.find("Play: pokestadium", offered) == std::string::npos && log.find("Play: ", removed) == std::string::npos,
+                  "nothing started");
+            close_normally(w, 40);
+            check(listing(o.roms) == before_src, "the small ROMs folder is unchanged");
+            m_roms_override.clear();
+            fs::remove_all(roms, ec);
+        });
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window shelves");
     }

@@ -52,6 +52,7 @@
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
 #include "app/InputMap.hpp"
+#include "app/LaunchPlan.hpp"
 #include "app/Json.hpp"
 #include "app/LinkRules.hpp"
 #include "app/Pokedex.hpp"
@@ -4266,27 +4267,30 @@ static void test_start_decisions() {
     CHECK(act(true, 1, false, false, true) == StartAction::Wait);
 
     // Start once everything is off...
+    using app::HeldAnswer;
+    const std::vector<app::InstalledGame> games = {fake_game("pokered"), fake_game("pokeblue"), fake_game("pokestadium")};
     app::PendingStart p;
-    CHECK(!p.waiting() && p.take(0) == -1);
-    p.set(6);
-    CHECK(p.waiting());
-    CHECK(p.take(2) == -1);
+    CHECK(!p.waiting() && p.take(0, games).answer == HeldAnswer::Nothing);
+    p.set(app::hold_game(games, 2));
+    CHECK(p.waiting() && p.game().id == "pokestadium");
+    CHECK(p.take(2, games).answer == HeldAnswer::Nothing);
     p.game_ended(true);
-    CHECK(p.take(1) == -1);
+    CHECK(p.take(1, games).answer == HeldAnswer::Nothing);
     p.game_ended(true);
-    CHECK(p.take(0) == 6);
-    CHECK(!p.waiting() && p.take(0) == -1); // only once
+    const app::Held h = p.take(0, games);
+    CHECK(h.answer == HeldAnswer::Go && h.index == 2);
+    CHECK(!p.waiting() && p.take(0, games).answer == HeldAnswer::Nothing); // only once
     // ...but not when one of them ended other than cleanly, whichever it was.
     for (int bad = 0; bad < 2; bad++) {
-        p.set(6);
+        p.set(app::hold_game(games, 2));
         p.game_ended(bad != 0);
         p.game_ended(bad == 0);
         CHECK(!p.waiting());
-        CHECK(p.take(0) == -1);
+        CHECK(p.take(0, games).answer == HeldAnswer::Nothing);
     }
-    p.set(0);
+    p.set(app::hold_game(games, 0));
     p.cancel();
-    CHECK(p.take(0) == -1);
+    CHECK(p.take(0, games).answer == HeldAnswer::Nothing);
 }
 
 // --- Transfer Pak -------------------------------------------------------------
@@ -5708,6 +5712,7 @@ static void test_n64_interrupted_store() {
 #include "page_tests.hpp"
 #include "game_definition_tests.hpp"
 #include "launch_plan_tests.hpp"
+#include "held_game_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5736,6 +5741,9 @@ int main(int argc, char** argv) {
         {"launch_table", launch_plan_tests::test_launch_table},
         {"catalogue_cables", launch_plan_tests::test_catalogue_cables},
         {"confirmation_and_start_agree", launch_plan_tests::test_confirmation_and_start_agree},
+        {"held_game_across_rescans", held_game_tests::test_held_game_across_rescans},
+        {"pak_after_rescan", held_game_tests::test_pak_after_rescan},
+        {"stale_scan_after_shelf_change", held_game_tests::test_stale_scan_after_shelf_change},
         {"saves_of_undefined_games_stay", test_saves_of_undefined_games_stay},
         {"cable_relay", test_cable_relay},
         {"link_relay_sockets", test_link_relay_sockets},

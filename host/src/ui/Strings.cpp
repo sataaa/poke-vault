@@ -805,6 +805,7 @@ constexpr const char32_t* kEnglish[] = {
     U"RetroAchievements asked to slow down. Try again in a minute.", // TcSlowDown
     U"Section", // HintSection
     U"Open game", // HintOpenGame
+    U"That game is no longer on the shelf.", // GameLeftShelf
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

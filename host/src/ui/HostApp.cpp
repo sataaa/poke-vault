@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <future>
 
 namespace pv::ui {
@@ -443,7 +444,7 @@ void HostApp::autostart() {
     const int b = handheld_of_game(game_index(m_opts.autolink[1]));
     if (gen3_pair) {
         if (a >= 0 && game_index(m_opts.autolink[1]) >= 0) {
-            m_autolink_gen3 = {m_hh[a]->serial, game_index(m_opts.autolink[1])};
+            m_autolink_gen3 = {m_hh[a]->serial, app::HeldGame{m_opts.autolink[1]}};
             PV_LOG("--link: %s starts connected once %s runs", m_opts.autolink[1].c_str(), m_opts.autolink[0].c_str());
         } else {
             PV_LOG("--link: these two games cannot be joined");
@@ -501,6 +502,15 @@ void HostApp::load_games() {
 int HostApp::game_index(const std::string& id) const {
     for (size_t i = 0; i < m_games.size(); i++)
         if (m_games[i].game.id == id) return (int)i;
+    return -1;
+}
+
+int HostApp::held_game_now(const app::HeldGame& held, const char* what) {
+    const app::Held h = app::answer_for(m_games, held);
+    if (h.answer != app::HeldAnswer::Gone) return h.index;
+    PV_LOG("%s: %s is no longer on the shelf, nothing happens", what, held.id.c_str());
+    show_toast(tr(Str::GameLeftShelf));
+    g_ui.play(Sfx::Error);
     return -1;
 }
 
@@ -921,6 +931,19 @@ void HostApp::run_then_open(bool setup) {
         // A shelf tab picked, as a click on it does (shelf-all, shelf-gb, shelf-gbc, shelf-gba, shelf-n64, shelf-gc).
         set_shelf(app::clean_shelf_id(tab.substr(6)), "--then-open");
         PV_LOG("--then-open %s: shelf %s shown", tab.c_str(), m_shelf_shown.c_str());
+    } else if (test && tab.rfind("wait-shelf-", 0) == 0) {
+        // The rest of the list waits until the shelf holds that many cartridges (the checks change the
+        // ROMs folder meanwhile): looked at again every half second, for 60 s.
+        if (tab != m_shelf_wait_token) m_shelf_wait_token = tab, m_shelf_wait_tries = 0;
+        const int want = std::atoi(tab.c_str() + 11);
+        if ((int)m_games.size() != want && ++m_shelf_wait_tries < 120) {
+            m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+            m_opts.then_open_at = g_ui.clock + 0.5;
+        } else {
+            m_shelf_wait_tries = 0;
+            m_shelf_wait_token.clear();
+            PV_LOG("--then-open %s: the shelf holds %zu cartridge(s)", tab.c_str(), m_games.size());
+        }
     } else if (test && (tab == "theme-pokeball" || tab == "theme-ultraball")) {
         // Settings' Theme, as its chips set it.
         m_cfg.theme = tab.substr(6);
@@ -1595,7 +1618,7 @@ String HostApp::save_names(const std::vector<std::string>& save_ids) const {
     return out;
 }
 
-void HostApp::open_error(int game_index, const app::SessionOutcome& o) {
+void HostApp::open_error(const std::string& game_id, const app::SessionOutcome& o) {
     // The saves of a Transfer Pak session were kept together.
     std::vector<std::string> kept;
     for (const auto& s : o.set_aside) {
@@ -1603,8 +1626,11 @@ void HostApp::open_error(int game_index, const app::SessionOutcome& o) {
         if (!rec || !app::has_own_save(rec->game_id)) kept.push_back(s.save_id); // Stadium's own is not in the Saves tab
     }
     const bool together = o.paks > 0 && !kept.empty();
-    const String game = game_index >= 0 && game_index < (int)m_games.size() ? u8(m_games[game_index].game.title)
-                                                                           : tr(Str::TheGame);
+    // The game that ended, by its id: still named after it left the shelf.
+    String game = tr(Str::TheGame);
+    for (const app::CatalogGame& c : m_catalog)
+        if (c.id == game_id) game = u8(c.title);
+    if (const int gi = game_index(game_id); gi >= 0) game = u8(m_games[gi].game.title);
     switch (o.end) {
     case app::SessionEnd::BootFailed:
         m_err_title = fill(tr(Str::BootFailedTitle), game);
@@ -2360,7 +2386,7 @@ void HostApp::refresh_shelves(bool rebuilt) {
     // a start or the Transfer Pak picker uses the selected cart.
     if (!m_on_shelf.empty() &&
         app::nav::snap_selection_to_shelf(changed, on_shelf(m_selected), m_modal != Modal::None, running(),
-                                          m_pending.waiting() || m_pak_game >= 0)) {
+                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak_game.held()))) {
         m_selected = m_on_shelf.front();
         m_shelf_snap = true;
     }
@@ -3143,8 +3169,8 @@ bool HostApp::draw_detail_line(const Vec2& left_center, double max_w, bool focus
 
 void HostApp::draw_modal() {
     // The Box warning's game and carts live only as long as its dialog, whatever closed it.
-    if (m_modal != Modal::BoxWarn && (m_box_start >= 0 || !m_box_carts.empty())) clear_box_warning();
-    if (m_modal != Modal::CenterNote && (m_center_start >= 0 || !m_center_carts.empty())) clear_center_reminder();
+    if (m_modal != Modal::BoxWarn && (m_box_start.held() || !m_box_carts.empty())) clear_box_warning();
+    if (m_modal != Modal::CenterNote && (m_center_start.held() || !m_center_carts.empty())) clear_center_reminder();
     if (m_modal == Modal::None) return;
     if (m_modal == Modal::TransferPak) return draw_transfer_pak();
     const Theme& t = T();

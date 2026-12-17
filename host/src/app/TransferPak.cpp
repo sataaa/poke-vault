@@ -179,8 +179,23 @@ std::vector<PakCart> Picker::session_carts(const std::vector<InstalledGame>& gam
     std::vector<PakCart> out;
     for (int port = 0; port < kPorts; port++)
         if (const Cart* c = cart(m_ports[(size_t)port]))
-            out.push_back(PakCart{port + 1, c->save_id, c->game_id, games[(size_t)c->game].source});
+            for (const InstalledGame& g : games)
+                if (g.game.id == c->game_id) {
+                    out.push_back(PakCart{port + 1, c->save_id, c->game_id, g.source});
+                    break;
+                }
     return out;
+}
+
+bool carts_still_there(const std::vector<InstalledGame>& games, std::vector<PakCart>* carts) {
+    std::vector<PakCart> now = *carts;
+    for (PakCart& c : now) {
+        const auto it = std::find_if(games.begin(), games.end(), [&](const InstalledGame& g) { return g.game.id == c.game_id; });
+        if (it == games.end()) return false;
+        c.source = it->source;
+    }
+    *carts = std::move(now);
+    return true;
 }
 
 bool carts_for(const std::vector<std::string>& ports, const SaveLibrary& library, const std::vector<InstalledGame>& games,

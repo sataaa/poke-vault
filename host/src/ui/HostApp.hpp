@@ -242,6 +242,10 @@ private:
     void apply_theme_and_sound_prefs();
     void save_config();
     int game_index(const std::string& id) const;
+    // The game a dialog or a waiting start held, looked up at the answer: its place now; -1 when none
+    // is held, or when it left the shelf (then host.log and a toast say so, and nothing happens).
+    int held_game_now(const app::HeldGame& held, const char* what);
+    void log_held_games();
 
     // --- frame parts
     void run_frame();
@@ -579,6 +583,7 @@ private:
     // then the Box warning, then the start.
     void start_gamecube_from_picker(int game, std::vector<app::PakCart> carts);
     bool ask_center_reminder(int game, const std::vector<app::PakCart>& carts);
+    bool pak_carts_now(std::vector<app::PakCart>* carts, const char* what);
     void clear_center_reminder();
     void draw_center_reminder(double scale);
     void restart_gba(Handheld& h);
@@ -612,7 +617,7 @@ private:
     void draw_stage_volume(const std::vector<RectF>& shells, const std::vector<int>& order);
     void set_app_volume(int value);
     void open_cart_menu(int game);
-    void open_error(int game, const app::SessionOutcome& o);
+    void open_error(const std::string& game_id, const app::SessionOutcome& o);
     void open_notice(const String& kicker, const String& title, const String& body);
     void move_saves_to(const std::filesystem::path& target);
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
@@ -722,7 +727,7 @@ private:
     RectF m_flight_from;       // the selected cart on the shelf
     std::vector<RectF> m_row_carts; // top-row cart rects, per game, as last drawn
     app::PendingStart m_pending; // starts once every running game is off
-    std::deque<std::pair<int, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close
+    std::deque<std::pair<std::string, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close (game id)
     double m_fps_t = 0;
     double m_slow_frame = 0, m_slow_work = 0; // slowest UI frame since the last frame-rate line (s)
     double m_frame_stamp = -1;
@@ -730,11 +735,11 @@ private:
     // Pokémon Stadium
     void stop_leftover_rumble(); // every XInput slot no game holds
     app::PortPads stadium_ports() const; // which controller plays which port of Stadium's console
-    int m_confirm_start = -1;              // the game the confirm dialog is about
+    app::HeldGame m_confirm_start;         // the game the confirm dialog is about
 
     // Transfer Pak picker
     app::pak::Picker m_pak;
-    int m_pak_game = -1;                   // the game it starts
+    app::HeldGame m_pak_game;              // the game it starts (held while the picker is open)
     bool m_pak_gba = false;                // a GameCube game's Game Boy Advance in port 2, not a Transfer Pak
     bool m_pak_no_bios = false;            // that Game Boy Advance has no BIOS: nothing can be put in
     std::vector<std::string> m_pak_takes;  // the games that game's Transfer Pak takes (catalogue)
@@ -756,7 +761,7 @@ private:
     struct Relink {
         uint64 a = 0, b = 0;          // the games it joins (b: 0 while a cart to start connected waits)
         std::vector<uint64> restart;  // the games on mGBA that start again on Gambatte
-        int start_game = -1;          // a cart started connected to `a`, once the player said yes
+        app::HeldGame start_game;     // a cart started connected to `a`, once the player said yes
     };
     Relink m_relink_ask;
     std::optional<Relink> m_relink;
@@ -769,7 +774,7 @@ private:
         double t = -1;               // when it was confirmed (Scene::Time)
         double host_run_t = -1;      // when the host ran on the link core (the wait for the link counts from it)
         bool host_marked = false, client_marked = false; // the saves' linked mark is written
-        int start_game = -1;         // the dialog's question only: a cart to start connected to `client` (it hosts)
+        app::HeldGame start_game;    // the dialog's question only: a cart to start connected to `client` (it hosts)
         bool cart_hosted = false;    // the host is a cart started connected (its partner restarts first)
     };
     std::vector<Gen3Link> m_links;
@@ -778,17 +783,17 @@ private:
     std::vector<String> m_link_warn;    // its catch-'em-all lines
     struct CatchAsk {
         uint64 a = 0, b = 0;  // connect_cable(a, b), or
-        int start_index = -1; // start_connected(start_index)
+        app::HeldGame start;  // start_connected(that game)
         uint64 partner = 0;   // the focused game it starts beside
         std::vector<String> lines;
         std::vector<std::string> saves;
     };
     CatchAsk m_catch_ask;
     // The Pokémon Box warning: the game and the save it starts with once the player goes ahead.
-    int m_center_start = -1;
+    app::HeldGame m_center_start;
     std::vector<app::PakCart> m_center_carts;
     bool m_center_dont = false; // its "Don't show again", stored only when the game starts
-    int m_box_start = -1;
+    app::HeldGame m_box_start;
     std::vector<app::PakCart> m_box_carts;
     std::vector<String> m_box_lines;
     void clear_box_warning();
@@ -804,7 +809,7 @@ private:
     mutable double m_link_core_at = -1;            // when,
     mutable bool m_link_core = false;              // and what it found
     // --link of two Game Boy Advance games: the second cart starts connected to the first once it runs.
-    std::pair<uint64, int> m_autolink_gen3{0, -1};
+    std::pair<uint64, app::HeldGame> m_autolink_gen3{0, {}};
     std::vector<uint64> m_sgb_offer; // after an unplug: games offered the way back to the Super Game Boy
     double m_sgb_offer_at = -1;      // when the offer opens (after the unplug's animation)
     double m_relink_t = -1;          // when the relink was confirmed (Scene::Time): it gives up after 90 s
@@ -819,6 +824,8 @@ private:
     int m_tab_focus = 0; // 0..2 the tabs, 3 the Pokédex dock
     int32 m_keys_used_frame = -1; // frame whose key press the tabs already handled
     int m_selected = 0;
+    int m_shelf_wait_tries = 0;      // --then-open wait-shelf-<n>: looks so far
+    std::string m_shelf_wait_token; // the wait-shelf-<n> those looks are for
     int m_select_tries = 0; // --then-open select-<id> while the shelf is still being read
     std::string m_select_token; // the select-<id> those tries are for
     int m_detail_focus = -1; // -2 the shelf tabs, -1 shelf, 0 Manage save, 1 Play, 2 the achievements line
