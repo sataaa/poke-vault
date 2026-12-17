@@ -13,9 +13,10 @@ bool has_set(const GameProgress* p) { return p && p->ra_id != 0 && !p->achieveme
 
 Ribbon level_of(const GameProgress& g) { return std::max(g.best, cheevos::ribbon_of(g)); }
 
-std::string latest_in(const GameProgress& g) {
+std::string latest_in(const Owned& o) {
     std::string at;
-    for (const Achievement& a : g.achievements) at = std::max(at, badges::latest_date(a));
+    if (o.p)
+        for (const Achievement& a : o.p->achievements) at = std::max(at, dates::latest(a, o.dates));
     return at;
 }
 
@@ -25,70 +26,41 @@ std::string days_before(const std::string& day, int n) {
     return d;
 }
 
-namespace {
-
-std::string day_key(const std::string& day, const std::string& today) {
-    if (day == today) return "today";
-    if (day == badges::day_before(today)) return "yesterday";
-    return "day:" + day;
-}
-
-} // namespace
-
 // --- Recent
 
-Recent recent(const std::vector<Owned>& games, const std::string& today, bool earlier_open, size_t max) {
+Recent recent(const std::vector<Owned>& games, const std::string& since, size_t max) {
     struct Item {
         std::string at;
         int game, ach;
     };
-    std::vector<Item> dated;
+    std::vector<Item> now;
     Recent r;
     for (int gi = 0; gi < (int)games.size(); gi++) {
-        if (!has_set(games[gi].p)) continue;
+        if (!has_set(games[gi].p) || !games[gi].dates) continue;
         const auto& list = games[gi].p->achievements;
         for (int i = 0; i < (int)list.size(); i++) {
-            if (!list[i].unlocked) continue;
-            const std::string at = badges::latest_date(list[i]);
-            if (at.size() < 10) r.undated++;
-            else dated.push_back({at, gi, i});
+            const std::string at = dates::latest(list[i], games[gi].dates);
+            if (at.size() >= 16 && !since.empty() && at >= since) now.push_back({at, gi, i});
         }
     }
-    std::stable_sort(dated.begin(), dated.end(), [](const Item& a, const Item& b) { return a.at > b.at; });
-    if (dated.size() > max) dated.resize(max);
-    std::string group;
-    for (const Item& it : dated) {
-        const std::string key = day_key(it.at.substr(0, 10), today);
-        if (key != group) {
-            group = key;
-            r.rows.push_back({key, -1, -1, {}});
-        }
-        r.rows.push_back({{}, it.game, it.ach, it.at});
+    std::stable_sort(now.begin(), now.end(), [](const Item& a, const Item& b) { return a.at > b.at; });
+    if (now.size() > max) now.resize(max);
+    if (!now.empty()) {
+        r.rows.push_back({"session", -1, -1, {}});
+        for (const Item& it : now) r.rows.push_back({{}, it.game, it.ach, it.at});
     }
-    if (earlier_open && r.undated > 0) {
-        r.rows.push_back({"earlier", -1, -1, {}});
-        for (int gi = 0; gi < (int)games.size(); gi++) {
-            if (!has_set(games[gi].p)) continue;
-            const auto& list = games[gi].p->achievements;
-            for (int i = 0; i < (int)list.size(); i++)
-                if (list[i].unlocked && badges::latest_date(list[i]).size() < 10) r.rows.push_back({{}, gi, i, {}});
-        }
+    r.session = (int)now.size();
+    std::vector<int> played, others;
+    for (int gi = 0; gi < (int)games.size(); gi++) {
+        if (!has_set(games[gi].p)) continue;
+        if (!games[gi].played.empty()) played.push_back(gi);
+        else if (games[gi].p->unlocked() > 0) others.push_back(gi);
     }
+    std::stable_sort(played.begin(), played.end(), [&](int a, int b) { return games[a].played > games[b].played; });
+    if (!played.empty() || !others.empty()) r.rows.push_back({"played", -1, -1, {}});
+    for (int gi : played) r.rows.push_back({{}, gi, -1, games[gi].played});
+    for (int gi : others) r.rows.push_back({{}, gi, -1, {}});
     return r;
-}
-
-int this_week(const std::vector<Owned>& games, const std::string& today) {
-    const std::string from = days_before(today, 6);
-    if (from.empty()) return 0;
-    int n = 0;
-    for (const Owned& o : games) {
-        if (!has_set(o.p)) continue;
-        for (const Achievement& a : o.p->achievements) {
-            const std::string at = badges::latest_date(a);
-            if (at.size() >= 10 && at.substr(0, 10) >= from && at.substr(0, 10) <= today) n++;
-        }
-    }
-    return n;
 }
 
 // --- Almost there
@@ -133,7 +105,7 @@ std::vector<MissRow> dont_miss(const std::vector<Owned>& games) {
         bool any = false;
         for (const Achievement& a : p->achievements) any = any || (a.type == AchType::Missable && !a.unlocked);
         if (!any) continue;
-        order.push_back({gi, std::max(games[gi].played, latest_in(*p))});
+        order.push_back({gi, std::max(games[gi].played, latest_in(games[gi]))});
     }
     std::stable_sort(order.begin(), order.end(), [](const G& a, const G& b) { return a.played > b.played; });
     std::vector<MissRow> rows;
@@ -158,13 +130,8 @@ std::vector<Plaque> hall_of_fame(const std::vector<Owned>& games) {
         pl.now = cheevos::ribbon_of(*p);
         pl.level = std::max(p->best, pl.now);
         if (pl.level == Ribbon::None) continue;
-        // The day it was reached: the last dated unlock (hardcore for mastery); a re-opened game keeps
-        // the day it had then, the last unlock dated before the new ones came.
-        for (const Achievement& a : p->achievements) {
-            if (!a.unlocked) continue;
-            const std::string at = pl.level == Ribbon::Mastered ? a.hc_at : badges::latest_date(a);
-            if (at.size() >= 10) pl.at = std::max(pl.at, at);
-        }
+        // The day it was reached, only when this run's times show it (never for a re-opened game).
+        pl.at = dates::reached_day(*p, pl.level, games[gi].dates);
         if (pl.level > pl.now) {
             for (const Achievement& a : p->achievements) {
                 if (pl.level == Ribbon::Mastered) pl.reopened += a.hardcore ? 0 : 1;
@@ -175,10 +142,9 @@ std::vector<Plaque> hall_of_fame(const std::vector<Owned>& games) {
         }
         out.push_back(pl);
     }
-    std::stable_sort(out.begin(), out.end(), [](const Plaque& a, const Plaque& b) {
-        if (a.at.empty() != b.at.empty()) return !a.at.empty();
-        if (a.at != b.at) return a.at > b.at;
-        return a.level > b.level;
+    std::stable_sort(out.begin(), out.end(), [&](const Plaque& a, const Plaque& b) {
+        if (a.level != b.level) return a.level > b.level;
+        return games[a.game].played > games[b.game].played;
     });
     return out;
 }
@@ -482,8 +448,6 @@ uint64_t progress_stamp(const std::vector<GameProgress>& held) {
         mix(h, g.md5);
         for (const Achievement& a : g.achievements) {
             mix(h, (uint64_t)a.unlocked | (uint64_t)a.hardcore << 1 | (uint64_t)a.is_new << 2);
-            mix(h, a.unlocked_at);
-            mix(h, a.hc_at);
         }
     }
     return h;
@@ -507,12 +471,11 @@ const GameProgress* HeldIndex::find(const std::string& game) const {
     return it == m_game.end() ? nullptr : it->second;
 }
 
-const Derived& CardCache::get(const std::vector<Owned>& owned, uint64_t stamp, const std::string& today, bool earlier_open,
-                              const std::string& query, const std::vector<std::string>& console_order) {
+const Derived& CardCache::get(const std::vector<Owned>& owned, uint64_t stamp, const std::string& since, const std::string& query,
+                              const std::vector<std::string>& console_order) {
     const bool lists = !m_ok || stamp != m_stamp;
     if (lists) {
         m_d = Derived{};
-        m_d.week = this_week(owned, today);
         m_d.almost = almost_there(owned);
         m_d.miss = dont_miss(owned);
         m_d.hall = hall_of_fame(owned);
@@ -528,10 +491,7 @@ const Derived& CardCache::get(const std::vector<Owned>& owned, uint64_t stamp, c
         m_builds++;
         m_searched = false;
     }
-    if (lists || today != m_today || earlier_open != m_earlier) {
-        m_d.recent = recent(owned, today, earlier_open);
-        if (!lists) m_d.week = this_week(owned, today);
-    }
+    if (lists || since != m_since) m_d.recent = recent(owned, since);
     if (!m_searched || query != m_query) {
         m_d.hits.clear();
         const std::vector<std::string> words = words_of(query);
@@ -555,8 +515,7 @@ const Derived& CardCache::get(const std::vector<Owned>& owned, uint64_t stamp, c
     }
     m_ok = true;
     m_stamp = stamp;
-    m_today = today;
-    m_earlier = earlier_open;
+    m_since = since;
     m_query = query;
     return m_d;
 }

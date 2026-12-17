@@ -509,7 +509,7 @@ constexpr const char32_t* kEnglish[] = {
     U"RetroAchievements could not sign you in just now. Try again later.",
     U"Signed in, but the token could not be kept on this PC.",
     U"Signed in as {}",
-    U"Signed out. The token and your unlock diary are gone from this PC.",
+    U"Signed out. The token and your achievement lists are gone from this PC.",
     U"Please type your username and password.",
     U"RetroAchievements refused this account. Check it on the RetroAchievements website.",
     U"Could not sign out yet: the token is still on this PC. Trying again…",
@@ -703,12 +703,12 @@ constexpr const char32_t* kEnglish[] = {
     U"By type", // BcSortType
     U"Today", // BcToday
     U"Yesterday", // BcYesterday
-    U"Earlier", // BcEarlier
+    U"Date not known", // BcDateUnknown
     U"Others", // BcOthers
     U"NEW", // BcNew
     U"Set updated · {} new", // BcSetUpdated
     U"Unlocked {0} · {1}", // BcUnlockedAt
-    U"Unlocked by {0} · {1}", // BcUnlockedBy
+    U"Dates show while you play this game", // BcNewestOff
     U"Unlocked · date not known · {}", // BcUnlockedUnknown
     U"Seen while playing · RetroAchievements not asked since", // BcPendingLine
     U"Missable: can be missed for good in a playthrough", // BcTypeMissable
@@ -768,11 +768,14 @@ constexpr const char32_t* kEnglish[] = {
     U"{0} pts softcore", // TcSoftcorePts
     U"Site total {0}", // TcSiteTotal
     U"{0} unlocked", // TcUnlocked
-    U"This week: {0}", // TcThisWeek
+    U"{0} of {1} games started", // TcStartedGames
     U"{0} beaten · {1} mastered", // TcBeatenMastered
     U"By console", // TcByConsole
-    U"Earlier · date not known ({0})", // TcEarlierFooter
-    U"Unlocks you earn from now on appear here with their date.", // TcFirstUse
+    U"This session", // TcThisSession
+    U"Recently played", // TcRecentlyPlayed
+    U"{0}/{1}", // TcPlayedCount
+    U"Not played on this PC yet", // TcNotPlayedHere
+    U"Unlocks you earn while you play show here with their time. Below, your games by when you last played them here.", // TcRecentNote
     U"{0}/{1} · {2} to go · {3} pts", // TcAlmostLine
     U"{0}/{1} · {2} to master in hardcore", // TcAlmostMaster
     U"No game is half done yet. The games you play most show up here.", // TcAlmostEmpty

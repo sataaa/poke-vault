@@ -2,8 +2,9 @@
 // serves them (asked with the saved sign-in, never with the password), and the unlocks RetroArch
 // writes to its log while a game runs. Only what the view shows is kept: per game the service's
 // title, each achievement's name, description and points, and whether it is unlocked. The file
-// holds no account name or token (only a salted hash that ties it to the account), and it goes
-// with Sign out.
+// holds no account name or token (only a salted hash that ties it to the account), no unlock
+// date (unlocks can be earned elsewhere, reset or removed on the site, so a date kept here would
+// go wrong), and it goes with Sign out.
 #pragma once
 
 #include <atomic>
@@ -41,6 +42,15 @@ struct Unlock {
 // it is updated line by line and given to each unlock.
 std::vector<Unlock> unlocks_in_log(const std::string& text, bool* hardcore = nullptr);
 
+// RetroArch has started its own session of a game with the service: "[RCHEEVOS] Game 724 loaded,
+// hardcore disabled" (written once its session request has been answered).
+struct GameLoaded {
+    uint32_t ra_id = 0;
+    bool hardcore = false;
+};
+// The first such line in `text` (complete lines); ra_id 0 when none.
+GameLoaded game_loaded_in_log(const std::string& text);
+
 // A growing log file read from where the last read stopped: only complete lines are handed out.
 // A file that got shorter or begins differently (a new log) is read from its start again; a line
 // longer than 64 KiB is dropped up to its end.
@@ -71,10 +81,6 @@ enum class AchType { Standard, Progression, Win, Missable };
 AchType ach_type_of(const std::string& s); // "progression", "win_condition", "missable", else Standard
 const char* ach_type_name(AchType t);      // as the service names it ("" for Standard)
 
-// Where an unlock's date in the diary comes from: none (it was unlocked before Poke Vault first
-// looked), seen in a game's log as it happened, or noticed by a later look at the service.
-enum class DateSource { None, Seen, Noticed };
-
 struct Achievement {
     uint32_t id = 0;
     std::string title, description;
@@ -86,10 +92,6 @@ struct Achievement {
     std::string badge;     // the badge's name ("12345"): its picture's key
     std::string badge_url; // the picture's address as the service gave it (empty: built from the name)
     double rarity = -1, rarity_hc = -1; // % of players who have it (-1: not given)
-    // The unlock diary: local times "2026-12-17 21:04" (empty: not known).
-    std::string unlocked_at;            // when it was unlocked (either mode)
-    DateSource unlocked_src = DateSource::None;
-    std::string hc_at;                  // when it was unlocked in hardcore
     bool is_new = false;                // came with a set update; until the panel has shown it
 };
 
@@ -156,6 +158,10 @@ std::vector<GameAsk> progress_asks(const std::vector<InstalledGame>& games, std:
 // with wipe() once sent.
 std::string sets_form(const Account& a, const std::string& md5);
 std::string unlocks_form(const Account& a, uint32_t ra_id, bool hardcore);
+// The service's session start for a game (r=startsession&u&t&g=<id>&h=0|1[&m=<md5>]): it answers
+// with the account's unlocks of that game and when each was made. It also tells the service the
+// game is being played, so it goes only for a game the player started (see dates::ask_plan).
+std::string start_session_form(const Account& a, uint32_t ra_id, bool hardcore, const std::string& md5);
 
 // What the transport said, before the body is read (Ok: read the body).
 FetchResult fetch_result_of(const platform::HttpReply& h, std::string* detail);
@@ -163,6 +169,21 @@ FetchResult fetch_result_of(const platform::HttpReply& h, std::string* detail);
 // the service has no set for the ROM. `detail` is one line for host.log.
 FetchResult read_sets_reply(int status, const std::string& body, GameProgress& g, std::string* detail);
 FetchResult read_unlocks_reply(int status, const std::string& body, std::vector<uint32_t>& ids, std::string* detail);
+
+// An unlock with the service's time of it (seconds since 1970, UTC).
+struct TimedUnlock {
+    uint32_t id = 0;
+    int64_t when = 0;
+};
+struct SessionTimes {
+    std::vector<TimedUnlock> softcore, hardcore; // "Unlocks" and "HardcoreUnlocks"
+    bool dated = false; // the answer carried the lists with times (else: no dates, as before)
+    int dropped_warning = 0, dropped_id = 0, dropped_time = 0; // entries left out, by reason (counts only)
+};
+// The answer to start_session_form. Ok with `dated` false: the service answered without the lists.
+// Entries without an id or with a time that is not a plausible one (before 2012 or past 2100) are dropped,
+// as is the service's warning entry; `detail` gives the counts by reason (no ids or times).
+FetchResult read_start_session_reply(int status, const std::string& body, SessionTimes& out, std::string* detail);
 
 struct ProgressReply {
     FetchResult result = FetchResult::Malformed;
@@ -185,44 +206,35 @@ struct SeenUnlock {
     std::string game;
     Unlock unlock;
 };
-// Marks an unlock seen in a game's log (pending), raising the game's `best`; true when it changed the list. `now` (local time,
-// "2026-12-17 21:04"; empty: not dated) goes into the diary as the moment it was seen.
-bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u, const std::string& now = {});
+// Marks an unlock seen in a game's log (pending), raising the game's `best`; true when it changed the list.
+bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u);
 // The service's answer into what the view holds: each game read replaces its entry (one that
 // failed keeps its older entry, marked failed); games not asked stay as they were; unlocks seen
 // since the look began (`since`) are applied again on top. Returns true when one of them was.
-// The diary carries over: an unlock the held list did not have is stamped noticed at `now`, but
-// only for a game whose unlocks were already known (a game's first look stamps nothing). Ids that
-// were not in the held set (same ROM) are new: a set update.
+// `now` ("2026-12-17 21:04", or the day alone) gives the day a set read now was read. Ids that were
+// not in the held set (same ROM, unlocks known) are new: a set update.
 bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> fresh, const std::vector<SeenUnlock>& since,
                     const std::string& now = {});
 
-// An unlock seen in a game's log while no list of that game was held (before its first look): its
-// moment is kept in the diary and dated on the list once it comes.
-struct EarlySeen {
-    std::string game;
-    uint32_t id = 0;
-    bool hardcore = false;
-    std::string at; // local time, "2026-12-17 21:04"
-};
-// Keeps it when `games` holds no list for `game`; true when kept.
-bool keep_early(std::vector<EarlySeen>& early, const std::vector<GameProgress>& games, const std::string& game, const Unlock& u,
-                const std::string& now);
-// Dates the held lists' unlocks from the kept moments (seen). A moment goes once applied, when its
-// game's list does not have it, or when it is older than `now`'s day. True when a list changed.
-bool apply_early(std::vector<EarlySeen>& early, std::vector<GameProgress>& games, const std::string& now);
-
 // --- the view's file -----------------------------------------------------------------------
 
-// <data>\achievements.json.
+// <data>\achievements.json (version 4: no unlock dates).
 fs::path progress_file(const fs::path& data_root);
+inline constexpr int kProgressVersion = 4;
 bool save_progress(const fs::path& file, const std::vector<GameProgress>& games, const std::string& updated,
-                   const std::string& user, std::string* err, const std::vector<EarlySeen>* early = nullptr);
+                   const std::string& user, std::string* err);
 // Empty when there is none or it cannot be read. A file of another account (or of none) is
-// removed. `updated`: when the service was last asked.
+// removed. `updated`: when the service was last asked. Older files (versions 2 and 3) load with
+// their unlock dates dropped; `older` says so (the caller writes the file again at once).
+// A file it cannot read (broken, or of a version it does not know, e.g. a newer app's) is moved
+// aside to achievements.json.bad (one copy, replacing an earlier one) so that writing the list
+// again never loses it; `set_aside` says so. When even that fails, `held` is set: the caller must
+// not write the file in this run.
 std::vector<GameProgress> load_progress(const fs::path& file, const std::string& user, std::string* updated,
-                                        std::vector<EarlySeen>* early = nullptr);
-// True when no file (and no leftover .tmp) is left.
+                                        bool* older = nullptr, bool* set_aside = nullptr, bool* held = nullptr);
+// The copy of an unreadable file kept aside.
+fs::path progress_set_aside(const fs::path& file);
+// True when no file (and no leftover .tmp or copy set aside) is left.
 bool forget_progress(const fs::path& file);
 
 // The gap kept between two requests to the service (one at a time app-wide): it publishes no
@@ -254,5 +266,28 @@ private:
     struct State;
     std::shared_ptr<State> m_state;
 };
+
+// One session start for a game the player started (its unlock times), on a thread of its own like
+// the looks: dropping the job closes its request at once.
+struct SessionTimesReply {
+    FetchResult result = FetchResult::Malformed;
+    SessionTimes times;
+    std::string detail; // for host.log; never the token or the account name
+};
+class SessionTimesJob {
+public:
+    SessionTimesJob(std::string url, const Account& account, uint32_t ra_id, bool hardcore, std::string md5, int limit_ms = 20000);
+    ~SessionTimesJob();
+    SessionTimesJob(const SessionTimesJob&) = delete;
+    SessionTimesJob& operator=(const SessionTimesJob&) = delete;
+    bool done() const;
+    SessionTimesReply reply() const; // once done()
+
+private:
+    struct State;
+    std::shared_ptr<State> m_state;
+};
+// The one request and its answer, for the job and the tests.
+SessionTimesReply fetch_session_times(const Poster& post, const Account& a, uint32_t ra_id, bool hardcore, const std::string& md5);
 
 } // namespace pv::app::cheevos

@@ -43,7 +43,7 @@ Mark mark_of(const GameProgress* p, bool show, bool signed_in) {
     return m;
 }
 
-Line line_of(const GameProgress* p, bool show, bool signed_in) {
+Line line_of(const GameProgress* p, bool show, bool signed_in, const dates::GameDates* d) {
     Line l;
     if (!show || !signed_in || !has_set(p)) return l;
     l.got = p->unlocked();
@@ -55,13 +55,8 @@ Line line_of(const GameProgress* p, bool show, bool signed_in) {
         l.kind = Line::Kind::Done;
         l.level = now;
         l.gold = now == Ribbon::Mastered;
-        // The day it was reached: its last dated unlock (undated ones came before the first look).
-        std::string last;
-        for (const Achievement& a : p->achievements) {
-            const std::string& at = l.gold && !a.hc_at.empty() ? a.hc_at : a.unlocked_at;
-            if (at.size() >= 10 && at > last) last = at;
-        }
-        l.day = last.substr(0, std::min<size_t>(10, last.size()));
+        // The day it was reached, only when this run's unlock times show it.
+        l.day = dates::reached_day(*p, now, d);
         return l;
     }
     l.kind = Line::Kind::Progress;

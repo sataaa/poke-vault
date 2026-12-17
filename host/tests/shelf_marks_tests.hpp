@@ -33,13 +33,11 @@ inline cv::GameProgress game() {
     return g;
 }
 
-inline void unlock(cv::GameProgress& g, uint32_t id, bool hard, const std::string& at = {}) {
+inline void unlock(cv::GameProgress& g, uint32_t id, bool hard) {
     for (cv::Achievement& a : g.achievements)
         if (a.id == id) {
             a.unlocked = true;
             a.hardcore = a.hardcore || hard;
-            if (!at.empty()) a.unlocked_at = at;
-            if (hard && !at.empty()) a.hc_at = at;
         }
 }
 
@@ -102,7 +100,7 @@ inline void test_set_update_notch() {
     // Mastered, then the service's set gains an achievement: the game is open again, its plaque
     // keeps its metal with a gap notch, and the furthest it came is kept in the file.
     cv::GameProgress g = game();
-    for (uint32_t id = 100; id < 104; id++) unlock(g, id, true, "2026-12-14 20:00");
+    for (uint32_t id = 100; id < 104; id++) unlock(g, id, true);
     std::vector<cv::GameProgress> held;
     CHECK(!cv::merge_progress(held, {g}, {}, "2026-12-14 20:00"));
     CHECK(held.size() == 1 && held[0].best == Ribbon::Mastered);
@@ -154,22 +152,40 @@ inline void test_set_update_notch() {
 }
 
 inline void test_card_line() {
+    namespace dt = pv::app::dates;
     cv::GameProgress g = game();
-    unlock(g, 100, true, "2026-12-15 10:00");
-    unlock(g, 103, false, "2026-12-16 11:00");
+    unlock(g, 100, true);
+    unlock(g, 103, false);
     mk::Line l = mk::line_of(&g, true, true);
     CHECK(l.kind == mk::Line::Kind::Progress && l.got == 2 && l.total == 4 && l.hard == 1 && l.points == 50);
     CHECK(l.next == "Badge 1" && !l.beaten && !l.reopened);
     unlock(g, 101, false);
     unlock(g, 102, false);
+    // No times known in this run: "Completed" with no day (nothing is kept, nothing made up).
     l = mk::line_of(&g, true, true);
-    CHECK(l.kind == mk::Line::Kind::Done && l.level == Ribbon::Completed && !l.gold && l.day == "2026-12-16");
-    // Mastered: the day of the last hardcore unlock.
+    CHECK(l.kind == mk::Line::Kind::Done && l.level == Ribbon::Completed && !l.gold && l.day.empty());
+    // The service's times for this run: the day of the last unlock.
+    dt::GameDates d;
+    d.from_service = true;
+    d.at[100] = {"2026-12-15 10:00", "2026-12-15 10:00"};
+    d.at[101] = {"2026-12-14 10:00", ""};
+    d.at[102] = {"2026-12-14 11:00", ""};
+    d.at[103] = {"2026-12-16 11:00", ""};
+    l = mk::line_of(&g, true, true, &d);
+    CHECK(l.kind == mk::Line::Kind::Done && l.level == Ribbon::Completed && l.day == "2026-12-16");
+    // One unlock without a time: the day is not known.
+    d.at.erase(101);
+    CHECK(mk::line_of(&g, true, true, &d).day.empty());
+    d.at[101] = {"2026-12-14 10:00", ""};
+    // Mastered: the day of the last hardcore unlock, only when every one has its hardcore time.
     for (uint32_t id = 100; id < 104; id++) unlock(g, id, true);
-    g.achievements[2].hc_at = "2026-12-17 21:04";
-    l = mk::line_of(&g, true, true);
+    l = mk::line_of(&g, true, true, &d);
+    CHECK(l.kind == mk::Line::Kind::Done && l.level == Ribbon::Mastered && l.gold && l.day.empty());
+    for (uint32_t id = 100; id < 104; id++) d.at[id].hard = "2026-12-17 0" + std::to_string(id - 100) + ":00";
+    d.at[102].hard = "2026-12-17 21:04";
+    l = mk::line_of(&g, true, true, &d);
     CHECK(l.kind == mk::Line::Kind::Done && l.level == Ribbon::Mastered && l.gold && l.day == "2026-12-17");
-    // Unlocked before the first look (no dates): no day made up.
+    // Unlocked before (no times this run): no day made up.
     cv::GameProgress u = game();
     for (uint32_t id = 100; id < 104; id++) unlock(u, id, true);
     l = mk::line_of(&u, true, true);
@@ -268,7 +284,7 @@ inline void test_live_mastery_then_update() {
     cv::Unlock u;
     u.id = 103;
     u.hardcore = true;
-    CHECK(cv::apply_unlock(held, "pokered", u, "2026-12-17 21:04"));
+    CHECK(cv::apply_unlock(held, "pokered", u));
     CHECK(held[0].best == Ribbon::Mastered);
     // The service's next answer has a new achievement and has not seen the unlock yet: still kept.
     cv::GameProgress fresh = g;

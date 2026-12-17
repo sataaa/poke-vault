@@ -178,6 +178,7 @@
 #include "platform/Sha1.hpp"
 
 #include <cstdarg>
+#include <ctime>
 #include <shellapi.h>
 #include <set>
 
@@ -4421,8 +4422,12 @@ private:
                               line.find(" 0 pin(s)") == std::string::npos && line.find(" 0 plaque(s)") == std::string::npos &&
                               line.find("(0 notched)") == std::string::npos && line.find("pokered mastered gold") != std::string::npos,
                           th + ": strips, pins, plaques and a notched plaque, Red mastered");
-                    check(last_line(log_since_start(), "card line: ").find("pokered Mastered 1") != std::string::npos,
-                          th + ": Red's card line: " + last_line(log_since_start(), "card line: "));
+                    {
+                        // No unlock times known in this run: "Mastered" with no day (none is kept or made up).
+                        std::string cl = last_line(log_since_start(), "card line: ");
+                        while (!cl.empty() && (cl.back() == '\r' || cl.back() == ' ')) cl.pop_back();
+                        check(cl.size() >= 16 && cl.compare(cl.size() - 16, 16, "pokered Mastered") == 0, th + ": Red's card line, no day: " + cl);
+                    }
                 }
                 two_sizes(w, "marks-" + th);
                 after_mark("notched", 30);
@@ -4468,8 +4473,9 @@ private:
             }
             m_roms_override.clear();
         });
-        // The Trainer Card over the made-up shelf of sixty, from lists made up in memory dated from today
-        // (nothing is asked of any service): each section, the Earlier footer opened, the Refresh-all pill
+        // The Trainer Card over the made-up shelf of sixty, from lists made up in memory (nothing is asked of
+        // any service; one game has made-up times for this run, as a session start would give): Recent (this
+        // session's unlocks, then the games by their made-up last play), each section, the Refresh-all pill
         // held at its 12th game, a row opening its game's panel at the achievement, and signed out, at
         // 1280x720, 1366x768 and maximised in both themes.
         scene("trainer", [&] {
@@ -4518,7 +4524,7 @@ private:
                                      L" --then-open select-pokered,wait-2,card-fake,card-open,mark-recent,wait-7"
                                      L",card-section-almost,mark-almost,wait-7,card-section-dont-miss,mark-miss,wait-7"
                                      L",card-section-hall,mark-hall,wait-7,card-search-badge,mark-search,wait-7"
-                                     L",card-section-recent,card-earlier,mark-earlier,wait-7,card-earlier,card-hold-queue,mark-queue,wait-7"
+                                     L",card-section-recent,card-hold-queue,mark-queue,wait-7"
                                      L",card-release-queue,card-enter,mark-picked,wait-5"
                                      L",badges-close,card-open,card-section-recent,card-offline,mark-offline,wait-7,card-dpi-144,mark-dpi,wait-5,card-dpi-0"
                                      L",card-empty,mark-empty,wait-7"
@@ -4535,6 +4541,10 @@ private:
                           th + ": Recent with rows, four stars (one game untouched), the site total and the totals by console");
                     check(line.find("one column") != std::string::npos && line.find("badges 48 px") != std::string::npos,
                           th + ": one column at 1280x720, badges at 48 px");
+                    check(line.find("; recent 2 this session, ") != std::string::npos && line.find(" played") != std::string::npos &&
+                              line.find("this week") == std::string::npos && line.find("started ") != std::string::npos,
+                          th + ": Recent: this session's two unlocks, then the games by last play; no week count");
+                    check(log_since_start().find("unlock times: asking") == std::string::npos, th + ": no session start sent for the card");
                 }
                 three_sizes(w, "card-recent-" + th, &wide);
                 check(wide.find("two columns") != std::string::npos, th + ": two columns maximised: " + wide.substr(0, 160));
@@ -4548,11 +4558,6 @@ private:
                 check(card_line().find("search, ") == 0 && card_line().find("search, 0 row(s)") == std::string::npos,
                       th + ": search for \"badge\": " + card_line().substr(0, 80));
                 three_sizes(w, "card-search-" + th, nullptr);
-                after_mark("earlier", 30);
-                check(card_line().find("recent, ") == 0, th + ": Recent with Earlier opened: " + card_line().substr(0, 80));
-                resize_client(w, 1280, 720);
-                Sleep(900);
-                require(capture(w, "card-earlier-" + th + "-1280x720"), "empty picture");
                 after_mark("queue", 30);
                 check(card_line().find("checking 12 of ") != std::string::npos, th + ": the Refresh-all pill: " + card_line().substr(0, 120));
                 three_sizes(w, "card-queue-" + th, nullptr);
@@ -4561,7 +4566,7 @@ private:
                     const std::string since = log_after("--then-open card-enter");
                     check(since.find("Trainer Card: ") != std::string::npos && since.find(" opened on the shelf at achievement ") != std::string::npos &&
                               since.find("achievements panel opened (the Trainer Card)") != std::string::npos && since.find(", a row open") != std::string::npos,
-                          th + ": Enter on the newest unlock opens its game's panel at that achievement");
+                          th + ": Enter on this session's newest unlock opens its game's panel at that achievement");
                 }
                 resize_client(w, 1280, 720);
                 Sleep(900);
@@ -6628,6 +6633,16 @@ private:
                     if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, set_json(version)};
                     return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
                 }
+                if (r.body.rfind("r=startsession&", 0) == 0) {
+                    // The unlocks with their times, as the service answers a session start: two today, one
+                    // yesterday, the rest days ago; 9015 (after the set update) left without a time.
+                    const long long now = (long long)time(nullptr);
+                    auto at = [&](int id, long long ago) { return "{\"ID\":" + std::to_string(id) + ",\"When\":" + std::to_string(now - ago) + "}"; };
+                    const std::string soft = at(9001, 5 * 86400) + "," + at(9002, 86400 + 600) + "," + at(9003, 120) + "," + at(9006, 3 * 86400) + "," +
+                                             at(9009, 5 * 86400 + 60) + "," + at(9010, 300);
+                    const std::string hard = at(9001, 5 * 86400) + "," + at(9009, 5 * 86400 + 60);
+                    return {200, R"({"Success":true,"HardcoreUnlocks":[)" + hard + R"(],"Unlocks":[)" + soft + R"(],"ServerNow":)" + std::to_string(now) + "}"};
+                }
                 return {401, R"({"Success":false,"Code":"invalid_credentials","Error":"No."})"};
             });
             fake_account::Server& server = *server_ptr;
@@ -6647,11 +6662,15 @@ private:
                 L",badges-sort-rarest,mark-sort-rarest,wait-5,badges-sort-type,mark-sort-type,wait-5,badges-sort-set,badges-sort-menu,mark-sort-menu,wait-5"
                 L",badges-sort-set,badges-expand-9005,mark-expanded,wait-5,badges-expand-0"
                 L",mark-set-update,wait-4,badges-refresh,mark-set-updated,wait-8"
-                L",mark-offline,wait-4,badges-refresh,mark-offline-shown,wait-8"
                 L",badges-close,saves,badges-open,mark-saves,wait-25,badges-close,library"
                 L",play-pokered,wait-4,play-pokeblue,wait-25,badges-open,mark-stage,wait-25,badges-close,mark-stage-tab,wait-8"
                 L",key-ctrl-shift-tab,wait-4,badges-unlock-9007-soft,wait-6,mark-stage-tab-plus,wait-6"
-                L",badges-open,mark-stage-red,wait-25,badges-close,mark-end";
+                // Newest first is kept as the choice but greyed until the service gives this run's times.
+                L",badges-sort-newest,badges-open,mark-newest-off,wait-8,badges-sort-menu,mark-newest-off-menu,wait-5,badges-sort-newest"
+                // Yellow is not running (nothing asked); Red's RetroArch says its session started: one session start, for Red.
+                L",badges-session-pokeyellow-1,badges-session-pokered-515,wait-6,mark-dates,wait-8,badges-expand-9002,mark-dates-row,wait-5,badges-expand-0"
+                L",mark-stage-red,wait-25"
+                L",mark-offline,wait-4,badges-refresh,mark-offline-shown,wait-8,badges-close,mark-end";
             const HWND w = start(L" --mute --achievements-server " + url + chain);
             resize_client(w, 1280, 720);
             const std::string base = "badges-" + th;
@@ -6720,7 +6739,8 @@ private:
                 say("  %s: %s", m, panel_line(std::string("--then-open mark-") + m).c_str());
                 require(capture(w, base + "-" + m + "-1280x720"), "empty picture");
             }
-            check(log_since_start().find(", sort newest, ") != std::string::npos, th + ": Newest first sorted");
+            check(log_since_start().find(", sort set (no dates), ") != std::string::npos && log_since_start().find(", sort newest") == std::string::npos,
+                  th + ": Newest first chosen with no times known: kept in set order (greyed)");
             // The set grows by two: the next look marks them new.
             mark("set-update", 20);
             version = 2;
@@ -6729,15 +6749,6 @@ private:
                 const std::string line = wait_panel("--then-open mark-set-updated", "set update 2", 8);
                 check(line.find("set update 2") != std::string::npos && line.find("of 16") != std::string::npos, th + ": the set update shows (2 new): " + line);
                 require(capture(w, base + "-set-updated-1280x720"), "empty picture");
-            }
-            // The service gone: the panel keeps what it saw and says it is offline.
-            mark("offline", 20);
-            server.stop();
-            mark("offline-shown", 20);
-            {
-                const std::string line = wait_panel("--then-open mark-offline-shown", "offline", 8);
-                check(line.find("offline") != std::string::npos && line.find("of 16") != std::string::npos, th + ": offline, the list as seen last: " + line);
-                require(capture(w, base + "-offline-1280x720"), "empty picture");
             }
             mark("saves", 30);
             {
@@ -6765,6 +6776,43 @@ private:
                 check(tab.find("flag +1") != std::string::npos, th + ": the tab counts an unlock seen while closed: " + tab);
                 picture_with_games(w, base + "-stage-tab-plus-1280x720");
             }
+            // Newest first greyed with its reason while no times are known for Red.
+            mark("newest-off", 40);
+            {
+                const std::string line = wait_panel("--then-open mark-newest-off", "pokered", 6);
+                check(line.find(", sort set (no dates), ") != std::string::npos, th + ": Newest first chosen, no times yet: set order: " + line);
+                picture_with_games(w, base + "-newest-off-1280x720");
+            }
+            mark("newest-off-menu", 20);
+            picture_with_games(w, base + "-newest-off-menu-1280x720");
+            // Red's session started (as its RetroArch would say): one session start, the times of this run.
+            mark("dates", 30);
+            {
+                std::string line;
+                for (const auto at = Clock::now(); seconds_since(at) < 10; Sleep(250)) {
+                    line = state_line();
+                    if (line.find("sort newest (dates of this run)") != std::string::npos) break;
+                }
+                check(line.find("sort newest (dates of this run)") != std::string::npos, th + ": Newest first with this run's times: " + line);
+                const std::string l = log_since_start();
+                check(l.find("unlock times: asking for pokered (game 515, softcore), started in this run") != std::string::npos,
+                      th + ": the session start asked for Red, started in this run");
+                check(l.find("badges-session-pokeyellow-1: that game is not running: nothing to ask") != std::string::npos &&
+                          l.find("unlock times: asking for pokeyellow") == std::string::npos && l.find("unlock times: asking for pokeblue") == std::string::npos,
+                      th + ": nothing asked for Yellow (not running) or Blue (no session start)");
+                int starts = 0;
+                bool body_ok = true;
+                for (const auto& r : server.requests())
+                    if (r.body.rfind("r=startsession&", 0) == 0) {
+                        starts++;
+                        body_ok = body_ok && r.body.find("&g=515&h=0") != std::string::npos && r.path.find("Tester") == std::string::npos &&
+                                  r.path.find("made-up") == std::string::npos;
+                    }
+                check(starts == 1 && body_ok, th + ": exactly one session start sent (" + std::to_string(starts) + "), for game 515 in softcore");
+                picture_with_games(w, base + "-dates-1280x720");
+            }
+            mark("dates-row", 20);
+            picture_with_games(w, base + "-dates-row-1280x720");
             mark("stage-red", 60);
             {
                 const std::string line = wait_panel("--then-open mark-stage-red", "pokered", 6);
@@ -6772,9 +6820,26 @@ private:
                       th + ": over the stage, Red with its set: " + line);
                 shoot(w, base + "-stage-red", true);
             }
+            // The service gone: the panel keeps what it saw and says it is offline.
+            mark("offline", 20);
+            server.stop();
+            mark("offline-shown", 20);
+            {
+                const std::string line = wait_panel("--then-open mark-offline-shown", "offline", 8);
+                check(line.find("offline") != std::string::npos && line.find("of 16") != std::string::npos, th + ": offline, the list as seen last: " + line);
+                require(capture(w, base + "-offline-1280x720"), "empty picture");
+            }
             mark("end", 30);
             close_normally(w, 60);
             {
+                // No unlock date was written: the file holds none, after unlocks and a session start.
+                const std::string kept_file = text_of(app::cheevos::progress_file(paths.root));
+                bool dated = false;
+                for (const char* key : {"\"unlockedAt\"", "\"hcAt\"", "\"unlockedSrc\"", "\"early\""}) dated = dated || kept_file.find(key) != std::string::npos;
+                check(!kept_file.empty() && !dated, th + ": achievements.json holds no unlock date");
+                int starts = 0;
+                for (const auto& r : server.requests()) starts += r.body.rfind("r=startsession&", 0) == 0 ? 1 : 0;
+                check(starts == 1, th + ": one session start in the whole run (" + std::to_string(starts) + ")");
                 // Nothing of the account in the requests' paths; pictures kept under the data folder.
                 bool clean = true;
                 for (const auto& r : server.requests()) clean = clean && r.path.find("made-up") == std::string::npos && r.path.find("Tester") == std::string::npos;

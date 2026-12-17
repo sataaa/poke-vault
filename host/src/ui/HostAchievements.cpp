@@ -33,8 +33,12 @@ void HostApp::init_achievements() {
     if (!err.empty()) PV_LOG("RetroAchievements: %s (signed out)", err.c_str());
     m_ra_live = std::make_shared<std::atomic<bool>>(m_ra.has_value());
     // The view's file belongs to the signed-in account; without one it goes.
-    if (m_ra) m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated, &m_rp_early);
-    else forget_progress();
+    m_run_since = platform::timestamp_human();
+    if (m_ra) {
+        load_rp();
+    } else {
+        forget_progress();
+    }
     // A session that ended without its clean-up (the app or the PC stopped) may have left the
     // account in its folder: it goes before anything else starts (with the token known, from
     // its log too).
@@ -240,8 +244,10 @@ void HostApp::poll_achievements() {
             // The same account keeps what the view held; another account's goes.
             m_rp.clear();
             m_rp_updated.clear();
-            m_rp_early.clear();
-            m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated, &m_rp_early);
+            m_rp_dates.clear(); // times are of one account
+            m_rt_job.reset();
+            close_session_times(); // games already running started with another account (or none)
+            load_rp();
             app::cheevos::wipe(r.account.token);
             m_ra_refused = false;
             m_ra_live = std::make_shared<std::atomic<bool>>(true);
@@ -362,6 +368,37 @@ const std::vector<app::cheevos::GameAsk>& HostApp::progress_asks() {
     return m_rp_asks;
 }
 
+// The view's file for the signed-in account. A file from before has its unlock dates go now
+// (written again without them, tried again later if that fails); a file it cannot read is kept
+// aside, or, when even that fails, never written over in this run.
+void HostApp::load_rp() {
+    bool older = false, aside = false, held = false;
+    m_rp_held = false;
+    m_rp_rewrite = false;
+    m_rp = app::cheevos::load_progress(app::cheevos::progress_file(m_paths.root), m_ra->user, &m_rp_updated, &older, &aside, &held);
+    if (aside) PV_LOG("achievements view: its file could not be read (broken or newer); kept aside as achievements.json.bad");
+    if (held) {
+        m_rp_held = true;
+        PV_LOG("achievements view: its file could not be read nor set aside; it is not written in this run");
+    }
+    if (older) {
+        m_rp_rewrite = true;
+        if (save_rp()) PV_LOG("achievements view: an older file read; written again without unlock dates");
+    }
+}
+
+bool HostApp::save_rp() {
+    if (!m_ra || m_rp_held) return false;
+    std::string err;
+    if (app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err)) {
+        m_rp_rewrite = false;
+        return true;
+    }
+    if (!m_rp_rewrite || m_rp_rewrite_at <= 0) PV_LOG("achievements view: its file not written: %s", err.c_str());
+    if (m_rp_rewrite) m_rp_rewrite_at = Scene::Time() + 10.0; // the old dates are still on disk: again later
+    return false;
+}
+
 void HostApp::forget_progress() {
     m_rp_job.reset();
     m_rp_job_queue = false;
@@ -375,7 +412,12 @@ void HostApp::forget_progress() {
     m_rp_asked_at.clear();
     m_rp_ran.clear();
     m_rp_seen.clear();
-    m_rp_early.clear();
+    m_rp_dates.clear();
+    m_rt_job.reset();
+    m_rt_job_game.clear();
+    close_session_times();
+    m_rp_held = false;
+    m_rp_rewrite = false;
     m_rp_job_games.clear();
     m_toasts.clear_unlocks();
     m_bc_unseen = 0;
@@ -400,7 +442,7 @@ bool HostApp::take_session_unlocks(Handheld& hh) {
     return changed;
 }
 
-// One unlock a game reported: kept in the list (dated now) and a toast with its badge, its moment
+// One unlock a game reported: kept in the list (its time held for this run only) and a toast with its badge, its moment
 // (plain, hardcore, upgraded, the game beaten, completed or mastered) told by what the list held before.
 bool HostApp::note_unlock(const std::string& game, int game_index, const app::cheevos::Unlock& u) {
     if (!m_ra) return false; // signed out since: nothing of it is shown or kept
@@ -412,10 +454,9 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     const uint64 seq = ++m_rp_seq;
     m_rp_seen.push_back({seq, {game, u}});
     m_rp_ran[game] = seq;
-    const std::string now = platform::timestamp_human();
-    bool changed = app::cheevos::apply_unlock(m_rp, game, u, now);
-    // No list of the game yet (before its first look): the moment is kept and dated once it comes.
-    if (!changed && app::cheevos::keep_early(m_rp_early, m_rp, game, u, now)) changed = true;
+    // Its time is held in memory for this run only (never written).
+    m_rp_dates.seen(game, u.id, u.hardcore, before.listed && before.unlocked, before.listed && before.hardcore, platform::timestamp_human());
+    bool changed = app::cheevos::apply_unlock(m_rp, game, u);
     const String title = game_index >= 0 && game_index < (int)m_games.size() ? u8(m_games[game_index].game.title) : String();
     // The toast: the achievement's title, its whole description under it, and the game only when two
     // or more games run (asked as the unlock comes in). No points and no mode: the badge's silver or
@@ -490,15 +531,15 @@ void HostApp::poll_progress() {
             changed = take_session_unlocks(*h) || changed; // the last ones, written as it ended
             h->ra_end_seen = true;
             if (m_ra) m_rp_ran[h->session->game_id()] = ++m_rp_seq;
+            m_played_rev++; // its saves' last play moved (the Trainer Card's Recent)
         }
     }
-    if (changed && m_ra) {
-        std::string err;
-        if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err, &m_rp_early))
-            PV_LOG("achievements view: its file not written: %s", err.c_str());
-    }
+    if (changed && m_ra) save_rp();
+    // A rewrite without the old unlock dates that failed: tried again now and then.
+    if (m_rp_rewrite && m_ra && Scene::Time() >= m_rp_rewrite_at) save_rp();
     // The waiting unlocks show as places free up (m_toasts.step), each with its chime.
 
+    poll_session_times();
     // The Trainer Card's queue: its next game once no look is on its way.
     tc_next_look();
     if (!m_rp_job || !m_rp_job->done()) return;
@@ -539,12 +580,10 @@ void HostApp::poll_progress() {
     for (const auto& g : r.games)
         if (!g.failed)
             if (const auto it = m_rp_ran.find(g.game); it != m_rp_ran.end() && it->second <= m_rp_job_seq) m_rp_ran.erase(it);
-    const std::string now = platform::timestamp_human();
     const std::vector<app::cheevos::GameProgress> held_before = m_rp;
-    app::cheevos::merge_progress(m_rp, std::move(r.games), since, now);
+    app::cheevos::merge_progress(m_rp, std::move(r.games), since, platform::timestamp_human().substr(0, 10));
     // A level the service shows for the first time (reached on another device) lands on the shelf too.
     app::marks::note_raised(m_marks_waiting, held_before, m_rp);
-    app::cheevos::apply_early(m_rp_early, m_rp, now);
     // A look that took too long or was asked to slow down is not offline.
     const bool was_offline = m_bc_offline;
     m_bc_offline = r.result == FetchResult::Offline || r.result == FetchResult::Secure;
@@ -569,9 +608,63 @@ void HostApp::poll_progress() {
     case FetchResult::TooLong: m_rp_line = tr(Str::RaListTooLong); break;
     default: m_rp_line = tr(Str::RaListServer); break;
     }
-    std::string err;
-    if (!app::cheevos::save_progress(app::cheevos::progress_file(m_paths.root), m_rp, m_rp_updated, m_ra->user, &err, &m_rp_early))
-        PV_LOG("achievements view: its file not written: %s", err.c_str());
+    save_rp();
+}
+
+// A game the player started in this run, once RetroArch has made its own session start with the
+// service: one session start of ours for that game, for its unlock times (held in memory for this
+// run only). Never for any other game, and never twice for one session.
+// The account changed or went: no running game asks any more (they started with the other one).
+void HostApp::close_session_times() {
+    for (auto& h : m_hh)
+        if (h->session) h->ra_times_asked = true;
+}
+
+void HostApp::poll_session_times() {
+    if (m_rt_job && m_rt_job->done()) {
+        app::cheevos::SessionTimesReply r = m_rt_job->reply();
+        m_rt_job.reset();
+        PV_LOG("unlock times: %s answered %d (%s)", m_rt_job_game.c_str(), (int)r.result, r.detail.c_str());
+        if (m_ra && r.result == app::cheevos::FetchResult::Ok) {
+            if (r.times.dated) m_rp_dates.set_service(m_rt_job_game, r.times);
+            else PV_LOG("unlock times: %s: the answer had no times; no dates shown", m_rt_job_game.c_str());
+        } else if (m_ra && r.result == app::cheevos::FetchResult::Refused && !m_ra_refused) {
+            m_ra_refused = true;
+            PV_LOG("RetroAchievements: the saved sign-in was refused; Sign in again shown");
+            show_toast(tr(Str::RaRefusedLine));
+        }
+        m_rt_job_game.clear();
+    }
+    if (m_rt_job) return; // one at a time
+    if (m_opts.mute && m_opts.achievements_server.empty()) return; // a muted run asks only its pretend service
+    const bool test_server = m_opts.mute;
+    for (auto& h : m_hh) {
+        if (!h->session || h->ra_times_asked) continue;
+        app::dates::StartedGame s;
+        s.game = h->session->game_id();
+        const app::cheevos::GameLoaded loaded = h->session->ra_loaded();
+        s.ra_id = loaded.ra_id;
+        s.hardcore = loaded.hardcore;
+        s.session_account = loaded.ra_id != 0; // only a game with the account reads that line
+        s.started_user = h->session->started_user();
+        if (test_server && h->ra_test_loaded != 0) s.ra_id = h->ra_test_loaded, s.session_account = true, s.started_user = h->ra_test_user;
+        s.running = !h->session->finished() && !h->session->turn_off_requested();
+        if (s.ra_id == 0) continue;
+        h->ra_times_asked = true; // once a session, whatever the answer
+        if (!app::dates::may_ask(s, m_ra ? &m_ra->user : nullptr, m_ra_refused)) {
+            PV_LOG("unlock times: %s not asked (signed out, refused, another account or no longer running)", s.game.c_str());
+            continue;
+        }
+        std::string md5;
+        for (const auto& a : progress_asks())
+            if (a.game == s.game) md5 = a.md5;
+        const std::string url = test_server ? m_opts.achievements_server : std::string(app::cheevos::kLoginUrl);
+        m_rt_job = std::make_unique<app::cheevos::SessionTimesJob>(url, *m_ra, s.ra_id, s.hardcore, md5);
+        m_rt_job_game = s.game;
+        PV_LOG("unlock times: asking for %s (game %u, %s), started in this run", s.game.c_str(), (unsigned)s.ra_id,
+               s.hardcore ? "hardcore" : "softcore");
+        return;
+    }
 }
 
 void HostApp::draw_sign_in_modal(double scale) {

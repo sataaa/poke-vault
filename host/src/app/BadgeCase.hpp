@@ -1,6 +1,7 @@
 // The Badge Case: the selected game's achievements in a panel on the left edge. Its rules, apart
 // from any drawing: which rows show and in what order, a game's ribbon (beaten, completed,
-// mastered), the frame each badge gets, the unlock diary's day groups, the panel's sizes, and the
+// mastered), the frame each badge gets, the day groups of a game whose unlock times are known in
+// this run (never kept), the panel's sizes, and the
 // tab on the stage (kept clear of the handhelds only when that costs no handheld a size step).
 #pragma once
 
@@ -10,6 +11,7 @@
 
 #include "AchievementProgress.hpp"
 #include "Stage.hpp"
+#include "UnlockDates.hpp"
 
 namespace pv::app::badges {
 
@@ -35,20 +37,26 @@ bool has_types(const GameProgress& g);
 bool has_rarity(const GameProgress& g);
 // The sorts offered for this game (Rarest only with rarity).
 std::vector<Sort> sorts_for(const GameProgress& g);
+// Whether a sort can be picked now: Newest first only for a game whose unlock times the service gave
+// in this run (it shows greyed otherwise, with its reason).
+bool sort_enabled(Sort s, const dates::GameDates* d);
+// The sort the list uses: the one chosen, or Set order when it is not offered or not usable now (the
+// choice itself is kept).
+Sort sort_in_use(Sort chosen, const GameProgress& g, const dates::GameDates* d);
 
 // One line of the list: an achievement (its index in the game's list), or a group's header.
 struct Entry {
     int index = -1;    // -1: a header
-    std::string group; // a header's key: "today", "yesterday", "day:2026-12-14", "earlier",
+    std::string group; // a header's key: "today", "yesterday", "day:2026-12-14", "nodate",
                        // "type:progression", "type:win_condition", "type:missable", "type:"
 };
-// `today`: the local day, "2026-12-17". Newest first groups by the diary's day (Today, Yesterday,
-// each earlier day, then Earlier for unlocks without a date); By type groups Progression, Win,
-// Missable, then the others. Other sorts have no headers. Locked achievements sort last in Newest
-// first, in set order, under no header.
-std::vector<Entry> list_rows(const GameProgress& g, Show show, unsigned types, Sort sort, const std::string& today);
-// The latest diary date of an unlock ("" when none).
-std::string latest_date(const Achievement& a);
+// `today`: the local day, "2026-12-17"; `d`: the game's times known in this run. Newest first (only
+// with the service's times, else Set order) groups by the unlock's day (Today, Yesterday, each
+// earlier day, then "Date not known" for an unlock the times do not cover); By type groups
+// Progression, Win, Missable, then the others. Other sorts have no headers. Locked achievements sort
+// last in Newest first, in set order, under no header.
+std::vector<Entry> list_rows(const GameProgress& g, Show show, unsigned types, Sort sort, const std::string& today,
+                             const dates::GameDates* d = nullptr);
 // The day before "YYYY-MM-DD" (empty when it is not one).
 std::string day_before(const std::string& day);
 

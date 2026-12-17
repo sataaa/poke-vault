@@ -189,6 +189,9 @@ bool HostApp::relaunch(Handheld& h) {
     h.ended.reset();
     h.ra_note = app::AchievementsNote::None;
     h.ra_end_seen = false;
+    h.ra_times_asked = false;
+    h.ra_test_loaded = 0;
+    h.ra_test_user.clear();
     h.dex_read_seq = 0;
     h.dex_live.reset();
     h.log_seq = 0;

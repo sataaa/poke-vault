@@ -1,3 +1,5 @@
+#include <ctime>
+
 #include "HostApp.hpp"
 
 #include "../app/PageLayout.hpp"
@@ -955,14 +957,18 @@ void HostApp::run_then_open(bool setup) {
         const std::string w = tab.substr(5);
         if (w == "fake") {
             // Made-up lists for the games on the shelf, made in memory (nothing is asked; the check's own data
-            // folder may keep them), dated from today: in turn mastered (its first unlocks from before the diary),
-            // beaten in hardcore, under way in both modes, completed in softcore, beaten in softcore, mastered
-            // before a set update, untouched, no set, just started, most of the way with missables still locked.
+            // folder may keep them): in turn mastered, beaten in hardcore, under way in both modes, completed in
+            // softcore, beaten in softcore, mastered before a set update, untouched, no set, just started, most of
+            // the way with missables still locked. Made-up last plays order Recent; the first game under way gets
+            // made-up unlock times for this run (as its session start would give), two of them from this session.
             using namespace app::cheevos;
             const std::string today = platform::timestamp_human().substr(0, 10);
             static const char* kSteps[] = {"Boulder Badge", "Cascade Badge", "Thunder Badge", "Rainbow Badge"};
             static const char* kMiss[] = {"Catch Mew", "Trade for Farfetch'd", "The Old Amber"};
             m_rp.clear();
+            m_rp_dates.clear();
+            m_tc_fake_played.clear();
+            std::string timed_game;
             int k = 0;
             for (const GameAsk& a : progress_asks()) {
                 GameProgress g;
@@ -991,14 +997,6 @@ void HostApp::run_then_open(bool setup) {
                     x.unlocked = all || (beat && (n <= 4 || n >= 12)) || (state == 2 && (n % 4 != 3)) || (state == 8 && (n == 0 || n == 9)) ||
                                  (state == 9 && n != 3 && n != 5 && n != 6 && n != 4);
                     x.hardcore = x.unlocked && (state == 0 || state == 5 || state == 1 || (state == 2 && n % 2 == 0));
-                    if (x.unlocked && !(state == 0 && n < 6)) {
-                        const std::string day = cdn::days_before(today, (k * 3 + n) % 16);
-                        char hm[8];
-                        snprintf(hm, sizeof hm, " %02d:%02d", 9 + (k + n) % 13, (k * 7 + n * 11) % 60);
-                        x.unlocked_at = day + hm;
-                        x.unlocked_src = DateSource::Seen;
-                        if (x.hardcore) x.hc_at = x.unlocked_at;
-                    }
                     g.achievements.push_back(std::move(x));
                 }
                 if (state == 5) { // mastered, then the set gained two: open again
@@ -1015,8 +1013,33 @@ void HostApp::run_then_open(bool setup) {
                     g.set_added = 2;
                 }
                 g.best = std::max(g.best, ribbon_of(g));
+                if (state != 6 && state != 8) { // played on this PC, one game a day further back
+                    char hm[8];
+                    snprintf(hm, sizeof hm, " %02d:%02d", 9 + k % 12, (k * 7) % 60);
+                    m_tc_fake_played[g.game] = cdn::days_before(today, k) + hm;
+                }
+                if (state == 2 && timed_game.empty()) {
+                    // The service's times for it (as its session start would give them), the last two made now.
+                    timed_game = g.game;
+                    app::cheevos::SessionTimes st;
+                    st.dated = true;
+                    const int64_t now_s = (int64_t)std::time(nullptr);
+                    int unlocked = 0;
+                    for (const auto& x : g.achievements) unlocked += x.unlocked ? 1 : 0;
+                    int seen = 0;
+                    for (const auto& x : g.achievements) {
+                        if (!x.unlocked) continue;
+                        const int left = unlocked - ++seen;
+                        const int64_t when = left < 2 ? now_s - 60 * (left + 1) : now_s - 86400 * (3 + left);
+                        st.softcore.push_back({x.id, when});
+                        if (x.hardcore) st.hardcore.push_back({x.id, when});
+                    }
+                    m_rp_dates.set_service(g.game, st);
+                }
                 m_rp.push_back(std::move(g));
             }
+            // As if this run began ten minutes ago: the two newest times are this session's.
+            m_run_since = app::dates::local_time((int64_t)std::time(nullptr) - 600);
             if (!m_ra) m_ra = app::cheevos::Account{"RedAce99", "made-up"};
             m_ra->score = 4880;
             m_ra->softcore_score = 310;
@@ -1037,8 +1060,6 @@ void HostApp::run_then_open(bool setup) {
             m_tc_query = Unicode::FromUTF8(w.substr(7));
             m_tc_row = 0;
             m_tc_sc.s.jump(0);
-        } else if (w == "earlier") {
-            m_tc_earlier = !m_tc_earlier;
         } else if (w == "enter") {
             m_tc_test_enter = true; // the focused row, as Enter opens it
         } else if (w == "hold-queue") {
@@ -1101,8 +1122,6 @@ void HostApp::run_then_open(bool setup) {
                 const bool beat = state == 1 || state == 4;
                 x.unlocked = all || (beat && n <= 6) || (state == 2 && n % 2 == 1) || (state == 8 && n % 3 == 0);
                 x.hardcore = x.unlocked && (state == 0 || state == 5 || state == 1 || (state == 3 && n % 4 != 0) || (state == 2 && n % 4 == 1));
-                if (x.unlocked) x.unlocked_at = "2026-12-" + std::to_string(10 + n % 8) + " 20:0" + std::to_string(n % 10);
-                if (x.hardcore) x.hc_at = x.unlocked_at;
                 g.achievements.push_back(std::move(x));
             }
             if (state == 5) { // mastered, then the set gained two: open again
@@ -1213,6 +1232,22 @@ void HostApp::run_then_open(bool setup) {
                         for (const auto& a : g.achievements)
                             if (a.id == u.id) u.title = a.title;
             if (gi >= 0) note_unlock(m_games[gi].game.id, gi, u);
+        }
+        else if (w.rfind("session-", 0) == 0) {
+            // badges-session-<game>-<service id>: as if that running game's RetroArch said it started its
+            // session with the service ("Game N loaded"); the app's own session start follows (pretend service only).
+            const std::string v = w.substr(8);
+            const size_t dash = v.rfind('-');
+            const std::string id = dash == std::string::npos ? v : v.substr(0, dash);
+            const uint32_t ra = dash == std::string::npos ? 0 : (uint32_t)std::strtoul(v.c_str() + dash + 1, nullptr, 10);
+            bool found = false;
+            for (auto& h : m_hh)
+                if (h->session && h->session->game_id() == id && !h->session->finished()) {
+                    h->ra_test_loaded = ra;
+                    h->ra_test_user = m_ra ? m_ra->user : std::string();
+                    found = true;
+                }
+            PV_LOG("--then-open %s: %s", tab.c_str(), found ? "its session started" : "that game is not running: nothing to ask");
         }
         PV_LOG("--then-open %s", tab.c_str());
     } else if (test && tab.rfind("toast-hold-", 0) == 0) {
@@ -2662,7 +2697,8 @@ void HostApp::draw_shelf_mark(int game, const RectF& base, const RectF& front, c
 
 app::marks::Line HostApp::detail_line() {
     if (m_selected < 0 || m_selected >= (int)m_games.size()) return {};
-    return app::marks::line_of(bc_progress(m_selected), m_cfg.achievements_on_shelf, marks_signed_in());
+    return app::marks::line_of(bc_progress(m_selected), m_cfg.achievements_on_shelf, marks_signed_in(),
+                               m_selected >= 0 && m_selected < (int)m_games.size() ? m_rp_dates.of(m_games[m_selected].game.id) : nullptr);
 }
 
 void HostApp::lay_out_shelf() {

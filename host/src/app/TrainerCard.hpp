@@ -1,8 +1,9 @@
 // The Trainer Card: every owned game's achievements in one place. Its rules, apart from any
-// drawing: the recent unlocks by day, the games closest to done, the missables still locked in
+// drawing: the games recently played (and this session's unlocks), the games closest to done, the missables still locked in
 // games under way, the Hall of Fame, the totals by console, the card's stars, the search across
 // every held set, the card's sizes, and the queue that asks the service about many games one at a
-// time. Everything is read from the lists already held (achievements.json); nothing here asks.
+// time. Everything is read from the lists already held (achievements.json) and the unlock times
+// known in this run (never kept); nothing here asks.
 #pragma once
 
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "AchievementProgress.hpp"
+#include "UnlockDates.hpp"
 
 namespace pv::app::card {
 
@@ -26,35 +28,36 @@ struct Owned {
     std::string game;               // the catalogue's id
     std::string shelf;              // its console ("gb", "gbc", ...)
     const GameProgress* p = nullptr; // the list held for its ROM (null: not asked yet)
-    std::string played;             // when it was last played ("2026-12-17 21:04"; empty: not known)
+    std::string played;             // when it was last played on this PC, from its saves ("2026-12-17 21:04"; empty: never)
+    const dates::GameDates* dates = nullptr; // its unlock times known in this run (null: none)
 };
 
 // The service has a set for it and its list is held.
 bool has_set(const GameProgress* p);
 // The furthest it has come: its ribbon now, or the `best` kept from before a set update.
 Ribbon level_of(const GameProgress& g);
-// The latest diary date in its list ("" none).
-std::string latest_in(const GameProgress& g);
+// The latest unlock time known in this run ("" none).
+std::string latest_in(const Owned& o);
 // `day` minus `n` days ("YYYY-MM-DD"; empty when it is not one).
 std::string days_before(const std::string& day, int n);
 
-// --- Recent: the unlock diary, newest first
+// --- Recent: this session's unlocks, then the games by when they were last played
 
 struct RecentRow {
-    std::string group; // a header's key ("today", "yesterday", "day:2026-12-14", "earlier"); empty on an unlock
+    std::string group; // a header's key ("session", "played"); empty on a line
     int game = -1;     // index into the owned games
-    int ach = -1;      // index into its list (-1: a header)
-    std::string at;    // the unlock's diary date (empty under "earlier")
+    int ach = -1;      // an unlock of this session: index into its list (-1: a game's line, or a header)
+    std::string at;    // the unlock's time, or the game's last play ("" never played here)
 };
 struct Recent {
     std::vector<RecentRow> rows;
-    int undated = 0; // unlocks with no date (from before the diary): the "Earlier" footer
+    int session = 0; // unlocks of this session shown
 };
-// Dated unlocks grouped by day, newest first (ties: shelf order, then set order), at most `max`
-// unlocks. With `earlier_open`, the undated unlocks follow under an "earlier" header, by game.
-Recent recent(const std::vector<Owned>& games, const std::string& today, bool earlier_open, size_t max = 300);
-// Unlocks dated in the last seven days, today included.
-int this_week(const std::vector<Owned>& games, const std::string& today);
+// Under "session", the unlocks made since `since` (the app's start, "2026-12-17 21:04"), newest first
+// (ties: shelf order, then set order), at most `max`; their times are only ever the ones known in
+// this run. Under "played", every game with a set that was played on this PC or has an unlock: the
+// played ones by their last play, newest first, then the others in shelf order.
+Recent recent(const std::vector<Owned>& games, const std::string& since, size_t max = 300);
 
 // --- Almost there: games at least half done and not mastered, fewest left first
 
@@ -82,9 +85,10 @@ struct Plaque {
     int game = -1;
     Ribbon level = Ribbon::None; // the furthest it came
     Ribbon now = Ribbon::None;   // its ribbon now (lower after a set update re-opened it)
-    std::string at;              // the day it was reached when known ("" not known)
+    std::string at;              // the day it was reached, only when this run's times show it ("" not known)
     int reopened = 0;            // achievements left since a set update re-opened it (the "+n new")
 };
+// Mastered, then completed, then beaten; each by the last play on this PC (newest first), then shelf order.
 std::vector<Plaque> hall_of_fame(const std::vector<Owned>& games);
 
 // --- the card's side column
@@ -197,7 +201,8 @@ private:
 // --- what the card shows, worked out once per change
 
 // The held lists as one number: it changes when a list, an unlock, a hardcore flag, a date, a set
-// update or the lists' place in memory changes. One pass over the lists, nothing allocated.
+// update or the lists' place in memory changes (unlock times are not in the lists: the caller mixes
+// in RunDates::version()). One pass over the lists, nothing allocated.
 uint64_t progress_stamp(const std::vector<GameProgress>& held);
 
 // The held lists by game id and ROM hash (one look-up per game instead of a walk of every list).
@@ -215,7 +220,6 @@ private:
 // keeps each achievement's folded words, so typing folds only the query.
 struct Derived {
     Recent recent;
-    int week = 0;
     std::vector<Almost> almost;
     std::vector<MissRow> miss;
     std::vector<Plaque> hall;
@@ -227,8 +231,8 @@ struct Derived {
 class CardCache {
 public:
     // `owned` points into the held lists: give a new `stamp` whenever they or `owned` change.
-    const Derived& get(const std::vector<Owned>& owned, uint64_t stamp, const std::string& today, bool earlier_open,
-                       const std::string& query, const std::vector<std::string>& console_order);
+    const Derived& get(const std::vector<Owned>& owned, uint64_t stamp, const std::string& since, const std::string& query,
+                       const std::vector<std::string>& console_order);
     void clear() { m_ok = false; }
     int builds() const { return m_builds; }        // whole rebuilds
     int search_builds() const { return m_searches; } // searches run (the query or the lists changed)
@@ -242,8 +246,7 @@ private:
     std::vector<Folded> m_folded;
     bool m_ok = false, m_searched = false;
     uint64_t m_stamp = 0;
-    std::string m_today, m_query;
-    bool m_earlier = false;
+    std::string m_since, m_query;
     int m_builds = 0, m_searches = 0;
 };
 
