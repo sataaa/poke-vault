@@ -40,6 +40,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "app/Catalogue.hpp"
@@ -4665,6 +4666,378 @@ static void test_session_saves_first() {
     s.close();
 }
 
+// library.json that cannot be written: every write after the first `ok_first` fails.
+static app::MetadataWriter metadata_failing_after(int ok_first, std::shared_ptr<int> calls = std::make_shared<int>(0)) {
+    return [ok_first, calls](const fs::path& file, const std::string& text, std::string* err) {
+        if ((*calls)++ < ok_first) return platform::write_text_atomic(file, text, err);
+        if (err) *err = "the disk is full";
+        return false;
+    };
+}
+
+// A game starts only once its saves are locked in library.json, one save as well as several.
+static void test_locks_not_recorded() {
+    {
+        app::DataPaths paths{fresh_dir("locks-one")};
+        app::SaveLibrary lib(paths);
+        std::string err;
+        lib.load(&err);
+        lib.set_installed({fake_game("pokeblue")});
+        const std::vector<uint8_t> bytes = make_sram(kRed, 2, 1, 1, 1);
+        write_bytes(lib.canonical_path("pokeblue"), bytes);
+        const std::string library = platform::read_text(paths.library());
+        const std::vector<app::SaveUse> uses = {{"pokeblue", paths.sessions() / "pokeblue-1" / "saves" / "pokeblue.srm", 0}};
+        lib.set_metadata_writer(metadata_failing_after(0));
+        app::SessionSaves s(lib, "pokeblue-1", uses);
+        CHECK(s.open() == app::SessionSaves::Open::Failed);
+        CHECK(s.locks_not_recorded());
+        CHECK(!s.is_open());
+        CHECK(s.problem_save().empty());
+        CHECK(s.error().find("the disk is full") != std::string::npos);
+        s.close();
+        CHECK(!lib.is_locked("pokeblue"));
+        CHECK(!lib.acquire("pokeblue", "pokeblue-1", uses[0].working));
+        CHECK(!lib.is_locked("pokeblue"));
+        CHECK(platform::read_text(paths.library()) == library);
+        CHECK(platform::read_bytes(lib.canonical_path("pokeblue")) == bytes);
+        CHECK(!fs::exists(uses[0].working));
+        CHECK(lib.list_backups("pokeblue").empty());
+        {
+            app::SaveLibrary again(paths);
+            CHECK(again.load(&err).empty());
+            CHECK(!again.is_locked("pokeblue"));
+        }
+        // Once library.json can be written again, the same start works.
+        lib.set_metadata_writer({});
+        app::SessionSaves retry(lib, "pokeblue-1", uses);
+        CHECK(retry.open() == app::SessionSaves::Open::Ok);
+        CHECK(lib.is_locked("pokeblue"));
+        CHECK(platform::read_bytes(uses[0].working) == bytes);
+        CHECK(platform::read_text(paths.library()).find("pokeblue-1") != std::string::npos);
+        retry.close();
+        CHECK(!lib.is_locked("pokeblue"));
+    }
+    for (size_t n : {2, 5}) {
+        PakRig r("locks-several");
+        r.uses.resize(n);
+        const std::string library = platform::read_text(r.paths.library());
+        r.lib.set_metadata_writer(metadata_failing_after(0));
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Failed);
+        CHECK(s.locks_not_recorded());
+        CHECK(s.problem_save().empty());
+        s.close();
+        CHECK(!r.any_locked());
+        CHECK(r.library_unchanged());
+        CHECK(platform::read_text(r.paths.library()) == library);
+        for (const auto& u : r.uses) CHECK(!fs::exists(u.working));
+        r.lib.set_metadata_writer({});
+        app::SessionSaves retry(r.lib, "pokestadium-1", r.uses);
+        CHECK(retry.open() == app::SessionSaves::Open::Ok);
+        retry.close();
+        CHECK(!r.any_locked());
+    }
+}
+
+// A save in use and a save that is not there are told apart.
+static void test_locks_contention() {
+    app::DataPaths paths{fresh_dir("locks-contention")};
+    app::SaveLibrary lib(paths);
+    std::string err, refused, second;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 1, 1, 1, 1));
+    CHECK(lib.create_save("pokered", &second, &err) == app::SaveEdit::Ok);
+    const fs::path w = paths.sessions() / "w.sav";
+    CHECK(lib.acquire("pokered", "pokered-1", w));
+    CHECK(lib.acquire_all({{"pokered", w, 0}}, "pokered-2", &refused, &err) == app::LockResult::InUse);
+    CHECK(refused == "pokered");
+    {
+        app::SessionSaves s(lib, "pokered-2", {{"pokered", w, 0}});
+        CHECK(s.open() == app::SessionSaves::Open::InUse);
+        CHECK(s.problem_save() == "pokered");
+        s.close();
+    }
+    CHECK(lib.is_locked("pokered")); // still the first game's
+    lib.release("pokered");
+    refused.clear();
+    CHECK(lib.acquire_all({{"pokered", w, 0}, {"nosuch", w, 0}}, "pokered-1", &refused, &err) == app::LockResult::NoSuchSave);
+    CHECK(refused == "nosuch");
+    CHECK(!lib.is_locked("pokered"));
+    {
+        app::SessionSaves s(lib, "pokered-1", {{"nosuch", w, 0}});
+        CHECK(s.open() == app::SessionSaves::Open::Failed);
+        CHECK(s.problem_save() == "nosuch");
+        CHECK(!s.error().empty());
+        s.close();
+    }
+    CHECK(lib.delete_save("pokered", &err) == app::SaveEdit::Ok);
+    app::SessionSaves s(lib, "pokered-1", {{"pokered", w, 0}});
+    CHECK(s.open() == app::SessionSaves::Open::Failed);
+    CHECK(s.problem_save() == "pokered");
+    s.close();
+    CHECK(!lib.is_locked("pokered"));
+}
+
+// What the host leaves on disk when it ends at one point of storing, and what two starts after it make of it.
+struct HostEnd {
+    std::string library;
+    std::map<fs::path, std::vector<uint8_t>> files;
+    void take(PakRig& r) {
+        library = platform::read_text(r.paths.library());
+        files.clear();
+        for (const auto& u : r.uses)
+            for (const fs::path& p : {r.lib.canonical_path(u.save_id), u.working}) {
+                bool ok = false;
+                std::vector<uint8_t> data = platform::read_bytes(p, &ok);
+                if (ok) files[p] = std::move(data);
+            }
+    }
+    void put_back(PakRig& r) const {
+        for (const auto& u : r.uses) {
+            fs::remove(u.working);
+            fs::remove(r.lib.canonical_path(u.save_id));
+        }
+        for (const auto& [p, data] : files) write_bytes(p, data);
+        write_file(r.paths.library(), library);
+    }
+};
+
+// Every save is all new or all old, and the copies that would make it new are kept somewhere.
+static std::string whole_set(PakRig& r, const std::map<std::string, std::vector<uint8_t>>& after) {
+    size_t now = 0, was = 0;
+    for (const auto& u : r.uses) {
+        const std::vector<uint8_t> data = platform::read_bytes(r.lib.canonical_path(u.save_id));
+        now += data == after.at(u.save_id);
+        was += data == r.before.at(u.save_id);
+    }
+    return now == r.uses.size() ? "new" : was == r.uses.size() ? "old" : "mixed";
+}
+
+static void reopen_twice(PakRig& r, const std::map<std::string, std::vector<uint8_t>>& after, const char* expect) {
+    std::string err;
+    for (int i = 0; i < 2; i++) {
+        app::SaveLibrary again(r.paths);
+        again.load(&err);
+        CHECK(whole_set(r, after) == expect);
+        for (const auto& u : r.uses) CHECK(!again.is_locked(u.save_id));
+        CHECK(platform::read_text(r.paths.library()).find("storing") == std::string::npos);
+    }
+}
+
+// library.json cannot say that the saves are being stored: not one file is replaced.
+static void test_store_marker_not_written() {
+    PakRig r("store-marker");
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    const auto after = r.play();
+    const std::string library = platform::read_text(r.paths.library());
+    r.lib.set_metadata_writer(metadata_failing_after(0));
+    int replaced = 0;
+    const auto res = r.lib.commit_all(r.uses, [&](const fs::path& target, std::string* err) {
+        replaced++;
+        return platform::replace_with_temporary(target, err);
+    });
+    CHECK(!res.ok);
+    CHECK(replaced == 0);
+    CHECK(res.error.find("the disk is full") != std::string::npos);
+    CHECK(res.not_restored.empty());
+    CHECK(r.library_unchanged());
+    CHECK(platform::read_text(r.paths.library()) == library);
+    for (const auto& u : r.uses) {
+        CHECK(platform::read_bytes(u.working) == after.at(u.save_id));
+        CHECK(r.lib.is_locked(u.save_id));
+    }
+    // Nothing is marked in memory either: once library.json can be written, the same store works.
+    r.lib.set_metadata_writer({});
+    CHECK(s.commit().ok);
+    CHECK(whole_set(r, after) == "new");
+    s.close();
+    CHECK(!r.any_locked());
+    CHECK(r.lib.list_quarantined("pokered").empty());
+}
+
+// The host ends after the first of the files was replaced: the next start finishes the set, and a
+// start after that changes nothing.
+static void test_store_interrupted_first() {
+    PakRig r("store-first");
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    const auto after = r.play();
+    HostEnd end;
+    int calls = 0;
+    const auto res = r.lib.commit_all(r.uses, [&](const fs::path& target, std::string* err) {
+        if (++calls == 2) end.take(r); // one replaced, four to go
+        return platform::replace_with_temporary(target, err);
+    });
+    CHECK(res.ok);
+    end.put_back(r);
+    CHECK(whole_set(r, after) == "mixed");
+    CHECK(end.library.find("storing") != std::string::npos);
+    reopen_twice(r, after, "new");
+    for (const auto& u : r.uses) CHECK(!fs::exists(u.working));
+
+    // The first start cannot write library.json: it stores the files and keeps the copies, and the
+    // next start stores the same copies again.
+    end.put_back(r);
+    {
+        app::SaveLibrary again(r.paths, metadata_failing_after(0));
+        std::string err;
+        again.load(&err);
+        CHECK(whole_set(r, after) == "new");
+        for (const auto& u : r.uses) CHECK(fs::exists(u.working));
+    }
+    CHECK(platform::read_text(r.paths.library()).find("storing") != std::string::npos);
+    reopen_twice(r, after, "new");
+}
+
+// A file cannot be put back after a failure: the set is stored again from the checked copies. When
+// that fails too, every save keeps its lock, its mark and its copy, and the next start finishes the set.
+static void test_store_rollback_failed() {
+    auto run = [](const char* name, const std::function<bool(int)>& fails) {
+        auto r = std::make_unique<PakRig>(name);
+        auto s = std::make_unique<app::SessionSaves>(r->lib, "pokestadium-1", r->uses);
+        CHECK(s->open() == app::SessionSaves::Open::Ok);
+        r->play();
+        int calls = 0;
+        auto res = r->lib.commit_all(r->uses, [&](const fs::path& target, std::string* err) {
+            if (fails(++calls)) {
+                if (err) *err = "in the way";
+                return false;
+            }
+            return platform::replace_with_temporary(target, err);
+        });
+        return std::make_tuple(std::move(r), std::move(s), res);
+    };
+    auto copies = [](PakRig& r) {
+        std::map<std::string, std::vector<uint8_t>> a;
+        for (const auto& u : r.uses) a[u.save_id] = platform::read_bytes(u.working);
+        return a;
+    };
+    {
+        // The third file fails and the second cannot be put back; storing them all again works.
+        auto [r, s, res] = run("store-rollback-forward", [](int call) { return call == 3 || call == 4; });
+        CHECK(res.ok);
+        CHECK(!res.waiting && res.not_restored.empty());
+        CHECK(whole_set(*r, copies(*r)) == "new");
+        CHECK(platform::read_text(r->paths.library()).find("storing") == std::string::npos);
+        s->close();
+        CHECK(!r->any_locked());
+    }
+    // From the third call on nothing can be replaced: half stored, and storing again fails too.
+    auto stuck = [](int call) { return call > 2; };
+    {
+        // The host ends now.
+        auto [r, s, res] = run("store-rollback-end", stuck);
+        CHECK(!res.ok && res.waiting);
+        CHECK((res.not_restored == std::vector<std::string>{"pokered", "pokestadium"}));
+        CHECK(platform::read_text(r->paths.library()).find("storing") != std::string::npos);
+        const auto after = copies(*r);
+        CHECK(whole_set(*r, after) == "mixed");
+        reopen_twice(*r, after, "new");
+        for (const auto& u : r->uses) CHECK(!fs::exists(u.working));
+    }
+    {
+        // The session goes on: no copy is set aside, every save keeps its lock, and a new game
+        // with one of them is told to wait for the next start.
+        auto [r, s, res] = run("store-rollback-session", stuck);
+        CHECK(res.waiting);
+        const auto after = copies(*r);
+        CHECK(s->waiting());
+        CHECK(s->set_aside().empty());
+        s->close();
+        for (const auto& u : r->uses) {
+            CHECK(r->lib.is_locked(u.save_id));
+            CHECK(r->lib.store_waiting(u.save_id));
+            CHECK(platform::read_bytes(u.working) == after.at(u.save_id));
+        }
+        CHECK(r->lib.store_waiting_in("pokestadium-1"));
+        CHECK(r->lib.list_quarantined("pokered").empty());
+        CHECK(platform::read_text(r->paths.library()).find("storing") != std::string::npos);
+        app::SessionSaves next(r->lib, "pokestadium-2", r->uses);
+        CHECK(next.open() == app::SessionSaves::Open::Failed);
+        CHECK(next.save_waiting());
+        CHECK(next.problem_save() == "pokestadium");
+        next.close();
+        std::string err;
+        CHECK(!app::clear_session_slot(r->lib, "pokestadium", "pokestadium-1", &err));
+        CHECK(fs::exists(r->uses[0].working));
+        r->lib.release("pokered");
+        CHECK(r->lib.is_locked("pokered"));
+        // The next start of the app finishes the set.
+        reopen_twice(*r, after, "new");
+    }
+}
+
+// Every file was put back, but the mark could not be cleared: the next start stores the whole set
+// from the copies, never leaving it mixed.
+static void test_store_mark_not_cleared() {
+    PakRig r("store-not-cleared");
+    app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+    CHECK(s.open() == app::SessionSaves::Open::Ok);
+    const auto after = r.play();
+    r.lib.set_metadata_writer(metadata_failing_after(1)); // the mark, then nothing
+    int calls = 0;
+    const auto res = r.lib.commit_all(r.uses, [&](const fs::path& target, std::string* err) {
+        if (++calls == 3) {
+            if (err) *err = "in the way";
+            return false;
+        }
+        return platform::replace_with_temporary(target, err);
+    });
+    CHECK(!res.ok);
+    CHECK(res.not_restored.empty());
+    CHECK(whole_set(r, after) == "old");
+    CHECK(platform::read_text(r.paths.library()).find("storing") != std::string::npos);
+    for (const auto& u : r.uses) CHECK(platform::read_bytes(u.working) == after.at(u.save_id));
+    reopen_twice(r, after, "new");
+}
+
+// The files are stored, but library.json cannot be written after them: stored all the same.
+static void test_store_metadata_pending() {
+    {
+        PakRig r("store-pending");
+        app::SessionSaves s(r.lib, "pokestadium-1", r.uses);
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        const auto after = r.play();
+        r.lib.set_metadata_writer(metadata_failing_after(1)); // the mark, then nothing
+        const auto res = s.commit();
+        CHECK(res.ok);
+        CHECK(res.metadata_pending);
+        CHECK(res.metadata_error.find("the disk is full") != std::string::npos);
+        CHECK(whole_set(r, after) == "new");
+        CHECK(platform::read_text(r.paths.library()).find("storing") != std::string::npos);
+        // The host ends with the copies still there: the next starts store the same bytes again.
+        HostEnd end;
+        end.take(r);
+        reopen_twice(r, after, "new");
+        // Or the session goes on and gives the saves back: nothing is set aside.
+        end.put_back(r);
+        s.close();
+        CHECK(!r.any_locked());
+        CHECK(r.lib.list_quarantined("pokered").empty());
+    }
+    {
+        // One save: no mark, the files stored, the record of it not written.
+        app::DataPaths paths{fresh_dir("store-pending-one")};
+        app::SaveLibrary lib(paths);
+        std::string err;
+        lib.load(&err);
+        lib.set_installed({fake_game("pokeblue")});
+        write_bytes(lib.canonical_path("pokeblue"), make_sram(kRed, 2, 1, 1, 1));
+        const fs::path w = paths.sessions() / "pokeblue-1" / "saves" / "pokeblue.srm";
+        app::SessionSaves s(lib, "pokeblue-1", {{"pokeblue", w, 0}});
+        CHECK(s.open() == app::SessionSaves::Open::Ok);
+        const std::vector<uint8_t> played = make_sram(kAsh, 3, 1, 1, 1);
+        write_bytes(w, played);
+        lib.set_metadata_writer(metadata_failing_after(0));
+        const auto res = s.commit();
+        CHECK(res.ok && res.metadata_pending);
+        CHECK(platform::read_bytes(lib.canonical_path("pokeblue")) == played);
+        s.close();
+    }
+}
+
 static void test_pak_offered() {
     using app::pak::CartState;
     app::DataPaths paths{fresh_dir("pak-offered")};
@@ -5415,6 +5788,13 @@ int main(int argc, char** argv) {
         {"session_saves_recover", test_session_saves_recover},
         {"session_saves_interrupted", test_session_saves_interrupted},
         {"session_saves_first", test_session_saves_first},
+        {"locks_not_recorded", test_locks_not_recorded},
+        {"locks_contention", test_locks_contention},
+        {"store_marker_not_written", test_store_marker_not_written},
+        {"store_interrupted_first", test_store_interrupted_first},
+        {"store_rollback_failed", test_store_rollback_failed},
+        {"store_mark_not_cleared", test_store_mark_not_cleared},
+        {"store_metadata_pending", test_store_metadata_pending},
         {"pak_offered", test_pak_offered},
         {"pak_picker", test_pak_picker},
         {"n64_stage", test_n64_stage},
@@ -5540,6 +5920,7 @@ int main(int argc, char** argv) {
         {"dolphin_account", dolphin_tests::test_dolphin_account},
         {"memory_card_files", dolphin_tests::test_memory_card_files},
         {"memory_card_adoption", dolphin_tests::test_memory_card_adoption},
+        {"slot_keeps_every_card", dolphin_tests::test_slot_keeps_every_card},
         {"dolphin_endings", dolphin_tests::test_dolphin_endings},
         {"box_warning_and_gba_place", dolphin_tests::test_box_warning_and_gba_place},
         {"memory_card_import_export", dolphin_tests::test_memory_card_import_export},

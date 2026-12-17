@@ -1169,6 +1169,8 @@ String HostApp::outcome_details(const app::SessionOutcome& o) const {
     case P::RomMissing: lines << fill(tr(Str::ProbRomMissing), tech); break;
     case P::SaveInUse: lines << fill(tr(Str::ProbSaveInUse), tech); break;
     case P::SavePrepareFailed: lines << fill(tr(Str::ProbSavePrepare), tech); break;
+    case P::SaveNotRecorded: lines << fill(tr(Str::ProbSaveNotRecorded), tech); break;
+    case P::SaveWaiting: lines << fill(tr(Str::ProbSaveWaiting), tech); break;
     case P::SpawnFailed: lines << fill(tr(Str::ProbSpawn), tech); break;
     case P::NoConnect: lines << fill(tr(Str::ProbNoConnect), tech); break;
     case P::Exited: lines << tr(Str::ProbExited); break;
@@ -1179,6 +1181,7 @@ String HostApp::outcome_details(const app::SessionOutcome& o) const {
     if (o.has_exit_code) lines << fill(tr(Str::DetExitCode), exit_code_label(o.exit_code));
     if (!o.commit_error.empty()) lines << fill(tr(Str::DetCommit), u8(o.commit_error));
     if (!o.backup_error.empty()) lines << fill(tr(Str::DetBackup), u8(o.backup_error));
+    if (o.store_waiting) lines << tr(Str::DetStoreWaiting);
     for (const std::string& id : o.not_restored)
         lines << tr(Str::DetNotRestored).replaced(U"{0}", u8(id)).replaced(U"{1}", u8(path_utf8(m_library->backups_dir(id))));
     if (o.set_aside.size() == 1) lines << fill(tr(Str::DetSetAside), u8(path_utf8(o.set_aside[0].file)));

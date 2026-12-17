@@ -130,7 +130,27 @@ struct CommitResult {
     std::string failed_save;                // the save that stopped it
     std::string error;
     std::vector<std::string> not_restored;  // saves that kept their new bytes although the whole failed
+    // Every file was stored, but library.json could not be written afterwards (see metadata_error).
+    // The saves are stored all the same; the next start stores the same copies again if it finds
+    // them still marked as being stored.
+    bool metadata_pending = false;
+    std::string metadata_error;
+    // The files were left half stored and could not be stored again: the saves keep their locks
+    // and their working copies, and the next start finishes the set.
+    bool waiting = false;
 };
+
+// Result of locking the saves of a session.
+enum class LockResult {
+    Ok,
+    InUse,       // another game holds one of them, or one is named twice
+    NoSuchSave,  // one has no record, or was deleted
+    NotRecorded, // library.json could not be written, so nothing is locked (see err)
+    Waiting,     // one was left half stored and waits for the next start to finish it
+};
+
+// Writes library.json: the file and its whole text. Returns false with err set when it cannot.
+using MetadataWriter = std::function<bool(const fs::path& file, const std::string& text, std::string* err)>;
 
 class Json;
 
@@ -138,13 +158,15 @@ struct SaveLock {
     std::string instance_id;
     std::string working; // UTF-8 path of the session working copy
     bool storing = false; // it is being stored together with the others of its session
+    bool waiting = false; // (not on disk) left half stored: kept until the next start finishes it
 };
 
 class SaveLibrary {
 public:
     static constexpr int kBackupsKept = 10;
 
-    explicit SaveLibrary(DataPaths paths);
+    // `write_metadata` writes library.json; by default atomically, through a temporary file.
+    explicit SaveLibrary(DataPaths paths, MetadataWriter write_metadata = {});
 
     // Loads library.json. Locks still present belong to a host that did not
     // shut down cleanly: their working copies are quarantined (never
@@ -229,14 +251,20 @@ public:
     // save) and removes it from quarantine/.
     SaveEdit recover_quarantined(const fs::path& dir, std::string* new_id, std::string* err);
 
+    // Locks one save: true only when it is locked and the lock is in library.json.
     bool acquire(const std::string& save_id, const std::string& instance_id, const fs::path& working);
-    // Locks every save or none, with one write of library.json. `refused` gets the save that
-    // is not free, or stays empty when library.json could not be written (see err).
-    bool acquire_all(const std::vector<SaveUse>& uses, const std::string& instance_id, std::string* refused,
-                     std::string* err);
+    // Locks every save or none, with one write of library.json. A lock that is not on disk is no
+    // lock: a host that ended early would not find its working copy again. `refused` gets the save
+    // that is in use or missing, and stays empty when library.json could not be written (see err).
+    LockResult acquire_all(const std::vector<SaveUse>& uses, const std::string& instance_id, std::string* refused,
+                           std::string* err);
+    // Gives saves back. A save left half stored (see commit_all) keeps its lock until the next start.
     void release(const std::string& save_id);
     void release_all(const std::vector<SaveUse>& uses);
     bool is_locked(const std::string& save_id) const;
+    // A save, or any save of a session, left half stored and waiting for the next start.
+    bool store_waiting(const std::string& save_id) const;
+    bool store_waiting_in(const std::string& instance_id) const;
 
     // Puts a copy of the canonical save at `working`. With no canonical save,
     // makes sure no file is there, so the game starts fresh. A Gen 2 save is
@@ -254,6 +282,10 @@ public:
     // The same for every save of a session, all or none: a trade changes two of them. Nothing is
     // written before every copy was read and checked, and no save keeps new bytes when one fails.
     // A copy from a Transfer Pak must be there and be a whole Gen 1 save with a good checksum.
+    // Two or more files are replaced only once library.json says they are being stored; when that
+    // cannot be written, nothing is replaced. When a file could not be put back after a failure
+    // (not_restored), the whole set is stored again from the checked copies; when that fails too,
+    // the mark and the locks stay (waiting) and the next start finishes the set.
     CommitResult commit_all(const std::vector<SaveUse>& uses,
                             const platform::ReplaceStep& replace = platform::replace_with_temporary);
     // Moves the working copy aside, under quarantine/; the canonical save is untouched.
@@ -276,10 +308,16 @@ public:
 
     // The Unix time the clock conversions use (the system clock unless set, for tests).
     void set_unix_clock(std::function<int64_t()> now) { m_now = std::move(now); }
+    // Changes how library.json is written (tests make it fail). Empty: the default.
+    void set_metadata_writer(MetadataWriter write_metadata) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_write_metadata = std::move(write_metadata);
+    }
     int64_t unix_now() const;
 
 private:
     bool persist_locked(std::string* err = nullptr);
+    bool release_locked(const std::string& save_id);
     fs::path canonical_locked(const SaveRecord& r) const;
     fs::path backups_dir_locked(const std::string& save_id) const;
     bool read_working_copy(const SaveRecord& r, const SaveUse& use, bool must_exist, std::vector<uint8_t>* data,
@@ -307,6 +345,7 @@ private:
     std::map<std::string, SaveLock> m_locks;         // save id -> lock
     std::atomic<uint64_t> m_revision{1};
     std::function<int64_t()> m_now;
+    MetadataWriter m_write_metadata;
 };
 
 } // namespace pv::app

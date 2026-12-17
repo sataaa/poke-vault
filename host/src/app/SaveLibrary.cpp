@@ -17,7 +17,8 @@ namespace pv::app {
 using platform::path_from_utf8;
 using platform::path_utf8;
 
-SaveLibrary::SaveLibrary(DataPaths paths) : m_paths(std::move(paths)) {}
+SaveLibrary::SaveLibrary(DataPaths paths, MetadataWriter write_metadata)
+    : m_paths(std::move(paths)), m_write_metadata(std::move(write_metadata)) {}
 
 int64_t SaveLibrary::unix_now() const { return m_now ? m_now() : (int64_t)std::time(nullptr); }
 
@@ -289,7 +290,11 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         PV_LOG("stale lock on save '%s' (instance %s): working copy %s", save_id.c_str(), instance.c_str(),
                q.empty() ? (qerr.empty() ? "absent" : qerr.c_str()) : ("quarantined at " + path_utf8(q)).c_str());
     }
-    if (j["locks"].size() > 0) persist_locked();
+    // The copies of a finished set go only once library.json no longer names them: until then the
+    // next start stores the same copies again.
+    if (j["locks"].size() > 0 && persist_locked()) {
+        for (const std::string& id : stored) fs::remove(path_from_utf8(j["locks"][id]["working"].as_string()), ec);
+    }
     fold_old_clocks_locked();
     touch();
     return quarantined;
@@ -338,11 +343,7 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
     const platform::FilesWritten w = platform::write_files_together(changes);
     PV_LOG("storing the saves of the last session was interrupted: %s", w.ok ? "finished now" : w.error.c_str());
     if (!w.ok) return {};
-    std::error_code ec;
-    for (const std::string& id : ids) {
-        m_saves[id].last_played = platform::timestamp_human();
-        fs::remove(path_from_utf8(locks[id]["working"].as_string()), ec);
-    }
+    for (const std::string& id : ids) m_saves[id].last_played = platform::timestamp_human();
     return ids;
 }
 
@@ -490,42 +491,68 @@ bool SaveLibrary::has_save_data(const std::string& save_id) const {
 }
 
 bool SaveLibrary::acquire(const std::string& save_id, const std::string& instance_id, const fs::path& working) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_saves.find(save_id);
-    if (it == m_saves.end() || it->second.deleted || m_locks.count(save_id)) return false;
-    m_locks[save_id] = SaveLock{instance_id, path_utf8(working)};
-    persist_locked();
-    return true;
+    return acquire_all({SaveUse{save_id, working, 0}}, instance_id, nullptr, nullptr) == LockResult::Ok;
 }
 
-bool SaveLibrary::acquire_all(const std::vector<SaveUse>& uses, const std::string& instance_id, std::string* refused,
-                              std::string* err) {
+LockResult SaveLibrary::acquire_all(const std::vector<SaveUse>& uses, const std::string& instance_id,
+                                    std::string* refused, std::string* err) {
     std::lock_guard<std::mutex> lock(m_mutex);
     std::set<std::string> ids;
     for (const SaveUse& u : uses) {
         auto it = m_saves.find(u.save_id);
-        if (it != m_saves.end() && !it->second.deleted && !m_locks.count(u.save_id) && ids.insert(u.save_id).second) continue;
+        const bool missing = it == m_saves.end() || it->second.deleted;
+        if (!missing && !m_locks.count(u.save_id) && ids.insert(u.save_id).second) continue;
         if (refused) *refused = u.save_id;
-        if (err) *err = "save '" + u.save_id + "' is not free";
-        return false;
+        const auto held = m_locks.find(u.save_id);
+        if (!missing && held != m_locks.end() && held->second.waiting) {
+            if (err) *err = "save '" + u.save_id + "' waits to finish storing at the next start";
+            return LockResult::Waiting;
+        }
+        if (err) *err = "save '" + u.save_id + (missing ? "' does not exist" : "' is not free");
+        return missing ? LockResult::NoSuchSave : LockResult::InUse;
     }
     for (const SaveUse& u : uses) m_locks[u.save_id] = SaveLock{instance_id, path_utf8(u.working)};
     // Without the locks on disk, a host that ends early would not find the copies again.
-    if (persist_locked(err)) return true;
+    std::string why;
+    if (persist_locked(&why)) return LockResult::Ok;
     for (const SaveUse& u : uses) m_locks.erase(u.save_id);
+    if (refused) refused->clear();
+    if (err) *err = why.empty() ? "library.json could not be written" : why;
+    return LockResult::NotRecorded;
+}
+
+// A save whose set of files was left half stored keeps its lock (and its mark on disk) until the
+// next start finishes the set from the working copies.
+bool SaveLibrary::release_locked(const std::string& save_id) {
+    auto it = m_locks.find(save_id);
+    if (it == m_locks.end() || it->second.waiting) return false;
+    m_locks.erase(it);
+    return true;
+}
+
+bool SaveLibrary::store_waiting(const std::string& save_id) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_locks.find(save_id);
+    return it != m_locks.end() && it->second.waiting;
+}
+
+bool SaveLibrary::store_waiting_in(const std::string& instance_id) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const auto& [id, l] : m_locks)
+        if (l.waiting && l.instance_id == instance_id) return true;
     return false;
 }
 
 void SaveLibrary::release_all(const std::vector<SaveUse>& uses) {
     std::lock_guard<std::mutex> lock(m_mutex);
     size_t released = 0;
-    for (const SaveUse& u : uses) released += m_locks.erase(u.save_id);
+    for (const SaveUse& u : uses) released += release_locked(u.save_id);
     if (released) persist_locked();
 }
 
 void SaveLibrary::release(const std::string& save_id) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_locks.erase(save_id)) persist_locked();
+    if (release_locked(save_id)) persist_locked();
 }
 
 bool SaveLibrary::is_locked(const std::string& save_id) const {
@@ -714,18 +741,47 @@ CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const pla
         ids.push_back(u.save_id);
     }
     if (changes.empty()) return out;
-    // Several files cannot be replaced in one step. Until all are, library.json says so, see finish_storing_locked().
-    auto mark = [&](bool storing) {
-        if (ids.size() < 2) return;
+    // Several files cannot be replaced in one step. Until all are, library.json says so, see
+    // finish_storing_locked(): a host that ends between two replacements finishes them at its next
+    // start. Without that mark on disk nothing is replaced.
+    auto mark = [&](bool storing, std::string* err) {
+        if (ids.size() < 2) return true;
         std::lock_guard<std::mutex> lock(m_mutex);
         for (const std::string& id : ids)
             if (auto it = m_locks.find(id); it != m_locks.end()) it->second.storing = storing;
-        persist_locked();
+        if (persist_locked(err)) return true;
+        if (storing) // as it was before: nothing is being stored
+            for (const std::string& id : ids)
+                if (auto it = m_locks.find(id); it != m_locks.end()) it->second.storing = false;
+        return false;
     };
-    mark(true);
-    const platform::FilesWritten w = platform::write_files_together(changes, replace);
+    if (std::string why; !mark(true, &why)) {
+        PV_LOG("saves of the session not stored: library.json could not be marked: %s", why.c_str());
+        return fail(ids[0], "library.json could not be written, so no save was stored: " + why);
+    }
+    platform::FilesWritten w = platform::write_files_together(changes, replace);
+    if (!w.ok && !w.not_restored.empty()) {
+        // Some files are new, some old. Every copy passed its checks: storing them all again
+        // finishes the set.
+        PV_LOG("saves of the session left half stored (%zu could not be put back): storing them again", w.not_restored.size());
+        const platform::FilesWritten again = platform::write_files_together(changes, replace);
+        if (again.ok) w = again;
+    }
     if (!w.ok) {
-        mark(false);
+        if (w.not_restored.empty()) {
+            // Every file is as it was. Should the mark stay on disk, the next start stores the
+            // whole set from the working copies, which is whole too.
+            if (std::string why; !mark(false, &why))
+                PV_LOG("saves of the session put back, but library.json still marks them as being stored: %s", why.c_str());
+        } else {
+            // Still half stored: every save of the set keeps its lock and its mark, and its working
+            // copy stays, so the next start finishes the set.
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (const std::string& id : ids)
+                if (auto it = m_locks.find(id); it != m_locks.end()) it->second.waiting = true;
+            out.waiting = true;
+            PV_LOG("saves of the session left half stored: they finish storing at the next start");
+        }
         for (int i : w.not_restored) out.not_restored.push_back(ids[(size_t)i]);
         if (!w.not_restored.empty()) touch();
         return fail(ids[(size_t)w.failed], w.error);
@@ -737,7 +793,13 @@ CommitResult SaveLibrary::commit_all(const std::vector<SaveUse>& uses, const pla
         if (auto it = m_saves.find(id); it != m_saves.end()) it->second.last_played = platform::timestamp_human();
     for (const std::string& id : ids)
         if (auto it = m_locks.find(id); it != m_locks.end()) it->second.storing = false;
-    persist_locked();
+    // The files are stored either way. A mark left on disk only makes the next start store the
+    // same copies again.
+    if (std::string why; !persist_locked(&why)) {
+        out.metadata_pending = true;
+        out.metadata_error = why;
+        PV_LOG("saves of the session stored, but library.json not updated: %s", why.c_str());
+    }
     touch();
     return out;
 }
@@ -1780,7 +1842,9 @@ bool SaveLibrary::persist_locked(std::string* err) {
     }
     j.set("locks", locks);
     std::string e;
-    bool ok = platform::write_text_atomic(m_paths.library(), j.dump(), &e);
+    bool ok = m_write_metadata ? m_write_metadata(m_paths.library(), j.dump(), &e)
+                               : platform::write_text_atomic(m_paths.library(), j.dump(), &e);
+    if (!ok && e.empty()) e = "cannot write " + path_utf8(m_paths.library());
     if (!ok) PV_LOG("cannot write library.json: %s", e.c_str());
     if (err) *err = e;
     return ok;
