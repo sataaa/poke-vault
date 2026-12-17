@@ -130,7 +130,8 @@ inline void test_shipped_game_routes() {
     }
 }
 
-// Sets the games of the process for one test, and the shipped ones back after it.
+// Sets the games of the process (their save layouts and cables) for one test, and the shipped ones
+// back after it; the test runner restores them after every test as well.
 struct GameDefinitionsFor {
     explicit GameDefinitionsFor(const std::vector<app::CatalogGame>& games) { app::use_game_definitions(games); }
     ~GameDefinitionsFor() { app::use_game_definitions(app::parse_games_json(platform::read_text(games_json_path), nullptr)); }

@@ -171,7 +171,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
         std::vector<app::ScreenShape> shapes;
         for (const auto& h : m_hh) shapes.push_back(target_shape(*h)); // a partner restarting for the cable: a Game Boy
         // Its shape: a Game Boy Advance, or Red and Blue as a Super Game Boy when they start on mGBA.
-        const bool as_sgb = !g.game.gba() && !link && app::core_for_start(g.game, cable, sgb_allowed()).super_game_boy;
+        const bool as_sgb = !g.game.gba() && !link && launch_plan(index, launch_request(cable, link)).super_game_boy;
         shapes.push_back(g.game.gba() ? app::ScreenShape::GameBoyAdvance : app::game_boy_shape(as_sgb, m_cfg.sgb_border));
         // Should the stage still differ once it settles, place_game_windows sizes the window to the
         // screen drawn then.
@@ -181,7 +181,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
     std::vector<int> taken;
     for (const auto& h : m_hh) taken.push_back(h->controller_index);
     const int slot = app::free_controller_slot(taken);
-    app::CoreChoice chosen;
+    app::LaunchPlan chosen;
     auto session = make_session(index, std::move(paks), cable, place, slot, m_next_serial, &chosen, link);
     if (!session) return false;
     auto h = std::make_unique<Handheld>();
@@ -191,7 +191,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
     h->sgb_border = m_cfg.sgb_border; // as it starts; a change in Settings reaches the next start
     // Started connected on Gambatte, where it would otherwise be a Super Game Boy: an unplug offers it
     // the way back as well, not only the partner that restarted for the cable.
-    h->from_sgb = !link && app::on_gambatte_for_cable(g.game, cable, sgb_allowed());
+    h->from_sgb = chosen.from_sgb;
     h->link_core = app::is_link_core(chosen.core); // a cart started connected: on gpSP from its first frame
     if (m_runtime) h->controller_index = slot;
     h->session = std::move(session);
@@ -218,7 +218,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
 }
 
 std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::PakCart> paks, bool cable, app::StageSlot place,
-                                                    int controller_index, uint64 link_id, app::CoreChoice* chosen,
+                                                    int controller_index, uint64 link_id, app::LaunchPlan* chosen,
                                                     const LinkStart* link) {
     const app::InstalledGame& g = m_games[index];
     const std::string save_id = m_library->cartridge_save(g.game.id);
@@ -230,18 +230,13 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     }
     // Red and Blue with no cable: mGBA as a Super Game Boy; with one, and every other game: its own core.
     // A linked Game Boy Advance game: the link core, as host or client.
-    const bool linked = link && link->role != app::NetplayRole::None && app::gen3_link_game(g.game.id);
-    const app::CoreChoice choice = linked ? app::CoreChoice{app::kLinkCore, false} : app::core_for_start(g.game, cable, sgb_allowed());
+    const app::LaunchPlan choice = launch_plan(index, launch_request(cable, link));
     if (chosen) *chosen = choice;
     app::SessionSettings s;
     s.game = g;
-    s.game.game.core = choice.core;
-    s.super_game_boy = choice.super_game_boy;
+    s.use_plan(choice);
     s.sgb_border = m_cfg.sgb_border;
-    if (linked) {
-        s.netplay = link->role;
-        s.netplay_port = link->port;
-    }
+    if (choice.netplay != app::NetplayRole::None) s.netplay_port = link->port;
     s.save_id = save_id;
     s.paks = std::move(paks);
     s.volume = 0; // fades in as it takes focus
@@ -329,7 +324,7 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
         rt.account_live = m_ra_live;
         // Never hardcore on the link core (achievements are off there); a save that was played
         // linked plays in hardcore on mGBA again, as the player chose.
-        if (rt.account && rt.account->achievements()) rt.account->hardcore = app::session_hardcore(rt.account->hardcore, linked);
+        if (rt.account && rt.account->achievements()) rt.account->hardcore = app::session_hardcore(rt.account->hardcore, choice.on_link_core);
         s.runtime = rt;
         const app::GameGain gain = app::game_gain(1.0, m_cfg.app_volume, m_opts.mute); // a new game takes focus
         s.volume = m_cfg.app_volume;
@@ -340,6 +335,21 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.link_id = link_id;
     s.relay = &m_relay;
     return std::make_unique<app::Session>(*m_library, s);
+}
+
+app::LaunchRequest HostApp::launch_request(bool cable, const LinkStart* link) const {
+    return app::launch_request(cable, link != nullptr, link ? link->role : app::NetplayRole::None);
+}
+
+app::LaunchSettings HostApp::launch_settings() const {
+    app::LaunchSettings s;
+    s.sgb_allowed = sgb_allowed();
+    s.signed_in = catch_signed_in();
+    return s;
+}
+
+app::LaunchPlan HostApp::launch_plan(int index, const app::LaunchRequest& request, const app::LaunchSave& save) const {
+    return app::plan_launch(m_games[index].game, request, launch_settings(), save);
 }
 
 void HostApp::request_turn_off(Handheld& h) {
@@ -1678,7 +1688,7 @@ String HostApp::handheld_name(uint64 serial) const {
 // first: its partner restarts on gpSP for the link.
 void HostApp::start_connected(int index) {
     const uint64 partner = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
-    if (index >= 0 && index < (int)m_games.size() && app::gen3_link_game(m_games[index].game.id))
+    if (index >= 0 && index < (int)m_games.size() && m_games[index].game.cable == app::LinkCable::GameBoyAdvance)
         return ask_gen3_start(partner, index);
     if (partner && ask_catch_warning(partner, 0, index)) return; // Blue or Silver, signed in: told first
     if (const Handheld* p = handheld_by_serial(partner); p && app::start_connected_asks_first(cable_side(*p)))
@@ -1692,7 +1702,7 @@ void HostApp::start_connected(int index) {
 void HostApp::connect_cable(uint64 a, uint64 b) {
     // A Game Boy Advance game links only with another, on the link core (both restart, after a yes).
     for (uint64 s : {a, b})
-        if (const Handheld* h = handheld_by_serial(s); h && h->game >= 0 && app::gen3_link_game(m_games[h->game].game.id))
+        if (const Handheld* h = handheld_by_serial(s); h && h->game >= 0 && m_games[h->game].game.cable == app::LinkCable::GameBoyAdvance)
             return ask_gen3_link(a, b);
     if (ask_catch_warning(a, b, -1)) return; // Blue or Silver, signed in: told first
     for (uint64 s : {a, b})
@@ -2090,7 +2100,7 @@ bool HostApp::cart_menu_connect(int game, bool* link, String* note) const {
     const bool replace = gb && stadium() != nullptr;
     // The Game Boy games, and the Game Boy Advance games, can also start joined to the focused game
     // (one of their own family).
-    *link = (app::runtime_link_game(g.game.id) || app::gen3_link_game(g.game.id)) && !replace;
+    *link = g.game.cable != app::LinkCable::None && !replace;
     const Handheld* fh = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus].get() : nullptr;
     note->clear();
     if (m_pending.waiting()) *note = tr(Str::StartWaiting);
@@ -2106,7 +2116,7 @@ String HostApp::drop_refusal(int game, int over) const {
     const auto& g = m_games[game];
     const bool gb = g.game.handheld();
     const bool replace = gb && stadium() != nullptr;
-    const bool cable = (app::runtime_link_game(g.game.id) || app::gen3_link_game(g.game.id)) && !replace;
+    const bool cable = g.game.cable != app::LinkCable::None && !replace;
     if (!gb) return tr(Str::StadiumRunsAlone);
     if (cable) return link_refusal_note(game, m_hh[over].get());
     return fill(tr(Str::FocusNoCable), u8(app::cart_label(g.game.title).name));
@@ -2125,7 +2135,7 @@ String HostApp::link_refusal_note(int game, const Handheld* target) const {
     if (refusal == app::LinkRefusal::OtherFamily) return tr(Str::Gen3OnlyGen3);
     // A Game Boy Advance cart beside a Game Boy Advance game: the link's own rules say why not
     // (gpSP missing, no block rule, a link already made or under way).
-    if (target && app::gen3_link_game(g.game.id) &&
+    if (target && g.game.cable == app::LinkCable::GameBoyAdvance &&
         (refusal == app::LinkRefusal::None || refusal == app::LinkRefusal::FocusNotLinkable)) {
         // Still starting, or turning off: that first (its block rule is not known before it runs).
         if (!target->session || target->session->phase() != app::SessionPhase::Running || target->session->turn_off_requested())

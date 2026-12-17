@@ -91,6 +91,10 @@ struct ConsoleInfo {
     bool clear = false;
 };
 
+// The cable a game links over (games.json "cable"): the Game Boy cable (Gambatte's, through the
+// app's relay), the Game Boy Advance cable (gpSP's, through RetroArch's netplay on this PC), or none.
+enum class LinkCable { None, GameBoy, GameBoyAdvance };
+
 struct CatalogGame {
     std::string id, title;
     std::string short_name; // games.json "short": the name on a small label or a spine, when the title's is too long
@@ -104,8 +108,13 @@ struct CatalogGame {
     std::vector<std::string> transfer_pak_games; // games whose cartridge its Transfer Pak takes
     uint64_t own_save_size = 0;                  // its own save (Nintendo 64), 0: none
     // A Super Game Boy enhanced cartridge that starts on mGBA in Super Game Boy mode when no
-    // cable is plugged in (Red and Blue only; see super_game_boy_game).
+    // cable is plugged in (Red and Blue only; see super_game_boy_game in PokemonRules).
     bool super_game_boy = false;
+    // games.json "cable": "gb" (a Game Boy game) or "gba" (a Game Boy Advance game); absent: none.
+    // "cableGroup" names the games it may be joined to (the same group only); it defaults to the
+    // cable's own name, so every Game Boy game with a cable links with every other by default.
+    LinkCable cable = LinkCable::None;
+    std::string cable_group;
     GameLook look;    // games.json "looks", with the console's plastic where the game's is not known
     std::string form; // how it is drawn: its console's form ("gb", "gba", "n64", "disc", "ds", "mini")
     // A handheld's game (Game Boy or Game Boy Advance): a cartridge with saves, drawn on the stage.
@@ -151,6 +160,13 @@ bool supported_runtime(const std::string& system, const std::string& core);
 // "none" (on the shelf, never played: no save).
 const std::vector<std::string>& save_layouts();
 bool known_save_layout(const std::string& key);
+
+// The cable of each game of the process, as the last use_link_cables set it (the save library's
+// use_game_definitions sets it with the save layouts). A game it does not know has none.
+void use_link_cables(const std::vector<CatalogGame>& games);
+LinkCable link_cable_of(const std::string& game_id);
+// The group of games it may be joined to (empty: none).
+std::string link_group_of(const std::string& game_id);
 
 // An entry of games.json that does not reach the shelf, and why.
 struct LeftOutGame {

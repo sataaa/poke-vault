@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "Catalogue.hpp"
+
 namespace pv::app {
 
 namespace {
@@ -15,10 +17,7 @@ std::string text(const char* format, unsigned long long a, unsigned long long b 
 
 } // namespace
 
-bool runtime_link_game(const std::string& id) {
-    return id == "pokered" || id == "pokeblue" || id == "pokeyellow" || id == "pokegold" || id == "pokesilver" ||
-           id == "pokecrystal";
-}
+bool runtime_link_game(const std::string& id) { return link_cable_of(id) == LinkCable::GameBoy; }
 
 CableRelay::Line* CableRelay::line_of(uint64_t game) {
     for (Line& l : m_lines)

@@ -2,9 +2,7 @@
 
 namespace pv::app {
 
-bool gen3_link_game(const std::string& id) {
-    return id == "pokeruby" || id == "pokesapphire" || id == "pokeemerald" || id == "pokefirered" || id == "pokeleafgreen";
-}
+bool gen3_link_game(const std::string& id) { return link_cable_of(id) == LinkCable::GameBoyAdvance; }
 
 bool is_link_core(const std::string& core) { return core == kLinkCore; }
 
@@ -126,23 +124,6 @@ Gen3Pair gen3_start_pair(const Gen3StartPlan& plan, uint64_t cart, uint64_t part
 
 bool partner_returns(bool partner_live, bool partner_on_link_core, bool partner_turning_off, bool closing) {
     return partner_live && partner_on_link_core && !partner_turning_off && !closing;
-}
-
-int catch_em_all_target(const std::string& id) {
-    if (id == "pokefirered") return 170;
-    if (id == "pokeruby") return 177;
-    if (id == "pokeemerald") return 212;
-    return 0;
-}
-
-bool trade_blocks_catch_em_all(const std::string& id) { return id == "pokeblue" || id == "pokesilver" || id == "pokeleafgreen"; }
-
-CatchWarning catch_em_all_warning(const std::string& id, int owned, bool signed_in) {
-    if (!signed_in) return CatchWarning::None;
-    if (trade_blocks_catch_em_all(id)) return CatchWarning::TradeBlocks;
-    const int target = catch_em_all_target(id);
-    if (target > 0 && (owned < 0 || owned >= target - kCatchMargin)) return CatchWarning::NotCounted;
-    return CatchWarning::None;
 }
 
 std::vector<CatchGame> catch_questions(const std::vector<CatchGame>& games, const std::vector<std::string>& told) {

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <map>
+#include <mutex>
 
 #include "Json.hpp"
 
@@ -96,6 +98,7 @@ CatalogueRead read_catalogue(const std::string& text, std::string* err) {
         return read;
     }
     int place = 0;
+    std::vector<LeftOutGame> cable_notes; // the entry's, kept only when it reaches the shelf
     for (const Json& g : games.items()) {
         place++;
         CatalogGame c;
@@ -145,11 +148,32 @@ CatalogueRead read_catalogue(const std::string& text, std::string* err) {
             if (t.is_string()) c.transfer_pak_games.push_back(t.as_string());
         c.own_save_size = (uint64_t)g["ownSaveSize"].as_number(0);
         c.super_game_boy = g["superGameBoy"].is_bool() && g["superGameBoy"].as_bool();
+        // The cable: a Game Boy cable on a Game Boy game, a Game Boy Advance cable on a Game Boy
+        // Advance game. Any other value, or a cable on another system, is none (with a note).
+        if (g["cable"].is_string()) {
+            const std::string cable = g["cable"].as_string();
+            const std::string group = g["cableGroup"].as_string(cable);
+            if (cable == "gb" && c.platform == "gb") c.cable = LinkCable::GameBoy;
+            else if (cable == "gba" && c.platform == "gba") c.cable = LinkCable::GameBoyAdvance;
+            else cable_notes.push_back({c.id, "its cable '" + cable + "' does not fit its system '" + c.platform + "': it has none"});
+            if (c.cable != LinkCable::None && !valid_game_id(group)) {
+                c.cable = LinkCable::None;
+                cable_notes.push_back({c.id, "its cable group '" + group + "' is not a name of letters and digits: it has none"});
+            }
+            if (c.cable != LinkCable::None) c.cable_group = group;
+        } else if (g.has("cable")) {
+            cable_notes.push_back({c.id, "its cable is not a name (\"gb\" or \"gba\"): it has none"});
+        }
+        if (g.has("cableGroup") && !g["cable"].is_string())
+            cable_notes.push_back({c.id, "it has a cable group but no cable: the group is not used"});
         const std::string why = entry_problem(g, c, out, malformed);
         if (!why.empty()) {
             read.left_out.push_back({c.id.empty() ? "#" + std::to_string(place) : c.id, why});
+            cable_notes.clear();
             continue;
         }
+        for (LeftOutGame& n : cable_notes) read.notes.push_back(std::move(n));
+        cable_notes.clear();
         out.push_back(std::move(c));
     }
     // A port takes only games that are on the shelf too: a game it names that is missing or was left
@@ -188,6 +212,31 @@ CatalogueRead read_catalogue(const std::string& text, std::string* err) {
 }
 
 std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* err) { return read_catalogue(text, err).games; }
+
+namespace {
+std::mutex g_cables_mutex;
+std::map<std::string, std::pair<LinkCable, std::string>> g_cables; // the cable and its group, by game id
+} // namespace
+
+void use_link_cables(const std::vector<CatalogGame>& games) {
+    std::map<std::string, std::pair<LinkCable, std::string>> cables;
+    for (const CatalogGame& g : games)
+        if (g.cable != LinkCable::None) cables[g.id] = {g.cable, g.cable_group};
+    std::lock_guard<std::mutex> lock(g_cables_mutex);
+    g_cables = std::move(cables);
+}
+
+LinkCable link_cable_of(const std::string& game_id) {
+    std::lock_guard<std::mutex> lock(g_cables_mutex);
+    const auto it = g_cables.find(game_id);
+    return it == g_cables.end() ? LinkCable::None : it->second.first;
+}
+
+std::string link_group_of(const std::string& game_id) {
+    std::lock_guard<std::mutex> lock(g_cables_mutex);
+    const auto it = g_cables.find(game_id);
+    return it == g_cables.end() ? std::string() : it->second.second;
+}
 
 GbaBios parse_gba_bios(const std::string& games_json) {
     GbaBios b;

@@ -15,8 +15,6 @@ bool has_session_layout(const std::string& game_id) {
     return format_for_game(game_id) != SaveFormat::Unknown;
 }
 
-bool super_game_boy_game(const std::string& game_id) { return game_id == "pokered" || game_id == "pokeblue"; }
-
 CoreChoice core_for_start(const CatalogGame& game, bool with_cable, bool sgb_allowed) {
     if (!with_cable && sgb_allowed && game.super_game_boy && game.platform == "gb" && game.core == "gambatte" &&
         super_game_boy_game(game.id))
@@ -36,10 +34,6 @@ RelaunchStep relaunch_step(SessionEnd end, const std::string& commit_error, bool
                            bool turn_off_wanted) {
     if (closing || turn_off_wanted || !restart_allowed(end, commit_error)) return RelaunchStep::End;
     return unlocks_taken ? RelaunchStep::Start : RelaunchStep::Wait;
-}
-
-bool wants_link_port(const std::string& game_id, bool super_game_boy, bool has_relay) {
-    return has_relay && !super_game_boy && runtime_link_game(game_id);
 }
 
 OffTimes off_times(bool has_own_save, bool closing) {

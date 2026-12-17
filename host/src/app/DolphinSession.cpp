@@ -464,8 +464,4 @@ GciAdoption adopt_gci(const fs::path& memcard, const std::string& disc_id, const
     return out;
 }
 
-bool box_dex_warning(const std::string& gc_game, const std::string& gba_game, int national, bool signed_in) {
-    return signed_in && gc_game == "pokeboxrs" && (gba_game == "pokeruby" || gba_game == "pokesapphire") && national != 1;
-}
-
 } // namespace pv::app::dolphin

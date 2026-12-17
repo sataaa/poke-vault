@@ -5707,6 +5707,7 @@ static void test_n64_interrupted_store() {
 #include "controls_golden.hpp"
 #include "page_tests.hpp"
 #include "game_definition_tests.hpp"
+#include "launch_plan_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5720,7 +5721,8 @@ int main(int argc, char** argv) {
     fs::create_directories(g_tmp_root);
     platform::log_open(g_tmp_root / "test.log");
     // The save layouts of the shipped games, as the app sets them before its library loads.
-    app::use_game_definitions(app::parse_games_json(platform::read_text(games_json_path), nullptr));
+    const std::vector<app::CatalogGame> shipped_games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+    app::use_game_definitions(shipped_games);
 
     struct T {
         const char* name;
@@ -5731,6 +5733,9 @@ int main(int argc, char** argv) {
         {"shipped_game_routes", test_shipped_game_routes},
         {"game_definition_checks", test_game_definition_checks},
         {"plain_battery_save", test_plain_battery_save},
+        {"launch_table", launch_plan_tests::test_launch_table},
+        {"catalogue_cables", launch_plan_tests::test_catalogue_cables},
+        {"confirmation_and_start_agree", launch_plan_tests::test_confirmation_and_start_agree},
         {"saves_of_undefined_games_stay", test_saves_of_undefined_games_stay},
         {"cable_relay", test_cable_relay},
         {"link_relay_sockets", test_link_relay_sockets},
@@ -6021,6 +6026,9 @@ int main(int argc, char** argv) {
         g_test = t.name;
         int before = g_failed;
         t.fn();
+        // Teardown: a test that set a catalogue of its own (GameDefinitionsFor) leaves the shipped
+        // save layouts and cables for the next one, even if it returned early.
+        app::use_game_definitions(shipped_games);
         printf("%s %s\n", g_failed == before ? "ok  " : "FAIL", t.name);
     }
     platform::log_close();

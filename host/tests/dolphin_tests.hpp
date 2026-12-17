@@ -674,9 +674,9 @@ inline void test_box_warning_and_gba_place() {
     }
     CHECK(gen3::national_dex(std::vector<uint8_t>(gen3::kFlashSize, 0xFF)) == -1);
     // Only Box, only Ruby and Sapphire, only without the National Pokédex (or unreadable), only signed in.
-    CHECK(dolphin::box_dex_warning("pokeboxrs", "pokeruby", 0, true) && dolphin::box_dex_warning("pokeboxrs", "pokesapphire", -1, true));
-    CHECK(!dolphin::box_dex_warning("pokeboxrs", "pokeruby", 1, true) && !dolphin::box_dex_warning("pokeboxrs", "pokeruby", 0, false));
-    CHECK(!dolphin::box_dex_warning("pokeboxrs", "pokeemerald", 0, true) && !dolphin::box_dex_warning("pokecolosseum", "pokeruby", 0, true));
+    CHECK(box_national_dex_warning("pokeboxrs", "pokeruby", 0, true) && box_national_dex_warning("pokeboxrs", "pokesapphire", -1, true));
+    CHECK(!box_national_dex_warning("pokeboxrs", "pokeruby", 1, true) && !box_national_dex_warning("pokeboxrs", "pokeruby", 0, false));
+    CHECK(!box_national_dex_warning("pokeboxrs", "pokeemerald", 0, true) && !box_national_dex_warning("pokecolosseum", "pokeruby", 0, true));
     // The Game Boy Advance screen: beside the TV at a whole multiple when there is room, never over it.
     const TvLayout l = tv_layout(1920, 1040, 124);
     const StageRect g = gba_beside_tv(l, 1920, 1040, 24);

@@ -27,6 +27,7 @@
 #include "../app/DexPictures.hpp"
 #include "../app/DolphinSession.hpp"
 #include "../app/Gen3Link.hpp"
+#include "../app/LaunchPlan.hpp"
 #include "../app/LinkRules.hpp"
 #include "../platform/LinkRelay.hpp"
 #include "../app/Paths.hpp"
@@ -511,8 +512,14 @@ private:
     // slot, numbered `link_id` on the cable relay; nullptr (and a toast) when it cannot start.
     // `chosen`: the core it starts on.
     std::unique_ptr<app::Session> make_session(int index, std::vector<app::PakCart> paks, bool cable, app::StageSlot slot,
-                                               int controller_index, uint64 link_id, app::CoreChoice* chosen,
+                                               int controller_index, uint64 link_id, app::LaunchPlan* chosen,
                                                const LinkStart* link = nullptr);
+    // How cart `index` starts: alone, for the cable, or with its part in a Game Boy Advance link
+    // (the same arguments as start_session), or with `request` given as it is. The dialog that asks
+    // first and the start resolve it alike; `save` gives what the saves say for its warning.
+    app::LaunchRequest launch_request(bool cable, const LinkStart* link) const;
+    app::LaunchSettings launch_settings() const;
+    app::LaunchPlan launch_plan(int index, const app::LaunchRequest& request, const app::LaunchSave& save = {}) const;
     // Super Game Boy and the cable (HostRelink.cpp): a cable into a game on mGBA starts it again on
     // Gambatte, after the player's yes; an unplug offers the way back.
     void plug_cable(uint64 a, uint64 b); // into two games that can take it now

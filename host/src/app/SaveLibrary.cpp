@@ -182,8 +182,11 @@ std::map<std::string, std::string> g_layouts; // the save layout key, by game id
 void use_game_definitions(const std::vector<CatalogGame>& games) {
     std::map<std::string, std::string> layouts;
     for (const CatalogGame& g : games) layouts[g.id] = g.save_layout;
-    std::lock_guard<std::mutex> lock(g_layouts_mutex);
-    g_layouts = std::move(layouts);
+    {
+        std::lock_guard<std::mutex> lock(g_layouts_mutex);
+        g_layouts = std::move(layouts);
+    }
+    use_link_cables(games); // and which cable each game takes
 }
 
 std::string layout_of_game(const std::string& game_id) {

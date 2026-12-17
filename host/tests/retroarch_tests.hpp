@@ -11,6 +11,7 @@
 #include <winsock2.h>
 #endif
 
+#include "app/LaunchPlan.hpp"
 #include "app/LoopbackPort.hpp"
 #include "app/RetroArchConfig.hpp"
 #include "platform/RetroArchCommands.hpp"
@@ -453,12 +454,22 @@ inline void run(const fs::path& golden_dir) {
         CHECK(app::relaunch_step(SessionEnd::TurnedOff, "", true, true, false) == RelaunchStep::End);
         CHECK(app::relaunch_step(SessionEnd::TurnedOff, "", true, false, true) == RelaunchStep::End);
 
-        // A link port only for a linkable game on Gambatte, with a relay.
-        CHECK(app::wants_link_port("pokered", false, true));
-        CHECK(!app::wants_link_port("pokered", true, true));
-        CHECK(!app::wants_link_port("pokered", false, false));
-        CHECK(!app::wants_link_port("pokeruby", false, true));
-        CHECK(app::wants_link_port("pokegold", false, true));
+        // A link port only for a game with the Game Boy cable on Gambatte (the session opens it when
+        // it has a relay).
+        {
+            const auto shipped = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+            auto port = [&](const char* id, bool cable, bool sgb_allowed) {
+                app::LaunchSettings set;
+                set.sgb_allowed = sgb_allowed;
+                for (const app::CatalogGame& g : shipped)
+                    if (g.id == id) return app::plan_launch(g, app::launch_request(cable, false, app::NetplayRole::None), set).link_port;
+                return false;
+            };
+            CHECK(port("pokered", false, false) && port("pokered", true, true));
+            CHECK(!port("pokered", false, true)); // a Super Game Boy has none
+            CHECK(!port("pokeruby", false, true) && !port("pokestadium", false, true));
+            CHECK(port("pokegold", false, true));
+        }
     }
 
     g_test = "super game boy and the cable";

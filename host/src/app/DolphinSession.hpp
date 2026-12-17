@@ -154,10 +154,4 @@ constexpr int kGbaResetKey = 0x7C; // VK_F13
 int gba_reset_key(const SessionConfig& c);
 std::string reset_key_name(int vk); // "F13".."F24", empty for any other key
 
-// Pokémon Box reads the Pokédex number of a Pokémon deposited from Ruby or Sapphire as its National
-// number unless that save has the National Pokédex (`national`: gen3::national_dex), so its species
-// achievements count the wrong Pokémon. A signed-in player is told before such a save goes into
-// Box's Game Boy Advance.
-bool box_dex_warning(const std::string& gc_game, const std::string& gba_game, int national, bool signed_in);
-
 } // namespace pv::app::dolphin

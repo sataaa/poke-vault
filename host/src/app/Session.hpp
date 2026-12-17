@@ -17,6 +17,7 @@
 #include "AchievementProgress.hpp"
 #include "Catalogue.hpp"
 #include "Gen3Link.hpp"
+#include "LaunchPlan.hpp"
 #include "RetroArchConfig.hpp"
 #include "SaveLibrary.hpp"
 #include "SessionPolicy.hpp"
@@ -116,7 +117,7 @@ struct PakCart {
 };
 
 struct SessionSettings {
-    InstalledGame game; // game.core: the core it starts on (see core_for_start)
+    InstalledGame game; // game.core: the core it starts on (its launch plan's)
     std::string save_id;
     std::vector<PakCart> paks; // their saves are stored together with save_id, all or none
     // A GameCube game: paks holds at most the cartridge in its Game Boy Advance (port 2), and this
@@ -131,6 +132,23 @@ struct SessionSettings {
     // in starts it again on Gambatte.
     bool super_game_boy = false;
     bool sgb_border = true; // as a Super Game Boy: with its border (Settings)
+    // From its launch plan only, through use_plan (never set by hand): it opens a port on `relay`
+    // (the Game Boy cable on Gambatte, under a verified block rule), and it can take a cable after
+    // a restart onto the cable's core. A session whose settings did not come from a plan has
+    // neither (checked when it is made).
+    bool link_port = false;
+    bool cable_after_restart = false;
+    bool planned = false; // use_plan was called
+    // The plan's choices: the core, the Super Game Boy, the link port, the cable after a restart and
+    // its part in a Game Boy Advance link (the caller adds the host's port for a client).
+    void use_plan(const LaunchPlan& p) {
+        game.game.core = p.core;
+        super_game_boy = p.super_game_boy;
+        link_port = p.link_port;
+        cable_after_restart = p.cable_after_restart;
+        netplay = p.netplay;
+        planned = true;
+    }
     // A Game Boy Advance game on the link core (game.core is gpSP): the netplay host listens on a
     // free port of its own choosing (only under a verified block rule), the client connects to
     // 127.0.0.1 on `netplay_port`, the host's. Achievements are always off.
