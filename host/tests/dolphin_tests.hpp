@@ -916,4 +916,48 @@ inline void test_memory_card_import_undone() {
     CHECK(disk.record(id)->imported_from == "first.gci");
 }
 
+// The host ended while Dolphin had written the memory card under another name than the lock's, and
+// with a Game Boy Advance save in port 2: the next start of that slot sets both aside before the
+// folder goes, and leaves out a copy that is only a save as the library has it.
+inline void test_slot_keeps_every_card() {
+    g_test = "slot keeps every card";
+    using namespace app::dolphin;
+    const auto old_card = fake_gci("GC6E", "01", "pokemon_colosseum", 48, 0x11);
+    const auto new_card = fake_gci("GC6E", "01", "pokemon_colosseum", 48, 0x33);
+    const std::vector<uint8_t> gba(0x20000, 0x5A);
+    app::DataPaths paths{fresh_dir("gc-slot")};
+    std::string err;
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        app::InstalledGame colo, ruby;
+        colo.game.id = "pokecolosseum";
+        colo.game.platform = "gc";
+        ruby.game.id = "pokeruby";
+        ruby.game.platform = "gba";
+        lib.set_installed({colo, ruby});
+        app::RomEntry e;
+        e.path = "gba/Pokemon Ruby.gba";
+        e.size = 1;
+        e.mtime = "1";
+        e.game_id = "pokeruby";
+        lib.set_rom_scan("roms", {e});
+        const std::string id = lib.cartridge_save("pokecolosseum");
+        write_bytes(lib.canonical_path(id), old_card);
+        const fs::path user = paths.sessions() / "pokecolosseum-1" / "User";
+        CHECK(lib.acquire(id, "pokecolosseum-1", memcard_dir(user) / "pokecolosseum.gci"));
+        write_bytes(memcard_dir(user) / "01-GC6E-pokemon_colosseum.gci", new_card);
+        write_bytes(memcard_dir(user) / "copy.gci", old_card);
+        write_bytes(gba_saves_dir(user) / "Pokemon Ruby-2.sav", gba);
+    }
+    app::SaveLibrary again(paths);
+    CHECK(again.load(&err).empty()); // the locked name was never written
+    CHECK(app::clear_session_slot(again, "pokecolosseum", "pokecolosseum-1", &err));
+    CHECK(!fs::exists(paths.sessions() / "pokecolosseum-1"));
+    const auto cards = again.list_quarantined("pokecolosseum");
+    CHECK(cards.size() == 1 && platform::read_bytes(cards[0].file) == new_card);
+    const auto saves = again.list_quarantined("pokeruby");
+    CHECK(saves.size() == 1 && platform::read_bytes(saves[0].file) == gba);
+}
+
 } // namespace dolphin_tests

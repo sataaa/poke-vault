@@ -373,6 +373,8 @@ void Session::runtime_worker() {
             out.set_aside = saves->set_aside();
             out.quarantine_error = saves->error();
         }
+        // Left half stored: the folder and its copies stay as they are for the next start.
+        out.store_waiting = saves && saves->waiting();
         if (saves) saves->close();
         std::error_code ec;
         if (!session_dir.empty()) {
@@ -398,7 +400,9 @@ void Session::runtime_worker() {
             std::string scrub_err;
             if (!cheevos::scrub_session_dir(session_dir, token, true, &scrub_err))
                 PV_LOG("[%s] session folder not scrubbed: %s", instance.c_str(), scrub_err.c_str());
-            if (out.quarantine_error.empty()) {
+            if (out.store_waiting) {
+                PV_LOG("[%s] session folder kept in place: its saves finish storing at the next start", instance.c_str());
+            } else if (out.quarantine_error.empty()) {
                 fs::remove_all(session_dir, ec);
             } else {
                 fs::path kept = session_dir;
@@ -413,7 +417,7 @@ void Session::runtime_worker() {
                out.committed ? 1 : 0, technical.empty() ? "" : (": " + technical).c_str(),
                out.commit_error.empty() ? "" : ("; commit: " + out.commit_error).c_str(),
                out.quarantine_error.empty() ? "" : ("; " + out.quarantine_error).c_str());
-        release_instance_id(instance);
+        if (!out.store_waiting) release_instance_id(instance); // its folder is kept: the next start takes another
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_outcome = out;
@@ -502,6 +506,10 @@ void Session::runtime_worker() {
     out.failed_save = saves->problem_save();
     if (opened == SessionSaves::Open::InUse)
         return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
+    if (opened == SessionSaves::Open::Failed && saves->locks_not_recorded())
+        return finish(SessionEnd::BootFailed, SessionProblem::SaveNotRecorded, saves->error());
+    if (opened == SessionSaves::Open::Failed && saves->save_waiting())
+        return finish(SessionEnd::BootFailed, SessionProblem::SaveWaiting, saves->problem_save());
     if (opened != SessionSaves::Open::Ok)
         return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
     // The core writes the cartridge only into a file that is there: never start without one. A
@@ -901,6 +909,8 @@ void Session::dolphin_worker() {
             out.set_aside = saves->set_aside();
             out.quarantine_error = saves->error();
         }
+        // Left half stored: the folder and its copies stay as they are for the next start.
+        out.store_waiting = saves && saves->waiting();
         if (saves) saves->close();
         std::error_code ec;
         if (!session_dir.empty()) {
@@ -910,7 +920,10 @@ void Session::dolphin_worker() {
             if (!scrubbed) PV_LOG("[%s] session folder not scrubbed: %s", instance.c_str(), scrub_err.c_str());
             const bool keep = keep_dir || !out.quarantine_error.empty();
             bool removed = true;
-            if (dolphin_remove_folder(scrubbed, keep)) {
+            if (out.store_waiting) {
+                removed = false;
+                PV_LOG("[%s] session folder kept in place: its saves finish storing at the next start", instance.c_str());
+            } else if (dolphin_remove_folder(scrubbed, keep)) {
                 fs::remove_all(session_dir, ec);
                 removed = !ec;
                 if (ec) PV_LOG("[%s] session folder not removed: %s", instance.c_str(), ec.message().c_str());
@@ -931,7 +944,7 @@ void Session::dolphin_worker() {
                out.committed ? 1 : 0, technical.empty() ? "" : (": " + technical).c_str(),
                out.commit_error.empty() ? "" : ("; commit: " + out.commit_error).c_str(),
                out.quarantine_error.empty() ? "" : ("; " + out.quarantine_error).c_str());
-        release_instance_id(instance);
+        if (!out.store_waiting) release_instance_id(instance); // its folder is kept: the next start takes another
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_outcome = out;
@@ -997,6 +1010,10 @@ void Session::dolphin_worker() {
     out.backup_error = saves->backup_error();
     out.failed_save = saves->problem_save();
     if (opened == SessionSaves::Open::InUse) return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
+    if (opened == SessionSaves::Open::Failed && saves->locks_not_recorded())
+        return finish(SessionEnd::BootFailed, SessionProblem::SaveNotRecorded, saves->error());
+    if (opened == SessionSaves::Open::Failed && saves->save_waiting())
+        return finish(SessionEnd::BootFailed, SessionProblem::SaveWaiting, saves->problem_save());
     if (opened != SessionSaves::Open::Ok) return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
     if (fs::exists(working, ec)) {
         bool read = false;

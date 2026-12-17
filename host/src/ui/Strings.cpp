@@ -175,6 +175,10 @@ constexpr const char32_t* kEnglish[] = {
     U"The ROM was not found at {}. Check that it is still in your ROMs folder.",
     U"The save '{}' is already in use by another game.",
     U"Could not prepare the save: {}",
+    U"The save list could not be written, so the game was not started. Your save is untouched. "
+    U"Check that the data folder can be written to, then try again: {}",
+    U"The save '{}' is still waiting to finish storing from an earlier game. Restart Poke Vault to finish it, then play again.",
+    U"These saves were left half stored. They finish storing the next time Poke Vault starts: restart it before playing them again.",
     U"The game could not be started: {}",
     U"The game did not connect: {}",
     U"The game stopped unexpectedly.",

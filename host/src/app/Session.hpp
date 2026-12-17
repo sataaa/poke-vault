@@ -44,6 +44,8 @@ enum class SessionProblem {
     NoPicture,
     ExitFailed,          // turned off, but the game did not exit cleanly
     NoBios,              // a Game Boy Advance in port 2 without the player's BIOS; technical: why
+    SaveNotRecorded,     // library.json could not be written, so the save was not locked; technical: error
+    SaveWaiting,         // an earlier session left the save half stored; the next app start finishes it. technical: save id
 };
 
 struct SessionOutcome {
@@ -57,6 +59,7 @@ struct SessionOutcome {
     std::string commit_error;       // set when storing the saves failed
     std::string failed_save;        // the save that was in the way of storing or starting
     std::vector<std::string> not_restored; // saves that kept new bytes although storing failed
+    bool store_waiting = false;     // half stored: the saves finish storing at the next start of the app
     bool committed = false;         // the canonical saves were updated
     std::vector<SetAside> set_aside; // the working copies that were set aside
     std::string quarantine_error;   // why one could not be set aside

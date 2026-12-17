@@ -25,7 +25,7 @@ public:
         Ok,
         InUse,    // another game has one of them
         Unusable, // a save for a Transfer Pak is empty or damaged
-        Failed,   // a copy could not be made, or the locks not be recorded
+        Failed,   // a save is missing, a copy could not be made, or the locks not be recorded
     };
 
     SessionSaves(SaveLibrary& library, std::string instance_id, std::vector<SaveUse> uses)
@@ -44,10 +44,18 @@ public:
     const std::string& problem_save() const { return m_problem_save; }
     const std::string& error() const { return m_error; }
     const std::string& backup_error() const { return m_backup_error; }
+    // open() failed because library.json could not be written: nothing was locked (see error()).
+    bool locks_not_recorded() const { return m_not_recorded; }
+    // open() failed because a save was left half stored by an earlier session and waits for the
+    // next start of the app (problem_save()).
+    bool save_waiting() const { return m_waiting_save; }
 
     CommitResult commit();
     // Moves every working copy to quarantine/. The ones that could not be moved stay where they are: see error().
     std::vector<SetAside> set_aside();
+    // Storing left the saves half stored: they keep their locks and working copies (set_aside()
+    // leaves them, close() keeps them) until the next start of the app finishes the set.
+    bool waiting() const;
     // Whether any working copy is not what the library has.
     bool changed() const;
     // Gives the saves back. Call it last.
@@ -63,6 +71,8 @@ private:
     bool m_locked = false;
     std::vector<std::string> m_cart_games;
     bool m_cart_games_set = false;
+    bool m_not_recorded = false;
+    bool m_waiting_save = false;
     std::string m_problem_save, m_error, m_backup_error;
 };
 

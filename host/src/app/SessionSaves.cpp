@@ -1,12 +1,51 @@
 #include "SessionSaves.hpp"
 
 #include <algorithm>
+#include <functional>
 
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
+#include "DolphinSession.hpp"
 #include "N64Stage.hpp"
 
 namespace pv::app {
+
+namespace {
+
+std::string lower_ext(const fs::path& p) {
+    std::string ext = p.extension().string();
+    for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return ext;
+}
+
+// The game a Game Boy Advance save in Dolphin's folder belongs to: Dolphin names it after the ROM
+// ("<ROM file name without extension>-2.sav"). Empty when no scanned ROM has that name.
+std::string gba_save_game(const SaveLibrary& library, const fs::path& save) {
+    const std::string stem = platform::path_utf8(save.stem());
+    for (const RomEntry& e : library.rom_scan(nullptr)) {
+        if (e.game_id.empty()) continue;
+        for (const std::string& name : {e.path, e.inner})
+            if (!name.empty() && platform::path_utf8(platform::path_from_utf8(name).stem()) + "-2" == stem) return e.game_id;
+    }
+    return {};
+}
+
+// Whether `file` holds exactly the bytes of one of the game's saves: nothing to keep then.
+bool same_as_a_save(const SaveLibrary& library, const std::string& game, const fs::path& file) {
+    bool ok = false;
+    const std::vector<uint8_t> data = platform::read_bytes(file, &ok);
+    if (!ok) return false;
+    std::vector<std::string> ids;
+    if (has_own_save(game)) ids.push_back(library.cartridge_save(game)); // never listed with the others
+    for (const SaveRecord& r : library.saves_for_game(game)) ids.push_back(r.id);
+    for (const std::string& id : ids) {
+        bool read = false;
+        if (!id.empty() && platform::read_bytes(library.canonical_path(id), &read) == data && read) return true;
+    }
+    return false;
+}
+
+} // namespace
 
 bool clear_session_slot(SaveLibrary& library, const std::string& game, const std::string& instance, std::string* err) {
     const fs::path dir = library.paths().sessions() / platform::path_from_utf8(instance);
@@ -16,27 +55,52 @@ bool clear_session_slot(SaveLibrary& library, const std::string& game, const std
         PV_LOG("[%s] session folder kept: %s", instance.c_str(), why.c_str());
         return false;
     };
+    // Its copies are what the next start of the app finishes storing.
+    if (library.store_waiting_in(instance)) return fail("its saves wait to finish storing at the next start");
     std::error_code ec;
-    std::vector<fs::path> copies;
-    if (fs::exists(saves, ec)) {
-        std::error_code list;
-        for (auto it = fs::directory_iterator(saves, list); !list && it != fs::directory_iterator(); it.increment(list)) {
-            auto ext = it->path().extension().string();
-            for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-            if (ext == ".srm") copies.push_back(it->path());
+    struct Copy {
+        fs::path file;
+        std::string save; // under this save's name; its game is what recovery creates a save of
+    };
+    std::vector<Copy> copies;
+    // A partial listing may miss a copy: nothing is removed then.
+    auto list = [&](const fs::path& folder, bool deep, const std::function<void(const fs::path&)>& take) {
+        if (!fs::exists(folder, ec)) {
+            ec.clear();
+            return true;
         }
-        // A partial listing may miss a copy: nothing is removed then.
-        if (list) return fail(platform::path_utf8(saves) + ": " + list.message());
+        std::error_code e;
+        if (deep) {
+            for (auto it = fs::recursive_directory_iterator(folder, e); !e && it != fs::recursive_directory_iterator(); it.increment(e))
+                if (it->is_regular_file(ec)) take(it->path());
+        } else {
+            for (auto it = fs::directory_iterator(folder, e); !e && it != fs::directory_iterator(); it.increment(e))
+                take(it->path());
+        }
+        if (e) return fail(platform::path_utf8(folder) + ": " + e.message());
+        return true;
+    };
+    // The game runtime's save files.
+    if (!list(saves, false, [&](const fs::path& p) { if (lower_ext(p) == ".srm") copies.push_back({p, game}); })) return false;
+    // Dolphin's: every memory card file, whatever its name, and the Game Boy Advance saves.
+    const fs::path user = dir / "User";
+    if (!list(user / "GC", true, [&](const fs::path& p) { if (lower_ext(p) == ".gci") copies.push_back({p, game}); })) return false;
+    if (!list(dolphin::gba_saves_dir(user), false, [&](const fs::path& p) {
+            if (lower_ext(p) != ".sav") return;
+            const std::string g = gba_save_game(library, p);
+            copies.push_back({p, g.empty() ? "unknown-game-boy-advance" : g});
+        }))
+        return false;
+    for (const Copy& c : copies) {
+        // A copy that is a save as the library has it is no progress of its own.
+        if (same_as_a_save(library, c.save, c.file)) continue;
+        // The original slot is unknown. Recovery always creates a new save for this game.
+        if (library.quarantine(c.save, instance, c.file, err).empty())
+            return fail(err && !err->empty() ? *err : "cannot set aside " + platform::path_utf8(c.file));
     }
     ec.clear();
-    // The game's own copies first, then the Transfer Pak cartridge's copy left in a stage: the
-    // cartridge is moved only once every copy of the game went aside, and nothing is removed
-    // while one of them is still in the folder.
-    for (const auto& copy : copies) {
-        // The original slot is unknown. Recovery always creates a new save for this game.
-        if (library.quarantine(game, instance, copy, err).empty())
-            return fail(err && !err->empty() ? *err : "cannot set aside " + platform::path_utf8(copy));
-    }
+    // Then the Transfer Pak cartridge's copy left in a stage: the cartridge is moved only once
+    // every copy of the game went aside, and nothing is removed while one of them is still in the folder.
     const n64::Stage stage = n64::stage_plan(dir, game);
     const fs::file_status cart_status = fs::status(stage.cart_save, ec);
     if (cart_status.type() == fs::file_type::not_found) ec.clear();
@@ -60,12 +124,19 @@ bool clear_session_slot(SaveLibrary& library, const std::string& game, const std
 }
 
 SessionSaves::Open SessionSaves::open() {
-    // One save alone plays on even when library.json cannot be written; several depend on it.
-    const bool got = m_uses.size() == 1 ? m_library.acquire(m_uses[0].save_id, m_instance_id, m_uses[0].working)
-                                        : m_library.acquire_all(m_uses, m_instance_id, &m_problem_save, &m_error);
-    if (!got) {
-        if (m_uses.size() == 1) m_problem_save = m_uses[0].save_id;
-        return m_problem_save.empty() ? Open::Failed : Open::InUse;
+    // One save or several: a game starts only once its locks are in library.json. Without them a
+    // host that ended early would not find the working copies again.
+    switch (m_library.acquire_all(m_uses, m_instance_id, &m_problem_save, &m_error)) {
+    case LockResult::Ok: break;
+    case LockResult::InUse: return Open::InUse;
+    case LockResult::NoSuchSave: return Open::Failed;
+    case LockResult::Waiting:
+        m_waiting_save = true;
+        return Open::Failed;
+    case LockResult::NotRecorded:
+        PV_LOG("[%s] not started: the save locks could not be recorded: %s", m_instance_id.c_str(), m_error.c_str());
+        m_not_recorded = true;
+        return Open::Failed;
     }
     m_locked = true;
     for (const SaveUse& u : m_uses) {
@@ -116,12 +187,21 @@ std::vector<SetAside> SessionSaves::set_aside() {
     std::vector<SetAside> out;
     m_error.clear();
     for (const SaveUse& u : m_uses) {
+        // A copy the next start needs to finish storing its set stays where it is.
+        if (m_locked && m_library.store_waiting(u.save_id)) continue;
         std::string err;
         const fs::path file = m_library.quarantine(u.save_id, m_instance_id, u.working, &err);
         if (!file.empty()) out.push_back({u.save_id, file});
         if (!err.empty()) m_error += (m_error.empty() ? "" : "; ") + err;
     }
     return out;
+}
+
+bool SessionSaves::waiting() const {
+    if (!m_locked) return false;
+    for (const SaveUse& u : m_uses)
+        if (m_library.store_waiting(u.save_id)) return true;
+    return false;
 }
 
 void SessionSaves::close() {
