@@ -97,6 +97,7 @@ struct CatalogGame {
     std::string platform;   // the system: "gb", "gba", "n64" or "gc"
     std::string console;    // the console it was made for, when it is not the system's own ("gbc"), else empty
     std::string core;       // "gambatte", "mgba", "mupen64plus_next", "dolphin"
+    std::string save_layout; // games.json "save": how its save is kept (see save_layouts)
     std::vector<AcceptedRom> accepted;
     std::vector<AcceptedDisc> discs;             // a GameCube game's discs
     std::vector<std::string> gba_port_games;     // games whose cartridge its GBA port (port 2) takes
@@ -135,13 +136,49 @@ bool disc_ra_accepted(const CatalogGame& game, const std::string& ra_hash);
 enum class DiscRa { Accepted, NotAccepted, Unknown };
 DiscRa disc_ra_state(const CatalogGame& game, const std::string& ra_hash);
 
-// Parses protocol/games.json. Entries without an id or an accepted dump are dropped; keys it
-// does not know are ignored. Each game gets its look and its console's form.
+// A system and the core that plays it in the game runtime (the Game Boy Color games run on the
+// Game Boy's: their console only puts them on their own shelf).
+struct Runtime {
+    const char* system;
+    const char* core;
+};
+// The runtimes of this version: gb on Gambatte, gba on mGBA, n64 on Mupen64Plus-Next, gc on Dolphin.
+const std::vector<Runtime>& supported_runtimes();
+bool supported_runtime(const std::string& system, const std::string& core);
+// The save layouts of this version, by their games.json "save" key: "gen1" (Red, Blue, Yellow),
+// "goldsilver", "crystal", "stadium", "rubysapphire", "emerald", "fireredleafgreen", "gamecube",
+// "battery" (a cartridge's battery-backed save as the core writes it, any size, kept as it is) and
+// "none" (on the shelf, never played: no save).
+const std::vector<std::string>& save_layouts();
+bool known_save_layout(const std::string& key);
+
+// An entry of games.json that does not reach the shelf, and why.
+struct LeftOutGame {
+    std::string id; // "#<n>" (its place, from 1) when it has no id
+    std::string reason;
+};
+struct CatalogueRead {
+    std::vector<CatalogGame> games;     // the checked games, in file order
+    std::vector<LeftOutGame> left_out;  // entries that failed a check
+    std::vector<LeftOutGame> notes;     // games kept with a remark (a console the shelf does not know, a port's game dropped)
+};
+// Reads protocol/games.json and checks every entry before it can reach the shelf or the save
+// library. A game is left out, with its reason, when its id is missing, not a valid game id or
+// the same as an earlier checked entry's; a dump has no valid SHA-1 or a disc no valid disc ID;
+// its system is missing or has no runtime with its core; its save layout is missing or unknown;
+// or it accepts no dump or disc, or one an earlier checked entry accepts. A port that names a game
+// not in the checked catalogue drops it, with a note. Keys it does not know are ignored. Each game
+// gets its look and its console's form.
+CatalogueRead read_catalogue(const std::string& text, std::string* err);
+// The checked games alone.
 std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* err);
 // games.json "consoles", in shelf order (the built-in list when it has none).
 std::vector<ConsoleInfo> parse_consoles(const std::string& text);
 // games.json "looks": every row, keyed by game id, in file order.
 std::vector<std::pair<std::string, GameLook>> parse_looks(const std::string& text);
+// A game id: lower-case letters and digits only, at most 24 (a hyphen is kept for the saves and
+// sessions named after it: "<id>-<n>").
+bool valid_game_id(const std::string& id);
 // "#RRGGBB" (six hex digits after '#').
 bool valid_hex_colour(const std::string& s);
 // The console with this id, or one made up from the id (drawn as a Game Boy cartridge).

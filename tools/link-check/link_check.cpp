@@ -17,6 +17,10 @@
 #include <string>
 #include <vector>
 
+#include "app/Catalogue.hpp"
+#include "app/SaveLibrary.hpp"
+#include "platform/Fs.hpp"
+
 int window_main(int argc, char** argv); // window.cpp
 int runtime_journey(int argc, char** argv, bool save_game);
 int clock_main(int argc, char** argv); // clock.cpp
@@ -26,6 +30,12 @@ int main(int argc, char** argv) {
     // Inherited by the games: a crash is an exit code, not a dialog on the desktop.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     const std::string mode = argc >= 2 ? argv[1] : "";
+    // The save layouts of the games, as the app has them: the checks keep libraries of their own.
+    {
+        std::string err;
+        pv::app::use_game_definitions(pv::app::parse_games_json(pv::platform::read_text(pv::platform::exe_dir() / "games.json"), &err));
+        if (!err.empty()) fprintf(stderr, "%s\n", err.c_str());
+    }
     if (mode == "runtime") return runtime_journey(argc, argv, true);
     if (mode == "window") return window_main(argc, argv);
     if (mode == "journey") { // a case of the window checks with options of its own

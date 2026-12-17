@@ -359,6 +359,7 @@ void HostApp::init() {
     init_firewall();
     init_achievements();
     if (!m_cfg.saves_dir.empty()) m_paths.saves_dir = path_from_utf8(m_cfg.saves_dir);
+    load_catalogue();
     m_library = std::make_unique<app::SaveLibrary>(m_paths);
     err.clear();
     auto quarantined = m_library->load(&err);
@@ -459,13 +460,18 @@ void HostApp::autostart() {
     else PV_LOG("--link: these two games cannot be joined");
 }
 
-// The catalogue, and the ROMs folder its games are found in.
-void HostApp::load_games() {
+// The catalogue: every entry checked, the games that pass it and their save layouts. An entry
+// that fails is named in host.log with its reason and never reaches the shelf or the library.
+void HostApp::load_catalogue() {
     std::filesystem::path catalog_path = platform::exe_dir() / "games.json";
     if (m_opts.catalogue && m_opts.data_dir) catalog_path = *m_opts.catalogue; // a made-up shelf for the checks
     std::string err;
     const std::string catalog_text = platform::read_text(catalog_path);
-    m_catalog = app::parse_games_json(catalog_text, &err);
+    app::CatalogueRead read = app::read_catalogue(catalog_text, &err);
+    for (const app::LeftOutGame& g : read.left_out) PV_LOG("catalogue: %s is left out: %s", g.id.c_str(), g.reason.c_str());
+    for (const app::LeftOutGame& g : read.notes) PV_LOG("catalogue: %s: %s", g.id.c_str(), g.reason.c_str());
+    m_catalog = std::move(read.games);
+    app::use_game_definitions(m_catalog);
     m_consoles = app::parse_consoles(catalog_text);
     {
         std::vector<std::pair<std::string, std::string>> bands; // the label colours, by game
@@ -474,6 +480,10 @@ void HostApp::load_games() {
     }
     m_gba_bios = app::parse_gba_bios(catalog_text);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
+}
+
+// The ROMs folder the catalogue's games are found in.
+void HostApp::load_games() {
     // Older versions played games built into <games folder>\<game id>, each with a BUILD-INFO.txt.
     // Said once per start; never deleted.
     const std::filesystem::path old_games =
