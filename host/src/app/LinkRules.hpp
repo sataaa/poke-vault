@@ -26,10 +26,11 @@ struct LinkGame {
     bool live = false; // booting or running, and its link port is open
 };
 
-// Whether this game can take a cable: Red, Blue, Yellow, Gold, Silver and Crystal, and the Game Boy
-// Advance games (Ruby, Sapphire, Emerald, FireRed, LeafGreen; see Gen3Link).
+// Whether this game can take a cable: its catalogue entry gives it one (the Game Boy cable: Red,
+// Blue, Yellow, Gold, Silver and Crystal; the Game Boy Advance cable: Ruby, Sapphire, Emerald,
+// FireRed, LeafGreen, see Gen3Link).
 bool linkable(const LinkGame& g);
-// Whether two games may be joined: both Game Boy games, or both Game Boy Advance games.
+// Whether two games may be joined: the same cable and the same cable group (games.json).
 bool same_link_family(const std::string& a, const std::string& b);
 
 // OtherFamily: a Game Boy game and a Game Boy Advance game, either way round.

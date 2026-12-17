@@ -167,8 +167,9 @@ private:
     uint64_t m_next_cable = kFirstCable, m_next_seq = 1;
 };
 
-// Which games may be joined in the game runtime: Red, Blue, Yellow, Gold, Silver and Crystal,
-// in any pair (a first-generation game with a second-generation one meets in its Time Capsule).
+// Whether a game takes the Game Boy cable in the game runtime: its catalogue entry says so (Red,
+// Blue, Yellow, Gold, Silver and Crystal, joined in any pair of their group: a first-generation
+// game with a second-generation one meets in its Time Capsule).
 bool runtime_link_game(const std::string& game_id);
 
 } // namespace pv::app

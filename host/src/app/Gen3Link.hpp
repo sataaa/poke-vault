@@ -15,6 +15,9 @@
 #include <string>
 #include <vector>
 
+#include "Catalogue.hpp"
+#include "PokemonRules.hpp"
+
 namespace pv::app {
 
 // The core a linked Game Boy Advance game plays on.
@@ -22,8 +25,8 @@ inline constexpr const char* kLinkCore = "gpsp";
 // The only address a linked game ever connects to.
 inline constexpr const char* kNetplayAddress = "127.0.0.1";
 
-// Ruby, Sapphire, Emerald, FireRed and LeafGreen: linked with each other only, never with a Game
-// Boy game.
+// A game whose catalogue entry has the Game Boy Advance cable (Ruby, Sapphire, Emerald, FireRed and
+// LeafGreen): linked with games of its cable group only, never with a Game Boy game.
 bool gen3_link_game(const std::string& game_id);
 // Whether the core is the link core.
 bool is_link_core(const std::string& core);
@@ -136,21 +139,7 @@ Gen3Pair gen3_start_pair(const Gen3StartPlan& plan, uint64_t cart, uint64_t part
 // core restarts on mGBA, unless the app is closing.
 bool partner_returns(bool partner_live, bool partner_on_link_core, bool partner_turning_off, bool closing);
 
-// The catch-'em-all achievements a link can harm, told to a signed-in player before linking.
-//   - Blue, Silver and LeafGreen: a Pokémon traded in can stop the achievement from ever unlocking
-//     on the save (on the Game Boy cable as well as on the Game Boy Advance link).
-//   - FireRed, Ruby and Emerald: the achievement unlocks only on the step to its target during
-//     play with achievements on; a link has them off, so near the target (the save owns at least
-//     the target minus kCatchMargin) Pokémon received while linked do not count and can stop it.
-//   - Every other game: nothing to tell.
-enum class CatchWarning { None, TradeBlocks, NotCounted };
-inline constexpr int kCatchMargin = 5;
-// The species count the game's achievement waits for (0: none such for this game).
-int catch_em_all_target(const std::string& game_id);
-bool trade_blocks_catch_em_all(const std::string& game_id);
-// `owned`: the save's owned Pokédex count (-1 unknown or unreadable: warned, to be safe).
-// `signed_in`: an account with achievements on.
-CatchWarning catch_em_all_warning(const std::string& game_id, int owned, bool signed_in);
+// The catch-'em-all warnings before a link: see PokemonRules.
 // Of the games about to link (game id, save id), the ones to ask about on the Game Boy cable:
 // not a Game Boy Advance game (its own link dialog tells it), not empty, not a save already told
 // this run. Only the games whose warning is not None are kept by the caller.

@@ -545,13 +545,20 @@ std::vector<String> HostApp::catch_warnings(const std::vector<std::pair<std::str
     if (!signed_in) return lines;
     for (const auto& [game, save] : games) {
         if (game.empty() || save.empty()) continue;
-        const int owned = app::catch_em_all_target(game) > 0 ? gen3_owned(save) : -1;
-        const app::CatchWarning w = app::catch_em_all_warning(game, owned, signed_in);
-        if (w == app::CatchWarning::None) continue;
-        String name = Unicode::FromUTF8(game);
-        for (const auto& g : m_games)
-            if (g.game.id == game) name = Unicode::FromUTF8(app::cart_label(g.game.title).name);
-        lines.push_back(format_str(tr(w == app::CatchWarning::TradeBlocks ? Str::CatchTradeBlocks : Str::CatchNotCounted), {name}));
+        // Its plan on the cable it takes (the Game Boy cable, or the Game Boy Advance link) says what
+        // to tell; a game not on the shelf is told by its id.
+        const int index = game_index(game);
+        app::CatalogGame def;
+        def.id = game;
+        if (index >= 0) def = m_games[index].game;
+        app::LaunchSave facts;
+        facts.owned = app::catch_em_all_target(game) > 0 ? gen3_owned(save) : -1;
+        app::LaunchRequest request;
+        request.mode = app::link_mode(def.cable);
+        const app::LaunchWarning w = app::plan_launch(def, request, launch_settings(), facts).warning;
+        if (w != app::LaunchWarning::CatchTradeBlocks && w != app::LaunchWarning::CatchNotCounted) continue;
+        const String name = index >= 0 ? Unicode::FromUTF8(app::cart_label(def.title).name) : Unicode::FromUTF8(game);
+        lines.push_back(format_str(tr(w == app::LaunchWarning::CatchTradeBlocks ? Str::CatchTradeBlocks : Str::CatchNotCounted), {name}));
     }
     return lines;
 }
@@ -606,7 +613,7 @@ void HostApp::clear_box_warning() {
 
 bool HostApp::ask_box_warning(int game, const std::vector<app::PakCart>& carts) {
     if (game < 0 || game >= (int)m_games.size() || carts.empty() || !m_library) return false;
-    const bool signed_in = catch_signed_in(); // never in muted runs: the checks' account is inert
+    // Signed in only (launch_settings): never in muted runs, the checks' account is inert.
     const app::PakCart& c = carts[0];
     int national = -1;
     {
@@ -614,7 +621,12 @@ bool HostApp::ask_box_warning(int game, const std::vector<app::PakCart>& carts) 
         std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(c.save_id), &ok), flash, footer;
         if (ok && app::gen3::split(bytes, &flash, &footer)) national = app::gen3::national_dex(flash);
     }
-    if (!app::dolphin::box_dex_warning(m_games[game].game.id, c.game_id, national, signed_in)) return false;
+    app::LaunchRequest request;
+    request.mode = app::LaunchMode::GbaPort;
+    request.port_game = c.game_id;
+    app::LaunchSave facts;
+    facts.national = national;
+    if (launch_plan(game, request, facts).warning != app::LaunchWarning::BoxNationalDex) return false;
     String name = Unicode::FromUTF8(c.game_id);
     for (const auto& g : m_games)
         if (g.game.id == c.game_id) name = Unicode::FromUTF8(app::cart_label(g.game.title).name);

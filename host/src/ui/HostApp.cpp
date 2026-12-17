@@ -454,7 +454,8 @@ void HostApp::autostart() {
                                  : std::vector<uint64_t>{};
     // Games in the game runtime open their link ports while they start: the cable waits for them.
     const bool runtime_pair = a >= 0 && b >= 0 && a != b && m_hh[a]->live() && m_hh[b]->live() &&
-                              app::runtime_link_game(m_opts.autolink[0]) && app::runtime_link_game(m_opts.autolink[1]);
+                              app::runtime_link_game(m_opts.autolink[0]) && app::runtime_link_game(m_opts.autolink[1]) &&
+                              app::same_link_family(m_opts.autolink[0], m_opts.autolink[1]);
     if (runtime_pair || (b >= 0 && m_hh[b]->live() && std::find(partners.begin(), partners.end(), m_hh[b]->serial) != partners.end()))
         connect_cable(m_hh[a]->serial, m_hh[b]->serial);
     else PV_LOG("--link: these two games cannot be joined");

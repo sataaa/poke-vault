@@ -4,6 +4,7 @@
 
 #include "CableRelay.hpp"
 #include "Gen3Link.hpp"
+#include "PokemonRules.hpp"
 
 namespace pv::app {
 
@@ -16,7 +17,8 @@ const Cable* cable_of(const std::vector<Cable>& cables, uint64_t game) {
 bool linkable(const LinkGame& g) { return runtime_link_game(g.id) || gen3_link_game(g.id); }
 
 bool same_link_family(const std::string& a, const std::string& b) {
-    return (runtime_link_game(a) && runtime_link_game(b)) || (gen3_link_game(a) && gen3_link_game(b));
+    const LinkCable cable = link_cable_of(a);
+    return cable != LinkCable::None && cable == link_cable_of(b) && link_group_of(a) == link_group_of(b);
 }
 
 LinkRefusal start_connected_refusal(const std::string& new_id, const LinkGame* focused,
@@ -62,7 +64,7 @@ RelinkPlan plan_relink(const CableSide& a, const CableSide& b) {
         return p;
     }
     for (const CableSide* g : {&a, &b})
-        if (g->super_game_boy && (g->id == "pokered" || g->id == "pokeblue")) p.restart.push_back(g->game);
+        if (g->super_game_boy && super_game_boy_game(g->id)) p.restart.push_back(g->game);
     p.plug_now = p.restart.empty();
     return p;
 }

@@ -1647,8 +1647,23 @@ private:
         {
             const auto red_after = read_file(paths.saves() / (m_red + ".sav")), blue_after = read_file(paths.saves() / (m_blue + ".sav"));
             require(red_after.size() == 32768 && blue_after.size() == 32768, "a save is not 32 KiB after mGBA");
-            require(red_after == red_before && blue_after == blue_before, "mGBA changed a save it only booted");
-            say("  saves after mGBA: 32768 bytes each, identical to the imported ones");
+            // The title screen decompresses its Pokemon pictures into the three sprite buffers at the
+            // start of the cartridge RAM (3 x 0x188 bytes, scratch, never part of the game's save):
+            // everything after them is the same.
+            constexpr size_t kSpriteBuffers = 3 * 0x188; // bytes 0..0x497
+            auto kept = [&](const char* name, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+                require(a.size() == b.size(), std::string(name) + "'s save changed size on mGBA");
+                size_t changed = 0, last = 0;
+                for (size_t i = 0; i < a.size(); i++)
+                    if (a[i] != b[i]) changed++, last = i;
+                require(changed == 0 || last < kSpriteBuffers,
+                        std::string(name) + ": mGBA changed a save it only booted (byte " + std::to_string(last) +
+                            " is past the sprite buffers)");
+                say("  %s: %zu byte(s) changed, all in the sprite buffers", name, changed);
+            };
+            kept("Red", red_after, red_before);
+            kept("Blue", blue_after, blue_before);
+            say("  saves after mGBA: 32768 bytes each, the save itself identical to the imported ones");
         }
         wait_log("plugged in (connecting)", 40);
         wait_log("connecting, the plug ends pulse", 20);
@@ -4081,11 +4096,13 @@ private:
         struct Made {
             std::string id, title, console, short_name;
             std::string save = "none"; // a real game keeps its save layout; the others are never played
+            std::string cable;         // a real Game Boy game keeps its cable (all are read as Game Boy dumps)
         };
         std::vector<Made> all;
         for (const app::Json& g : real["games"].items()) {
             const std::string con = g["console"].as_string(g["system"].as_string("gb"));
-            all.push_back({g["id"].as_string(), g["title"].as_string(), con, g["short"].as_string(), g["save"].as_string("none")});
+            all.push_back({g["id"].as_string(), g["title"].as_string(), con, g["short"].as_string(), g["save"].as_string("none"),
+                           g["cable"].as_string() == "gb" ? "gb" : ""});
         }
         if (count == 2) all = {all[0], all[1]};
         if (count == 12) {
@@ -4131,6 +4148,7 @@ private:
             if (!all[k].short_name.empty()) g.set("short", all[k].short_name);
             g.set("core", "gambatte");
             g.set("save", all[k].save);
+            if (!all[k].cable.empty()) g.set("cable", all[k].cable);
             g.set("accepted", accepted);
             games.push_back(g);
         }

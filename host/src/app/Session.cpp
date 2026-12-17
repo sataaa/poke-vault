@@ -5,6 +5,7 @@
 #include "CableRelay.hpp"
 #include "../platform/LinkRelay.hpp"
 
+#include <cassert>
 #include <chrono>
 #include <fstream>
 #include <set>
@@ -77,6 +78,12 @@ struct Session::Impl {
 
 Session::Session(SaveLibrary& library, SessionSettings settings)
     : m_library(library), m_settings(std::move(settings)), m_impl(std::make_unique<Impl>()) {
+    // The link port and the cable after a restart come from a launch plan only.
+    assert(m_settings.planned || (!m_settings.link_port && !m_settings.cable_after_restart));
+    if (!m_settings.planned && (m_settings.link_port || m_settings.cable_after_restart)) {
+        PV_LOG("session settings with a link port or a cable but no launch plan: both off");
+        m_settings.link_port = m_settings.cable_after_restart = false;
+    }
     m_volume = m_settings.volume;
     m_muted = m_settings.muted;
     if (m_settings.runtime) m_keys = m_settings.runtime->keys;
@@ -585,7 +592,7 @@ void Session::runtime_worker() {
     // The link cable needs Winsock in RetroArch, which only its command interface starts: a game
     // without a verified block rule has no link port.
     // A Super Game Boy game has none: mGBA has no cable (it starts again on Gambatte for one).
-    if (wants_link_port(g.game.id, m_settings.super_game_boy, m_settings.relay != nullptr)) {
+    if (m_settings.link_port && m_settings.relay) {
         if (commands_protected(program)) {
             cfg.link_port = m_settings.relay->open_port(m_settings.link_id);
             PV_LOG("[%s] link port %u", instance.c_str(), (unsigned)cfg.link_port);
@@ -714,8 +721,7 @@ void Session::runtime_worker() {
     }
     m_has_frame = true;
     m_no_rule = !commands;
-    m_cable_possible = commands && ((m_settings.super_game_boy && runtime_link_game(g.game.id)) ||
-                                    (gen3_link_game(g.game.id) && !is_link_core(g.game.core)));
+    m_cable_possible = commands && m_settings.cable_after_restart;
     m_netplay_port = netplay_port.get();
     m_phase = SessionPhase::Running;
     PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());

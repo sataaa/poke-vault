@@ -164,7 +164,7 @@ bool HostApp::relaunch(Handheld& h) {
             link.reset();
         }
     }
-    app::CoreChoice chosen;
+    app::LaunchPlan chosen;
     auto next = make_session(h.game, {}, to == Handheld::Restart::ToGambatte, place, h.controller_index, h.serial, &chosen,
                              link ? &*link : nullptr);
     if (!next) {

@@ -6,6 +6,7 @@
 #include <string>
 
 #include "Catalogue.hpp"
+#include "PokemonRules.hpp"
 #include "SaveLibrary.hpp"
 
 namespace pv::app {
@@ -17,10 +18,6 @@ enum class PlayRoute { Runtime, None };
 PlayRoute play_route(const std::string& system, const std::string& core, bool has_session_layout, bool has_rom);
 // Whether the game's definition has a save layout a session can play on (any but "none").
 bool has_session_layout(const std::string& game_id);
-
-// Red and Blue only: the games that may run on mGBA as on a Super Game Boy (their own colours for
-// each scene, and their border). Yellow, Gold, Silver and Crystal never do.
-bool super_game_boy_game(const std::string& game_id);
 
 // The core a cartridge starts on. Red or Blue with no cable: mGBA as a Super Game Boy (when its
 // catalogue entry says so and `sgb_allowed`: the installed runtime has mGBA and no check asked for
@@ -34,9 +31,6 @@ CoreChoice core_for_start(const CatalogGame& game, bool with_cable, bool sgb_all
 // A cart started on Gambatte only because of the cable (started connected): without the cable it
 // would have been a Super Game Boy, so an unplug offers it the way back, as a game restarted for it.
 bool on_gambatte_for_cable(const CatalogGame& game, bool with_cable, bool sgb_allowed);
-
-// Whether a session opens a link port on the relay: a linkable game on Gambatte, with a relay.
-bool wants_link_port(const std::string& game_id, bool super_game_boy, bool has_relay);
 
 enum class SessionEnd {
     None,

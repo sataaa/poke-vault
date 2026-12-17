@@ -58,8 +58,9 @@ SaveFormat detect_format(const std::vector<uint8_t>& file);
 // a key that is no layout.
 SaveFormat layout_format(const std::string& layout);
 // The games whose saves this process knows: each checked game of the catalogue with its save
-// layout. Set once the catalogue is read, before the library is loaded (a store interrupted at the
-// last start is finished by the format of its game). Replaces the games set before.
+// layout and its cable (use_link_cables). Set once the catalogue is read, before the library is
+// loaded (a store interrupted at the last start is finished by the format of its game). Replaces
+// the games set before.
 void use_game_definitions(const std::vector<CatalogGame>& games);
 // The format a game reads and writes, from its definition; Unknown for a game not in the catalogue
 // or one with no save ("none").
