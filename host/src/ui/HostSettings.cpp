@@ -374,10 +374,10 @@ void HostApp::draw_settings() {
         const bool is_ultra = m_cfg.theme == "ultraball";
         bool pick_poke = chip(poke, U"", !is_ultra, focus(kRowTheme) && !is_ultra);
         ball_icon(Vec2{poke.x + px(26), poke.center().y}, px(11), ball::red);
-        text_left_center(tr(Str::ThemePokeBall), 20, Vec2{poke.x + px(44), poke.center().y}, !is_ultra ? t.band_ink : t.ink);
+        text_left_center(tr(Str::ThemePokeBall), 20, Vec2{poke.x + px(44), poke.center().y}, !is_ultra ? t.accent_ink : t.ink);
         bool pick_ultra = chip(ultra, U"", is_ultra, focus(kRowTheme) && is_ultra);
         ultra_ball_icon(Vec2{ultra.x + px(26), ultra.center().y}, px(11));
-        text_left_center(tr(Str::ThemeUltraBall), 20, Vec2{ultra.x + px(44), ultra.center().y}, is_ultra ? t.band_ink : t.ink);
+        text_left_center(tr(Str::ThemeUltraBall), 20, Vec2{ultra.x + px(44), ultra.center().y}, is_ultra ? t.accent_ink : t.ink);
         if (focus(kRowTheme) && (adjust != 0 || activate == kRowTheme)) (is_ultra ? pick_poke : pick_ultra) = true;
         if ((pick_poke && is_ultra) || (pick_ultra && !is_ultra)) {
             m_cfg.theme = pick_ultra ? "ultraball" : "pokeball";
@@ -480,7 +480,7 @@ void HostApp::draw_settings() {
         const RectF nb{nx, r.y + px(20 + 32 + 6), nw, note_h + px(2)};
         text_box(note, 18, nb, ink);
         if (m_opts.data_dir) { // for the checks: the whole note, and in how many lines
-            const int lines = (int)std::lround(note_h / g_ui.font().height(px(18)));
+            const int lines = (int)std::lround(note_h / line_height(18));
             const std::string said = "settings: Game Boy Advance BIOS note '" + note.toUTF8() + "' in " + std::to_string(lines) +
                                      (lines == 1 ? " line" : " lines") + " under its name, " + std::to_string((int)nb.w) + " px wide";
             if (said != m_bios_note_logged) PV_LOG("%s", (m_bios_note_logged = said).c_str());
@@ -571,9 +571,9 @@ void HostApp::draw_settings() {
             const bool on = (int)i == current;
             const Feel f = feel(c);
             const Transformer2D squeeze{press_squeeze(f, c.center())};
-            cr.draw(on ? t.band : t.surface_alt);
+            cr.draw(on ? t.accent : t.surface_alt);
             draw_feel(cr, f, on);
-            text_fit(choices[i].label, 18, 12, Vec2{c.x + px(16), c.center().y}, c.w - px(32), on ? t.band_ink : t.ink);
+            text_fit(choices[i].label, 18, 12, Vec2{c.x + px(16), c.center().y}, c.w - px(32), on ? t.accent_ink : t.ink);
             if (focus(kRowController) && on) focus_ring(cr);
             if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
             if (f.fired) pick = (int)i;
@@ -666,26 +666,18 @@ void HostApp::draw_settings() {
         rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
         rr.draw(t.surface);
         text_left_center(tr(Str::SetSgbBorder), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
-        const double ch = px(48);
-        const double hw = std::max(px(96), text_width(tr(Str::SgbBorderHide), 20) + px(36));
-        const double sw = std::max(px(96), text_width(tr(Str::SgbBorderShow), 20) + px(36));
-        const RectF hide{r.x + r.w - px(24) - hw, r.center().y - ch / 2, hw, ch};
-        const RectF show{hide.x - px(12) - sw, hide.y, sw, ch};
+        // On or off, as every other two-way setting: the switch.
+        const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
         const bool shown = m_cfg.sgb_border;
-        bool pick_show = chip(show, tr(Str::SgbBorderShow), shown, focus(kRowSgbBorder) && shown);
-        bool pick_hide = chip(hide, tr(Str::SgbBorderHide), !shown, focus(kRowSgbBorder) && !shown);
-        // Left: Show, Right: Hide (as the chips stand); Enter or Space switches.
-        if (focus(kRowSgbBorder)) {
-            if (adjust < 0) pick_show = true;
-            if (adjust > 0) pick_hide = true;
-            if (activate == kRowSgbBorder) (shown ? pick_hide : pick_show) = true;
-        }
-        if ((pick_show && !shown) || (pick_hide && shown)) {
-            set_sgb_border(pick_show, "Settings");
+        text_right_center(shown ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
+        bool hit = toggle_switch(sw, shown, focus(kRowSgbBorder));
+        if (focus(kRowSgbBorder) && (activate == kRowSgbBorder || adjust != 0)) hit = true;
+        if (hit) {
+            set_sgb_border(!shown, "Settings");
             g_ui.play(Sfx::Tick);
         }
         y += row_h + gap;
-        text(tr(Str::SetSgbBorderNote), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
+        text(tr(Str::SetSgbBorderNoteSwitch), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
         y += px(24);
     }
     // Mapping table

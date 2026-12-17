@@ -1,5 +1,6 @@
 #include "Widgets.hpp"
 
+#include "app/PageLayout.hpp"
 #include "app/Stage.hpp"
 
 #include "../platform/Win32Util.hpp"
@@ -31,21 +32,32 @@ DrawableText glyphs(const String& s) {
 }
 } // namespace
 
+double text_px(double size) {
+    return g_ui.text_floor_on ? app::page::text_px(size, g_ui.u, g_ui.display, g_ui.label_floor) : px(size);
+}
+double line_height(double size) { return g_ui.font().height(text_px(size)); }
+
 RectF text(const String& s, double size, const Vec2& top_left, const ColorF& color) {
-    return glyphs(s).draw(px(size), top_left, color);
+    return glyphs(s).draw(text_px(size), top_left, color);
 }
 RectF text_center(const String& s, double size, const Vec2& center, const ColorF& color) {
-    return glyphs(s).drawAt(px(size), center, color);
+    return glyphs(s).drawAt(text_px(size), center, color);
 }
 RectF text_left_center(const String& s, double size, const Vec2& lc, const ColorF& color) {
-    return glyphs(s).draw(px(size), Arg::leftCenter = lc, color);
+    return glyphs(s).draw(text_px(size), Arg::leftCenter = lc, color);
 }
 RectF text_right_center(const String& s, double size, const Vec2& rc, const ColorF& color) {
-    return glyphs(s).draw(px(size), Arg::rightCenter = rc, color);
+    return glyphs(s).draw(text_px(size), Arg::rightCenter = rc, color);
 }
-double text_width(const String& s, double size) { return glyphs(s).region(px(size)).w; }
+double text_width(const String& s, double size) { return glyphs(s).region(text_px(size)).w; }
 
 RectF text_fit(const String& s, double size, double min_size, const Vec2& lc, double max_width, const ColorF& color) {
+    // A label (from the label size up) stays at the label floor as it shrinks; past it, it ends in "…".
+    const bool was = std::exchange(g_ui.label_floor, g_ui.label_floor || size >= app::page::kLabelFrom);
+    struct Back {
+        bool v;
+        ~Back() { g_ui.label_floor = v; }
+    } back{was};
     double sz = size;
     while (sz > min_size && text_width(s, sz) > max_width) sz = std::max(min_size, sz * 0.94);
     if (text_width(s, sz) <= max_width) return text_left_center(s, sz, lc, color);
@@ -86,7 +98,7 @@ Array<String> wrap_lines(const String& s, double size, double width) {
 } // namespace
 
 double text_box_height(const String& s, double size, double width) {
-    return g_ui.font().height(px(size)) * (double)std::max<size_t>(1, wrap_lines(s, size, width).size());
+    return line_height(size) * (double)std::max<size_t>(1, wrap_lines(s, size, width).size());
 }
 
 double dialog_lines_height(const std::vector<DialogLine>& lines, double w) {
@@ -99,7 +111,7 @@ void draw_dialog_lines(const std::vector<DialogLine>& lines, double x, double y,
     for (const DialogLine& l : lines) {
         y += px(l.gap_before);
         const double h = std::min(text_box_height(l.text, l.size, w), bottom - y);
-        if (h < g_ui.font().height(px(l.size))) break; // not even one row fits above the buttons
+        if (h < line_height(l.size)) break; // not even one row fits above the buttons
         text_box(l.text, l.size, RectF{x, y, w, h + px(2)}, l.color);
         y += h;
     }
@@ -113,7 +125,7 @@ RectF dialog_card(double width, const std::vector<DialogLine>& lines, double W, 
 }
 
 void text_box(const String& s, double size, const RectF& area, const ColorF& color) {
-    const double line_h = g_ui.font().height(px(size));
+    const double line_h = line_height(size);
     const Array<String> lines = wrap_lines(s, size, area.w);
     const size_t max_lines = std::max<size_t>(1, (size_t)(area.h / line_h));
     for (size_t i = 0; i < lines.size() && i < max_lines; i++) {
@@ -122,7 +134,7 @@ void text_box(const String& s, double size, const RectF& area, const ColorF& col
             while (!l.isEmpty() && text_width(l + U"…", size) > area.w) l.pop_back();
             l += U"…";
         }
-        glyphs(l).draw(px(size), Vec2{area.x, area.y + i * line_h}, color);
+        glyphs(l).draw(text_px(size), Vec2{area.x, area.y + i * line_h}, color);
     }
 }
 
@@ -870,6 +882,7 @@ double cart_ref_w(const CartArt& art, bool small) { return ref_size(art.form, sm
 double cart_ref_h(const CartArt& art, bool small) { return ref_size(art.form, small).h; }
 
 void draw_cartridge(const RectF& r, const CartArt& art, bool small) {
+    const ArtText art_text;
     switch (art.form) {
     case CartForm::Gba: return draw_gba_cartridge(r, art, small);
     case CartForm::N64: return draw_n64_cartridge(r, art, small);
@@ -904,6 +917,7 @@ void draw_cartridge(const RectF& r, const CartArt& art, bool small) {
 }
 
 void draw_spine(const RectF& r, const CartArt& art) {
+    const ArtText art_text;
     const Theme& t = T();
     const double s = r.w / 40;
     const bool disc = art.form == CartForm::Disc;
@@ -935,6 +949,7 @@ void draw_spine(const RectF& r, const CartArt& art) {
 }
 
 void draw_shelf_item(const RectF& r, const CartArt& art) {
+    const ArtText art_text;
     if (art.form != CartForm::Disc) return draw_cartridge(r, art, true);
     // A disc half out of its case: the GameCube keep case (0.72 : 1, black plastic, a light spine
     // edge on the left) with the cover under its clear sleeve, drawn from the cover's colours and
@@ -953,6 +968,55 @@ void draw_shelf_item(const RectF& r, const CartArt& art) {
     const RectF cover{box.x + 13 * s, box.y + 5 * s, box.w - 17 * s, box.h - 10 * s};
     draw_label_data(cover, art, s, 2 * s);
     cover.rounded(2 * s).drawFrame(1.2 * s, ColorF{1, 1, 1, 0.22}); // the clear sleeve
+}
+
+double status_pill_width(PillIcon icon, const String& text, double h, double size) {
+    const double pad = h * 0.36, icon_w = icon == PillIcon::None ? 0.0 : h * (icon == PillIcon::Pad ? 0.85 : 0.6) + h * 0.22;
+    return pad + icon_w + (text.isEmpty() ? 0.0 : text_width(text, size)) + pad;
+}
+
+RectF status_pill(const Vec2& anchor, bool right_align, Tone tone, PillIcon icon, const String& text, double h, double size,
+                  bool on_band) {
+    const Theme& t = T();
+    const double w = status_pill_width(icon, text, h, size);
+    const RectF r{right_align ? anchor.x - w : anchor.x, anchor.y - h / 2, w, h};
+    const ColorF base = tone == Tone::Ok ? t.success : tone == Tone::Warn ? t.warning : t.ink_muted;
+    ColorF fg = tone == Tone::Ok ? t.success_text : tone == Tone::Warn ? t.warning_text : t.ink;
+    const RoundRect rr = r.rounded(h / 2);
+    if (on_band) {
+        rr.draw(tone == Tone::Off ? ColorF{1, 0.08} : with_alpha(base, 0.32));
+        fg = t.band_ink;
+    } else if (tone == Tone::Off) {
+        rr.draw(t.surface_alt);
+        rr.drawFrame(std::max(1.0, h / 24), 0, with_alpha(t.ink_muted, 0.35));
+    } else {
+        rr.draw(t.surface);
+        rr.draw(with_alpha(base, 0.18));
+    }
+    const ColorF ic = tone == Tone::Off && !on_band ? t.ink_muted : fg;
+    double x = r.x + h * 0.36;
+    if (icon != PillIcon::None) {
+        const double iw = h * (icon == PillIcon::Pad ? 0.85 : 0.6);
+        const Vec2 c{x + iw / 2, r.center().y};
+        if (icon == PillIcon::Pad) {
+            const RectF body{c.x - iw / 2, c.y - h * 0.28, iw, h * 0.56};
+            body.rounded(body.h / 2).draw(ic);
+            const ColorF hole = on_band ? t.band : tone == Tone::Off ? t.surface_alt : t.surface;
+            Circle{body.x + iw * 0.27, c.y, h * 0.072}.draw(hole);
+            Circle{body.x + iw * 0.73, c.y, h * 0.072}.draw(hole);
+        } else {
+            Shape2D::Star(h * 0.29, c).draw(ic);
+            if (icon == PillIcon::StarCrossed) {
+                const ColorF behind = on_band ? t.band : tone == Tone::Off ? t.surface_alt : t.surface;
+                const Vec2 d{h * 0.31, -h * 0.31};
+                Line{c - d, c + d}.draw(LineStyle::RoundCap, h * 0.1, behind);
+                Line{c - d, c + d}.draw(LineStyle::RoundCap, h * 0.05, ic);
+            }
+        }
+        x += iw + h * 0.22;
+    }
+    if (!text.isEmpty()) text_left_center(text, size, Vec2{x, r.center().y}, fg);
+    return r;
 }
 
 bool toggle_switch(const RectF& r, bool on, bool focused) {
@@ -999,9 +1063,9 @@ bool chip(const RectF& r, const String& label, bool active, bool focused) {
     RoundRect rr = r.rounded(r.h / 2);
     const Feel f = feel(r);
     const Transformer2D squeeze{press_squeeze(f, r.center())};
-    rr.draw(active ? t.band : t.surface_alt);
+    rr.draw(active ? t.accent : t.surface_alt); // the one selected look: the accent
     draw_feel(rr, f, active);
-    text_center(label, 20, r.center(), active ? t.band_ink : t.ink);
+    text_center(label, 20, r.center(), active ? t.accent_ink : t.ink);
     if (focused) focus_ring(rr);
     if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
     return f.fired;
@@ -1040,15 +1104,18 @@ void pokedex_dock(int owned, int total, bool focused) {
     text(label, size, pivot, ball::white);
 }
 
-void toast(const String& message, double alpha, bool top) {
-    if (alpha <= 0) return;
+SizeF toast_size(const String& message) { return {text_width(message, 24) + px(60), std::max(px(64), line_height(24) + px(24))}; }
+
+RectF toast(const String& message, double alpha, const Vec2& at) {
+    const SizeF sz = toast_size(message);
+    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
+    if (alpha <= 0) return r;
     const Theme& t = T();
-    const double w = text_width(message, 24) + px(60), h = px(64);
-    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(110), w, h};
-    RoundRect rr = r.rounded(h / 2);
+    RoundRect rr = r.rounded(sz.y / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));
     text_center(message, 24, r.center(), with_alpha(t.toast_ink, alpha));
+    return r;
 }
 
 void cable_icon(const Vec2& c, double k, const ColorF& color) {
@@ -1057,12 +1124,21 @@ void cable_icon(const Vec2& c, double k, const ColorF& color) {
     RectF{Arg::center = c + Vec2{11 * k, 0}, 8 * k, 13 * k}.rounded(2 * k).draw(color);
 }
 
-RectF link_toast(const String& message, const String& games, double alpha, bool top) {
-    if (alpha <= 0) return {};
-    const Theme& t = T();
+namespace {
+double two_line_h() { return std::max(px(88), line_height(24) + line_height(20) + px(24)); }
+} // namespace
+
+SizeF link_toast_size(const String& message, const String& games) {
     const double tw = std::max(text_width(message, 24), text_width(games, 20));
-    const double w = px(14 + 44 + 14 + 34) + tw, h = px(88);
-    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(122), w, h};
+    return {px(14 + 44 + 14 + 34) + tw, two_line_h()};
+}
+
+RectF link_toast(const String& message, const String& games, double alpha, const Vec2& at) {
+    const SizeF sz = link_toast_size(message, games);
+    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
+    if (alpha <= 0) return r;
+    const Theme& t = T();
+    const double h = sz.y, half = (line_height(24) + line_height(20)) / 4 + px(2);
     RoundRect rr = r.rounded(h / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));
@@ -1070,19 +1146,24 @@ RectF link_toast(const String& message, const String& games, double alpha, bool 
     Circle{disc, px(22)}.draw(with_alpha(t.toast_link, 0.22 * alpha));
     cable_icon(disc, px(1), with_alpha(t.toast_link, alpha));
     const double x = disc.x + px(22 + 14);
-    text_left_center(message, 24, Vec2{x, r.center().y - px(15)}, with_alpha(t.toast_ink, alpha));
-    text_left_center(games, 20, Vec2{x, r.center().y + px(17)}, with_alpha(t.toast_muted, alpha));
+    text_left_center(message, 24, Vec2{x, r.center().y - half}, with_alpha(t.toast_ink, alpha));
+    text_left_center(games, 20, Vec2{x, r.center().y + half}, with_alpha(t.toast_muted, alpha));
     return r;
 }
 
-RectF unlock_toast(const String& message, const String& detail, double alpha, bool top) {
-    if (alpha <= 0) return {};
-    const Theme& t = T();
+SizeF unlock_toast_size(const String& message, const String& detail) {
     // As wide as its text, never wider than the page (a long name is shrunk, then cut).
     const double frame = px(14 + 44 + 14 + 34);
     const double tw = std::min(std::max(text_width(message, 24), text_width(detail, 20)), page_w() - px(48) - frame);
-    const double w = frame + tw, h = px(88);
-    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(122), w, h};
+    return {frame + tw, two_line_h()};
+}
+
+RectF unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at) {
+    const SizeF sz = unlock_toast_size(message, detail);
+    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
+    if (alpha <= 0) return r;
+    const Theme& t = T();
+    const double h = sz.y, tw = sz.x - px(14 + 44 + 14 + 34), half = (line_height(24) + line_height(20)) / 4 + px(2);
     RoundRect rr = r.rounded(h / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));
@@ -1090,8 +1171,8 @@ RectF unlock_toast(const String& message, const String& detail, double alpha, bo
     Circle{disc, px(22)}.draw(with_alpha(t.focus, 0.22 * alpha));
     Shape2D::Star(px(14), disc).draw(with_alpha(t.focus, alpha));
     const double x = disc.x + px(22 + 14);
-    text_fit(message, 24, 16, Vec2{x, r.center().y - px(15)}, tw, with_alpha(t.toast_ink, alpha));
-    text_fit(detail, 20, 14, Vec2{x, r.center().y + px(17)}, tw, with_alpha(t.toast_muted, alpha));
+    text_fit(message, 24, 16, Vec2{x, r.center().y - half}, tw, with_alpha(t.toast_ink, alpha));
+    text_fit(detail, 20, 14, Vec2{x, r.center().y + half}, tw, with_alpha(t.toast_muted, alpha));
     return r;
 }
 
@@ -1103,21 +1184,24 @@ double action_pill_w(const String& action) { return pill_width(action, 20, 20); 
 
 } // namespace
 
-RectF action_toast_button(const String& message, const String& action, bool top) {
-    const double aw = action_pill_w(action), h = px(64);
-    const double w = px(30) + text_width(message, 24) + px(kToastActionGap) + aw + px(12);
-    const RectF r{page_w() / 2.0 - w / 2, top ? px(16) : page_h() - px(110), w, h};
-    return RectF{r.x + r.w - px(12) - aw, r.y + px(12), aw, h - px(24)};
+SizeF action_toast_size(const String& message, const String& action) {
+    return {px(30) + text_width(message, 24) + px(kToastActionGap) + action_pill_w(action) + px(12), toast_size(message).y};
 }
 
-RectF action_toast(const String& message, const String& action, double alpha, bool top, bool focused, const Feel* f) {
-    if (alpha <= 0) return {};
+RectF action_toast_button(const String& message, const String& action, const Vec2& at) {
+    const SizeF sz = action_toast_size(message, action);
+    const double aw = action_pill_w(action);
+    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
+    return RectF{r.x + r.w - px(12) - aw, r.y + px(12), aw, sz.y - px(24)};
+}
+
+RectF action_toast(const String& message, const String& action, double alpha, const Vec2& at, bool focused, const Feel* f) {
+    const RectF ar = action_toast_button(message, action, at);
+    if (alpha <= 0) return ar;
     const Theme& t = T();
-    const RectF ar = action_toast_button(message, action, top);
-    const double h = px(64);
-    const double w = px(30) + text_width(message, 24) + px(kToastActionGap) + ar.w + px(12);
-    const RectF r{ar.x + ar.w + px(12) - w, ar.y - px(12), w, h};
-    RoundRect rr = r.rounded(h / 2);
+    const SizeF sz = action_toast_size(message, action);
+    const RectF r{at.x - sz.x / 2, at.y, sz.x, sz.y};
+    RoundRect rr = r.rounded(sz.y / 2);
     rr.drawShadow(Vec2{0, px(6)}, px(18), 0, with_alpha(t.shadow, alpha));
     rr.draw(with_alpha(t.toast_bg, alpha));
     text_left_center(message, 24, Vec2{r.x + px(30), r.center().y}, with_alpha(t.toast_ink, alpha));
@@ -1170,10 +1254,13 @@ bool draw_tooltip(const std::vector<RectF>& avoid) {
     return true;
 }
 
-RectF hint_bar(const std::vector<Hint>& hints) {
+double hint_band_h() { return app::page::hint_band(g_ui.u, g_ui.display); }
+
+RectF hint_bar(const std::vector<Hint>& hints, bool measure) {
     const Theme& t = T();
     const bool pad = g_ui.pad_last;
-    const double h = px(34), y = page_h() - px(24) - h;
+    const double band = hint_band_h();
+    const double h = std::max(px(32), line_height(15) + px(10)), y = page_h() - band + (band - h) / 2;
     double x = px(24);
     const double x0 = x;
     bool any = false;
@@ -1181,19 +1268,22 @@ RectF hint_bar(const std::vector<Hint>& hints) {
         const String& glyph = pad ? hint.pad : hint.key;
         if (glyph.isEmpty()) continue;
         if (any) {
-            text_left_center(U"·", 17, Vec2{x, y + h / 2}, t.ink_muted);
-            x += px(18);
+            if (!measure) text_left_center(U"·", 17, Vec2{x, y + h / 2}, t.ink_muted);
+            x += std::max(px(18), text_width(U"·", 17) + px(10));
         }
         any = true;
         // A key cap or a controller glyph in a surface-alt disc (a pill for longer names).
         const double gw = std::max(h, text_width(glyph, 15) + px(18));
         const RectF g{x, y, gw, h};
-        g.rounded(h / 2).draw(t.surface_alt);
-        g.rounded(h / 2).drawFrame(px(1.5), 0, with_alpha(t.ink_muted, 0.35));
-        text_center(glyph, 15, g.center(), t.ink);
+        if (!measure) {
+            g.rounded(h / 2).draw(t.surface_alt);
+            g.rounded(h / 2).drawFrame(px(1.5), 0, with_alpha(t.ink_muted, 0.35));
+            text_center(glyph, 15, g.center(), t.ink);
+        }
         x += gw + px(8);
-        const RectF l = text_left_center(hint.label, 17, Vec2{x, y + h / 2}, t.ink_muted);
-        x = l.x + l.w + px(14);
+        const double lw = text_width(hint.label, 17);
+        if (!measure) text_left_center(hint.label, 17, Vec2{x, y + h / 2}, t.ink_muted);
+        x += lw + px(14);
     }
     return any ? RectF{x0, y, x - x0, h} : RectF{};
 }

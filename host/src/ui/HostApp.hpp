@@ -35,6 +35,7 @@
 #include "../app/SaveLibrary.hpp"
 #include "../app/Session.hpp"
 #include "../app/Stage.hpp"
+#include "../app/ToastQueue.hpp"
 #include "../app/TransferPak.hpp"
 #include "../app/WindowFrame.hpp"
 #include "Strings.hpp"
@@ -137,6 +138,7 @@ private:
         bool live() const;          // booting or running, not powering off
         RectF screen;               // the drawn screen in this frame, empty when not drawn
         RectF gba_screen;           // a GameCube game's Game Boy Advance screen this frame, empty when none
+        RectF last_screen, last_gba_screen; // the same, as last drawn (the toasts are placed before this frame's drawing)
         bool keys_on_gba = false;   // its Game Boy Advance window had the keys last (they go back there)
         int gba_clicks_seen = 0;    // clicks on its Game Boy Advance screen already acted on
         bool screen_open = false;   // its power-on line has fully opened
@@ -244,6 +246,8 @@ private:
     void draw_top_row(double reveal);
     void draw_tabs(const Vec2& left_center, bool in_pill);
     RectF draw_profile(const Vec2& right_center);
+    bool profile_name_shown() const; // wide pages only; else the avatar alone
+    double profile_width() const;
     void draw_library();
     // The page under the top bar, through the page layer: a page change cross-fades the old
     // page's last picture with the live new page (motion::page_blend).
@@ -405,13 +409,14 @@ private:
     const std::vector<app::cheevos::GameAsk>& progress_asks(); // the shelf's games and their ROMs' hashes (kept until the shelf changes)
     void draw_achievement_list_modal(double scale);
     void queue_unlock_toast(const String& message, const String& detail);
-    void show_unlock_toast(const String& message, const String& detail);
     void firewall_page_press(int id);
     void finish_onboarding();
     void draw_dock();
     void draw_dex();
     void draw_modal();
     void draw_toast();
+    void lay_out_toasts(); // where the shown toasts go this frame (m_toast_at), before input
+    RectF undo_button_rect() const; // the Undo pill of the toast that offers it, where it shows (empty: none)
 
     // --- actions
     // `link`: a Game Boy Advance game on the link core, as that part of the link (the client gets
@@ -441,6 +446,18 @@ private:
     void queue_sgb_offer(const std::vector<uint64>& serials); // after a cable is gone
     void decline_sgb_offer(const char* how); // Keep playing: the games offered are not asked again
     int take_restart_answer(); // --answer-restart: 1 restart, -1 cancel/keep, 0 none yet
+    // The buttons along a dialog's bottom: Cancel (or Keep) left of the action, on the card's right.
+    // Focus is m_modal_focus (0..extra-1: the dialog's own stops). Left/Right (and Tab), Enter or A,
+    // the controller's B, clicks; `scripted`: a check's answer (restart dialogs only).
+    struct FooterSpec {
+        String cancel, confirm;
+        ButtonKind confirm_kind = ButtonKind::Primary;
+        double cancel_min = 160, confirm_min = 160; // smallest widths, design pixels
+        int extra = 0;
+        int scripted = 0;
+        bool enter = false; // an Enter pressed for it (the close confirmation's check answer)
+    };
+    app::nav::FooterAnswer dialog_footer(const RectF& card, const FooterSpec& f);
     bool relaunch(Handheld& h); // its old session ended: the new one starts (false: it ends as any turn off)
     void update_relink();
     // The Game Boy Advance link (HostGen3Link.cpp): both games restart on the link core after the
@@ -515,7 +532,7 @@ private:
     void move_saves_to(const std::filesystem::path& target);
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
     String outcome_details(const app::SessionOutcome& o) const;
-    void show_toast(const String& s);
+    void show_toast(const String& s, bool quiet = false); // quiet: host.log leaves the words out
     // A toast that offers Undo for 6 s (a save put in a cartridge, a save deleted).
     enum class UndoKind { None, Swap, Delete };
     void show_undo_toast(const String& s, UndoKind kind, const std::string& game_id, const std::string& save_id,
@@ -551,7 +568,8 @@ private:
     RectF draw_quick_mute(double right, double cy); // returns its rectangle
     app::cheevos::SignInMark sign_in_mark() const;
     void open_sign_in_mark();
-    double draw_sign_in_mark(double right, double cy); // returns its left edge (`right` when not shown)
+    // Returns its left edge (`right` when not shown); `wide`: a status pill with its word, else the icon alone.
+    double draw_sign_in_mark(double right, double cy, bool wide = false);
     std::string m_mark_logged;                         // what host.log last said of the mark (checks)
     void draw_hint_bar();
     void draw_tooltips();
@@ -591,6 +609,9 @@ private:
     Handheld* handheld_by_serial(uint64 serial);
     bool at_cap() const;
     RectF content_area() const;
+    double content_bottom() const;     // where the pages' content ends: above the hint band
+    bool hint_band_reserved() const;   // the page leaves the hint band free
+    app::nav::TabAxis tab_axis() const; // what Tab and Shift+Tab move along on this page
     std::vector<DetectedController> detect_controllers() const;
     uint32 read_controller(app::ControllerKind kind, int index) const;
     app::ControllerState controller_state(app::ControllerKind kind, int index) const;
@@ -839,14 +860,14 @@ private:
     bool m_save_config_later = false;             // the config changed while drawing: stored at the frame's end
 
     // toast
-    double m_toast_len = 0; // seconds it shows
-    String m_toast;
-    String m_toast_games; // not empty: a link cable toast
-    bool m_toast_logged = false;
-    bool m_toast_star = false; // an achievement toast
     bool m_menu_logged = false;       // checks: the open menu's label boxes are in host.log
     bool m_cable_menu_logged = false;
-    double m_toast_t = -1;
+    app::toast::Queue m_toasts;      // at most two shown, unlocks waiting
+    uint64 m_undo_toast = 0;         // the id of the toast that offers Undo
+    std::vector<RectF> m_toast_at;   // this frame: where each toast that shows goes (the first of m_toasts.shown...)
+    double m_toast_scale = 1;        // fullscreen: drawn smaller in the black margin
+    int m_toast_places = app::toast::kMaxShown; // how many can show now
+    bool m_toast_wait_logged = false;
 
     // game runtime
     std::unique_ptr<app::RuntimeInstall> m_runtime;
@@ -883,10 +904,8 @@ private:
     std::vector<std::pair<uint64, app::cheevos::SeenUnlock>> m_rp_seen; // unlocks seen, numbered
     uint64 m_rp_seq = 0, m_rp_job_seq = 0;                // the last unlock's number; the last one before the look began
     std::vector<std::string> m_rp_job_games;              // what the look on its way asks about
-    int m_unlock_merged = 0;                              // how many unlocks the last waiting toast stands for (0: one, its own)
     ScrollArea m_rp_games_sc, m_rp_list_sc;
     std::string m_rp_logged;                              // what host.log last said the view shows
-    std::deque<std::pair<String, String>> m_unlock_toasts; // achievement toasts waiting for their turn
     int m_rt_return_row = kSettingsRuntimeRow;            // the Settings row Back returns to
     int m_rt_logged_end = -1;                             // where host.log last said the page's content ends
     bool m_autostart_waiting = false; // --play waits for the ROMs folder scan
@@ -952,6 +971,11 @@ private:
     bool m_sv_follow = false; // scroll the focused row into view
     double m_sv_open_t = 1;   // time since the open cartridge changed
     ScrollArea m_sv_sc;        // the open cartridge's list (design pixels)
+    ScrollArea m_sv_list_sc;   // the list of cartridges on the left (design pixels)
+    std::string m_sv_list_logged; // checks: the list's last state in host.log
+    double m_sv_list_h_seen = -1;  // the list's view height and cart count last frame
+    size_t m_sv_list_n_seen = 0;
+    bool m_sv_list_follow = true; // bring the open cartridge into that list's view
     std::string m_sv_focus_save; // focus this save's row once it is listed
     mutable uint64 m_sum_rev = 0;
     mutable std::map<std::string, app::SaveSummary> m_summaries;

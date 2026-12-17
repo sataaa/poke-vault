@@ -1,5 +1,7 @@
 #include "HostApp.hpp"
 
+#include "../app/PageLayout.hpp"
+
 #include "../app/Catalogue.hpp"
 #include "../app/InputMap.hpp"
 #include "../app/Stage.hpp"
@@ -27,6 +29,7 @@ using platform::path_utf8;
 namespace {
 
 constexpr double kToast = 2.6;
+constexpr double kPlayingDrop = 12; // how much lower a playing cart sits in the top row (design px)
 constexpr uint64_t kRelayTraceCap = 64ull << 20; // --relay-trace: the most it writes
 
 // The keyboard hook runs on a thread of its own, so a slow frame never makes Windows drop
@@ -498,23 +501,14 @@ void HostApp::save_config() {
     if (!app::save_config(m_paths.config(), m_cfg, &err)) PV_LOG("cannot save config.json: %s", err.c_str());
 }
 
-void HostApp::show_toast(const String& s) {
-    m_toast = s;
-    m_toast_games.clear();
-    m_toast_star = false;
-    m_toast_t = 0;
-    m_toast_len = kToast;
-    m_undo = UndoKind::None;
+void HostApp::show_toast(const String& s, bool quiet) {
+    app::toast::Toast t{0, app::toast::Kind::Plain, s.toUTF8(), {}, kToast};
+    t.quiet = quiet;
+    m_toasts.show(t);
 }
 
 void HostApp::show_link_toast(const String& message, const String& games) {
-    m_toast_logged = false;
-    m_toast_star = false;
-    m_toast = message;
-    m_toast_games = games;
-    m_toast_t = 0;
-    m_toast_len = kToast;
-    m_undo = UndoKind::None;
+    m_toasts.show({0, app::toast::Kind::Link, message.toUTF8(), games.toUTF8(), kToast});
 }
 
 void HostApp::switch_tab(Tab t) {
@@ -537,7 +531,33 @@ void HostApp::switch_tab(Tab t) {
 
 RectF HostApp::content_area() const {
     const double top = running() ? px(124) : px(72);
-    return RectF{0, top, (double)page_w(), page_h() - top};
+    return RectF{0, top, (double)page_w(), content_bottom() - top};
+}
+
+app::nav::TabAxis HostApp::tab_axis() const {
+    using A = app::nav::TabAxis;
+    // Pages that take Tab themselves (the setup steps, the Game runtime page, the achievements view),
+    // typing and binding, and a game with the keyboard: Tab is theirs.
+    if (m_onboarding || m_edit != Edit::None || m_capture_row >= 0 || game_has_keyboard()) return A::None;
+    if (m_modal == Modal::Achievements || m_modal == Modal::SignIn || m_modal == Modal::TransferPak) return A::None;
+    if (m_modal == Modal::Backups || m_modal == Modal::NotRecognised) return A::Down; // a list: down its rows to the button
+    if (m_modal != Modal::None) return A::Across; // a dialog's buttons
+    if (m_menu_open || m_cart_menu >= 0 || m_cable_menu != 0) return A::Down;
+    if (m_dex_open) return A::None;
+    if (m_zone != Zone::Content) return A::Across; // the tabs, the top row, the title strip's buttons
+    if (m_tab == Tab::Settings) return m_rt_page ? A::None : A::Down;
+    if (m_tab == Tab::Saves) return A::Down;
+    return running() ? A::None : A::Across; // along the shelf
+}
+
+bool HostApp::hint_band_reserved() const {
+    // Every page but the setup steps and the stage (whose screens keep their size; its short bar
+    // shows only where it is clear of every screen).
+    return !m_onboarding && !(running() && m_tab == Tab::Library);
+}
+
+double HostApp::content_bottom() const {
+    return app::page::content_bottom(page_h(), g_ui.u, g_ui.display, hint_band_reserved());
 }
 
 // Whether the focused game gets the keyboard: the stage is shown and no host UI uses the keys.
@@ -554,6 +574,7 @@ bool HostApp::game_has_keyboard() const {
 void HostApp::update_layout() {
     const double w = page_w(), h = page_h();
     g_ui.u = std::clamp(std::min(w / 1920.0, h / 1080.0), 2.0 / 3.0, 3.0);
+    g_ui.display = app::page::display_scale(m_frame_dpi);
 }
 
 void HostApp::frame() {
@@ -592,6 +613,11 @@ void HostApp::run_frame() {
     g_ui.clock += dt;
     g_ui.mouse_consumed = false;
     update_pad_nav();
+    {
+        // Tab and Shift+Tab: the next and the previous stop, as the arrows go on this page.
+        const app::nav::Button b = key_tab() ? app::nav::tab_arrow(tab_axis(), KeyShift.pressed()) : app::nav::Button::Count;
+        g_ui.tab_nav = b == app::nav::Button::Count ? 0 : app::nav::bit(b);
+    }
     update_controls_device();
     // --then-open click-undo: a press and a release of the left button over the Undo pill.
     m_click_undo_now = m_click_undo > 0;
@@ -602,10 +628,13 @@ void HostApp::run_frame() {
     m_tab_t += dt;
     m_modal_t += dt;
     m_menu_t += dt;
-    if (m_toast_t >= 0) {
-        m_toast_t += dt;
-        if (m_toast_t > m_toast_len) m_toast_t = -1, m_undo = UndoKind::None;
-    }
+    for (const uint64 id : m_toasts.step(dt, m_toast_places))
+        if (id == m_undo_toast) m_undo = UndoKind::None, m_undo_toast = 0; // its Undo goes with it
+    for (int i = 0; i < (int)m_toasts.shown.size() && i < m_toast_places; i++) // only one that shows: its chime with it
+        if (app::toast::Toast& tt = m_toasts.shown[(size_t)i]; tt.kind == app::toast::Kind::Unlock && !tt.announced) {
+            tt.announced = true;
+            g_ui.play(Sfx::Chime);
+        }
     if (m_copied_t >= 0) m_copied_t += dt;
     if (m_rt_copied_t >= 0) m_rt_copied_t += dt;
     poll_runtime();
@@ -638,6 +667,7 @@ void HostApp::run_frame() {
     if (m_onboarding) {
         run_then_open(true); // a check's presses on the setup steps
         draw_onboarding();
+        lay_out_toasts();
         draw_toast();
         draw_tooltips();
         return;
@@ -668,12 +698,13 @@ void HostApp::run_frame() {
     refresh_dex();
     const bool modal = m_modal != Modal::None;
     m_undo_feel = Feel{};
-    if (!modal && !m_dex_open && m_dex_k <= 0 && undo_acts() && toast_alpha() >= 1.0)
-        note_clickable(action_toast_button(m_toast, tr(Str::Undo), running()));
+    lay_out_toasts();
+    const RectF undo_pill = undo_button_rect();
+    if (!modal && !m_dex_open && m_dex_k <= 0 && undo_acts() && toast_alpha() >= 1.0 && undo_pill.w > 0) note_clickable(undo_pill);
     if (modal || m_dex_open || m_dex_k > 0) { // the device covers the page until it is back in the dock
         g_ui.mouse_consumed = true;
-    } else if (const RectF ar = action_toast_button(m_toast, tr(Str::Undo), running());
-               undo_acts() && toast_alpha() >= 1.0 && (ar.mouseOver() || m_click_undo_now)) {
+    } else if (const RectF ar = undo_pill;
+               undo_acts() && toast_alpha() >= 1.0 && ar.w > 0 && (ar.mouseOver() || m_click_undo_now)) {
         // The toast's Undo lies above the page, so it takes the click first (asked once a frame),
         // only while it is fully shown (not as it fades in or out).
         m_undo_feel = feel(key_of(ar), true);
@@ -1016,6 +1047,39 @@ void HostApp::run_then_open(bool setup) {
             m_opts.then_open_at = g_ui.clock + 0.5;
         }
     }
+    else if (tab.rfind("manage-", 0) == 0 && test) {
+        // A cart's saves, as its Manage save does: the Saves tab on that cart, its row brought into view.
+        if (const int gi = game_index(tab.substr(7)); gi >= 0) {
+            open_saves_on(gi);
+            PV_LOG("--then-open %s: its saves open", tab.c_str());
+        } else {
+            PV_LOG("--then-open %s: no such cartridge on the shelf", tab.c_str());
+        }
+    }
+    else if (tab.rfind("mark-", 0) == 0 && test) PV_LOG("--then-open %s", tab.c_str()); // a point the checks wait for
+    else if (tab == "toast-pair" && test) {
+        // Two toasts at once, long enough for pictures at several window sizes: a note and a link toast.
+        m_toasts.show({0, app::toast::Kind::Plain, tr(Str::SvLockedToast).toUTF8(), {}, 40});
+        m_toasts.show({0, app::toast::Kind::Link, tr(Str::CableConnected).toUTF8(), "Red ⇄ Blue", 40});
+        PV_LOG("--then-open toast-pair: two toasts shown");
+    }
+    else if (tab == "toast-link" && test) {
+        // One link toast, long enough for a picture (in a fullscreen game's margin, say).
+        m_toasts.show({0, app::toast::Kind::Link, tr(Str::CableUnplugged).toUTF8(), "Red ⇄ Blue", 14});
+        PV_LOG("--then-open toast-link: a link toast shown");
+    }
+    else if (tab == "ask-close" && test) {
+        // The close confirmation as the close box asks it while games run (the checks' runs close without it).
+        if (running() && m_modal == Modal::None) {
+            close_volume();
+            m_modal = Modal::ConfirmClose;
+            m_modal_focus = app::nav::footer_first_focus(true);
+            m_modal_t = 0;
+            PV_LOG("--then-open ask-close: close confirmation opened with Cancel focused");
+        } else {
+            PV_LOG("--then-open ask-close: no game running or a dialog open; nothing asked");
+        }
+    }
     else if (tab == "library") switch_tab(Tab::Library);
     else if (tab == "saves") switch_tab(Tab::Saves);
     else if (tab == "settings") switch_tab(Tab::Settings);
@@ -1093,7 +1157,7 @@ void HostApp::request_close() {
     if (m_modal != Modal::None) return;
     close_volume();
     m_modal = Modal::ConfirmClose;
-    m_modal_focus = 0;
+    m_modal_focus = app::nav::footer_first_focus(true); // Cancel: closing turns the games off
     m_modal_t = 0;
     g_ui.play(Sfx::Prompt);
     PV_LOG("close confirmation opened with Cancel focused");
@@ -1723,19 +1787,12 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
         const Feel f = feel(r);
         const Transformer2D squeeze{press_squeeze(f, r.center())};
         if (on) {
-            rr.draw(t.tab_on_bg);
-            if (t.tab_underline.a > 0) {
-                const ScopedRenderStates2D rs{RasterizerState::SolidCullNoneScissor};
-                const Rect old = Graphics2D::GetScissorRect();
-                Graphics2D::SetScissorRect(RectF{r.x, r.y + r.h - px(3), r.w, px(3)}.asRect());
-                rr.draw(t.tab_underline);
-                Graphics2D::SetScissorRect(old);
-            }
+            rr.draw(t.accent); // the one selected look: the accent, as the chips and choices
         } else if (f.hover > 0) {
             rr.draw(ColorF{1, 0.06 * f.hover});
         }
         draw_pressed(rr, f);
-        text_center(label, 20, r.center(), on ? t.tab_on_ink : t.band_muted);
+        text_center(label, 20, r.center(), on ? t.accent_ink : t.band_muted);
         if (m_zone == Zone::Tabs && m_tab_focus == i && page_has_keys()) focus_ring(rr);
         if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired) {
@@ -1746,17 +1803,26 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
     }
 }
 
+// Below 1600 px of page width the profile shows its avatar alone (its name in a tooltip): the
+// top bar keeps its room for the tabs, the marks and the top row's carts.
+bool HostApp::profile_name_shown() const { return page_w() >= 1600; }
+
+double HostApp::profile_width() const {
+    return profile_name_shown() ? px(6 + 40 + 12 + 20) + text_width(u8(m_cfg.profile_name), 20) : px(52);
+}
+
 RectF HostApp::draw_profile(const Vec2& rc) {
     const Theme& t = T();
     const String name = u8(m_cfg.profile_name);
     const double h = px(52);
-    const double w = px(6 + 40 + 12 + 20) + text_width(name, 20);
+    const double w = profile_width();
     const RectF r{rc.x - w, rc.y - h / 2, w, h};
     r.rounded(h / 2).draw(ColorF{1, 0.08});
-    const Vec2 ac{r.x + px(6 + 20), rc.y};
+    const Vec2 ac = profile_name_shown() ? Vec2{r.x + px(6 + 20), rc.y} : r.center();
     Circle{ac, px(20)}.draw(t.accent);
     text_center(name.isEmpty() ? U"?" : name.substr(0, 1).uppercased(), 20, ac, t.accent_ink);
-    text_left_center(name, 20, Vec2{ac.x + px(20 + 12), rc.y}, t.band_ink);
+    if (profile_name_shown()) text_left_center(name, 20, Vec2{ac.x + px(20 + 12), rc.y}, t.band_ink);
+    else if (r.mouseOver() && !g_ui.mouse_consumed && !name.isEmpty()) tooltip_offer(tipkey::kProfile, r, name, false);
     return r;
 }
 
@@ -1773,7 +1839,8 @@ void HostApp::draw_top_bar() {
     draw_tabs(Vec2{x, bar.center().y}, false);
     const RectF profile = draw_profile(Vec2{bar.w - px(24), bar.center().y});
     const RectF mute = draw_quick_mute(profile.x - px(12), bar.center().y);
-    const double mark = draw_sign_in_mark(mute.x - px(10), bar.center().y);
+    // Wide pages have room for the mark's word (the profile keeps its name there too).
+    const double mark = draw_sign_in_mark(mute.x - px(10), bar.center().y, page_w() >= 1600);
     draw_runtime_top_pill(mark < mute.x - px(10) ? mark - px(16) : mute.x - px(16));
 }
 
@@ -1794,10 +1861,9 @@ void HostApp::draw_top_row(double reveal) {
 
     // Running band pill: tabs + profile, on the right.
     const double pill_h = px(72);
-    const String name = u8(m_cfg.profile_name);
     double tabs_w = 0;
     for (Str s : {Str::TabLibrary, Str::TabSaves, Str::TabSettings}) tabs_w += pill_width(tr(s), 20, 22) + px(8);
-    const double prof_w = px(6 + 40 + 12 + 20) + text_width(name, 20);
+    const double prof_w = profile_width();
     // The RetroAchievements mark beside the sound button while an account is signed in.
     const double mark_w = sign_in_mark() != app::cheevos::SignInMark::None ? px(44 + 10) : 0.0;
     const double pill_w = px(8) + tabs_w + px(10) + px(44 + 10) + mark_w + prof_w + px(10);
@@ -1842,17 +1908,26 @@ void HostApp::draw_top_row(double reveal) {
             const Feel f = feel(kRowCartKey + (uint64)i, base.mouseOver() && view.mouseOver());
             m_row_lift[i].step((f.over ? motion::kCartHoverLift : 0.0) - (f.held ? motion::kCartPressDip : 0.0), g_ui.dt,
                                g_ui.animations);
-            const RectF cr = base.movedBy(0, -px(m_row_lift[i].x));
-            m_row_carts[i] = cr;
             const bool playing = handheld_of_game((int)i) >= 0;
             const int port = pak_port((int)i); // in Stadium's Transfer Pak
+            // A playing cart sits lower, seated as in a console, with a lit power LED above it.
+            const RectF cr = base.movedBy(0, -px(m_row_lift[i].x) + (playing ? px(kPlayingDrop) : 0.0));
+            m_row_carts[i] = cr;
             {
-                const ScopedColorMul2D dim{ColorF{1, playing || port > 0 ? 0.42 : 1.0}};
+                const ScopedColorMul2D dim{ColorF{1, playing ? 0.7 : port > 0 ? 0.42 : 1.0}};
                 draw_cartridge(cr, art, true);
             }
-            if (playing || port > 0)
-                text_center(playing ? tr(Str::Playing) : fill(tr(Str::PakTag), Format(port)), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
+            if (playing) {
+                const Circle led{cr.center().x, cr.y - px(9), std::max(px(5), 3.5 * g_ui.display)};
+                led.drawShadow(Vec2{0, 0}, led.r * 1.6, 0, t.power_led);
+                led.draw(t.power_led);
+            } else if (port > 0) {
+                text_center(fill(tr(Str::PakTag), Format(port)), 13, Vec2{cr.center().x, y0 + px(108 + 9)}, t.accent_text);
+            }
             const bool kb = m_zone == Zone::Row && m_row_focus == (int)i && page_has_keys();
+            // The tip says why it sits lower: under the mouse, or on the keys' focus.
+            if (playing && ((base.mouseOver() && view.mouseOver()) || kb))
+                tooltip_offer(kRowCartKey + (uint64)i, cr, tr(Str::RowPlayingTip), kb && !(base.mouseOver() && view.mouseOver()));
             if (m_cart_menu == (int)i) selection_ring(s3d::RoundRect{cr, px(6)});
             else if (kb) focus_ring(s3d::RoundRect{cr, px(6)});
             // A playing cart focuses its handheld; any other opens its menu, or is dragged down onto the stage.
@@ -2088,7 +2163,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // leave: as many as fit at a readable size, sharing it out; the games stand smaller on low boards.
     const bool tabs = !m_shelf_tabs.empty();
     const double band_top = tabs ? 158 : 106;
-    const double avail = page_h() / px(1) - 72 - band_top - (16 + 236 + 100);
+    const double avail = content_bottom() / px(1) - 72 - band_top - (16 + 236 + 54);
     const int rows = app::shelf::rows_in_view(avail, g_ui.u);
     const double pitch = app::shelf::pitch_for(std::max(avail, 1.0), rows);
     // The boards' front edge holds the consoles' names at 14 px at least.
@@ -2460,23 +2535,21 @@ void HostApp::draw_modal() {
     const ScopedColorMul2D fade{ColorF{1, g_ui.animations ? k : 1.0}};
 
     if (m_modal == Modal::ConfirmClose) {
-        const RectF box{Arg::center = page_rect().center(), px(670) * scale, px(270) * scale};
-        box.rounded(px(26)).draw(T().surface);
-        text_center(tr(Str::CloseGamesTitle), 34, Vec2{box.center().x, box.y + box.h * 0.22}, T().ink);
-        text_box(tr(Str::CloseGamesBody), 22,
-                 RectF{box.x + px(32), box.y + box.h * 0.36, box.w - px(64), px(74)}, T().ink);
-        const double y = box.bottomY() - px(76);
-        if (nav_left()) m_modal_focus = 0;
-        if (nav_right()) m_modal_focus = 1;
-        const bool enter = m_modal_t > 0 && (nav_enter() || std::exchange(m_close_enter, false));
-        const bool cancel = pill_button(RectF{box.x + px(32), y, px(150), px(50)}, tr(Str::Cancel),
-                                        ButtonKind::Secondary, m_modal_focus == 0);
-        const bool close = pill_button(RectF{box.rightX() - px(292), y, px(260), px(50)}, tr(Str::CloseGamesConfirm),
-                                       ButtonKind::DangerFilled, m_modal_focus == 1);
-        if (cancel || (enter && m_modal_focus == 0)) {
+        // The same card as every dialog: the header band, the lines, Cancel and the action.
+        const std::vector<DialogLine> lines{{tr(Str::CloseGamesBody), 24, t.ink, 0}};
+        const RectF card = dialog_card(820, lines, W, H);
+        const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+        card.rounded(px(24)).drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+        const RectF body = card_with_header(card, tr(Str::AppName), tr(Str::CloseAppTitle), t.accent);
+        draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
+        using A = app::nav::FooterAnswer;
+        FooterSpec f{tr(Str::Cancel), tr(Str::CloseGamesConfirm), ButtonKind::DangerFilled};
+        f.enter = std::exchange(m_close_enter, false);
+        const A answer = dialog_footer(card, f);
+        if (answer == A::Cancel) {
             m_modal = Modal::None;
             PV_LOG("close confirmation answered: Cancel");
-        } else if (close || (enter && m_modal_focus == 1)) {
+        } else if (answer == A::Confirm) {
             PV_LOG("close confirmation answered: Turn off and close");
             System::Exit();
         }
@@ -2506,17 +2579,10 @@ void HostApp::draw_modal() {
             kicker = u8(m_games[h->game].game.title);
         const RectF body = card_with_header(card, kicker, tr(Str::MidSaveTitle), t.accent);
         text_box(tr(Str::MidSaveBody), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
-        const String keep = tr(Str::KeepWaiting), anyway = tr(Str::TurnOffAnyway);
-        const double kw = pill_width(keep, 24, 40), aw = pill_width(anyway, 24, 40);
-        const double by = card.y + card.h - px(32 + 68);
-        const RectF ar{card.x + card.w - px(40) - aw, by, aw, px(68)};
-        const RectF kr{ar.x - px(16) - kw, by, kw, px(68)};
-        if (nav_left()) m_modal_focus = 0;
-        if (nav_right()) m_modal_focus = 1;
-        bool keep_hit = pill_button(kr, keep, ButtonKind::Secondary, m_modal_focus == 0);
-        bool anyway_hit = pill_button(ar, anyway, ButtonKind::DangerFilled, m_modal_focus == 1);
-        if (nav_enter()) (m_modal_focus == 0 ? keep_hit : anyway_hit) = true;
-        if (keep_hit) m_modal = Modal::None;
+        using A = app::nav::FooterAnswer;
+        const A answer = dialog_footer(card, {tr(Str::KeepWaiting), tr(Str::TurnOffAnyway), ButtonKind::DangerFilled, 0, 0});
+        if (answer == A::Cancel) m_modal = Modal::None;
+        const bool anyway_hit = answer == A::Confirm;
         if (anyway_hit) {
             m_modal = Modal::None;
             // Only the session it was about: a game started again since is another one.
@@ -2592,39 +2658,139 @@ void HostApp::draw_modal() {
     if (ok_hit) m_modal = Modal::None;
 }
 
-void HostApp::draw_toast() {
-    if (m_toast_t < 0) return;
-    const double a = toast_alpha();
-    if (undo_acts()) {
-        // "RED is now in Pokémon Red · Undo": the Undo pill answers a click, Ctrl+Z and Y. Under a
-        // dialog the toast shows without it.
-        const Feel& f = m_undo_feel;
-        action_toast(m_toast, tr(Str::Undo), a, running(), false, &f);
-        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
-        if (f.fired) undo_last();
-        return;
-    }
-    if (m_toast_games.isEmpty()) {
-        toast(m_toast, clamp01(a), running());
-        return;
-    }
-    const RectF r = m_toast_star ? unlock_toast(m_toast, m_toast_games, clamp01(a), running())
-                                 : link_toast(m_toast, m_toast_games, clamp01(a), running());
-    if (m_toast_t >= 0.12 && !m_toast_logged) {
-        // For the window check: the toast never covers a game screen.
-        m_toast_logged = true;
-        std::string screens;
-        bool covers = false;
-        for (const auto& h : m_hh) {
-            if (h->screen.w <= 0) continue;
-            char b[80];
-            snprintf(b, sizeof b, " %.0f,%.0f,%.0fx%.0f", h->screen.x, h->screen.y, h->screen.w, h->screen.h);
-            screens += b;
-            covers = covers || r.intersects(h->screen);
+// Where the shown toasts go: stacked at the top of the stage (under it the game pictures stay
+// clear) or above the hint band of a page; in one game's fullscreen view, smaller, in the black
+// margin beside the picture, or not at all (they wait) when there is none.
+void HostApp::lay_out_toasts() {
+    using app::toast::Kind;
+    m_toast_at.clear();
+    m_toast_scale = 1;
+    // Their sizes as drawn at layout scale k (the text keeps its floor).
+    auto sizes_at = [&](double k) {
+        const ScopedLayoutScale scale{k};
+        std::vector<std::pair<double, double>> sizes;
+        for (const app::toast::Toast& tt : m_toasts.shown) {
+            const String msg = u8(tt.message), det = u8(tt.detail);
+            SizeF sz = tt.kind == Kind::Undo     ? action_toast_size(msg, tr(Str::Undo))
+                       : tt.kind == Kind::Plain  ? toast_size(msg)
+                       : tt.kind == Kind::Unlock ? unlock_toast_size(msg, det)
+                                                 : link_toast_size(msg, det);
+            sizes.push_back({sz.x, sz.y});
         }
-        PV_LOG("%s toast '%s' at %.0f,%.0f,%.0fx%.0f; game screens%s; %s", m_toast_star ? "achievement" : "link", m_toast.toUTF8().c_str(), r.x, r.y, r.w, r.h,
-               screens.empty() ? " none" : screens.c_str(), covers ? "COVERS A SCREEN" : "clear of every screen");
+        return sizes;
+    };
+    const std::vector<std::pair<double, double>> sizes = sizes_at(1);
+    // The game pictures drawn now (in one game's fullscreen view, only that one).
+    const Handheld* sh = m_onboarding ? nullptr : solo();
+    std::vector<app::toast::Box> avoid;
+    for (const auto& h : m_hh) {
+        if (sh && h.get() != sh) continue;
+        const RectF& g = h->last_screen;
+        const RectF& ga = h->last_gba_screen;
+        if (g.w > 0) avoid.push_back({g.x, g.y, g.w, g.h});
+        if (ga.w > 0) avoid.push_back({ga.x, ga.y, ga.w, ga.h});
     }
+    const double W = page_w(), H = page_h(), gap = px(10);
+    std::vector<app::toast::Box> at;
+    if (sh) {
+        // Fullscreen: the black margin beside the picture, laid out smaller (the text no smaller than
+        // the floor), or none at all when even that does not fit (they wait for the stage).
+        const RectF scr = sh->last_screen;
+        if (scr.w > 0) {
+            const app::toast::Box pic{scr.x, scr.y, scr.w, scr.h};
+            const app::toast::Margin mg = app::toast::fullscreen_margin(sizes, {0, 0, W, H}, pic, px(12));
+            // The text does not shrink exactly with the boxes (its pixel sizes round): measured again
+            // at the scale, and a little smaller until it fits, never below the least scale.
+            for (double k = mg.scale; k >= app::toast::kMinMarginScale && at.empty();) {
+                const auto scaled = sizes_at(k);
+                at = app::toast::stack(scaled, mg.inner.x + mg.inner.w / 2, mg.inner.y, 1, gap * k, avoid, mg.inner);
+                if (!at.empty()) {
+                    m_toast_scale = k;
+                    break;
+                }
+                double w = 0, h = 0;
+                for (const auto& [sw, sh2] : scaled) w = std::max(w, sw), h = std::max(h, sh2);
+                const double fit = std::min(mg.inner.w / std::max(w, 1.0), mg.inner.h / std::max(h, 1.0));
+                k = fit < 1 ? k * fit * 0.99 : k * 0.95;
+            }
+        }
+    } else if (running() && !m_onboarding) {
+        at = app::toast::stack(sizes, W / 2, px(16), 1, gap, avoid, {0, 0, W, H});
+    } else {
+        const double bottom = m_onboarding ? H - px(46) : content_bottom() - px(16);
+        at = app::toast::stack(sizes, W / 2, bottom, -1, gap, avoid, {0, 0, W, H});
+    }
+    for (const auto& b : at) m_toast_at.push_back(RectF{b.x, b.y, b.w, b.h});
+    m_toast_places = (int)m_toast_at.size();
+    // For the checks: toasts that wait (no place clear of the game pictures, or no margin holds them).
+    const bool waits = !m_toasts.shown.empty() && at.empty();
+    if (waits && !m_toast_wait_logged) {
+        double w = 0, h = 0;
+        for (const auto& [sw, sh2] : sizes) w = std::max(w, sw), h = std::max(h, sh2);
+        std::string boxes;
+        for (const auto& b : avoid) boxes += " " + std::to_string((int)b.x) + "," + std::to_string((int)b.y) + "," + std::to_string((int)b.w) + "x" + std::to_string((int)b.h);
+        PV_LOG("toasts wait: %zu with no place (the largest %.0fx%.0f on a %.0fx%.0f page)%s; game pictures%s", m_toasts.shown.size(), w, h, W, H,
+               sh ? " beside the fullscreen picture" : "", boxes.empty() ? " none" : boxes.c_str());
+    }
+    m_toast_wait_logged = waits;
+}
+
+RectF HostApp::undo_button_rect() const {
+    for (size_t i = 0; i < m_toasts.shown.size() && i < m_toast_at.size(); i++) {
+        const app::toast::Toast& tt = m_toasts.shown[i];
+        if (tt.kind != app::toast::Kind::Undo) continue;
+        const RectF& r = m_toast_at[i];
+        const ScopedLayoutScale scale{m_toast_scale};
+        return action_toast_button(u8(tt.message), tr(Str::Undo), Vec2{r.center().x, r.y});
+    }
+    return {};
+}
+
+void HostApp::draw_toast() {
+    using app::toast::Kind;
+    bool undo_now = false; // the Undo pill pressed: undone once every toast of the frame is drawn
+    const ScopedLayoutScale scale{m_toast_scale};
+    for (size_t i = 0; i < m_toasts.shown.size() && i < m_toast_at.size(); i++) {
+        app::toast::Toast& tt = m_toasts.shown[i];
+        const RectF& place = m_toast_at[i];
+        const Vec2 top{place.center().x, place.y};
+        const double a = app::toast::alpha(tt);
+        const String msg = u8(tt.message), det = u8(tt.detail);
+        if (tt.kind == Kind::Undo && undo_acts()) {
+            // "RED is now in Pokémon Red · Undo": the Undo pill answers a click, Ctrl+Z and Y. Under a
+            // dialog the toast shows without it.
+            const Feel& f = m_undo_feel;
+            action_toast(msg, tr(Str::Undo), a, top, false, &f);
+            if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+            if (f.fired) undo_now = true;
+        } else if (tt.kind == Kind::Plain || tt.kind == Kind::Undo) {
+            toast(msg, a, top);
+        } else if (tt.kind == Kind::Unlock) {
+            unlock_toast(msg, det, a, top);
+        } else {
+            link_toast(msg, det, a, top);
+        }
+        if (tt.t >= app::toast::kFadeIn && !tt.logged) {
+            // For the window checks: where it is, and that it never covers a game screen.
+            tt.logged = true;
+            std::string screens;
+            bool covers = false;
+            for (const auto& h : m_hh) {
+                if (h->screen.w <= 0 || (solo() && h.get() != solo())) continue;
+                char b[80];
+                snprintf(b, sizeof b, " %.0f,%.0f,%.0fx%.0f", h->screen.x, h->screen.y, h->screen.w, h->screen.h);
+                screens += b;
+                covers = covers || place.intersects(h->screen);
+            }
+            const char* kind = tt.kind == Kind::Link ? "link toast" : tt.kind == Kind::Unlock ? "achievement toast" : "toast";
+            char size[64] = "";
+            if (m_toast_scale < 1) snprintf(size, sizeof size, ", fullscreen margin at %.0f %%, text %.1f px", m_toast_scale * 100, text_px(20));
+            PV_LOG("%s '%s' at %.0f,%.0f,%.0fx%.0f (place %zu of %zu%s); game screens%s; %s", kind, tt.quiet ? "(not logged)" : tt.message.c_str(), place.x, place.y,
+                   place.w, place.h, i + 1, m_toasts.shown.size(), size, screens.empty() ? " none" : screens.c_str(),
+                   covers ? "COVERS A SCREEN" : "clear of every screen");
+        }
+    }
+    if (undo_now) undo_last();
 }
 
 } // namespace pv::ui

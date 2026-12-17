@@ -204,8 +204,7 @@ RectF HostApp::draw_quick_mute(double right, double cy) {
 
 void HostApp::show_undo_toast(const String& s, UndoKind kind, const std::string& game_id, const std::string& save_id,
                               const std::string& previous, const std::filesystem::path& backup) {
-    show_toast(s);
-    m_toast_len = kUndoToast;
+    m_undo_toast = m_toasts.show({0, app::toast::Kind::Undo, s.toUTF8(), {}, kUndoToast});
     m_undo = kind;
     m_undo_game = game_id;
     m_undo_save = save_id;
@@ -215,7 +214,7 @@ void HostApp::show_undo_toast(const String& s, UndoKind kind, const std::string&
 }
 
 bool HostApp::undo_offered() const {
-    if (m_undo == UndoKind::None || m_toast_t < 0) return false;
+    if (m_undo == UndoKind::None || !m_toasts.undo()) return false;
     // A swap is taken back only while the cartridge still holds the save the toast names and the
     // one before is still there.
     if (m_undo == UndoKind::Swap) return m_library->swap_undoable(m_undo_game, m_undo_save, m_undo_previous);
@@ -226,23 +225,20 @@ bool HostApp::undo_offered() const {
 bool HostApp::undo_acts() const { return undo_offered() && m_modal == Modal::None; }
 
 double HostApp::toast_alpha() const {
-    if (m_toast_t < 0) return 0;
-    double a = 1.0;
-    if (m_toast_t < 0.12) a = m_toast_t / 0.12;
-    if (m_toast_t > m_toast_len - 0.3) a = (m_toast_len - m_toast_t) / 0.3;
-    return clamp01(a);
+    const app::toast::Toast* u = m_toasts.undo();
+    return u ? app::toast::alpha(*u) : 0.0;
 }
 
 void HostApp::undo_last() {
     if (!undo_acts()) {
-        if (m_undo != UndoKind::None && m_toast_t >= 0 && m_modal == Modal::None) {
+        if (m_undo != UndoKind::None && m_toasts.undo() && m_modal == Modal::None) {
             PV_LOG("undo dropped: the change can no longer be taken back");
             m_undo = UndoKind::None;
         }
         return;
     }
     const UndoKind kind = std::exchange(m_undo, UndoKind::None);
-    m_toast_t = -1;
+    m_toasts.drop(std::exchange(m_undo_toast, 0));
     std::string err;
     app::SaveEdit r = app::SaveEdit::NoSuchSave;
     if (kind == UndoKind::Swap) {
@@ -288,35 +284,17 @@ void HostApp::draw_hint_bar() {
     page.scroll = m_modal == Modal::Achievements && m_rp_focus == 1;
     page.dex = m_dex_open;
     page.stage = running() && m_tab == Tab::Library;
-    if (page.stage && m_zone == Zone::Row && !m_shelf_tabs.empty() && page_has_keys()) {
-        // The keys on the top row's shelves: LB/RB change the shelf there, Menu reaches the pages.
-        // Only where the bar is clear of every game picture.
-        const RectF bar{0, page_h() - px(24 + 34 + 6), px(620), px(34 + 12)};
-        page.row = true;
-        for (const auto& h : m_hh)
-            if (h->screen.w > 0 && h->screen.intersects(bar)) page.row = false;
-    }
+    page.row = page.stage && m_zone == Zone::Row && !m_shelf_tabs.empty() && page_has_keys();
+    // The host has the keys on the stage (the tabs, the top row without shelves): F1-F4 and Esc.
+    page.host_keys = page.stage && page_has_keys() && !game_has_keyboard() && !m_menu_open && m_cart_menu < 0 &&
+                     m_cable_menu == 0 && !m_volume_serial && (m_zone == Zone::Tabs || m_zone == Zone::Row);
     page.shelf = m_tab == Tab::Library && !running() && !m_games.empty();
     page.shelves = page.shelf && m_zone == Zone::Content && m_detail_focus == -2 && !m_shelf_tabs.empty();
     page.boards = page.shelf && m_zone == Zone::Content && m_detail_focus == -1 && !m_shelf_tabs.empty();
     page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.handheld();
     page.undo = undo_acts();
     page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
-    const std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
-    if (m_opts.data_dir) { // for the checks: what the bar lists, when that changes
-        static const char* names[] = {"Play", "Choose", "Back", "Close", "Tabs", "Menu", "Manage", "Filter", "Undo", "Scroll", "Shelves"};
-        uint64 key = 1;
-        std::string list;
-        for (const auto& it : items) {
-            key = key * 16 + (uint64)it.label + 1;
-            list += (list.empty() ? "" : ", ") + std::string(names[(int)it.label]);
-        }
-        if (key != m_hint_logged) {
-            m_hint_logged = key;
-            PV_LOG("hint bar: %s", list.empty() ? "none" : list.c_str());
-        }
-    }
-    if (items.empty()) return;
+    std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
     const app::nav::HintDevice device = g_ui.hint_device;
     auto key = [&](B b) -> String {
         switch (b) {
@@ -325,12 +303,17 @@ void HostApp::draw_hint_bar() {
         case B::Menu: return tr(Str::KeyEsc);
         case B::Undo: return tr(Str::KeyCtrl) + U"+Z";
         case B::Down: return tr(Str::BtnDown);
+        case B::Count: return tr(Str::KeyF1F4);
         default: return U"";
         }
     };
     auto pad = [&](B b) -> String {
-        if (device == app::nav::HintDevice::XInput)
-            return b == B::TabNext ? tr(Str::PadLbRb) : pad_label(app::ControllerKind::XInput, app::nav::xinput_code(b));
+        if (b == B::Count) return String(); // no controller button chooses a game
+        if (device == app::nav::HintDevice::XInput) {
+            if (b == B::TabNext) return tr(Str::PadLbRb);
+            const int code = app::nav::xinput_code(b);
+            return code < 0 ? String() : pad_label(app::ControllerKind::XInput, code);
+        }
         const int code = app::nav::generic_code(m_cfg.bindings, b);
         return code < 0 ? String() : pad_label(app::ControllerKind::Generic, code);
     };
@@ -347,11 +330,42 @@ void HostApp::draw_hint_bar() {
         case L::Filter: return tr(Str::HintFilter);
         case L::Scroll: return tr(Str::HintScroll);
         case L::Shelves: return tr(Str::HintShelves);
+        case L::ChangeTab: return tr(Str::HintChangeTab);
+        case L::ChooseGame: return tr(Str::HintChooseGame);
+        case L::ToGame: return tr(Str::HintToGame);
         default: return tr(Str::HintUndo);
         }
     };
     std::vector<Hint> h;
     for (const auto& it : items) h.push_back({key(it.button), pad(it.button), label(it.label)});
+    // On the stage the bar has no band of its own: it shows only where it is clear of every game picture.
+    bool hidden = false;
+    if (page.stage && !h.empty()) {
+        const RectF bar = hint_bar(h, true).stretched(px(6));
+        for (const auto& hh : m_hh)
+            if (hh->screen.w > 0 && hh->screen.intersects(bar)) hidden = true;
+        if (hidden) items.clear();
+    }
+    if (m_opts.data_dir) { // for the checks: what the bar lists, when that changes
+        uint64 key_now = 1;
+        std::string list;
+        for (const auto& it : items) {
+            key_now = key_now * 32 + (uint64)it.label + 1;
+            list += (list.empty() ? "" : ", ") + std::string(app::nav::hint_label_name(it.label));
+        }
+        if (hidden) key_now = 2;
+        if (key_now != m_hint_logged) {
+            m_hint_logged = key_now;
+            if (hidden) PV_LOG("hint bar: none (it would cover a game screen)");
+            else if (list.empty()) PV_LOG("hint bar: none");
+            else {
+                const RectF r = hint_bar(h, true);
+                PV_LOG("hint bar: %s (at %.0f,%.0f,%.0fx%.0f in a band of %.0f from y %.0f)", list.c_str(), r.x, r.y, r.w, r.h, hint_band_h(),
+                       page_h() - hint_band_h());
+            }
+        }
+    }
+    if (items.empty()) return;
     hint_bar(h);
 }
 

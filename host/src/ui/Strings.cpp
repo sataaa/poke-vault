@@ -673,12 +673,19 @@ constexpr const char32_t* kEnglish[] = {
     U"RetroAchievements didn't accept the saved sign-in. Sign in again in Settings → Game runtime.",
     // Settings: the Super Game Boy border
     U"Super Game Boy border",
-    U"Hide keeps the colours. Games started from now on use it.",
-    U"Show",
-    U"Hide",
     // The handheld menu: the cable item turned off, its reason under it (the tooltip says the rest)
     U"Needs the firewall rule",
     U"Needs the link core",
+    // The hint bar on the stage, the close confirmation, the Super Game Boy border switch
+    U"F1–F4",
+    U"Change tab",
+    U"Choose game",
+    U"Back to the game",
+    U"Close the app?",
+    U"Off keeps the colours. Games started from now on use it.",
+    U"Achievements on",
+    U"Sign-in refused",
+    U"Playing on the stage",
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

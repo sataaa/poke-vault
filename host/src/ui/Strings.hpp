@@ -647,11 +647,17 @@ enum class Str : int {
     RaBadgeSignedIn,
     RaBadgeRefused,
     SetSgbBorder,
-    SetSgbBorderNote,
-    SgbBorderShow,
-    SgbBorderHide,
     CableOffRuleShort,
     CableOffCoreShort,
+    KeyF1F4,
+    HintChangeTab,
+    HintChooseGame,
+    HintToGame,
+    CloseAppTitle,
+    SetSgbBorderNoteSwitch,
+    RaMarkOn,
+    RaMarkRefused,
+    RowPlayingTip,
     Count
 };
 

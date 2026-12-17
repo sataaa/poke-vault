@@ -356,7 +356,7 @@ void HostApp::request_turn_off(Handheld& h) {
         m_midsave_serial = h.serial;
         m_midsave_instance = h.session->instance_id();
         m_modal_t = 0;
-        m_modal_focus = 0;
+        m_modal_focus = app::nav::footer_first_focus(true); // Keep waiting: turning off now loses the save
         g_ui.play(Sfx::Prompt);
         return;
     }
@@ -855,6 +855,8 @@ void HostApp::place_game_windows() {
         const RectF& g = h.gba_screen;
         if (g.w > 0 || h.session->gba_window_shown())
             h.session->place_gba_window((int)g.x, (int)g.y + top, (int)g.w, (int)g.h, client.x, client.y, visible && g.w > 0);
+        h.last_screen = h.screen;
+        h.last_gba_screen = h.gba_screen;
         h.screen = RectF{0, 0, 0, 0};
         h.gba_screen = RectF{0, 0, 0, 0};
     }
@@ -908,6 +910,7 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered,
         pp.drawFrame(2 * u, hex(0x3A2A3124));
         const RectF lab{peek.x + 18 * u, peek.y + 8 * u, peek.w - 36 * u, 24 * u};
         lab.rounded(6 * u).draw(game_color(g.game.id));
+        const ArtText art_text;
         text_center(u8(app::cart_label(g.game.title).name).uppercased(), 17 * u / g_ui.u, lab.center(), game_label_ink(g.game.id));
     }
 
@@ -982,6 +985,7 @@ void HostApp::draw_gba_handheld(const Handheld& h, const RectF& shell, bool powe
         pp.drawFrame(2 * u, hex(0x3A2A3124));
         const RectF lab = rect(W / 2 - 102, -28, 204, 24);
         lab.rounded(6 * u).draw(game_color(g.game.id));
+        const ArtText art_text;
         text_center(u8(app::cart_label(g.game.title).name).uppercased(), 17 * u / g_ui.u, lab.center(), game_label_ink(g.game.id));
     }
 
@@ -1067,18 +1071,10 @@ void HostApp::draw_handheld_screen(const Handheld& h, const RectF& scr, double h
 }
 
 void HostApp::draw_pad_badge(const Handheld& h, Vec2 at, double hs) {
-    const Theme& t = T();
+    // Its own controller: a status pill (off grey, the controller icon).
     const String label = fill(tr(Str::PadBadge), Format(h.pad->index + 1));
-    const double fs = 17 * hs / g_ui.u;
-    const double bw = (12 + 30 + 8 + 14) * hs + text_width(label, fs);
-    const RectF badge{at.x, at.y, bw, 36 * hs};
-    badge.rounded(badge.h / 2).draw(t.surface_alt);
-    badge.rounded(badge.h / 2).drawFrame(1.5 * hs, 0, with_alpha(t.ink_muted, 0.35));
-    const RectF icon{badge.x + 12 * hs, badge.center().y - 10 * hs, 30 * hs, 20 * hs};
-    icon.rounded(10 * hs).draw(t.ink_muted);
-    Circle{icon.x + 9 * hs, icon.center().y, 2.6 * hs}.draw(t.surface);
-    Circle{icon.x + 21 * hs, icon.center().y, 2.6 * hs}.draw(t.surface);
-    text_left_center(label, fs, Vec2{icon.x + icon.w + 8 * hs, badge.center().y}, t.ink);
+    const double ph = std::max(36 * hs, line_height(17 * hs / g_ui.u) + 8 * hs);
+    status_pill(Vec2{at.x, at.y + ph / 2}, false, Tone::Off, PillIcon::Pad, label, ph, 17 * hs / g_ui.u);
 }
 
 // Speaker badge: on while this game is audible (it follows focus).
@@ -1108,13 +1104,13 @@ void HostApp::open_handheld_menu(Handheld& h, int pad) {
     m_menu_serial = h.serial;
     m_menu_controllers = false;
     m_menu_partners = false;
-    // Focus never starts on Turn off, nor on Fullscreen: the first other item (Keep playing on the
-    // TV, Use another controller on a handheld), so Enter or A on a menu just opened never changes
-    // the screen.
-    m_menu_item = 1;
+    // Focus opens on the first item that is neither Turn off nor the screen change (Keep playing on
+    // the TV, Use another controller on a handheld): the first item, or the second in the fullscreen
+    // view. Enter or A on a menu just opened never changes the screen.
+    m_menu_item = 0;
     const std::vector<MenuEntry> items = handheld_menu_entries(h);
-    for (int i = (int)items.size() - 1; i >= 1; i--)
-        if (items[i].kind != MenuItem::Fullscreen) m_menu_item = i;
+    for (int i = (int)items.size() - 1; i >= 0; i--)
+        if (items[i].kind != MenuItem::Fullscreen && items[i].kind != MenuItem::TurnOff) m_menu_item = i;
     m_menu_pad = pad;
     m_menu_pad_held = 0;
     m_menu_t = 0;
@@ -1317,7 +1313,7 @@ void HostApp::draw_solo(Handheld& h) {
         const Hint hint = code >= 0 ? Hint{tr(Str::KeyEsc), pad_label(g_ui.pad_last_kind, code), tr(Str::HintMenu)}
                                     : Hint{tr(Str::KeyEsc), tr(Str::KeyEsc), tr(Str::HintBack)};
         const String& glyph = g_ui.pad_last ? hint.pad : hint.key; // what hint_bar draws
-        const double need = px(24) + std::max(px(34), text_width(glyph, 15) + px(18)) + px(8) + text_width(hint.label, 17) + px(24);
+        const double need = px(24) + hint_bar({hint}, true).w + px(24);
         const bool room = need <= scr.x;
         if (room) {
             const double a = g_ui.animations ? clamp01((kHint - m_solo_t) / kHintFade) : 1.0;
@@ -1348,14 +1344,18 @@ void HostApp::set_sgb_border(bool shown, const char* why) {
 }
 
 std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h) const {
+    // The harmless item first (the cursor opens there), the screen and the cable next, Turn off last
+    // below a line. In the fullscreen view "Back to the stage" leads, and the cursor opens on the item
+    // after it: Enter on a menu just opened never changes the screen.
     std::vector<MenuEntry> out;
-    out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
-    // The first item focused: this game alone on the whole screen, or back to the stage.
-    out.push_back({MenuItem::Fullscreen, -1, 0, tr(solo() == &h ? Str::LeaveFullscreen : Str::Fullscreen)});
+    const MenuEntry screen{MenuItem::Fullscreen, -1, 0, tr(solo() == &h ? Str::LeaveFullscreen : Str::Fullscreen)};
+    if (solo() == &h) out.push_back(screen);
     if (is_n64(h.game)) { // its controllers find their ports by themselves
+        out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
+        if (solo() != &h) out.push_back(screen);
         // A GameCube game's Game Boy Advance in port 2: its power switch, off and on again.
         if (h.session && h.session->gba_window_shown()) out.push_back({MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)});
-        out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
+        out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
         return out;
     }
     out.push_back({MenuItem::Controller, -1, 0, tr(Str::UseAnotherController)});
@@ -1364,21 +1364,22 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
         for (size_t i = 0; i < m_controllers.size(); i++)
             out.push_back({MenuItem::ControllerChoice, (int)i, 0, m_controllers[i].name});
     }
-    // Below the controller item, where a repeated press does not pull the cable by accident.
+    if (solo() != &h) out.push_back(screen);
     // A cable that cannot work is shown turned off and says why (its target: the reason): a Game Boy
     // Advance game without gpSP in the runtime, or a link game running without the firewall rule.
     if (const app::CableOff off = app::cable_item_off(cable_side(h), have_link_core()); off != app::CableOff::None) {
         out.push_back({MenuItem::CableUnavailable, -1, (uint64)off, tr(off == app::CableOff::NeedsLinkCore ? Str::CableUnavailable : Str::ConnectCable)});
-        return out;
+    } else {
+        const std::vector<app::Cable> cables = all_cables();
+        if (const app::Cable* c = app::cable_of(cables, h.serial)) {
+            out.push_back({MenuItem::Unplug, -1, c->id, tr(Str::UnplugCable)});
+        } else if (const auto partners = app::link_partners(link_games(), cables, h.serial); !partners.empty()) {
+            out.push_back({MenuItem::Connect, -1, 0, tr(Str::ConnectCable)});
+            if (m_menu_partners)
+                for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
+        }
     }
-    const std::vector<app::Cable> cables = all_cables();
-    if (const app::Cable* c = app::cable_of(cables, h.serial)) {
-        out.push_back({MenuItem::Unplug, -1, c->id, tr(Str::UnplugCable)});
-    } else if (const auto partners = app::link_partners(link_games(), cables, h.serial); !partners.empty()) {
-        out.push_back({MenuItem::Connect, -1, 0, tr(Str::ConnectCable)});
-        if (m_menu_partners)
-            for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
-    }
+    out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
     return out;
 }
 
@@ -1387,14 +1388,15 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     const double open = g_ui.animations ? ease_out(m_menu_t / 0.12) : 1.0;
     const std::vector<MenuEntry> items = handheld_menu_entries(h);
     double w = px(252);
-    for (const MenuEntry& e : items) w = std::max(w, text_width(e.label, 20) + px(12 + 46 + 14 + 12));
-    double item_h = px(52), off_h = px(60), gap = px(10), pad = px(12);
-    double h_menu = pad * 2 + off_h + (items.size() - 1) * (item_h + gap);
+    // The widest label whole: the item inset (12 each side), the icon (12 + 46) and its right padding (12).
+    for (const MenuEntry& e : items) w = std::max(w, text_width(e.label, 20) + px(12 + 46 + 12 + 24));
+    double item_h = px(52), off_h = px(60), gap = px(10), pad = px(12), sep = px(10);
+    double h_menu = pad * 2 + (items.size() - 1) * (item_h + gap) + sep + off_h;
     // Taller than the page under the top row (many controllers, a small window): its rows shrink to fit.
     const double room = page_h() - px(124) - px(12);
     if (h_menu > room && room > 0) {
         const double k = room / h_menu;
-        item_h *= k, off_h *= k, gap *= k, pad *= k;
+        item_h *= k, off_h *= k, gap *= k, pad *= k, sep *= k;
         h_menu = room;
     }
     // On the handheld's outer side; it may overlap the shell when space is tight.
@@ -1432,35 +1434,42 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     auto log_label = [&](const String& label, const RectF& r, double) {
         if (log_now) PV_LOG("menu label '%s' at %.0f,%.0f,%.0fx%.0f", label.toUTF8().c_str(), r.x, r.y, r.w, r.h);
     };
+    if (log_now) PV_LOG("menu: %d items, focus on item %d", count, m_menu_item + 1);
     double y = menu.y + pad;
-    // Turn off: white pill outlined in danger red.
-    const RectF off_r{menu.x + pad, y, menu.w - pad * 2, off_h};
-    {
-        RoundRect rr = off_r.rounded(off_h / 2);
-        rr.draw(t.surface);
-        rr.drawFrame(px(2), 0, with_alpha(t.danger, 0.45));
-        const Vec2 ic{off_r.x + px(24 + 13), off_r.center().y};
-        Circle{ic, px(10)}.drawArc(35_deg, 290_deg, px(1.3), px(1.3), t.danger);
-        Line{ic + Vec2{0, -px(13)}, ic + Vec2{0, -px(3)}}.draw(LineStyle::RoundCap, px(2.6), t.danger);
-        const RectF lr = text_left_center(items[0].label, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
-        log_label(items[0].label, lr, open);
-        const Feel f = feel(off_r);
-        draw_feel(rr, f, false);
-        if (m_menu_item == 0) focus_ring(rr);
-        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
-        if (f.fired) activate = 0;
-    }
-    y += off_h + gap;
     auto is_own = [&](const DetectedController& c) {
         return h.pad && h.pad->kind == c.kind && h.pad->index == c.index;
     };
-    for (int i = 1; i < count; i++) {
+    for (int i = 0; i < count; i++) {
+        if (items[i].kind == MenuItem::TurnOff) {
+            // Last, below a line: a white pill outlined in danger red.
+            Line{menu.x + pad + px(8), y + sep / 2 - gap / 2, menu.x + menu.w - pad - px(8), y + sep / 2 - gap / 2}
+                .draw(px(1.5), with_alpha(t.ink_muted, 0.3));
+            y += sep;
+            const RectF off_r{menu.x + pad, y, menu.w - pad * 2, off_h};
+            RoundRect rr = off_r.rounded(off_h / 2);
+            rr.draw(t.surface);
+            rr.drawFrame(px(2), 0, with_alpha(t.danger, 0.45));
+            const Vec2 ic{off_r.x + px(24 + 13), off_r.center().y};
+            Circle{ic, px(10)}.drawArc(35_deg, 290_deg, px(1.3), px(1.3), t.danger);
+            Line{ic + Vec2{0, -px(13)}, ic + Vec2{0, -px(3)}}.draw(LineStyle::RoundCap, px(2.6), t.danger);
+            const RectF lr = text_left_center(items[i].label, 24, Vec2{ic.x + px(13 + 10), off_r.center().y}, t.danger);
+            log_label(items[i].label, lr, open);
+            const Feel f = feel(off_r);
+            draw_feel(rr, f, false);
+            if (m_menu_item == i) focus_ring(rr);
+            if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+            if (f.fired) activate = i;
+            y += off_h + gap;
+            continue;
+        }
         const MenuEntry& e = items[i];
         const RectF ir{menu.x + pad, y, menu.w - pad * 2, item_h};
         RoundRect rr = ir.rounded(item_h / 2);
         const Feel f = feel(ir);
         const bool off = e.kind == MenuItem::CableUnavailable; // shown, but it does nothing: hover says why
-        const ScopedColorMul2D dim{ColorF{1, off ? kDisabledAlpha : 1.0}};
+        // A turned-off item fades, but not the reason under it: that stays at full contrast.
+        std::optional<ScopedColorMul2D> dim;
+        if (off) dim.emplace(ColorF{1, kDisabledAlpha * open});
         if (off && (f.over || m_menu_item == i))
             tooltip_offer(tipkey::kNoCable | h.serial, ir, cable_off_reason(e.target), m_menu_item == i && !f.over, 0.4);
         if (m_menu_item == i) {
@@ -1506,6 +1515,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         if (off && item_h >= px(46)) { // greyed, its reason on a small line under the label (the tooltip and toast carry it too)
             const String why = tr(e.target == (uint64)app::CableOff::NeedsLinkCore ? Str::CableOffCoreShort : Str::CableOffRuleShort);
             log_label(e.label, text_fit(e.label, 18, 14, Vec2{tx, ir.center().y - px(10)}, ir.x + ir.w - px(12) - tx, t.ink), open);
+            dim.reset();
             const RectF wr = text_fit(why, 14, 11, Vec2{tx, ir.center().y + px(12)}, ir.x + ir.w - px(12) - tx, t.ink_muted);
             if (log_now)
                 PV_LOG("menu item '%s' turned off: '%s' under it at %.0f,%.0f,%.0fx%.0f; %s", e.label.toUTF8().c_str(), why.toUTF8().c_str(),

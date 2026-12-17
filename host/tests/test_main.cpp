@@ -22,7 +22,7 @@
 // leave out any folder. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -5701,6 +5701,7 @@ static void test_n64_interrupted_store() {
 #include "dolphin_tests.hpp"
 #include "controls_tests.hpp"
 #include "controls_golden.hpp"
+#include "page_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5865,6 +5866,12 @@ int main(int argc, char** argv) {
         {"nav_pads", nav_tests::test_nav_pads},
         {"nav_dialog_buttons", nav_tests::test_nav_dialog_buttons},
         {"nav_hints", nav_tests::test_nav_hints},
+        {"text_floor", page_tests::test_text_floor},
+        {"hint_band", page_tests::test_hint_band},
+        {"toast_queue", page_tests::test_toast_queue},
+        {"toast_places", page_tests::test_toast_places},
+        {"dialog_footer", page_tests::test_dialog_footer},
+        {"tab_order", page_tests::test_tab_order},
         {"nav_booting_slot", nav_tests::test_nav_booting_slot},
         {"nav_routing_agrees", nav_tests::test_nav_routing_agrees},
         {"plain_keys", nav_tests::test_plain_keys},

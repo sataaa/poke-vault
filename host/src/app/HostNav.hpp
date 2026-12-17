@@ -73,9 +73,12 @@ void keep_connected(std::map<int, PadState>& pads, const std::vector<int>& keys)
 uint32_t dialog_gb_buttons(uint32_t nav);
 
 // --- the hint bar
-enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves };
+// Tabs: Esc or Menu, to the tab pill; ChangeTab: LB/RB, the next tab; ChooseGame: F1-F4 on the stage;
+// ToGame: Esc or B on the stage, the keys back to the focused game. (Menu: no longer shown.)
+enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves, ChangeTab, ChooseGame, ToGame, Count };
+const char* hint_label_name(HintLabel l); // for host.log
 struct HintItem {
-    Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, others none) or printed button
+    Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, Count: F1-F4, others none) or printed button
     HintLabel label;
 };
 struct HintPage {
@@ -83,8 +86,9 @@ struct HintPage {
     bool modal = false;  // a dialog is open
     bool scroll = false; // ... and its keys are on a list that Up/Down scroll
     bool dex = false;    // the Pokédex is open
-    bool stage = false;  // games run and the stage is shown: no bar
-    bool row = false;    // ... unless the keys are on the top row's shelves: Choose, LB/RB Shelves, Menu (the pages)
+    bool stage = false;  // games run and the stage is shown: no bar while a game has the keys
+    bool row = false;    // ... the keys on the top row's shelves: Choose, LB/RB Shelves, Menu (the pages)
+    bool host_keys = false; // ... the host has the keys (the tabs, the top row): F1-F4 a game, Esc back to it
     bool shelf = false;  // the shelf: Enter plays
     bool shelves = false; // ... and its keys are on the shelf tabs: Enter shows one, LB/RB change the shelf
     bool boards = false;  // ... or on its boards with shelf tabs above: LB/RB change the shelf there too
@@ -93,6 +97,30 @@ struct HintPage {
     bool frame = false;  // the keys are on the title strip's buttons: Choose, Back, Down to the tabs
 };
 std::vector<HintItem> hint_items(const HintPage& p);
+// Tab and Shift+Tab move as the arrows do: across a row of stops (the tabs, the top row, a
+// dialog's buttons, the shelf) or down a list (Saves, Settings). None: the page takes Tab itself
+// (the setup steps, the achievements view) or a field is being typed in.
+enum class TabAxis { None, Across, Down };
+// The arrow a Tab press stands for; Button::Count for none.
+Button tab_arrow(TabAxis axis, bool shift);
+
+// --- a dialog's buttons along its bottom: Cancel (or Keep), then the action; a dialog may have
+// stops of its own before them (a switch), reached with Left or Up.
+enum class FooterAnswer { Pending, Cancel, Confirm, Extra };
+struct FooterInput {
+    bool left = false, right = false, up = false, down = false; // keys or controller, this frame
+    bool enter = false;                                         // Enter or A
+    bool back = false;                                          // the controller's B (Esc closes every dialog by itself)
+    bool click_cancel = false, click_confirm = false;           // a click released on the button
+    int scripted = 0;      // a check's answer to a restart dialog: 1 the action, -1 cancel
+    double open_for = 0;   // seconds the dialog has shown: Enter held from before it opened does nothing
+};
+// Focus: 0..extra-1 the dialog's own stops, extra Cancel, extra+1 the action. Extra: Enter on one of
+// the dialog's own stops (the focus says which).
+FooterAnswer footer_step(int& focus, const FooterInput& in, int extra = 0);
+// Where focus opens: on Cancel when the action loses something (a restart, a turn off), else on the action.
+int footer_first_focus(bool action_loses, int extra = 0);
+
 // --- the shelves of the cartridge row
 // The library page's keys stay on the shelf tabs (-2) only while they are on that page's content
 // with tabs to stand on: else they go back to the carts (-1). Other values pass through.

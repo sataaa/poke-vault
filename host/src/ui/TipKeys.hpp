@@ -14,6 +14,7 @@ constexpr uint64_t kFrame = 0xAB23ull << 48;     // | the title strip's button (
 constexpr uint64_t kNoCable = 0xAB24ull << 48;   // | the handheld's serial: its cable item, turned off
 constexpr uint64_t kShelves = 0xAB25ull << 48;   // the top row's shelf switcher
 constexpr uint64_t kSignInMark = 0xAB26ull << 48; // the top bar's RetroAchievements mark; also its press key
+constexpr uint64_t kProfile = 0xAB27ull << 48;    // the profile badge showing its avatar alone (its name in the tip)
 
 constexpr bool same_kind(uint64_t a, uint64_t b) { return (a >> 48) == (b >> 48); }
 

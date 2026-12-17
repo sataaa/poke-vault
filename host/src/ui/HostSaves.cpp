@@ -139,6 +139,7 @@ void HostApp::open_saves_on(int game_index) {
     if (game_index >= 0 && game_index < (int)m_games.size() && (m_games[game_index].game.handheld() || m_games[game_index].game.gamecube())) {
         if (m_sv_cart != game_index) m_sv_open_t = 0;
         m_sv_cart = game_index;
+        m_sv_list_follow = true;
         m_sv_focus_save = m_library->cartridge_save(m_games[game_index].game.id);
         m_sv_pane = 1;
         m_sv_col = 0;
@@ -270,6 +271,7 @@ void HostApp::draw_saves() {
                     m_tab_focus = (int)m_tab;
                 } else {
                     m_sv_cart = carts[cart_pos - 1];
+                    m_sv_list_follow = true;
                     m_sv_open_t = 0;
                     m_sv_sc.s.jump(0);
                     g_ui.play(Sfx::Tick);
@@ -277,6 +279,7 @@ void HostApp::draw_saves() {
             }
             if (nav_down() && cart_pos + 1 < n) {
                 m_sv_cart = carts[cart_pos + 1];
+                m_sv_list_follow = true;
                 m_sv_open_t = 0;
                 m_sv_sc.s.jump(0);
                 g_ui.play(Sfx::Tick);
@@ -326,12 +329,40 @@ void HostApp::draw_saves() {
     const double left_w = px(360);
     const double right_x = x0 + left_w + px(40), right_w = px(1344) - left_w - px(40);
 
-    // Left: the cartridges. The open one is joined to the panel on the right.
+    // Left: the cartridges, on the shared scroller. The open one is joined to the panel on the right.
     text(tr(Str::SvCartsHeading), 26, Vec2{x0, top}, t.ink_muted);
-    double cy = top + px(52);
+    const double bottom = content_bottom() - px(16);
+    constexpr double kCartRowH = 128, kCartRowGap = 12;
+    const RectF list_view{x0, top + px(52), left_w, std::max(px(kCartRowH), bottom - (top + px(52)))};
+    const double list_h = list_view.h / px(1);
+    const double list_max = std::max(0.0, carts.size() * (kCartRowH + kCartRowGap) - kCartRowGap - list_h);
+    const bool list_live = m_modal == Modal::None && !m_dex_open;
+    m_sv_list_sc.update(list_view, list_max, Axis::Y, kCartRowH + kCartRowGap, list_live);
+    // A resized window or carts come and gone: the open one is brought into view again.
+    if (std::abs(list_h - m_sv_list_h_seen) > 0.5 || carts.size() != m_sv_list_n_seen) m_sv_list_follow = true;
+    m_sv_list_h_seen = list_h;
+    m_sv_list_n_seen = carts.size();
+    if (m_sv_list_follow) {
+        const double at = cart_pos * (kCartRowH + kCartRowGap);
+        m_sv_list_sc.s.bring_into_view(at, at + kCartRowH, list_h, 16, g_ui.animations && m_tab_t > 0.05);
+        m_sv_list_follow = false;
+    }
+    const Rect list_old_scissor = Graphics2D::GetScissorRect();
+    const bool list_consumed_before = g_ui.mouse_consumed;
+    {
+    const ScopedRenderStates2D list_clip{RasterizerState::SolidCullNoneScissor};
+    // Room for the shadows and for the open row's join into the panel.
+    Graphics2D::SetScissorRect(RectF{x0 - px(30), list_view.y - px(10), left_w + px(40) + px(30), list_view.h + px(20)}.asRect());
+    // Rows scrolled out of the list take no clicks.
+    if (!list_view.mouseOver()) g_ui.mouse_consumed = true;
+    double cy = list_view.y - px(m_sv_list_sc.offset());
     for (int i : carts) {
         const auto& g = m_games[i];
-        const RectF row{x0, cy, left_w, px(128)};
+        const RectF row{x0, cy, left_w, px(kCartRowH)};
+        if (row.y > list_view.y + list_view.h + px(10) || row.y + row.h < list_view.y - px(10)) {
+            cy += px(kCartRowH + kCartRowGap);
+            continue;
+        }
         const bool open = i == m_sv_cart;
         const Feel f = feel(row);
         if (open) {
@@ -361,15 +392,32 @@ void HostApp::draw_saves() {
             m_sv_sc.s.jump(0);
             m_sv_row = 0;
             m_sv_pane = 0;
+            m_sv_list_follow = true;
             g_ui.play(Sfx::Tick);
         }
-        cy += px(128 + 12);
+        cy += px(kCartRowH + kCartRowGap);
+    }
+    Graphics2D::SetScissorRect(list_old_scissor);
+    }
+    g_ui.mouse_consumed = list_consumed_before;
+    edge_fades(RectF{x0 - px(8), list_view.y, left_w + px(16), list_view.h}, Axis::Y, m_sv_list_sc.offset(), list_max, t.bg);
+    if (list_max > 0) scrollbar(RectF{x0 - px(26), list_view.y, px(10), list_view.h}, m_sv_list_sc, list_h, list_live);
+    {
+        // For the window checks: how many carts, how far the list is scrolled, and whether the open one is in view.
+        const double open_y = list_view.y - px(m_sv_list_sc.offset()) + cart_pos * px(kCartRowH + kCartRowGap);
+        const bool in_view = open_y >= list_view.y - 0.5 && open_y + px(kCartRowH) <= list_view.y + list_view.h + 0.5;
+        char line[200];
+        snprintf(line, sizeof line, "saves list: %zu carts in a view of %.0f px from y %.0f, scrolled %.0f of %.0f, the open one (row %d) %s",
+                 carts.size(), list_view.h, list_view.y, m_sv_list_sc.offset(), list_max, cart_pos + 1, in_view ? "in view" : "OUT OF VIEW");
+        if (!m_sv_list_sc.s.moving() && !m_sv_list_sc.s.held() && m_sv_list_logged != line) {
+            m_sv_list_logged = line;
+            PV_LOG("%s", line);
+        }
     }
 
     // Right: the open cartridge, sliding open when it changes.
     const double open_k = g_ui.animations ? ease_out(clamp01(m_sv_open_t / 0.16)) : 1.0;
     const ScopedColorMul2D fade{ColorF{1, open_k}};
-    const double bottom = page_h() - px(40);
     const RectF panel{right_x - px(18) * (1.0 - open_k), top, right_w, std::max(px(400), bottom - top)};
     const RectF body = card_with_header(panel, u8(game.game.title), tr(Str::SvTitle), game_color(gid));
     const RectF view{body.x + px(32), body.y + px(24), body.w - px(64), body.h - px(24 + 24)};
@@ -470,15 +518,12 @@ void HostApp::draw_saves() {
             const double tx = rr.x + px(80);
             const RectF name = text(save_name(s), 26, Vec2{tx, rr.y + px(16)}, t.ink);
             double tagx = name.x + name.w + px(16);
-            auto tag = [&](const String& label, const ColorF& fg, const ColorF& bg) {
-                const double w = pill_width(label, 17, 14);
-                const RectF tr2{tagx, name.center().y - px(15), w, px(30)};
-                tr2.rounded(tr2.h / 2).draw(bg);
-                text_center(label, 17, tr2.center(), fg);
-                tagx += w + px(8);
+            auto tag = [&](const String& label, Tone tone) {
+                const double ph = std::max(px(30), line_height(17) + px(8));
+                tagx += status_pill(Vec2{tagx, name.center().y}, false, tone, PillIcon::None, label, ph, 17).w + px(8);
             };
-            if (here) tag(tr(Str::SvInCartridge), t.success_text, with_alpha(t.success, 0.14));
-            if (locked) tag(tr(Str::SvInUse), t.accent_text, with_alpha(t.accent, 0.12));
+            if (here) tag(tr(Str::SvInCartridge), Tone::Ok);
+            if (locked) tag(tr(Str::SvInUse), Tone::Warn);
             // Right of the name: why the actions are off, or where the save came from.
             const String note = locked ? tr(Str::SvInUseHint)
                                 : rec.imported_from.empty() ? String()
@@ -674,7 +719,7 @@ void HostApp::draw_saves() {
         m_sv_target = do_delete;
         m_modal = Modal::ConfirmDelete;
         m_modal_t = 0;
-        m_modal_focus = 0; // Cancel: destructive defaults are safe
+        m_modal_focus = app::nav::footer_first_focus(true); // Cancel: destructive defaults are safe
         g_ui.play(Sfx::Prompt);
     }
 }
@@ -781,20 +826,13 @@ void HostApp::draw_delete_modal(double scale) {
     const RectF body = card_with_header(card, tr(Str::SvDeleteKicker), fill_first(tr(Str::SvDeleteTitle), save_line(s, false)),
                                         rec ? game_color(rec->game_id) : t.accent);
     text_box(tr(Str::SvDeleteBody), 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(120)}, t.ink);
-    const String cancel = tr(Str::Cancel), del = tr(Str::SvDelete);
-    const double cw = std::max(pill_width(cancel, 24, 40), px(160)), dw = std::max(pill_width(del, 24, 40), px(160));
-    const double by = card.y + card.h - px(32 + 68);
-    const RectF dr{card.x + card.w - px(40) - dw, by, dw, px(68)};
-    const RectF cr{dr.x - px(16) - cw, by, cw, px(68)};
-    if (nav_left()) m_modal_focus = 0;
-    if (nav_right()) m_modal_focus = 1;
-    bool cancel_hit = pill_button(cr, cancel, ButtonKind::Secondary, m_modal_focus == 0);
-    bool del_hit = pill_button(dr, del, ButtonKind::DangerFilled, m_modal_focus == 1);
-    if (m_modal_t > 0 && nav_enter()) (m_modal_focus == 0 ? cancel_hit : del_hit) = true;
-    if (cancel_hit) {
+    using A = app::nav::FooterAnswer;
+    const A answer = dialog_footer(card, {tr(Str::Cancel), tr(Str::SvDelete), ButtonKind::DangerFilled});
+    if (answer == A::Cancel) {
         m_modal = Modal::None;
         return;
     }
+    const bool del_hit = answer == A::Confirm;
     if (!del_hit) return;
     std::string err;
     const String name = save_name(summary(m_sv_target));
