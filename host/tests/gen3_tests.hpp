@@ -206,8 +206,8 @@ inline void test_gen3_saves() {
     CHECK(app::gen3_has_clock("pokeruby") && app::gen3_has_clock("pokesapphire") && app::gen3_has_clock("pokeemerald"));
     CHECK(!app::gen3_has_clock("pokefirered") && !app::gen3_has_clock("pokeleafgreen") && !app::gen3_has_clock("pokegold"));
     CHECK(!app::has_own_save("pokeemerald"));
-    // Not in the Pokédex, and no live reads of their memory.
-    CHECK(app::dex::game_slot("pokeemerald") < 0 && app::dex::live_span("pokeemerald").length == 0);
+    // In the Pokédex by what they saved, with no live reads of their memory.
+    CHECK(app::dex::generation_of_game("pokeemerald") && app::dex::live_span("pokeemerald").length == 0);
 }
 
 inline void test_gen3_library() {

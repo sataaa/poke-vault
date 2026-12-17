@@ -151,9 +151,6 @@ private:
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
         int controller_index = -1;
-        uint64 dex_read_seq = 0;             // the last memory read the Pokédex took from its session
-        std::optional<app::gen1::OwnedSet> dex_live; // its owned flags as last read; none: not readable
-        std::string dex_logged;              // what host.log last said about them
         mutable bool booting_logged = false; // host.log has said Booting… is shown
         // Red and Blue: on mGBA as a Super Game Boy (8:7 picture with its border), or on Gambatte.
         bool sgb = false;
@@ -693,6 +690,13 @@ private:
     void open_dex();
     void close_dex();
     void set_dex_filter(app::dex::Filter f);
+    void jump_dex_section(int section, const char* how); // the list to that generation's first species
+    void move_dex_cursor(int place, bool ease = true);  // the focused tile, kept in view
+    void open_dex_card(int number, const char* how);
+    void close_dex_card();
+    void draw_dex_card(const RectF& device, bool live);
+    String dex_game_name(const std::string& game_id) const; // its short name, installed or not
+    void dex_layout();                                  // the device's size and the grid's columns, from the page
     void handle_dex_keys();
     void draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest);
     double dex_max_scroll() const;
@@ -1173,28 +1177,36 @@ private:
     std::map<std::string, BadgePic> m_bc_pics;
     double m_lib_x = 0;                         // the library starts here (the docked panel's width as it slides)
 
-    // Pokédex overlay
-    enum class DexFocus { All, Owned, Missing, Minimise, List };
+    // Pokédex overlay. Its data (what the saves and the running games own, what pops) is the
+    // tracker's; the view keeps what it draws from and where the keys are.
+    enum class DexFocus { All, Owned, Missing, Minimise, List, Section };
     bool m_dex_open = false;
     int32 m_dex_open_frame = -1; // the click that opened it is not a click outside it
     double m_dex_k = 0;          // 0 docked .. 1 open
     DexFocus m_dex_focus = DexFocus::All;
-    app::dex::Filter m_dex_filter = app::dex::Filter::All;
     ScrollArea m_dex_sc; // the grid (design pixels)
-    uint64 m_dex_rev = 0;
-    int m_dex_size = app::dex::kGen1Size, m_dex_owned = 0;
-    app::dex::Owners m_dex_owners{};    // committed saves and running games
-    app::dex::Owners m_dex_committed{}; // committed saves only
-    app::dex::Owners m_dex_unsaved{};   // per species: the games that caught it since their last save
-    app::dex::Owners m_dex_announced{}; // per species: the games whose unsaved catch has popped
-    std::map<std::string, app::gen1::OwnedSet> m_dex_saved; // committed saves by id: what each owns
-    std::vector<app::dex::LiveGame> m_dex_live; // what the running games said, as merged
-    double m_dex_read_next = 0;         // UI clock of the next live read while open
-    int m_dex_reads = 0;
-    std::array<double, app::dex::kGen2Size> m_dex_pop{}; // UI clock a tile's pop starts; <0 none, inf: when at rest
-    std::vector<int> m_dex_list; // the species the filter shows
-    Texture m_dex_atlas;         // every picture, in number order
-    std::vector<ColorF> m_dex_backgrounds;
+    app::dex::Tracker m_dex_data;
+    struct DexView {
+        double read_next = 0; // UI clock of the next live read while open
+        int reads = 0;
+        std::vector<double> pop = std::vector<double>(app::dex::kNationalSize + 1, -1.0); // by number: UI clock its pop starts; <0 none, inf: when at rest
+        Texture atlas;        // every picture, in number order
+        std::vector<ColorF> backgrounds;
+        int picture_size = app::dex::kPictureSize;
+        std::string source;   // the game the pictures come from
+        app::dex::PictureSet last_read; // what the last read tried (its pictures are not kept here)
+        int columns = 13;     // of the grid, from its width
+        double device_w = 1600, device_h = 910; // the device, from the page (design pixels)
+        double view_w = 1460, view_h = 648;     // the grid
+        std::vector<app::dex::Section> sections; // the generations the list shows
+        int section_focus = 0;  // the generation chip the keys are on (DexFocus::Section)
+        int lit = 0;            // the generation in view
+        int cursor = 0;         // the focused tile: its place in the list
+        int card = 0;           // the species card shown (its number), 0: none
+        double card_k = 0;      // 0 closed .. 1 open
+        double key_repeat = 0;  // UI clock of the next repeat of a held arrow
+        std::string logged;     // what host.log last said about the view (checks)
+    } m_dexv;
 
     // ROMs folder
     std::unique_ptr<app::RomScanner> m_roms;
@@ -1203,7 +1215,6 @@ private:
     bool m_games_stale = false;       // the scan changed while the shelf could not follow
     uint64 m_arrived_seen = 0;
     std::map<std::string, double> m_drop_at; // game id -> UI clock when its cart starts to drop in
-    std::string m_dex_source;          // the game the Pokédex pictures come from
     std::string m_drop_folder;         // a folder dropped onto the window, waiting for the confirm
     ScrollArea m_nr_sc;                // the Not recognised list
     int m_roms_focus = 0;              // the ROMs step and the empty state: keyboard focus

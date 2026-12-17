@@ -32,8 +32,9 @@
 // --then-open      test option: <tab>@T changes to that tab (library, saves, settings) when the UI clock
 //                  reaches T seconds, as a click on the tab does; a comma list opens the next one 3 s
 //                  later; with --mute and --data-dir also menu-N (handheld N's menu), cable-menu (the
-//                  first cable's menu), close-menu, pokedex (open for 3 s), pokedex-open (stays open) and
-//                  pokedex-close, turn-off-N (handheld N), front-app|game|other (the title strip as if
+//                  first cable's menu), close-menu, pokedex (open for 3 s), pokedex-open (stays open),
+//                  pokedex-end (the open Pokédex's last species focused, as End) and pokedex-close, wait-scan (the
+//                  list waits until the first ROMs folder scan has ended), turn-off-N (handheld N), front-app|game|other (the title strip as if
 //                  that were in front; front-real: as it is); wait-S in the list waits S seconds more
 //                  before the next one. The setup steps take pad-N-... presses too, runtime-folder (the
 //                  game runtime step's "Use a folder") and wait-runtime (the list waits while the game

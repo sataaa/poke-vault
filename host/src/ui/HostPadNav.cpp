@@ -286,6 +286,7 @@ void HostApp::draw_hint_bar() {
     page.card = m_modal == Modal::TrainerCard;
     page.card_games = page.card && m_ra.has_value();
     page.dex = m_dex_open;
+    page.dex_sections = m_dex_open && m_dexv.sections.size() > 1;
     page.stage = running() && m_tab == Tab::Library;
     page.row = page.stage && m_zone == Zone::Row && !m_shelf_tabs.empty() && page_has_keys();
     // The host has the keys on the stage (the tabs, the top row without shelves): F1-F4 and Esc.
@@ -313,7 +314,7 @@ void HostApp::draw_hint_bar() {
         case B::Count: return page.badges ? tr(Str::KeyAtoZ) : tr(Str::KeyF1F4);
         case B::View: return tr(Str::KeyCtrl) + U"+A";
         case B::Right: return page.badges ? String(U"→") : String();
-        case B::TabNext: return page.badges || page.card ? tr(Str::KeyTab) : String(); // Shift+Tab steps back
+        case B::TabNext: return page.badges || page.card || page.dex ? tr(Str::KeyTab) : String(); // Shift+Tab steps back
         default: return U"";
         }
     };
@@ -351,6 +352,7 @@ void HostApp::draw_hint_bar() {
         case L::Achievements: return tr(Str::BcMenuItem);
         case L::TypeJump: return tr(Str::HintTypeJump);
         case L::Section: return tr(Str::HintSection);
+        case L::Generation: return tr(Str::HintGeneration);
         case L::OpenGame: return tr(Str::HintOpenGame);
         default: return tr(Str::HintUndo);
         }

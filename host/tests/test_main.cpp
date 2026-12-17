@@ -3281,11 +3281,29 @@ static std::vector<app::InstalledGame> installed(const std::vector<std::string>&
     return out;
 }
 
-static app::dex::Owners owners_of(const app::SaveLibrary& lib) {
-    return app::dex::collect_owners(lib, [&](const std::string& id) { return lib.summarize(id); });
+// The games of the shipped catalogue that can own a species.
+static const std::vector<std::string>& shipped_roster() {
+    static const std::vector<std::string> r = app::dex::roster(app::parse_games_json(platform::read_text(games_json_path), nullptr));
+    return r;
 }
 
-constexpr uint8_t kRedDot = 1, kBlueDot = 2, kYellowDot = 4, kGoldDot = 8, kSilverDot = 16, kCrystalDot = 32;
+static app::dex::Owners owners_of(const app::SaveLibrary& lib) {
+    return app::dex::collect_owners(shipped_roster(), lib, [&](const std::string& id) { return lib.summarize(id); });
+}
+
+// The games that own species `n`, in roster order: "pokered,pokeblue".
+static std::string owning_games(const app::dex::Owners& o, int n) {
+    std::string s;
+    for (int p = 0; p < (int)o.roster().size(); p++)
+        if (o.of(p)[n - 1]) s += (s.empty() ? "" : ",") + o.roster()[p];
+    return s;
+}
+
+static app::gen1::OwnedSet flags_of(const std::vector<int>& species) {
+    app::gen1::OwnedSet s;
+    for (int n : species) s.set(n - 1);
+    return s;
+}
 
 static void test_dex_owned_flags() {
     for (const char* game : {"pokered", "pokegold", "pokecrystal"}) {
@@ -3315,11 +3333,36 @@ static void test_dex_names_and_size() {
     CHECK(name(29) == "Nidoran\xE2\x99\x80" && name(32) == "Nidoran\xE2\x99\x82");
     CHECK(name(83) == "Farfetch'd" && name(122) == "Mr. Mime" && name(201) == "Unown");
     CHECK(name(233) == "Porygon2" && name(250) == "Ho-Oh" && name(251) == "Celebi");
-    CHECK(name(0).empty() && name(252).empty() && name(-1).empty());
+    CHECK(name(252) == "Treecko" && name(300) == "Skitty" && name(351) == "Castform" && name(385) == "Jirachi");
+    CHECK(name(386) == "Deoxys");
+    CHECK(name(0).empty() && name(387).empty() && name(-1).empty());
 
+    // The size follows the newest generation installed; spin-offs and the TV games add nothing.
     CHECK(dex_size({}) == 151);
     CHECK(dex_size(installed({"pokered", "pokeblue", "pokeyellow", "pokestadium"})) == 151);
     for (const char* id : {"pokegold", "pokesilver", "pokecrystal"}) CHECK(dex_size(installed({"pokered", id})) == 251);
+    for (const char* id : {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"}) {
+        CHECK(dex_size(installed({id})) == 386);
+        CHECK(dex_size(installed({"pokecrystal", id})) == 386);
+    }
+    CHECK(dex_size(installed({"pokepinballrs", "pokemdred", "pokecolosseum", "pokexd", "pokeboxrs", "poketcg", "pokesnap",
+                              "pokepartymini", "pokechannel", "pokepinball"})) == 151);
+    CHECK(dex_size(installed({"pokestadium2", "pokepinballrs", "pokegold"})) == 251);
+
+    // The generations run on without a gap, each from its own save layouts.
+    const auto& gens = generations();
+    CHECK(gens.size() == 3 && gens.front().first == 1 && gens.back().last == kNationalSize);
+    for (size_t i = 1; i < gens.size(); i++) CHECK(gens[i].first == gens[i - 1].last + 1 && gens[i].number == gens[i - 1].number + 1);
+    CHECK(generation_at(151)->number == 1 && generation_at(152)->number == 2 && generation_at(251)->number == 2);
+    CHECK(generation_at(252)->number == 3 && generation_at(386)->number == 3 && !generation_at(387) && !generation_at(0));
+    CHECK(generation_of_game("pokeyellow")->number == 1 && generation_of_game("pokecrystal")->number == 2);
+    CHECK(generation_of_game("pokeemerald")->number == 3 && generation_of_game("pokeleafgreen")->number == 3);
+    CHECK(!generation_of_game("pokestadium") && !generation_of_game("pokemdred") && !generation_of_game("pokecolosseum"));
+
+    // The roster: the eleven main games of the catalogue, keyed by id, in catalogue order.
+    CHECK(shipped_roster() == (std::vector<std::string>{"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver",
+                                                        "pokecrystal", "pokeruby", "pokesapphire", "pokeemerald",
+                                                        "pokefirered", "pokeleafgreen"}));
 }
 
 static void test_dex_union() {
@@ -3331,7 +3374,7 @@ static void test_dex_union() {
     write_bytes(lib.canonical_path("pokered"), owning("pokered", {1}));
     write_bytes(lib.canonical_path("pokeblue"), owning("pokeblue", {1, 25}));
     Owners o = owners_of(lib);
-    CHECK(o[0] == (kRedDot | kBlueDot) && o[24] == kBlueDot && o[150] == 0);
+    CHECK(owning_games(o, 1) == "pokered,pokeblue" && owning_games(o, 25) == "pokeblue" && owning_games(o, 151).empty());
     CHECK(owned_count(o, 151) == 2);
     CHECK(list_species(o, 151, Filter::All).size() == 151);
     CHECK(list_species(o, 151, Filter::Owned) == (std::vector<int>{1, 25}));
@@ -3342,7 +3385,7 @@ static void test_dex_union() {
     CHECK(lib.create_save("pokered", &id, &err) == app::SaveEdit::Ok);
     write_bytes(lib.canonical_path(id), owning("pokered", {1, 4}));
     o = owners_of(lib);
-    CHECK(o[0] == (kRedDot | kBlueDot) && o[3] == kRedDot && owned_count(o, 151) == 3);
+    CHECK(owning_games(o, 1) == "pokered,pokeblue" && owning_games(o, 4) == "pokered" && owned_count(o, 151) == 3);
 }
 
 static void test_dex_gen2() {
@@ -3356,7 +3399,8 @@ static void test_dex_gen2() {
     write_bytes(lib.canonical_path("pokesilver"), owning("pokesilver", {25, 153}));
     write_bytes(lib.canonical_path("pokecrystal"), owning("pokecrystal", {1}));
     Owners o = owners_of(lib);
-    CHECK(o[24] == (kGoldDot | kSilverDot) && o[151] == kGoldDot && o[152] == kSilverDot && o[0] == kCrystalDot);
+    CHECK(owning_games(o, 25) == "pokegold,pokesilver" && owning_games(o, 152) == "pokegold" &&
+          owning_games(o, 153) == "pokesilver" && owning_games(o, 1) == "pokecrystal");
     CHECK(owned_count(o, 251) == 4);
 
     // Gold, Silver and Crystal are gone, their saves are not.
@@ -3365,7 +3409,7 @@ static void test_dex_gen2() {
     const auto games = installed({"pokered"});
     later.set_installed(games);
     o = owners_of(later);
-    CHECK(o[24] == (kGoldDot | kSilverDot) && o[0] == kCrystalDot);
+    CHECK(owning_games(o, 25) == "pokegold,pokesilver" && owning_games(o, 1) == "pokecrystal");
     CHECK(dex_size(games) == 151 && owned_count(o, dex_size(games)) == 2);
     CHECK(list_species(o, 151, Filter::Owned) == (std::vector<int>{1, 25}));
     CHECK(list_species(o, 151, Filter::All).back() == 151);
@@ -3408,7 +3452,7 @@ static void test_dex_live_spans() {
 static void test_dex_live_owned() {
     using namespace app::dex;
     for (const char* game : {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal"}) {
-        const bool gen1 = game_slot(game) < kFirstGen2Slot;
+        const bool gen1 = generation_of_game(game)->number == 1;
         const std::vector<int> species = gen1 ? std::vector<int>{1, 25, 151} : std::vector<int>{1, 25, 151, 152, 251};
         const auto save = owning(game, species);
         app::gen1::Info info;
@@ -3461,53 +3505,49 @@ static void test_dex_live_owned() {
 
 static void test_dex_live_merge() {
     using namespace app::dex;
-    Owners committed{};
-    committed[0] = kRedDot;               // Bulbasaur in the Red save being played
-    committed[3] = kBlueDot;              // Charmander in a Blue save
-    committed[151] = kGoldDot;            // Chikorita in the Gold save being played
-    app::gen1::OwnedSet red_save, gold_save;
-    red_save.set(0);
-    gold_save.set(151);
-    const std::map<std::string, app::gen1::OwnedSet> saved = {{"pokered-1", red_save}, {"pokegold-1", gold_save}};
-    app::gen1::OwnedSet red, gold;
-    red.set(0);                           // already saved
-    red.set(24);                          // Pikachu: caught, not saved yet
-    red.set(3);                           // Charmander: Blue has it saved, Red not
-    gold.set(151);                        // saved
-    gold.set(250);                        // Celebi: not saved yet
-    Owners unsaved{};
-    unsaved[7] = 0xFF;                    // stale values are cleared
+    Owners committed(shipped_roster());
+    committed.add("pokered", flags_of({1}));    // Bulbasaur in the Red save being played
+    committed.add("pokeblue", flags_of({4}));   // Charmander in a Blue save
+    committed.add("pokegold", flags_of({152})); // Chikorita in the Gold save being played
+    const SavedById saved = {{"pokered-1", {"pokered", flags_of({1})}}, {"pokegold-1", {"pokegold", flags_of({152})}}};
+    // Red: Bulbasaur already saved, Pikachu caught and not saved, Charmander (Blue has it saved, Red not).
+    const auto red = flags_of({1, 25, 4});
+    const auto gold = flags_of({152, 251}); // Celebi: not saved yet
+    Owners unsaved(shipped_roster());
+    unsaved.add("pokeyellow", flags_of({8})); // stale values are cleared
     const Owners merged = merge_live(
         committed, {{"pokered", "pokered-1", red}, {"pokegold", "pokegold-1", gold}, {"pokestadium", "x", red}}, saved, &unsaved);
-    CHECK(merged[0] == kRedDot && merged[24] == kRedDot && merged[3] == (kRedDot | kBlueDot));
-    CHECK(merged[151] == kGoldDot && merged[250] == kGoldDot);
-    CHECK(unsaved[0] == 0 && unsaved[24] == kRedDot && unsaved[3] == kRedDot && unsaved[151] == 0 && unsaved[250] == kGoldDot);
-    CHECK(unsaved[7] == 0);
+    CHECK(owning_games(merged, 1) == "pokered" && owning_games(merged, 25) == "pokered" &&
+          owning_games(merged, 4) == "pokered,pokeblue");
+    CHECK(owning_games(merged, 152) == "pokegold" && owning_games(merged, 251) == "pokegold");
+    CHECK(owning_games(unsaved, 1).empty() && owning_games(unsaved, 25) == "pokered" && owning_games(unsaved, 4) == "pokered" &&
+          owning_games(unsaved, 152).empty() && owning_games(unsaved, 251) == "pokegold");
+    CHECK(owning_games(unsaved, 8).empty());
     CHECK(owned_count(merged, 251) == 5 && owned_count(committed, 251) == 3);
     CHECK(list_species(merged, 151, Filter::Owned) == (std::vector<int>{1, 4, 25}));
     // The committed owners are the base: nothing live, nothing changes.
     CHECK(merge_live(committed, {}, saved, &unsaved) == committed && owned_count(unsaved, 251) == 0);
     CHECK(merge_live(committed, {{"pokered", "pokered-1", {}}}, saved, nullptr) == committed);
-    // Two running games of the same kind add to one dot.
-    app::gen1::OwnedSet other;
-    other.set(24);
-    CHECK(merge_live(committed, {{"pokered", "pokered-1", red}, {"pokered", "pokered-2", other}}, saved, &unsaved)[24] == kRedDot &&
-          unsaved[24] == kRedDot);
+    // Two running games of the same kind add to one owner.
+    const auto other = flags_of({25});
+    CHECK(owning_games(merge_live(committed, {{"pokered", "pokered-1", red}, {"pokered", "pokered-2", other}}, saved, &unsaved), 25) ==
+              "pokered" &&
+          owning_games(unsaved, 25) == "pokered");
 
     // Unsaved is judged against the save being played: a second Red save owning Pikachu does not hide it.
     Owners both = committed;
-    both[24] = kRedDot;
+    both.add("pokered", flags_of({25}));
     auto with_other = saved;
-    with_other["pokered-2"] = other; // the second Red save owns Pikachu
+    with_other["pokered-2"] = {"pokered", other}; // the second Red save owns Pikachu
     merge_live(both, {{"pokered", "pokered-1", red}}, with_other, &unsaved);
-    CHECK(unsaved[24] == kRedDot);
+    CHECK(owning_games(unsaved, 25) == "pokered");
     // Once the played save has it, it is saved.
-    with_other["pokered-1"] = red;
+    with_other["pokered-1"] = {"pokered", red};
     merge_live(both, {{"pokered", "pokered-1", red}}, with_other, &unsaved);
     CHECK(owned_count(unsaved, 251) == 0);
     // A save the library does not know (blank, damaged): everything live is unsaved.
     merge_live(committed, {{"pokered", "pokered-9", red}}, saved, &unsaved);
-    CHECK(unsaved[0] == kRedDot && unsaved[24] == kRedDot);
+    CHECK(owning_games(unsaved, 1) == "pokered" && owning_games(unsaved, 25) == "pokered");
 }
 
 static void test_dex_live_keep_or_drop() {
@@ -3531,29 +3571,30 @@ static void test_dex_live_keep_or_drop() {
 
 static void test_dex_pop_once() {
     using namespace app::dex;
-    Owners unsaved{}, announced{};
-    unsaved[24] = kRedDot;
+    Owners unsaved(shipped_roster()), announced(shipped_roster());
+    const int red = unsaved.place("pokered"), crystal = unsaved.place("pokecrystal"), blue = unsaved.place("pokeblue");
+    unsaved.at(red) = flags_of({25});
     // Closed: nothing pops, nothing is announced.
-    CHECK(catches_to_pop(unsaved, false, &announced).empty() && announced[24] == 0);
+    CHECK(catches_to_pop(unsaved, false, &announced).empty() && !announced.owned(25));
     // Opened: Pikachu pops once, not again on the next refresh or the next opening.
     CHECK(catches_to_pop(unsaved, true, &announced) == (std::vector<int>{25}));
     CHECK(catches_to_pop(unsaved, true, &announced).empty());
     CHECK(catches_to_pop(unsaved, false, &announced).empty());
     CHECK(catches_to_pop(unsaved, true, &announced).empty());
     // Another game catching the same species pops it for that game.
-    unsaved[24] = kRedDot | kCrystalDot;
+    unsaved.at(crystal) = flags_of({25});
     CHECK(catches_to_pop(unsaved, true, &announced) == (std::vector<int>{25}));
     CHECK(catches_to_pop(unsaved, true, &announced).empty());
     // Red saves it (or Red's game ends): forgotten for Red only.
-    unsaved[24] = kCrystalDot;
-    CHECK(catches_to_pop(unsaved, true, &announced).empty() && announced[24] == kCrystalDot);
+    unsaved.at(red) = {};
+    CHECK(catches_to_pop(unsaved, true, &announced).empty() && owning_games(announced, 25) == "pokecrystal");
     // Caught again in Red later (a new session): pops again.
-    unsaved[24] = kRedDot | kCrystalDot;
-    unsaved[0] = kBlueDot;
+    unsaved.at(red) = flags_of({25});
+    unsaved.at(blue) = flags_of({1});
     CHECK(catches_to_pop(unsaved, true, &announced) == (std::vector<int>{1, 25}));
     // Forgotten while closed too.
-    unsaved = Owners{};
-    CHECK(catches_to_pop(unsaved, false, &announced).empty() && owned_count(announced, 251) == 0);
+    unsaved = Owners(shipped_roster());
+    CHECK(catches_to_pop(unsaved, false, &announced).empty() && owned_count(announced, 386) == 0);
 }
 
 static void test_dex_replies_matched() {
@@ -3584,7 +3625,7 @@ static void test_dex_saves_not_counted() {
     never_saved[0x10] = 5;
     write_bytes(lib.canonical_path("pokegold"), never_saved);
     Owners o = owners_of(lib); // Silver's file does not exist
-    CHECK(owned_count(o, 251) == 1 && o[6] == kYellowDot);
+    CHECK(owned_count(o, 251) == 1 && owning_games(o, 7) == "pokeyellow");
 }
 
 static void test_dex_follows_the_library() {
@@ -5715,6 +5756,7 @@ static void test_n64_interrupted_store() {
 #include "launch_plan_tests.hpp"
 #include "held_game_tests.hpp"
 #include "more_games_tests.hpp"
+#include "national_dex_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5857,6 +5899,13 @@ int main(int argc, char** argv) {
         {"dex_lz3", test_dex_lz3},
         {"dex_rom_pictures", test_dex_rom_pictures},
         {"dex_picture_source", test_dex_picture_source},
+        {"national_dex_gen3_owned_flags", national_dex_tests::test_gen3_owned_flags},
+        {"national_dex_roster_owners", national_dex_tests::test_roster_owners},
+        {"national_dex_sections_and_card", national_dex_tests::test_sections_and_card},
+        {"national_dex_tracker", national_dex_tests::test_tracker},
+        {"national_dex_lz77", national_dex_tests::test_lz77},
+        {"national_dex_gen3_pictures", national_dex_tests::test_gen3_pictures},
+        {"national_dex_gen3_rom_versions", national_dex_tests::test_gen3_rom_versions},
         {"bgra_to_rgba", test_bgra_to_rgba},
         {"json", test_json},
         {"sha256", test_sha256},

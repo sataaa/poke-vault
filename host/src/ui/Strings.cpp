@@ -281,13 +281,6 @@ constexpr const char32_t* kEnglish[] = {
     U"All",
     U"Owned",
     U"Missing",
-    U"Dots show which game owns it",
-    U"Red",
-    U"Blue",
-    U"Yellow",
-    U"Gold",
-    U"Silver",
-    U"Crystal",
     U"No.{}",
     U"No Pokémon yet. Saved catches show here, and catches in a running game once it has loaded a save.",
     U"Nothing is missing. You own every Pokémon here!",
@@ -821,6 +814,19 @@ constexpr const char32_t* kEnglish[] = {
     U"No achievements for this version", // PlayNoAchievementsVersion
     U"This game is already running. A cable joins two different games.", // LinkSameGame
     U"These two Game Boy games can't trade or battle with each other.", // GbOtherFamily
+    U"Kanto", // DexKanto
+    U"Johto", // DexJohto
+    U"Hoenn", // DexHoenn
+    U"{0} {1}", // DexSectionChip: "Hoenn No.252"
+    U"Jump to {0} {1}", // DexJumpTip: "Jump to No.252 Treecko"
+    U"In 1 save", // DexInOneSave
+    U"In {} saves", // DexInSaves
+    U"Its picture comes from Emerald, FireRed, LeafGreen, Ruby or Sapphire.", // DexPictureFrom
+    U"In your saves", // DexCardSaves
+    U"Not in any save yet.", // DexCardNone
+    U"and {} more", // DexCardMore
+    U"Generation", // HintGeneration
+    U"???", // DexUnknownName
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

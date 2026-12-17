@@ -82,9 +82,9 @@ bool gen3_has_clock(const std::string& game_id);
 // What a save says about itself.
 struct SaveSummary {
     bool has_data = false; // the file holds a save (not empty, blank or never saved)
-    bool valid = false;    // it is a Gen 1 or Gen 2 save with a good checksum
+    bool valid = false;    // it is a Gen 1, Gen 2 or Gen 3 save with good checksums
     bool gen1 = false;     // valid, and of Red, Blue or Yellow
-    bool gen3 = false;     // valid, and of a Game Boy Advance game: no badges or species are read
+    bool gen3 = false;     // valid, and of a Game Boy Advance game: its species are read, its badges not
     gen1::Info info;
 };
 

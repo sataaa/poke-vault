@@ -118,8 +118,9 @@ inline void test_catalogue() {
         CHECK(app::dump_has_achievements(eu) && !app::dump_has_achievements(us) && app::dump_has_achievements(waiting));
     }
     // The Pokédex counts only the games whose saves it reads: none of the new ones.
+    const auto roster = app::dex::roster(app::parse_games_json(platform::read_text(games_json_path), nullptr));
     for (const char* id : {"poketcg", "pokepinball", "pokemdred", "pokesnap", "pokepartymini", "pokechannel"})
-        CHECK_MSG(std::find(app::dex::kGameIds.begin(), app::dex::kGameIds.end(), std::string(id)) == app::dex::kGameIds.end(), id);
+        CHECK_MSG(std::find(roster.begin(), roster.end(), std::string(id)) == roster.end(), id);
 }
 
 // The known dumps that are no games: the four event distribution carts by hash, Hey You, Pikachu!

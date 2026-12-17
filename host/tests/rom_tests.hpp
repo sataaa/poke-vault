@@ -5,6 +5,7 @@
 // the player's own files are checked too. No ROM bytes are part of these tests.
 #pragma once
 
+#include <chrono>
 #include <set>
 
 #include "app/RomScan.hpp"
@@ -489,28 +490,36 @@ inline void test_real_roms_folder() {
         std::string err;
         CHECK(app::read_rom(c.source, &bytes, &err));
     }
+    const auto read_from = std::chrono::steady_clock::now();
     const auto set = app::dex::load_pictures(carts);
-    CHECK(set.game_id == "pokecrystal" && set.pictures.size() == 251);
-    // Each main Game Boy cartridge alone gives all its pictures, as many as the Pokedex it makes;
-    // any other gives none.
+    printf("  Pokedex pictures from %s read in %lld ms\n", set.game_id.c_str(),
+           (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - read_from).count());
+    CHECK(set.game_id == "pokeemerald" && set.pictures.size() == 386);
+    // Each main cartridge alone gives all its pictures, as many as the Pokédex it makes; any other
+    // gives none.
     int decoded = 0;
     for (const auto& c : carts) {
         const auto one = app::dex::load_pictures({c});
         const int size = app::dex::dex_size({c});
-        // The six main Game Boy games (the spin-offs on the Game Boy give none).
-        const bool gb = std::find(app::dex::kGameIds.begin(), app::dex::kGameIds.end(), c.game.id) != app::dex::kGameIds.end();
+        const app::dex::Generation* gen = app::dex::generation_of_game(c.game.id); // the spin-offs have none
         printf("  pictures of %s: %zu (Pokedex of %d)%s\n", c.game.id.c_str(), one.pictures.size(), size,
                one.problems.empty() ? "" : (" " + one.problems[0]).c_str());
-        CHECK(size == (gb && app::dex::game_slot(c.game.id) >= app::dex::kFirstGen2Slot ? 251 : 151));
-        if (gb) {
+        CHECK(size == (gen ? gen->last : 151));
+        if (gen) {
             CHECK(one.game_id == c.game.id && (int)one.pictures.size() == size && one.problems.empty());
-            for (const auto& pic : one.pictures) CHECK(!pic.rgba.empty());
+            for (const auto& pic : one.pictures) CHECK((int)pic.rgba.size() == pic.size * pic.size * 4);
+            // Something is drawn in every picture.
+            for (const auto& pic : one.pictures) {
+                bool drawn = false;
+                for (size_t i = 3; i < pic.rgba.size() && !drawn; i += 4) drawn = pic.rgba[i] != 0;
+                CHECK(drawn);
+            }
             decoded++;
         } else {
             CHECK(one.game_id.empty() && one.pictures.empty());
         }
     }
-    CHECK(decoded == 6);
+    CHECK(decoded == 11);
     CHECK(listing(dir) == before); // nothing written
 }
 
