@@ -19,26 +19,99 @@ std::string trim(const std::string& s) {
 
 } // namespace
 
-std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* err) {
-    std::vector<CatalogGame> out;
+const std::vector<Runtime>& supported_runtimes() {
+    static const std::vector<Runtime> kRuntimes = {
+        {"gb", "gambatte"}, {"gba", "mgba"}, {"n64", "mupen64plus_next"}, {"gc", "dolphin"}};
+    return kRuntimes;
+}
+
+bool supported_runtime(const std::string& system, const std::string& core) {
+    for (const Runtime& r : supported_runtimes())
+        if (system == r.system && core == r.core) return true;
+    return false;
+}
+
+const std::vector<std::string>& save_layouts() {
+    static const std::vector<std::string> kLayouts = {"gen1",     "goldsilver", "crystal",  "stadium", "rubysapphire",
+                                                      "emerald",  "fireredleafgreen", "gamecube", "battery", "none"};
+    return kLayouts;
+}
+
+bool known_save_layout(const std::string& key) {
+    const auto& all = save_layouts();
+    return std::find(all.begin(), all.end(), key) != all.end();
+}
+
+namespace {
+
+bool system_known(const std::string& system) {
+    for (const Runtime& r : supported_runtimes())
+        if (system == r.system) return true;
+    return false;
+}
+
+// Two disc entries name one disc: the same game ID, and the same revision or either one any.
+bool same_disc(const AcceptedDisc& a, const AcceptedDisc& b) {
+    return a.disc_id == b.disc_id && (a.revision < 0 || b.revision < 0 || a.revision == b.revision);
+}
+
+// Why an entry may not reach the shelf, given the entries kept before it; empty when it may.
+std::string entry_problem(const Json& g, const CatalogGame& c, const std::vector<CatalogGame>& kept, const std::string& malformed) {
+    if (c.id.empty()) return "it has no id";
+    if (!valid_game_id(c.id)) return "its id is not lower-case letters and digits (at most 24)";
+    for (const CatalogGame& k : kept)
+        if (k.id == c.id) return "an earlier entry has the same id";
+    if (!malformed.empty()) return malformed;
+    if (!g["system"].is_string() && !g["platform"].is_string()) return "it has no system";
+    if (!system_known(c.platform)) return "no runtime plays the system '" + c.platform + "'";
+    if (!supported_runtime(c.platform, c.core)) return "no runtime plays the system '" + c.platform + "' on the core '" + c.core + "'";
+    if (c.save_layout.empty()) return "it has no save layout";
+    if (!known_save_layout(c.save_layout)) return "the save layout '" + c.save_layout + "' is unknown";
+    if (c.accepted.empty() && c.discs.empty()) return "it accepts no dump and no disc";
+    for (const CatalogGame& k : kept) {
+        for (const AcceptedRom& r : c.accepted)
+            for (const AcceptedRom& o : k.accepted)
+                if (r.rom_sha1 == o.rom_sha1) return "the dump " + r.rom_sha1 + " is already " + k.id + "'s";
+        for (const AcceptedDisc& d : c.discs)
+            for (const AcceptedDisc& o : k.discs)
+                if (same_disc(d, o)) return "the disc " + d.disc_id + " is already " + k.id + "'s";
+    }
+    return "";
+}
+
+} // namespace
+
+CatalogueRead read_catalogue(const std::string& text, std::string* err) {
+    CatalogueRead read;
+    std::vector<CatalogGame>& out = read.games;
     std::string perr;
     Json j = Json::parse(text, &perr);
     if (!perr.empty()) {
         if (err) *err = "games.json: " + perr;
-        return out;
+        return read;
     }
     const Json& games = j["games"];
     if (!games.is_array()) {
         if (err) *err = "games.json: no \"games\" array";
-        return out;
+        return read;
     }
+    int place = 0;
     for (const Json& g : games.items()) {
+        place++;
         CatalogGame c;
-        c.id = g["id"].as_string();
+        std::string malformed; // the first dump or disc row that is no hash or disc ID
+        auto hex = [](const std::string& h, size_t n) {
+            if (h.size() != n) return false;
+            for (char ch : h)
+                if (!std::isxdigit((unsigned char)ch)) return false;
+            return true;
+        };
+        c.id = g["id"].as_string("");
         c.title = g["title"].as_string(c.id);
         c.short_name = g["short"].as_string("");
-        c.platform = g["system"].as_string(g["platform"].as_string("gb"));
+        c.platform = g["system"].as_string(g["platform"].as_string(""));
         c.core = g["core"].as_string("");
+        c.save_layout = g["save"].as_string("");
         c.console = g["console"].as_string("");
         for (const Json& a : g["accepted"].items()) {
             AcceptedRom r;
@@ -51,7 +124,8 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
             for (char& ch : r.rom_md5) ch = (char)std::tolower((unsigned char)ch);
             if (r.rom_md5.size() != 32) r.rom_md5.clear();
             for (char& ch : r.zip_sha256) ch = (char)std::tolower((unsigned char)ch);
-            if (r.rom_sha1.size() == 40) c.accepted.push_back(std::move(r));
+            if (hex(r.rom_sha1, 40)) c.accepted.push_back(std::move(r));
+            else if (malformed.empty()) malformed = "the dump '" + r.label + "' has no valid SHA-1 (40 hex digits): '" + r.rom_sha1 + "'";
         }
         for (const Json& a : g["discs"].items()) {
             AcceptedDisc d;
@@ -63,6 +137,7 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
             if (d.ra_hash.size() != 32) d.ra_hash.clear();
             d.ra_game = a["raGame"].as_int(0);
             if (d.disc_id.size() == 6) c.discs.push_back(std::move(d));
+            else if (malformed.empty()) malformed = "the disc '" + d.label + "' has no valid disc ID (6 characters): '" + d.disc_id + "'";
         }
         for (const Json& t : g["gbaPortGames"].items())
             if (t.is_string()) c.gba_port_games.push_back(t.as_string());
@@ -70,23 +145,49 @@ std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* 
             if (t.is_string()) c.transfer_pak_games.push_back(t.as_string());
         c.own_save_size = (uint64_t)g["ownSaveSize"].as_number(0);
         c.super_game_boy = g["superGameBoy"].is_bool() && g["superGameBoy"].as_bool();
-        if (c.id.empty() || (c.accepted.empty() && c.discs.empty())) continue;
+        const std::string why = entry_problem(g, c, out, malformed);
+        if (!why.empty()) {
+            read.left_out.push_back({c.id.empty() ? "#" + std::to_string(place) : c.id, why});
+            continue;
+        }
         out.push_back(std::move(c));
     }
+    // A port takes only games that are on the shelf too: a game it names that is missing or was left
+    // out is dropped from that port's list, with a note. The entry itself stays (no game of this
+    // version needs a port to play).
+    for (CatalogGame& c : out)
+        for (auto* list : {&c.gba_port_games, &c.transfer_pak_games}) {
+            const char* port = list == &c.gba_port_games ? "Game Boy Advance port" : "Transfer Pak";
+            for (auto it = list->begin(); it != list->end();) {
+                bool found = false;
+                for (const CatalogGame& o : out) found = found || o.id == *it;
+                if (found) {
+                    ++it;
+                    continue;
+                }
+                read.notes.push_back({c.id, std::string("its ") + port + " no longer takes '" + *it + "', which is not in the catalogue"});
+                it = list->erase(it);
+            }
+        }
     // Each game's look, with its console's plastic where the game's own is not known.
     const std::vector<ConsoleInfo> consoles = parse_consoles(text);
     const auto looks = parse_looks(text);
     for (CatalogGame& c : out) {
         for (const auto& [id, look] : looks)
             if (id == c.id) c.look = look;
+        bool known = false;
+        for (const ConsoleInfo& k : consoles) known = known || k.id == shelf_of(c);
+        if (!known) read.notes.push_back({c.id, "the console '" + shelf_of(c) + "' has no shelf of its own: drawn as a Game Boy cartridge"});
         const ConsoleInfo con = console_info(consoles, shelf_of(c));
         c.form = con.form;
         if (c.look.shell.empty() && !c.look.disc_face.empty()) c.look.shell = c.look.disc_face;
         if (c.look.shell.empty()) c.look.shell = con.shell, c.look.clear = con.clear;
     }
     if (err) err->clear();
-    return out;
+    return read;
 }
+
+std::vector<CatalogGame> parse_games_json(const std::string& text, std::string* err) { return read_catalogue(text, err).games; }
 
 GbaBios parse_gba_bios(const std::string& games_json) {
     GbaBios b;
@@ -123,6 +224,13 @@ bool disc_ra_accepted(const CatalogGame& game, const std::string& ra_hash) {
     for (const AcceptedDisc& d : game.discs)
         if (d.ra_hash == ra_hash) return true;
     return false;
+}
+
+bool valid_game_id(const std::string& id) {
+    if (id.empty() || id.size() > 24) return false;
+    for (char ch : id)
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))) return false;
+    return true;
 }
 
 bool valid_hex_colour(const std::string& s) {

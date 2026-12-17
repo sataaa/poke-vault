@@ -199,6 +199,7 @@ private:
     };
 
     // --- setup and services
+    void load_catalogue(); // games.json, checked; before the save library is loaded
     void load_games();
     // The ROMs folder (HostRoms.cpp)
     void init_roms();

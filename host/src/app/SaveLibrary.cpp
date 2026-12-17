@@ -161,17 +161,37 @@ SaveFormat detect_format(const std::vector<uint8_t>& file) {
     return gen1::check(sram) == gen1::Check::Ok ? SaveFormat::Gen1 : SaveFormat::Unknown;
 }
 
-SaveFormat format_for_game(const std::string& game_id) {
-    if (game_id == "pokered" || game_id == "pokeblue" || game_id == "pokeyellow") return SaveFormat::Gen1;
-    if (game_id == "pokegold" || game_id == "pokesilver") return SaveFormat::GoldSilver;
-    if (game_id == "pokecrystal") return SaveFormat::Crystal;
-    if (game_id == "pokestadium" || game_id == "pokestadium2") return SaveFormat::Stadium;
-    if (game_id == "pokeruby" || game_id == "pokesapphire") return SaveFormat::RubySapphire;
-    if (game_id == "pokeemerald") return SaveFormat::Emerald;
-    if (game_id == "pokecolosseum" || game_id == "pokexd" || game_id == "pokeboxrs") return SaveFormat::GameCube;
-    if (game_id == "pokefirered" || game_id == "pokeleafgreen") return SaveFormat::FireRedLeafGreen;
+SaveFormat layout_format(const std::string& layout) {
+    static const std::pair<const char*, SaveFormat> kLayouts[] = {
+        {"gen1", SaveFormat::Gen1},         {"goldsilver", SaveFormat::GoldSilver},
+        {"crystal", SaveFormat::Crystal},   {"stadium", SaveFormat::Stadium},
+        {"rubysapphire", SaveFormat::RubySapphire}, {"emerald", SaveFormat::Emerald},
+        {"fireredleafgreen", SaveFormat::FireRedLeafGreen}, {"gamecube", SaveFormat::GameCube},
+        {"battery", SaveFormat::Battery},   {"none", SaveFormat::Unknown}};
+    for (const auto& [key, format] : kLayouts)
+        if (layout == key) return format;
     return SaveFormat::Unknown;
 }
+
+namespace {
+std::mutex g_layouts_mutex;
+std::map<std::string, std::string> g_layouts; // the save layout key, by game id
+} // namespace
+
+void use_game_definitions(const std::vector<CatalogGame>& games) {
+    std::map<std::string, std::string> layouts;
+    for (const CatalogGame& g : games) layouts[g.id] = g.save_layout;
+    std::lock_guard<std::mutex> lock(g_layouts_mutex);
+    g_layouts = std::move(layouts);
+}
+
+std::string layout_of_game(const std::string& game_id) {
+    std::lock_guard<std::mutex> lock(g_layouts_mutex);
+    const auto it = g_layouts.find(game_id);
+    return it == g_layouts.end() ? std::string() : it->second;
+}
+
+SaveFormat format_for_game(const std::string& game_id) { return layout_format(layout_of_game(game_id)); }
 
 bool has_own_save(const std::string& game_id) {
     const SaveFormat f = format_for_game(game_id);
@@ -241,6 +261,8 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         r.deleted = s["deleted"].as_bool(false);
         r.deleted_at = s["deletedAt"].as_string("");
         r.linked = s["linked"].as_bool(false);
+        r.layout = s["layout"].as_string("");
+        if (const std::string now = layout_of_game(r.game_id); !now.empty()) r.layout = now;
         if (r.id.empty() || r.game_id.empty() || r.file.empty()) continue;
         m_saves[r.id] = r;
     }
@@ -315,6 +337,13 @@ std::set<std::string> SaveLibrary::finish_storing_locked(const Json& locks) {
         // game's own save in the library's form. Only saves that changed were being stored.
         std::vector<uint8_t>& data = changes.back().data;
         const SaveFormat format = format_for_game(it->second.game_id);
+        // A game the catalogue no longer has: where its save belongs is not known, so nothing is
+        // stored and the copies are set aside.
+        if (format == SaveFormat::Unknown) {
+            PV_LOG("storing the saves of the last session was interrupted, and '%s' cannot be finished: %s is not in the catalogue",
+                   save_id.c_str(), it->second.game_id.c_str());
+            return {};
+        }
         const fs::path working = path_from_utf8(l["working"].as_string());
         const bool staged = n64::staged_cart(working);
         std::string why;
@@ -419,6 +448,8 @@ void SaveLibrary::set_installed(const std::vector<InstalledGame>& games) {
     for (const InstalledGame& g : games) {
         m_installed.push_back(g.game.id);
         if (m_cartridges.count(g.game.id)) continue;
+        // A game with no save layout (never played) gets no save.
+        if (format_for_game(g.game.id) == SaveFormat::Unknown) continue;
         // A cartridge always holds one save; the first one is named after the game.
         auto it = m_saves.find(g.game.id);
         if (it != m_saves.end() && !it->second.deleted && it->second.game_id == g.game.id) {
@@ -428,6 +459,7 @@ void SaveLibrary::set_installed(const std::vector<InstalledGame>& games) {
         SaveRecord r;
         r.id = it == m_saves.end() ? g.game.id : next_id_locked(g.game.id);
         r.game_id = g.game.id;
+        r.layout = layout_of_game(g.game.id);
         r.file = r.id + (format_for_game(g.game.id) == SaveFormat::GameCube ? ".gci" : ".sav");
         r.created = platform::timestamp_human();
         m_saves[r.id] = r;
@@ -458,7 +490,23 @@ fs::path SaveLibrary::canonical_path(const std::string& save_id) const {
 }
 
 fs::path SaveLibrary::canonical_locked(const SaveRecord& r) const {
-    return (has_own_save(r.game_id) ? m_paths.gamedata(r.game_id) : m_paths.saves()) / path_from_utf8(r.file);
+    return (own_folder_locked(r) ? m_paths.gamedata(r.game_id) : m_paths.saves()) / path_from_utf8(r.file);
+}
+
+bool SaveLibrary::own_folder_locked(const SaveRecord& r) const {
+    auto own = [](SaveFormat f) { return f == SaveFormat::Stadium || f == SaveFormat::GameCube; };
+    if (!layout_of_game(r.game_id).empty()) return has_own_save(r.game_id);
+    if (!r.layout.empty()) return own(layout_format(r.layout));
+    // An older record of a game the catalogue does not have: where its file is.
+    std::error_code ec;
+    const fs::path file = path_from_utf8(r.file);
+    return fs::exists(m_paths.gamedata(r.game_id) / file, ec) && !fs::exists(m_paths.saves() / file, ec);
+}
+
+bool SaveLibrary::refuse_missing_game(const std::string& game_id, std::string* err) const {
+    if (!layout_of_game(game_id).empty()) return false;
+    if (err) *err = game_id + " is not in the catalogue: its saves are kept as they are until it is back";
+    return true;
 }
 
 // A save of another size is never given to a Nintendo 64 game and never kept: it
@@ -772,7 +820,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
 
     std::set<std::string> names; // every save file name the library knows
     for (const auto& [id, rec] : m_saves)
-        if (!rec.file.empty() && !has_own_save(rec.game_id)) names.insert(rec.file);
+        if (!rec.file.empty() && !own_folder_locked(rec)) names.insert(rec.file);
 
     struct Item {
         fs::path src, dst, staged, backup;
@@ -1128,7 +1176,7 @@ std::vector<SaveRecord> SaveLibrary::saves_for_game(const std::string& game_id) 
     std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<SaveRecord> out;
     for (const auto& [id, r] : m_saves)
-        if (r.game_id == game_id && !r.deleted) out.push_back(r);
+        if (r.game_id == game_id && !r.deleted && !own_folder_locked(r)) out.push_back(r);
     sort_saves(out);
     return out;
 }
@@ -1149,7 +1197,7 @@ fs::path SaveLibrary::backups_dir(const std::string& save_id) const {
 
 fs::path SaveLibrary::backups_dir_locked(const std::string& save_id) const {
     auto it = m_saves.find(save_id);
-    if (it != m_saves.end() && has_own_save(it->second.game_id)) return m_paths.gamedata(it->second.game_id) / "backups";
+    if (it != m_saves.end() && own_folder_locked(it->second)) return m_paths.gamedata(it->second.game_id) / "backups";
     return m_paths.saves() / "backups" / path_from_utf8(save_id);
 }
 
@@ -1186,6 +1234,7 @@ SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vec
     r.id = next_id_locked(game_id);
     r.game_id = game_id;
     r.file = r.id + ".sav";
+    r.layout = layout_of_game(game_id);
     r.created = platform::timestamp_human();
     r.imported_from = imported_from;
     r.linked = linked;
@@ -1215,12 +1264,14 @@ SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vec
 }
 
 SaveEdit SaveLibrary::create_save(const std::string& game_id, std::string* new_id, std::string* err) {
+    if (refuse_missing_game(game_id, err)) return SaveEdit::WrongGame;
     std::lock_guard<std::mutex> lock(m_mutex);
     return add_save_locked(game_id, nullptr, "", true, new_id, err);
 }
 
 SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& file, std::string* new_id,
                                   std::string* err) {
+    if (refuse_missing_game(game_id, err)) return SaveEdit::WrongGame;
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
         if (err) *err = "cannot read " + path_utf8(file);
@@ -1283,6 +1334,7 @@ SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& fi
 SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path& file, const std::vector<std::string>& disc_ids,
                                       std::string* err, fs::path* backup) {
     if (backup) backup->clear();
+    if (refuse_missing_game(game_id, err)) return SaveEdit::WrongGame;
     if (format_for_game(game_id) != SaveFormat::GameCube) {
         if (err) *err = game_id + " has no memory card file";
         return SaveEdit::WrongGame;
@@ -1371,6 +1423,7 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
 SaveEdit SaveLibrary::export_save(const std::string& save_id, const fs::path& dest, std::string* err) {
     const fs::path p = canonical_path(save_id);
     if (p.empty()) return SaveEdit::NoSuchSave;
+    if (const auto rec = record(save_id); rec && refuse_missing_game(rec->game_id, err)) return SaveEdit::WrongGame;
     std::error_code ec;
     if (!fs::is_regular_file(p, ec) || fs::file_size(p, ec) == 0) return SaveEdit::NoData;
     bool ok = false;
@@ -1418,6 +1471,7 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, 
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_saves.find(save_id);
     if (it == m_saves.end() || it->second.deleted) return SaveEdit::NoSuchSave;
+    if (refuse_missing_game(it->second.game_id, err)) return SaveEdit::WrongGame;
     if (m_locks.count(save_id)) return SaveEdit::Locked;
     if (in_cartridge_locked(save_id)) return SaveEdit::InCartridge;
     const fs::path p = canonical_locked(it->second);
@@ -1456,6 +1510,7 @@ SaveEdit SaveLibrary::undelete(const std::string& save_id, const fs::path& backu
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_saves.find(save_id);
     if (it == m_saves.end() || !it->second.deleted) return SaveEdit::NoSuchSave;
+    if (refuse_missing_game(it->second.game_id, err)) return SaveEdit::WrongGame;
     const fs::path p = canonical_locked(it->second);
     std::error_code ec;
     bool wrote = false;
@@ -1568,6 +1623,7 @@ SaveEdit SaveLibrary::restore_backup(const std::string& save_id, const fs::path&
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_saves.find(save_id);
     if (it == m_saves.end() || it->second.deleted) return SaveEdit::NoSuchSave;
+    if (refuse_missing_game(it->second.game_id, err)) return SaveEdit::WrongGame;
     if (m_locks.count(save_id)) return SaveEdit::Locked;
     // Read the backup first: backing up the current save may drop the oldest one.
     bool ok = false;
@@ -1764,6 +1820,7 @@ bool SaveLibrary::persist_locked(std::string* err) {
             s.set("deletedAt", kv.second.deleted_at);
         }
         if (kv.second.linked) s.set("linked", true);
+        if (!kv.second.layout.empty()) s.set("layout", kv.second.layout);
         saves.push_back(s);
     }
     j.set("saves", saves);

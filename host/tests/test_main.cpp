@@ -167,10 +167,10 @@ static void test_games_json() {
     app::parse_games_json("{ not json", &err);
     CHECK(!err.empty());
     auto none = app::parse_games_json("{\"games\": [{\"id\": \"x\"}]}", &err);
-    CHECK(none.empty()); // no accepted dump: dropped
+    CHECK(none.empty()); // no system, no save layout, no accepted dump: left out
     // An older catalogue's build keys ("exe", "romFile", "protocolVersion") are ignored.
     auto old = app::parse_games_json(
-        "{\"protocolVersion\": 2, \"games\": [{\"id\": \"pokered\", \"system\": \"gb\", \"core\": \"gambatte\", "
+        "{\"protocolVersion\": 2, \"games\": [{\"id\": \"pokered\", \"system\": \"gb\", \"core\": \"gambatte\", \"save\": \"gen1\", "
         "\"exe\": \"pokered.exe\", \"romFile\": \"pokered.gb\", \"accepted\": [{\"romSize\": 1048576, "
         "\"romSha1\": \"ea9bcae617fdf159b045185467ae58b2e4a48b9a\"}]}]}",
         &err);
@@ -5333,6 +5333,7 @@ static void test_n64_interrupted_store() {
 #include "controls_tests.hpp"
 #include "controls_golden.hpp"
 #include "page_tests.hpp"
+#include "game_definition_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5345,12 +5346,19 @@ int main(int argc, char** argv) {
     fs::remove_all(g_tmp_root, ec);
     fs::create_directories(g_tmp_root);
     platform::log_open(g_tmp_root / "test.log");
+    // The save layouts of the shipped games, as the app sets them before its library loads.
+    app::use_game_definitions(app::parse_games_json(platform::read_text(games_json_path), nullptr));
 
     struct T {
         const char* name;
         void (*fn)();
     } tests[] = {
         {"games_json", test_games_json},
+        {"frozen_game_ids", test_frozen_game_ids},
+        {"shipped_game_routes", test_shipped_game_routes},
+        {"game_definition_checks", test_game_definition_checks},
+        {"plain_battery_save", test_plain_battery_save},
+        {"saves_of_undefined_games_stay", test_saves_of_undefined_games_stay},
         {"cable_relay", test_cable_relay},
         {"link_relay_sockets", test_link_relay_sockets},
         {"move_saves", test_move_saves},

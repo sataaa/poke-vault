@@ -36,6 +36,10 @@ struct SaveRecord {
     // fact is kept, for the record: it changes nothing for achievements afterwards. A save
     // restored from its backups, recovered from a set-aside copy or brought back keeps it.
     bool linked = false;
+    // The save layout of its game when the record was made or last seen with its game ("stadium",
+    // "gen1", ...); empty in an older library.json until the game is seen. It keeps the save where
+    // it is while its game is not in the catalogue.
+    std::string layout;
 };
 
 // The save formats the library reads. Told from the bytes of a save, not its name.
@@ -44,12 +48,24 @@ struct SaveRecord {
 // after it for Ruby, Sapphire and Emerald once their clock was stored.
 // GameCube: the game's file from its memory card, as a .gci (Dolphin's memory card folder holds one
 // per game). Only known by its game.
-enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium, RubySapphire, Emerald, FireRedLeafGreen, GameCube };
+// Battery: a cartridge's battery-backed save as the core writes it, of any size, kept as it is (no
+// reading of its contents, no clock). Only known by its game.
+enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium, RubySapphire, Emerald, FireRedLeafGreen, GameCube, Battery };
 constexpr size_t kStadiumSaveSize = 0x20000;
 // The format of a whole Game Boy save file, with or without a clock block.
 SaveFormat detect_format(const std::vector<uint8_t>& file);
-// The format a game reads and writes; Unknown for games without a Game Boy save.
+// The format of a save layout of games.json ("gen1", "battery", ...); Unknown for "none" and for
+// a key that is no layout.
+SaveFormat layout_format(const std::string& layout);
+// The games whose saves this process knows: each checked game of the catalogue with its save
+// layout. Set once the catalogue is read, before the library is loaded (a store interrupted at the
+// last start is finished by the format of its game). Replaces the games set before.
+void use_game_definitions(const std::vector<CatalogGame>& games);
+// The format a game reads and writes, from its definition; Unknown for a game not in the catalogue
+// or one with no save ("none").
 SaveFormat format_for_game(const std::string& game_id);
+// The save layout key of a game in the catalogue; empty for a game that is not in it.
+std::string layout_of_game(const std::string& game_id);
 // A Nintendo 64 game has exactly one save, in its own folder. It is no part of the
 // saves folder and never listed, imported, exported, swapped or deleted.
 bool has_own_save(const std::string& game_id);
@@ -281,6 +297,11 @@ public:
 private:
     bool persist_locked(std::string* err = nullptr);
     fs::path canonical_locked(const SaveRecord& r) const;
+    // The save is in gamedata/<gameId>/ (a game with one save of its own), not the saves folder:
+    // by its game's definition, else by the layout kept in the record, else where its file is.
+    bool own_folder_locked(const SaveRecord& r) const;
+    // Edits of saves of a game the catalogue does not have are refused: their saves stay as they are.
+    bool refuse_missing_game(const std::string& game_id, std::string* err) const;
     fs::path backups_dir_locked(const std::string& save_id) const;
     bool read_working_copy(const SaveRecord& r, const SaveUse& use, bool must_exist, std::vector<uint8_t>* data,
                            std::string* err) const;

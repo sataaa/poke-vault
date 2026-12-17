@@ -4080,11 +4080,12 @@ private:
         require(err.empty(), "games.json: " + err);
         struct Made {
             std::string id, title, console, short_name;
+            std::string save = "none"; // a real game keeps its save layout; the others are never played
         };
         std::vector<Made> all;
         for (const app::Json& g : real["games"].items()) {
             const std::string con = g["console"].as_string(g["system"].as_string("gb"));
-            all.push_back({g["id"].as_string(), g["title"].as_string(), con, g["short"].as_string()});
+            all.push_back({g["id"].as_string(), g["title"].as_string(), con, g["short"].as_string(), g["save"].as_string("none")});
         }
         if (count == 2) all = {all[0], all[1]};
         if (count == 12) {
@@ -4129,6 +4130,7 @@ private:
             g.set("console", all[k].console);
             if (!all[k].short_name.empty()) g.set("short", all[k].short_name);
             g.set("core", "gambatte");
+            g.set("save", all[k].save);
             g.set("accepted", accepted);
             games.push_back(g);
         }
