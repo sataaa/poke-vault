@@ -298,6 +298,7 @@ void HostApp::draw_hint_bar() {
     page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
     page.badges = bc_panel_keys();
     page.badges_docked = page.badges && bc_docked();
+    page.badges_beside = page.badges && m_bc_beside;
     std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
     const app::nav::HintDevice device = g_ui.hint_device;
     auto key = [&](B b) -> String {

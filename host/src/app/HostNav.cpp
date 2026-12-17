@@ -153,6 +153,7 @@ std::vector<HintItem> hint_items(const HintPage& p) {
         std::vector<HintItem> h = {{Button::Confirm, HintLabel::Expand}, {Button::TabNext, HintLabel::Show}, {Button::Extra, HintLabel::Sort},
                                    {Button::View, HintLabel::Close}};
         if (p.badges_docked) h.push_back({Button::Right, HintLabel::Shelf});
+        if (p.badges_beside) h.push_back({Button::Back, HintLabel::ToGame});
         h.push_back({Button::Count, HintLabel::TypeJump});
         if (p.undo) h.push_back({Button::Undo, HintLabel::Undo});
         else h.push_back({Button::Undo, HintLabel::Refresh});

@@ -107,6 +107,16 @@ double line_height(double size);
 // drawing and keeps no floor of the page's (the drawings keep their own, kTextFloorPx).
 // While it lives, everything is laid out `k` times its size (a toast in a fullscreen game's
 // margin): the boxes shrink, the text too but never below the floor.
+// While it lives, an unlock toast is at most `w` px wide (a fullscreen game's narrow margin): its
+// words shrink to the floor, then are cut.
+inline double g_toast_cap = 0;
+struct ScopedToastCap {
+    double was;
+    explicit ScopedToastCap(double w) : was(g_toast_cap) { g_toast_cap = w; }
+    ~ScopedToastCap() { g_toast_cap = was; }
+    ScopedToastCap(const ScopedToastCap&) = delete;
+    ScopedToastCap& operator=(const ScopedToastCap&) = delete;
+};
 struct ScopedLayoutScale {
     double was;
     explicit ScopedLayoutScale(double k) : was(g_ui.u) { g_ui.u *= k; }
@@ -365,6 +375,23 @@ RectF unlock_toast(const String& message, const String& detail, double alpha, co
 // moves from `from` to `to` (shares of the game's set, 0..1) as `t` goes 0..1.
 RectF badge_unlock_toast(const String& message, const String& detail, double alpha, const Vec2& at,
                          const std::function<void(const RectF&)>& badge, double from, double to, double t);
+// An unlock's toast as its moment plays: the picture square on the left (drawn by `picture`, given
+// the square and the whole toast), the unlock's words crossfading to a celebration's (`line` 0..1),
+// and the game's bar ticking from `from` to `to` as `bar` goes 0..1. Sized for its widest words
+// from the start, so it never changes width (and never moves over a game) as it plays.
+struct MomentToast {
+    String message, detail;   // the unlock's words
+    String message2, detail2; // a celebration's words (empty: none)
+    double from = 0, to = 0;  // the bar's shares of the set (to 0: no bar)
+    bool pin = false;         // room on the right for the pin (beaten)
+    bool burst = false;       // room for the stars (completed, mastered)
+};
+SizeF moment_toast_size(const MomentToast& m);
+RectF moment_toast(const MomentToast& m, double alpha, const Vec2& at, double line, double bar,
+                   const std::function<void(const RectF& picture, const RectF& toast)>& picture);
+// A Poké Ball as the app draws it, tipped by `tilt` radians about its bottom, `turn` wide (1 flat),
+// its button lit by `glow` (0..1) as it clicks shut.
+void catch_ball(const Vec2& c, double r, const ColorF& top, double tilt, double turn, double glow);
 // The little cable with a plug at each end, centred on `c`.
 void cable_icon(const Vec2& c, double scale, const ColorF& color);
 

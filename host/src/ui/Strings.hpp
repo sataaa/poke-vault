@@ -724,6 +724,14 @@ enum class Str : int {
     BcProgressionTip,
     BcWinTip,
     BcPointsShort,
+    BcToastUpgrade,
+    BcToastBeaten,
+    BcToastCompleted,
+    BcToastMastered,
+    BcToastAll,
+    RaFsSummary,
+    RaFsSummaryDetail,
+    RaFsSummaryTip,
     Count
 };
 

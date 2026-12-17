@@ -3,6 +3,8 @@
 // lives in the card's field until it is sent, and is cleared from the app's buffers then (or
 // when the card goes, by any way); no line written to the log names the password, the token or
 // the account.
+#include "../app/BadgeCase.hpp"
+#include "../app/UnlockMoments.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -367,6 +369,8 @@ void HostApp::forget_progress() {
     m_rp_job_games.clear();
     m_toasts.clear_unlocks();
     m_bc_unseen = 0;
+    m_bc_turn.clear();
+    m_bc_slide_from.clear();
     if (!app::cheevos::forget_progress(app::cheevos::progress_file(m_paths.root)))
         PV_LOG("achievements view: its file could not be removed");
 }
@@ -438,13 +442,9 @@ void HostApp::refresh_progress(bool all) {
     m_rp_job = std::make_unique<app::cheevos::ProgressJob>(url, *m_ra, std::move(want));
 }
 
-void HostApp::queue_unlock_toast(const String& message, const String& detail, const std::string& badge, bool hardcore, int of, int total) {
-    // Longer than other toasts (a name to read); it waits for a free place, never takes one.
-    app::toast::Toast tt{0, app::toast::Kind::Unlock, message.toUTF8(), detail.toUTF8(), 4.0};
-    tt.badge = badge;
-    tt.hardcore = hardcore;
-    tt.of = of;
-    tt.total = total;
+void HostApp::queue_unlock_toast(app::toast::Toast tt) {
+    // It waits for a free place, never takes one; its length goes with its moment.
+    tt.kind = app::toast::Kind::Unlock;
     m_toasts.queue_unlock(std::move(tt), [](int n) { return format_str(tr(Str::RaUnlockMany), {Format(n)}).toUTF8(); });
 }
 
@@ -457,9 +457,15 @@ bool HostApp::take_session_unlocks(Handheld& hh) {
     return changed;
 }
 
-// One unlock a game reported: kept in the list (dated now) and a toast with its badge.
+// One unlock a game reported: kept in the list (dated now) and a toast with its badge, its moment
+// (plain, hardcore, upgraded, the game beaten, completed or mastered) told by what the list held before.
 bool HostApp::note_unlock(const std::string& game, int game_index, const app::cheevos::Unlock& u) {
     if (!m_ra) return false; // signed out since: nothing of it is shown or kept
+    namespace mo = app::moments;
+    const app::cheevos::GameProgress* held = nullptr;
+    for (const auto& g : m_rp)
+        if (g.game == game) held = &g;
+    const mo::Before before = mo::before_unlock(held, u.id);
     const uint64 seq = ++m_rp_seq;
     m_rp_seen.push_back({seq, {game, u}});
     m_rp_ran[game] = seq;
@@ -472,10 +478,14 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     String detail = format_str(U"{0} · {1}", {title, mode});
     std::string badge;
     int of = 0, total = 0;
+    uint32_t pts = 0;
+    app::badges::Ribbon after = app::badges::Ribbon::None;
     for (const auto& g : m_rp)
         if (g.game == game) {
             of = g.unlocked();
             total = (int)g.achievements.size();
+            pts = g.points_unlocked();
+            after = app::badges::ribbon_of(g);
             for (const auto& a : g.achievements)
                 if (a.id == u.id) {
                     detail = a.points == 1 ? format_str(tr(Str::BcToastDetailOne), {title, mode})
@@ -483,9 +493,40 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
                     badge = a.badge;
                 }
         }
-    queue_unlock_toast(format_str(tr(Str::RaUnlockToast), {u8(u.title)}), detail, badge, u.hardcore, of, total);
+    const mo::Moment moment = mo::moment_of(before, u.hardcore, after);
+    app::toast::Toast tt{0, app::toast::Kind::Unlock, format_str(tr(Str::RaUnlockToast), {u8(u.title)}).toUTF8(), detail.toUTF8(),
+                         mo::toast_length(moment, (int)m_toasts.waiting.size())};
+    tt.badge = badge;
+    tt.hardcore = u.hardcore;
+    tt.of = of;
+    tt.total = total;
+    tt.moment = (int)moment;
+    tt.celebration = mo::celebrates(moment);
+    tt.game = game;
+    if (moment == mo::Moment::Upgrade) {
+        tt.detail = format_str(tr(Str::BcToastUpgrade), {title}).toUTF8();
+        tt.of = tt.total = 0; // the count does not move
+    } else if (moment == mo::Moment::Beaten) {
+        tt.message2 = tt.message;
+        tt.detail2 = format_str(tr(Str::BcToastBeaten), {title}).toUTF8();
+    } else if (moment == mo::Moment::Completed || moment == mo::Moment::Mastered) {
+        tt.message2 = format_str(tr(moment == mo::Moment::Mastered ? Str::BcToastMastered : Str::BcToastCompleted), {title}).toUTF8();
+        tt.detail2 = format_str(tr(Str::BcToastAll), {Format(of), Format(total), Format(pts)}).toUTF8();
+    }
+    queue_unlock_toast(std::move(tt));
     if (!m_bc_open) m_bc_unseen++;
-    PV_LOG("achievement toast queued: %u (%s%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "softcore", badge.empty() ? "" : ", with its badge");
+    // The panel shows it: the row's badge turns over in place (and in Newest first it rises to the top);
+    // one earned again in hardcore turns silver to gold; the same unlock again does nothing.
+    const bool fresh = !before.listed || !before.unlocked;
+    const bool upgrade = before.listed && before.unlocked && !before.hardcore && u.hardcore;
+    if (fresh || upgrade) m_bc_turn[u.id] = {g_ui.clock, upgrade};
+    if (m_bc_open && (fresh || upgrade)) {
+        m_bc_slide_t = 0;
+        m_bc_slide_from = m_bc_row_y;
+        PV_LOG("achievements panel: the row of %u turns over in place (%s)", (unsigned)u.id, m_bc_beside ? "beside the games" : "open");
+    }
+    PV_LOG("achievement toast queued: %u (%s%s, %s)", (unsigned)u.id, u.hardcore ? "hardcore" : "softcore", badge.empty() ? "" : ", with its badge",
+           mo::moment_name(moment));
     return changed;
 }
 
