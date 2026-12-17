@@ -71,7 +71,7 @@ inline void test_toast_queue() {
     q.show({0, Kind::Link, "Link cable connected", "Red ⇄ Blue", 2.6});
     // An unlock waits: both places are taken.
     auto many = [](int n) { return std::to_string(n) + " achievements unlocked"; };
-    q.queue_unlock({0, Kind::Unlock, "Achievement unlocked: First", "Red", 4}, many);
+    q.queue_unlock({0, Kind::Unlock, "First", "Red", 4}, many);
     q.step(0.1, 2);
     CHECK(q.shown.size() == 2 && q.waiting.size() == 1 && q.undo());
     // The link toast ends: the unlock comes in; the Undo stays.
@@ -88,7 +88,7 @@ inline void test_toast_queue() {
     Queue w;
     w.show({0, Kind::Undo, "a", "", 6});
     w.show({0, Kind::Plain, "b", "", 6});
-    for (int i = 0; i < 6; i++) w.queue_unlock({0, Kind::Unlock, "Achievement unlocked: " + std::to_string(i), "Red", 4}, many);
+    for (int i = 0; i < 6; i++) w.queue_unlock({0, Kind::Unlock, "" + std::to_string(i), "Red", 4}, many);
     CHECK(w.waiting.size() == 3 && w.waiting.back().message == "4 achievements unlocked");
     // Held (no place now: fullscreen without a margin, a place over a game picture): no ageing.
     Queue h;
@@ -110,14 +110,14 @@ inline void test_toast_queue() {
     // An unlock pushed back out of its place keeps the waiting list at kMaxWaiting: it is counted.
     Queue e;
     e.show({0, Kind::Plain, "x", "", 6});
-    e.queue_unlock({0, Kind::Unlock, "Achievement unlocked: A", "Red", 4}, many);
+    e.queue_unlock({0, Kind::Unlock, "A", "Red", 4}, many);
     e.step(0.1, 2); // A shows beside x
     CHECK(e.shown.size() == 2 && e.shown[1].kind == Kind::Unlock && e.waiting.empty());
-    for (int i = 0; i < 3; i++) e.queue_unlock({0, Kind::Unlock, "Achievement unlocked: " + std::to_string(i), "Red", 4}, many);
+    for (int i = 0; i < 3; i++) e.queue_unlock({0, Kind::Unlock, "" + std::to_string(i), "Red", 4}, many);
     CHECK(e.waiting.size() == 3);
     e.show({0, Kind::Plain, "y", "", 6}); // takes the place of x (the oldest)... then of A
     e.show({0, Kind::Plain, "z", "", 6});
-    CHECK((int)e.waiting.size() == app::toast::kMaxWaiting && e.waiting.front().message == "Achievement unlocked: A");
+    CHECK((int)e.waiting.size() == app::toast::kMaxWaiting && e.waiting.front().message == "A");
     int counted = 0;
     for (const Toast& w2 : e.waiting) counted += w2.count;
     CHECK(counted == 4 && e.waiting.back().message == "2 achievements unlocked");

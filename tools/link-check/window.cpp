@@ -6686,7 +6686,7 @@ private:
             }
             mark("toasts", 20);
             for (const char* mode : {"softcore", "hardcore"}) {
-                const std::string want = std::string("achievement toast (") + mode + ", with its badge) 'Achievement unlocked: " +
+                const std::string want = std::string("achievement toast (") + mode + ", with its badge) '" +
                                          (std::string(mode) == "softcore" ? "Rainbow Badge'" : "Champion'");
                 bool seen = false;
                 for (const auto at = Clock::now(); !seen && seconds_since(at) < 12; Sleep(100)) seen = log_since_start().find(want) != std::string::npos;
@@ -7211,10 +7211,10 @@ private:
         std::ofstream(paths.sessions() / "pokered-1" / "logs" / "retroarch.log", std::ios::binary | std::ios::app)
             << "[check] token " << token << "\n[INFO] [RCHEEVOS] Awarding achievement 7003: Third Check\n";
         wait_since_start("] achievement unlocked: 7003", 6);
-        wait_since_start("'Achievement unlocked: Third Check' at ", 6);
+        wait_since_start("'Third Check' at ", 6);
         {
             const std::string l = log_since_start();
-            const size_t at = l.find("'Achievement unlocked: Third Check' at ");
+            const size_t at = l.find("'Third Check' at ");
             const std::string toast_line = l.substr(at, l.find('\n', at) - at);
             require(toast_line.find("clear of every screen") != std::string::npos, "the achievement toast covers a game screen: " + toast_line);
         }

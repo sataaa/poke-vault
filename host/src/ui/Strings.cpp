@@ -523,7 +523,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Put games on the shelf to see their achievements here.",
     U"Could not reach RetroAchievements. This is what was seen last.",
     U"RetroAchievements could not answer just now. This is what was seen last.",
-    U"Achievement unlocked: {}",
+    U"{}", // RaUnlockToast: the achievement's title alone
     U"{0} · {1} points",
     U"{0} · 1 point",
     U"{} achievements unlocked",
