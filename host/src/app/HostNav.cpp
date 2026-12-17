@@ -40,6 +40,7 @@ int xinput_code(Button b) {
     case Button::Menu: return xi::Start;
     case Button::Extra: return xi::X;
     case Button::Undo: return xi::Y;
+    case Button::View: return xi::Back;
     default: return -1;
     }
 }
@@ -53,8 +54,10 @@ int generic_code(const Bindings& b, Button button) {
     }
 }
 
-uint32_t from_xinput(const std::vector<int>& held, double x, double y, uint32_t& stick) {
+uint32_t from_xinput(const std::vector<int>& held, double x, double y, uint32_t& stick, double lt, double rt) {
     uint32_t m = stick_directions(x, y, stick);
+    if (lt >= kTriggerPress) m |= bit(Button::PagePrev);
+    if (rt >= kTriggerPress) m |= bit(Button::PageNext);
     for (int i = 0; i < (int)Button::Count; i++)
         if (const int code = xinput_code((Button)i); code >= 0 && has(held, code)) m |= bit((Button)i);
     return m;
@@ -133,12 +136,28 @@ const char* hint_label_name(HintLabel l) {
     case HintLabel::ChangeTab: return "Change tab";
     case HintLabel::ChooseGame: return "Choose game";
     case HintLabel::ToGame: return "Back to the game";
+    case HintLabel::Expand: return "Expand";
+    case HintLabel::Show: return "Show";
+    case HintLabel::Sort: return "Sort";
+    case HintLabel::Refresh: return "Refresh";
+    case HintLabel::Shelf: return "Shelf";
+    case HintLabel::Achievements: return "Achievements";
+    case HintLabel::TypeJump: return "Type to jump";
     default: return "?";
     }
 }
 
 std::vector<HintItem> hint_items(const HintPage& p) {
     if (p.onboarding || p.transfer_pak) return {};
+    if (p.badges && !p.modal && !p.dex) {
+        std::vector<HintItem> h = {{Button::Confirm, HintLabel::Expand}, {Button::TabNext, HintLabel::Show}, {Button::Extra, HintLabel::Sort},
+                                   {Button::View, HintLabel::Close}};
+        if (p.badges_docked) h.push_back({Button::Right, HintLabel::Shelf});
+        h.push_back({Button::Count, HintLabel::TypeJump});
+        if (p.undo) h.push_back({Button::Undo, HintLabel::Undo});
+        else h.push_back({Button::Undo, HintLabel::Refresh});
+        return h;
+    }
     if (p.stage && !p.modal && !p.dex) {
         if (p.frame) return {{Button::Confirm, HintLabel::Choose}, {Button::Back, HintLabel::Back}, {Button::Down, HintLabel::Tabs}};
         if (p.row) return {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Tabs}};

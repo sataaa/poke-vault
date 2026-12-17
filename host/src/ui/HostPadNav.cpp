@@ -1,6 +1,7 @@
 // Controllers in the host UI, the button hint bar, tooltips, Undo toasts, the quick mute and
 // fullscreen.
 #include <algorithm>
+#include <iterator>
 #include <set>
 
 #include "../app/HostNav.hpp"
@@ -20,7 +21,8 @@ String fill(const String& pattern, const String& arg) { return pattern.replaced(
 constexpr double kUndoToast = 6.0;
 
 const char* button_name(app::nav::Button b) {
-    static const char* names[] = {"up", "down", "left", "right", "a", "b", "lb", "rb", "menu", "x", "y"};
+    static const char* names[] = {"up", "down", "left", "right", "a", "b", "lb", "rb", "menu", "x", "y", "view", "lt", "rt"};
+    static_assert(std::size(names) == (size_t)app::nav::Button::Count, "a name for every button");
     const int i = (int)b;
     return i >= 0 && i < (int)app::nav::Button::Count ? names[i] : "?";
 }
@@ -71,7 +73,7 @@ void HostApp::update_pad_nav() {
         const app::ControllerState st = controller_state(c.kind, c.index);
         app::nav::PadState& pad = m_pads[key];
         const uint32 held = c.kind == app::ControllerKind::XInput
-                                ? app::nav::from_xinput(st.held, st.left_x, st.left_y, pad.stick)
+                                ? app::nav::from_xinput(st.held, st.left_x, st.left_y, pad.stick, st.left_trigger, st.right_trigger)
                                 : app::nav::from_generic(m_cfg.bindings, st.held, st.left_x, st.left_y, st.hat, pad.stick);
         const app::nav::Use use = app::nav::pad_use(gate, c.kind, c.index, key);
         if (pad.use != (int)use) {
@@ -104,7 +106,7 @@ bool HostApp::inject_pad(const std::string& what) {
     for (int i = 0; i < (int)app::nav::Button::Count; i++)
         if (name == button_name((app::nav::Button)i)) button = i;
     if (n < 1 || n > 4 || what[5] != '-' || button < 0) {
-        PV_LOG("--then-open %s: not pad-<1-4>-<up|down|left|right|a|b|lb|rb|menu|x|y>", what.c_str());
+        PV_LOG("--then-open %s: not pad-<1-4>-<up|down|left|right|a|b|lb|rb|menu|x|y|view|lt|rt>", what.c_str());
         return false;
     }
     app::nav::Gate g = pad_gate();
@@ -294,6 +296,8 @@ void HostApp::draw_hint_bar() {
     page.manage = m_selected >= 0 && m_selected < (int)m_games.size() && m_games[m_selected].game.handheld();
     page.undo = undo_acts();
     page.frame = m_zone == Zone::Frame && frame_shown() && page_has_keys();
+    page.badges = bc_panel_keys();
+    page.badges_docked = page.badges && bc_docked();
     std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
     const app::nav::HintDevice device = g_ui.hint_device;
     auto key = [&](B b) -> String {
@@ -301,9 +305,12 @@ void HostApp::draw_hint_bar() {
         case B::Confirm: return tr(Str::KeyEnter);
         case B::Back:
         case B::Menu: return tr(Str::KeyEsc);
-        case B::Undo: return tr(Str::KeyCtrl) + U"+Z";
+        case B::Undo: return page.badges && !page.undo ? String(U"F5") : tr(Str::KeyCtrl) + U"+Z";
         case B::Down: return tr(Str::BtnDown);
-        case B::Count: return tr(Str::KeyF1F4);
+        case B::Count: return page.badges ? tr(Str::KeyAtoZ) : tr(Str::KeyF1F4);
+        case B::View: return tr(Str::KeyCtrl) + U"+A";
+        case B::Right: return page.badges ? String(U"→") : String();
+        case B::TabNext: return page.badges ? tr(Str::KeyTab) : String(); // Shift+Tab steps back
         default: return U"";
         }
     };
@@ -333,6 +340,13 @@ void HostApp::draw_hint_bar() {
         case L::ChangeTab: return tr(Str::HintChangeTab);
         case L::ChooseGame: return tr(Str::HintChooseGame);
         case L::ToGame: return tr(Str::HintToGame);
+        case L::Expand: return tr(Str::HintExpand);
+        case L::Show: return tr(Str::HintShow);
+        case L::Sort: return tr(Str::HintSort);
+        case L::Refresh: return tr(Str::HintRefresh);
+        case L::Shelf: return tr(Str::HintShelf);
+        case L::Achievements: return tr(Str::BcMenuItem);
+        case L::TypeJump: return tr(Str::HintTypeJump);
         default: return tr(Str::HintUndo);
         }
     };

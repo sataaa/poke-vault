@@ -111,9 +111,10 @@ struct StageSlot {
 // as even as can be); the focused picture as large as it can be; the larger ones nearest it; one row
 // rather than two; start order.
 // `keep_clear`: a part of the window no handheld may cover (the Pokédex dock); a row whose height meets
-// it is laid out in the width left of it.
+// it is laid out in the width left of it. `keep_clear_left`: the same on the left edge (the
+// achievements tab); a row whose height meets it starts right of it.
 std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int focus, double window_w, double window_h,
-                                    double top, StageRect keep_clear = {});
+                                    double top, StageRect keep_clear = {}, StageRect keep_clear_left = {});
 
 // A dialog card `width` wide that wants `wanted` px of height, centred on a page_w x page_h page:
 // never taller than the page less `margin` above and below, nor shorter than `least` (its header and

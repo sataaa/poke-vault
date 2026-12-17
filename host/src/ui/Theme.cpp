@@ -66,6 +66,7 @@ Theme make_pokeball() {
     t.start_select = hex6(0x776670);
     t.link_port = hex6(0x776670);
     t.link_cable = hex6(0x6E56CF);
+    t.badge_case = hex6(0x2B1F26); // the band's colour
     return t;
 }
 
@@ -128,6 +129,7 @@ Theme make_ultraball() {
     t.start_select = hex6(0xA8A49A);
     t.link_port = hex6(0xA8A49A);
     t.link_cable = hex6(0x9D8CFF);
+    t.badge_case = hex6(0x2A2930); // graphite, with the yellow rim of the lens
     return t;
 }
 

@@ -64,6 +64,8 @@ void Queue::cap_waiting() {
         into.count += last.count;
         if (many) into.message = many(into.count);
         into.detail = last.detail;
+        into.badge.clear(); // several unlocks in one: no one badge
+        into.of = into.total = 0;
     }
 }
 

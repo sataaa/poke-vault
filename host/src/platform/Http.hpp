@@ -47,6 +47,7 @@ struct HttpReply {
     std::string detail; // technical text: never the request's body
     bool secure_failure = false; // the TLS connection or the server's certificate failed
     bool too_long = false;       // the answer was longer than the caller's limit
+    int retry_after = 0;         // seconds the server asked to wait (Retry-After in seconds; 0: none)
 };
 
 // Stops a POST from another thread: abort() closes the request at once, so a call waiting on

@@ -176,7 +176,7 @@ using Score = std::array<double, 2 + kMaxHandhelds + 4>;
 } // namespace
 
 std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int focus, double window_w, double window_h,
-                                    double top, StageRect keep_clear) {
+                                    double top, StageRect keep_clear, StageRect keep_clear_left) {
     const int n = std::min((int)shapes.size(), kMaxHandhelds);
     if (n <= 0) return {};
     const double stage_h = window_h - top;
@@ -230,13 +230,16 @@ std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int 
         double y = top + (stage_h - height) / 2;
         for (int r = 0; r < a.rows; r++) {
             const bool beside = keep_clear.w > 0 && y < keep_clear.y + keep_clear.h && keep_clear.y < y + tall[r];
-            const double room = beside ? keep_clear.x : window_w;
+            const bool beside_left =
+                keep_clear_left.w > 0 && y < keep_clear_left.y + keep_clear_left.h && keep_clear_left.y < y + tall[r];
+            const double left = beside_left ? keep_clear_left.x + keep_clear_left.w : 0.0;
+            const double room = (beside ? keep_clear.x : window_w) - left;
             double width = 0;
             for (int k = 0; k < a.count[r]; k++) width += table[a.row[r][k]][pictures[a.row[r][k]]].w;
             if (width + kMinGap * (a.count[r] + 1) > room) return false;
             if (out) {
                 const double gap = std::max(kMinGap, std::min(kShellGap * unit(window_h), (room - width) / (a.count[r] + 1)));
-                double x = std::round((room - width - gap * (a.count[r] - 1)) / 2);
+                double x = left + std::round((room - width - gap * (a.count[r] - 1)) / 2);
                 for (int k = 0; k < a.count[r]; k++) {
                     const int i = a.row[r][k];
                     const ShellGeometry& g = table[i][pictures[i]];
@@ -322,6 +325,7 @@ std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int 
     std::vector<StageSlot> out(n);
     if (best_arrangement < 0) { // nothing fits (a tiny window): the smallest, in one row, as it may
         keep_clear = {};
+        keep_clear_left = {};
         pictures.fill(1);
         if (!place(arrangements[0], &out)) {
             double x = kMinGap;

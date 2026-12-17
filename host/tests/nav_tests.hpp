@@ -30,8 +30,8 @@ inline void test_nav_buttons() {
     CHECK(app::nav::from_xinput({app::xi::Start}, 0, 0, stick) == bit(Button::Menu));
     CHECK(app::nav::from_xinput({app::xi::X, app::xi::Y}, 0, 0, stick) == (bit(Button::Extra) | bit(Button::Undo)));
     CHECK(app::nav::from_xinput({app::xi::DpadLeft, app::xi::DpadDown}, 0, 0, stick) == (bit(Button::Left) | bit(Button::Down)));
-    // The Back (View) button and the sticks' presses mean nothing here.
-    CHECK(app::nav::from_xinput({app::xi::Back, app::xi::LThumb, app::xi::RThumb}, 0, 0, stick) == 0);
+    // The View (Back) button opens the achievements panel; the sticks' presses mean nothing here.
+    CHECK(app::nav::from_xinput({app::xi::Back, app::xi::LThumb, app::xi::RThumb}, 0, 0, stick) == bit(Button::View));
     // Stick: 0.5 to press, it stays down to 0.35, then lets go.
     stick = 0;
     CHECK(app::nav::from_xinput({}, 0.45, 0, stick) == 0);

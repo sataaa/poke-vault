@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "../app/AchievementProgress.hpp"
+#include "../app/BadgeCache.hpp"
+#include "../app/BadgeCase.hpp"
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
 #include "../app/ShelfLayout.hpp"
@@ -184,7 +186,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -404,15 +406,56 @@ private:
     // once a minute each (10 s with `all`). Signed in only; a muted run asks only its pretend service.
     void refresh_progress(bool all);
     void poll_progress();                 // the look at the service, the unlocks the games report, their toasts
-    bool take_session_unlocks(Handheld& h); // its session's new unlocks: toasts and the view's list (true: it changed)
+    bool take_session_unlocks(Handheld& h);
+    bool note_unlock(const std::string& game, int game_index, const app::cheevos::Unlock& u); // its session's new unlocks: toasts and the view's list (true: it changed)
     void forget_progress();               // signed out: the view's file and the waiting toasts go
     const std::vector<app::cheevos::GameAsk>& progress_asks(); // the shelf's games and their ROMs' hashes (kept until the shelf changes)
     void draw_achievement_list_modal(double scale);
-    void queue_unlock_toast(const String& message, const String& detail);
+    void queue_unlock_toast(const String& message, const String& detail, const std::string& badge = {}, bool hardcore = false, int of = 0, int total = 0);
     void firewall_page_press(int id);
     void finish_onboarding();
     void draw_dock();
     void draw_dex();
+    // The achievements panel (HostBadgeCase.cpp): a tab on the left edge, docked beside the shelf on
+    // the Library, over the page on Saves and the stage.
+    enum class BcZone { List, Controls };
+    struct BadgePic {
+        Texture colour, grey; // the picture, and the same made grey for a locked badge
+        bool tried = false;   // read from the cache (or found missing) since it last changed
+        bool failed = false;  // it did not decode twice: a placeholder for the run
+    };
+    bool bc_docked() const;     // the panel docks beside the shelf (the Library, no game running)
+    bool bc_overlay() const;    // open over the page
+    bool bc_panel_keys() const; // the panel takes the keys
+    int bc_target() const;      // the game it shows: the selection, the open cart, the focused game (-1 none)
+    bool bc_tab_shown() const;
+    RectF bc_tab_rect() const;
+    app::StageRect bc_keep_clear() const; // the room the whole tab keeps on the stage ({} none)
+    double bc_width() const;
+    const app::cheevos::GameProgress* bc_progress(int game);
+    bool bc_hash_known(int game);
+    void open_badge_case(const char* how);
+    void close_badge_case(const char* how);
+    void toggle_badge_case(const char* how);
+    void save_badge_case_state();
+    void bc_seen(int game);
+    void bc_ask(int game, bool force);
+    bool bc_may_fetch() const;
+    const Texture* bc_picture(const app::cheevos::Achievement& a, bool grey);
+    void bc_want_pictures(const app::cheevos::GameProgress& g, const std::vector<int>& order);
+    void poll_badge_case();
+    void forget_badge_case(); // signed out: the pictures and the panel's state go
+    void draw_badge(const RectF& r, const app::cheevos::Achievement& a);
+    void draw_badge_case_tab();
+    bool badge_case_takes_pointer(); // before the page: the tab or the panel under the pointer takes its press
+    void draw_badge_case();
+    void bc_keys_simple(bool& close);
+    void bc_list_keys(const app::cheevos::GameProgress& g, const std::vector<app::badges::Entry>& rows, const std::vector<double>& ys,
+                      const RectF& view, int& pressed, bool& jump_next, int next, app::badges::Sort& sort,
+                      const std::vector<app::badges::Sort>& sorts, bool& close);
+    void draw_bc_sort_menu(const std::vector<app::badges::Sort>& sorts, app::badges::Sort sort);
+    void bc_log(const std::string& said);
+    app::cheevos::Achievement* bc_achievement(int game, int index);
     void draw_modal();
     void draw_toast();
     void lay_out_toasts(); // where the shown toasts go this frame (m_toast_at), before input
@@ -602,7 +645,7 @@ private:
     void draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest);
     double dex_max_scroll() const;
     // No dialog or Pokédex over the page, so the page (or the focused game) may use the keyboard.
-    bool page_has_keys() const { return m_modal == Modal::None && !m_dex_open; }
+    bool page_has_keys() const { return m_modal == Modal::None && !m_dex_open && !(m_bc_open && (m_bc_keys || !bc_docked())); }
     bool game_has_keyboard() const;
     bool running() const { return !m_hh.empty(); }
     int handheld_of_game(int game) const;     // -1 when that cart is not playing
@@ -822,6 +865,7 @@ private:
         int focus = -2;
         double w = 0, h = 0, top = 0, cx = 0, cy = 0, cw = 0, ch = 0;
         std::vector<app::StageSlot> slots;
+        bool medal_only = false; // the achievements tab shrinks to its medal (the whole tab would cost a game a size step)
     } m_stage_cache[2]; // the drawn stage, a stage about to be
     RectF m_row_band;              // the top row as last drawn (a drag leaves it downward onto the stage)
 
@@ -902,6 +946,7 @@ private:
     std::map<std::string, uint64> m_rp_ran;               // games that ran or unlocked since last asked (the event's number)
     bool m_rp_line_warn = true;                           // the view's line is a warning (else plain)
     std::vector<std::pair<uint64, app::cheevos::SeenUnlock>> m_rp_seen; // unlocks seen, numbered
+    std::vector<app::cheevos::EarlySeen> m_rp_early; // unlocks seen before their game's list was held (dated when it comes)
     uint64 m_rp_seq = 0, m_rp_job_seq = 0;                // the last unlock's number; the last one before the look began
     std::vector<std::string> m_rp_job_games;              // what the look on its way asks about
     ScrollArea m_rp_games_sc, m_rp_list_sc;
@@ -990,6 +1035,37 @@ private:
         std::map<std::string, size_t> deleted_backups;
         std::map<std::string, std::filesystem::path> deleted_newest;
     } m_sv_cache;
+
+    // The achievements panel
+    bool m_bc_open = false, m_bc_keys = false;  // open; it has the keys (docked, the shelf may have them)
+    double m_bc_k = 0;                          // 0 closed .. 1 out
+    int32 m_bc_open_frame = -1;                 // the press that opened it is not a press beside it
+    int m_bc_shown_game = -2;                   // the game it shows (-2: follow from scratch)
+    double m_bc_swap_t = 1;                     // since the game changed (the crossfade)
+    BcZone m_bc_zone = BcZone::List;
+    int m_bc_row = 0, m_bc_ctl = 0;             // the focused row (in the shown rows), the focused control
+    uint32_t m_bc_expanded = 0;                 // the open row's achievement (0 none)
+    app::badges::Show m_bc_show = app::badges::Show::All;
+    unsigned m_bc_types = 0;                    // the type toggles that are on
+    bool m_bc_sort_open = false;
+    int m_bc_sort_focus = 0;
+    RectF m_bc_sort_anchor, m_bc_rect;
+    ScrollArea m_bc_sc;
+    std::string m_bc_jump;                      // type to jump: the letters typed
+    double m_bc_jump_t = 0;
+    int m_bc_unseen = 0;                        // unlocks since the panel was last open (the tab's +n)
+    int m_bc_ask_game = -1;                     // the game to ask about once m_bc_ask_at has passed (shelf walking)
+    double m_bc_ask_at = 0;
+    int m_bc_ask_wait = -1;                     // a look waiting for the one on its way (game; <= -2 forced)
+    bool m_bc_seen_dirty = false;               // NEW tags shown: kept as seen when it closes
+    bool m_bc_offline = false;                  // the last look could not reach the service
+    bool m_bc_had_ra = false;                   // signed in when the panel last looked (a sign-in asks again)
+    mutable bool m_bc_medal_only = false;       // on the stage, only the medal shows (no gutter for the whole tab)
+    std::string m_bc_tab_logged, m_bc_logged, m_bc_want_sig;
+    std::unique_ptr<app::badges::Cache> m_bc_cache;
+    std::unique_ptr<app::badges::Fetcher> m_bc_fetch;
+    std::map<std::string, BadgePic> m_bc_pics;
+    double m_lib_x = 0;                         // the library starts here (the docked panel's width as it slides)
 
     // Pokédex overlay
     enum class DexFocus { All, Owned, Missing, Minimise, List };

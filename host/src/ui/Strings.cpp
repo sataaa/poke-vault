@@ -492,7 +492,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Hardcore",
     U"Nothing goes online until you sign in.",
     U"Hardcore: no save states, rewind, slow motion or cheats while you play.",
-    U"Casual: achievements unlock, but not as hardcore.",
+    U"Softcore: achievements unlock, but not as hardcore.",
     U"Sign in to RetroAchievements",
     U"Your password goes to RetroAchievements once and is never kept. This PC keeps only a sign-in token, locked to your Windows account.",
     U"Username",
@@ -505,7 +505,7 @@ constexpr const char32_t* kEnglish[] = {
     U"RetroAchievements could not sign you in just now. Try again later.",
     U"Signed in, but the token could not be kept on this PC.",
     U"Signed in as {}",
-    U"Signed out. The token is gone from this PC.",
+    U"Signed out. The token and your unlock diary are gone from this PC.",
     U"Please type your username and password.",
     U"RetroAchievements refused this account. Check it on the RetroAchievements website.",
     U"Could not sign out yet: the token is still on this PC. Trying again…",
@@ -530,7 +530,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Could not reach RetroAchievements. This is what was seen last.",
     U"RetroAchievements could not answer just now. This is what was seen last.",
     U"Unlocked in hardcore",
-    U"Unlocked in casual",
+    U"Unlocked in softcore",
     U"Achievement unlocked: {}",
     U"{0} · {1} points",
     U"{0} · 1 point",
@@ -682,6 +682,76 @@ constexpr const char32_t* kEnglish[] = {
     U"Achievements on",
     U"Sign-in refused",
     U"Playing on the stage",
+    // The achievements panel
+    U"Achievements", // BcKicker
+    U"Achievements of {} (Ctrl+A)", // BcTabTip
+    U"Achievements (Ctrl+A)", // BcTabTipNone
+    U"No set", // BcTabNoSet
+    U"{0} / {1} unlocked", // BcCount
+    U"{0} / {1} points", // BcPoints
+    U"Softcore", // BcSoftcore
+    U"Hardcore", // BcHardcore
+    U"Beaten", // BcBeaten
+    U"Completed", // BcCompleted
+    U"Mastered", // BcMastered
+    U"Next: {}", // BcNext
+    U"{}", // BcUpdated
+    U"Updated {} · Refresh (F5)", // BcRefreshTip
+    U"Offline · {}", // BcOffline
+    U"All", // BcShowAll
+    U"Missing", // BcShowMissing
+    U"Unlocked", // BcShowUnlocked
+    U"Missable", // BcMissable
+    U"Progression", // BcProgression
+    U"Win", // BcWin
+    U"Sort", // BcSort
+    U"Set order", // BcSortSet
+    U"Unlocked first", // BcSortUnlocked
+    U"Newest first", // BcSortNewest
+    U"Points", // BcSortPoints
+    U"Rarest", // BcSortRarest
+    U"By type", // BcSortType
+    U"Today", // BcToday
+    U"Yesterday", // BcYesterday
+    U"Earlier", // BcEarlier
+    U"Others", // BcOthers
+    U"NEW", // BcNew
+    U"Set updated · {} new", // BcSetUpdated
+    U"Unlocked {0} · {1}", // BcUnlockedAt
+    U"Unlocked by {0} · {1}", // BcUnlockedBy
+    U"Unlocked · date not known · {}", // BcUnlockedUnknown
+    U"Seen while playing · RetroAchievements not asked since", // BcPendingLine
+    U"Missable: can be missed for good in a playthrough", // BcTypeMissable
+    U"Progression: a step through the game", // BcTypeProgression
+    U"Win condition: it beats the game", // BcTypeWin
+    U"Earned by {} % of players", // BcRarity
+    U"Earned by {0} % of players, {1} % in hardcore", // BcRarityHc
+    U"Sign in to RetroAchievements to see your achievements here.", // BcSignedOut
+    U"Open Settings → RetroAchievements", // BcOpenSettings
+    U"RetroAchievements has no achievements for this version.", // BcNoSet
+    U"Another release of this game may have them.", // BcNoSetMuted
+    U"Poke Vault can't ask about this dump.", // BcUnknownRom
+    U"Pick a game on the shelf to see its achievements here.", // BcNoGame
+    U"Asking RetroAchievements…", // BcLoading
+    U"Not asked yet. Press Refresh.", // BcNotAsked
+    U"Nothing here with these choices.", // BcEmptyFilter
+    U"Close (Esc)", // BcCloseTip
+    U"{0} · {1} points · {2}", // BcToastDetail
+    U"{0} · 1 point · {1}", // BcToastDetailOne
+    U"Achievements", // BcMenuItem
+    U"Off for this game", // BcOffForGame
+    U"Could not be read just now · this is what was seen last", // BcNotRead
+    U"Expand", // HintExpand
+    U"Show", // HintShow
+    U"Sort", // HintSort
+    U"Refresh", // HintRefresh
+    U"Shelf", // HintShelf
+    U"Type to jump", // HintTypeJump
+    U"A–Z", // KeyAtoZ
+    U"Missable: {} · can be missed for good", // BcMissableTip
+    U"Progression: {}", // BcProgressionTip
+    U"Win conditions: {}", // BcWinTip
+    U"{} pts", // BcPointsShort
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

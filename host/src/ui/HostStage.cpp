@@ -10,6 +10,7 @@
 #include "../app/DolphinSession.hpp"
 #include "../app/Stage.hpp"
 #include "../platform/Log.hpp"
+#include "../app/BadgeCase.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
 #include "TipKeys.hpp"
@@ -164,6 +165,7 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
         PV_LOG("Play: %s refused, the game runtime is not ready", g.game.id.c_str());
         return false;
     }
+    if (m_bc_open) close_badge_case("a game starts"); // the docked panel would cover the stage
     app::StageSlot place; // where it will stand: the running ones and it, it focused
     if (!is_n64(index)) {
         std::vector<app::ScreenShape> shapes;
@@ -815,7 +817,7 @@ void HostApp::click_running_game(int index, double boot_animation) {
 bool HostApp::game_windows_covered() const {
     return m_tab != Tab::Library || m_modal != Modal::None || m_dex_open || m_dex_k > 0 || m_menu_open || m_cart_menu >= 0 ||
            m_cable_menu != 0 || m_page_t >= 0 || m_drag_cart >= 0 ||
-           m_drag_back >= 0;
+           m_drag_back >= 0 || m_bc_k > 0; // the achievements panel opens over the stage
 }
 
 // A game shows its own window exactly over its drawn screen, only when the
@@ -880,8 +882,14 @@ std::vector<app::StageSlot> HostApp::stage_slots(const std::vector<app::ScreenSh
     const app::StageRect clear = stage_keep_clear();
     StageLayoutCache& c = m_stage_cache[what_if ? 1 : 0];
     if (c.shapes != shapes || c.focus != focus || c.w != w || c.h != h || c.top != top || c.cx != clear.x || c.cy != clear.y ||
-        c.cw != clear.w || c.ch != clear.h)
-        c = {shapes, focus, w, h, top, clear.x, clear.y, clear.w, clear.h, app::stage_layout(shapes, focus, w, h, top, clear)};
+        c.cw != clear.w || c.ch != clear.h) {
+        // The achievements tab on the left edge keeps its room only where no game loses a size step for it.
+        const app::StageRect tab = bc_keep_clear();
+        const bool whole = tab.w > 0 && app::badges::tab_fits_stage(shapes, focus, w, h, top, clear, tab);
+        c = {shapes, focus, w, h, top, clear.x, clear.y, clear.w, clear.h,
+             app::stage_layout(shapes, focus, w, h, top, clear, whole ? tab : app::StageRect{}), !whole};
+    }
+    if (!what_if) m_bc_medal_only = c.medal_only;
     return c.slots;
 }
 
@@ -1355,6 +1363,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
         if (solo() != &h) out.push_back(screen);
         // A GameCube game's Game Boy Advance in port 2: its power switch, off and on again.
         if (h.session && h.session->gba_window_shown()) out.push_back({MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)});
+        out.push_back({MenuItem::Achievements, -1, 0, tr(Str::BcMenuItem)});
         out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
         return out;
     }
@@ -1379,6 +1388,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
                 for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
         }
     }
+    out.push_back({MenuItem::Achievements, -1, 0, tr(Str::BcMenuItem)});
     out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
     return out;
 }
@@ -1493,6 +1503,12 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
                     const Vec2 dx{-sx * l * in, 0}, dy{0, -sy * l * in};
                     LineString{corner + dx, corner, corner + dy}.draw(LineStyle::RoundCap, px(2.4), t.ink_muted);
                 }
+        } else if (e.kind == MenuItem::Achievements) {
+            // A medal: a ring with a star.
+            const Vec2 c{tx + px(17), ir.center().y};
+            Circle{c, px(11)}.draw(t.medal_silver);
+            Circle{c, px(11)}.drawFrame(px(1.5), t.medal_silver_edge);
+            Shape2D::Star(px(6.5), c).draw(t.medal_silver_edge);
         } else if (e.kind == MenuItem::GbaRestart) {
             // A power switch: a ring open at the top with a bar through the gap.
             const Vec2 c{tx + px(17), ir.center().y};
@@ -1546,6 +1562,13 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             g_ui.play(Sfx::Tick);
             break;
         case MenuItem::GbaRestart: restart_gba(h); break;
+        case MenuItem::Achievements:
+            // The panel shows this game: it becomes the focused one (a fullscreen view goes back to the stage).
+            for (int i = 0; i < (int)m_hh.size(); i++)
+                if (m_hh[i].get() == &h) set_focus(i);
+            close_handheld_menu();
+            open_badge_case("its game's menu");
+            break;
         case MenuItem::Controller:
             m_menu_controllers = !m_menu_controllers;
             m_menu_partners = false;

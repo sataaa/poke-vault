@@ -22,7 +22,7 @@
 // leave out any folder. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -2545,6 +2545,7 @@ static void test_json() {
 #include "relay_tests.hpp"
 #include "achievements_tests.hpp"
 #include "achievement_progress_tests.hpp"
+#include "badge_case_tests.hpp"
 
 static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
@@ -5570,6 +5571,19 @@ int main(int argc, char** argv) {
         {"achievement_merge_progress", achievement_progress_tests::test_merge_progress},
         {"achievement_progress_asks", achievement_progress_tests::test_progress_asks},
         {"achievement_progress_file", achievement_progress_tests::test_progress_file},
+        {"badge_case_answer_fields", badge_case_tests::test_answer_fields},
+        {"badge_case_file_versions", badge_case_tests::test_file_versions},
+        {"badge_case_diary", badge_case_tests::test_diary},
+        {"badge_case_set_update", badge_case_tests::test_set_update},
+        {"badge_case_ribbon_and_frames", badge_case_tests::test_ribbon_and_frames},
+        {"badge_case_cache", badge_case_tests::test_badge_cache},
+        {"badge_case_unlocks_only", badge_case_tests::test_unlocks_only},
+        {"badge_case_busy", badge_case_tests::test_busy},
+        {"badge_case_early_seen", badge_case_tests::test_early_seen},
+        {"badge_case_filters_and_sorts", badge_case_tests::test_filters_and_sorts},
+        {"badge_case_layout", badge_case_tests::test_layout},
+        {"badge_case_stage_tab", badge_case_tests::test_stage_tab},
+        {"badge_case_keys", badge_case_tests::test_keys},
 #ifdef _WIN32
         {"achievement_progress_loopback", achievement_progress_tests::test_progress_loopback},
 #endif
