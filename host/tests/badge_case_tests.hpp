@@ -251,6 +251,13 @@ inline void test_badge_cache() {
     // Nothing is fetched while signed out, refused or with achievements off.
     CHECK(bc::may_fetch(true, false, true) && !bc::may_fetch(false, false, true) && !bc::may_fetch(true, true, true) &&
           !bc::may_fetch(true, false, false));
+    // An unlock toast's badge is fetched first, ahead of the panel's; each picture once; none without its address.
+    {
+        const auto w = bc::merge_wants({{"9014", "http://127.0.0.1:1/Badge/9014.png"}, {"", "x"}, {"9015", ""}},
+                                       {{"9001", "u1"}, {"9014", "again"}, {"9002", "u2"}});
+        CHECK(w.size() == 3 && w[0].first == "9014" && w[0].second == "http://127.0.0.1:1/Badge/9014.png" && w[1].first == "9001" && w[2].first == "9002");
+        CHECK(bc::merge_wants({}, {}).empty());
+    }
 
     const fs::path dir = fresh_dir("badge_cache");
     const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + std::string(992, 'x'); // 1000 bytes

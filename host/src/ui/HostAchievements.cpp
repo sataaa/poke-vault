@@ -417,23 +417,23 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     // No list of the game yet (before its first look): the moment is kept and dated once it comes.
     if (!changed && app::cheevos::keep_early(m_rp_early, m_rp, game, u, now)) changed = true;
     const String title = game_index >= 0 && game_index < (int)m_games.size() ? u8(m_games[game_index].game.title) : String();
-    const String mode = tr(u.hardcore ? Str::BcHardcore : Str::BcSoftcore);
-    String detail = format_str(U"{0} · {1}", {title, mode});
-    std::string badge;
+    // The toast: the achievement's title, its whole description under it, and the game only when two
+    // or more games run (asked as the unlock comes in). No points and no mode: the badge's silver or
+    // gold frame says the mode.
+    const String detail = m_hh.size() >= 2 ? title : String();
+    std::string badge, badge_url, description;
     int of = 0, total = 0;
-    uint32_t pts = 0;
     app::badges::Ribbon after = app::badges::Ribbon::None;
     for (const auto& g : m_rp)
         if (g.game == game) {
             of = g.unlocked();
             total = (int)g.achievements.size();
-            pts = g.points_unlocked();
             after = app::badges::ribbon_of(g);
             for (const auto& a : g.achievements)
                 if (a.id == u.id) {
-                    detail = a.points == 1 ? format_str(tr(Str::BcToastDetailOne), {title, mode})
-                                           : format_str(tr(Str::BcToastDetail), {title, Format(a.points), mode});
                     badge = a.badge;
+                    badge_url = app::badges::badge_url(a, m_opts.mute && !m_opts.achievements_server.empty());
+                    description = a.description;
                 }
         }
     const mo::Moment moment = mo::moment_of(before, u.hardcore, after);
@@ -443,6 +443,8 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     app::toast::Toast tt{0, app::toast::Kind::Unlock, format_str(tr(Str::RaUnlockToast), {u8(u.title)}).toUTF8(), detail.toUTF8(),
                          mo::toast_length(moment, (int)m_toasts.waiting.size())};
     tt.badge = badge;
+    tt.description = description;
+    tt.badge_url = badge_url;
     tt.hardcore = u.hardcore;
     tt.of = of;
     tt.total = total;
@@ -457,7 +459,7 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
         tt.detail2 = format_str(tr(Str::BcToastBeaten), {title}).toUTF8();
     } else if (moment == mo::Moment::Completed || moment == mo::Moment::Mastered) {
         tt.message2 = format_str(tr(moment == mo::Moment::Mastered ? Str::BcToastMastered : Str::BcToastCompleted), {title}).toUTF8();
-        tt.detail2 = format_str(tr(Str::BcToastAll), {Format(of), Format(total), Format(pts)}).toUTF8();
+        tt.detail2 = format_str(tr(Str::BcToastAll), {Format(of), Format(total)}).toUTF8();
     }
     queue_unlock_toast(std::move(tt));
     if (!m_bc_open) m_bc_unseen++;

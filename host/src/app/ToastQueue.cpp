@@ -70,6 +70,7 @@ void Queue::cap_waiting() {
         into.count += gone.count;
         if (many) into.message = many(into.count);
         into.detail = gone.detail;
+        into.description.clear(); // "4 achievements unlocked" names no one achievement
         into.badge.clear(); // several unlocks in one: no one badge
         into.of = into.total = 0;
         into.moment = 0;
@@ -78,9 +79,22 @@ void Queue::cap_waiting() {
 }
 
 std::vector<uint64_t> Queue::step(double dt, int places) {
+    std::vector<bool> placed(shown.size());
+    for (int i = 0; i < (int)shown.size(); i++) placed[(size_t)i] = i < places;
+    return step(dt, placed);
+}
+
+std::vector<bool> placed_toasts(const std::vector<Toast>& shown, bool all_fit, bool unlocks_fit) {
+    std::vector<bool> v(shown.size(), all_fit);
+    if (!all_fit && unlocks_fit)
+        for (size_t i = 0; i < shown.size(); i++) v[i] = shown[i].kind == Kind::Unlock && !shown[i].summary;
+    return v;
+}
+
+std::vector<uint64_t> Queue::step(double dt, const std::vector<bool>& placed) {
     std::vector<uint64_t> ended;
-    for (int i = 0; i < (int)shown.size(); i++)
-        if (i < places || shown[i].kind == Kind::Undo) shown[i].t += dt;
+    for (size_t i = 0; i < shown.size(); i++)
+        if ((i < placed.size() && placed[i]) || shown[i].kind == Kind::Undo) shown[i].t += dt;
     for (auto it = shown.begin(); it != shown.end();) {
         if (it->t >= it->len) {
             ended.push_back(it->id);
@@ -121,8 +135,10 @@ int Queue::hold_unlocks() {
     int n = 0;
     for (auto it = shown.begin(); it != shown.end();) {
         if (it->kind == Kind::Unlock && !it->summary) {
-            n += it->count;
-            held.push_back(std::move(*it));
+            if (!it->kept) { // one shown thin already has its copy held
+                n += it->count;
+                held.push_back(std::move(*it));
+            }
             it = shown.erase(it);
         } else {
             ++it;
@@ -138,6 +154,21 @@ int Queue::hold_unlocks() {
         held.push_back(std::move(t));
     }
     waiting = std::move(kept);
+    cap_held();
+    return n;
+}
+
+bool Queue::keep_for_stage(Toast& t) {
+    if (t.kind != Kind::Unlock || t.summary || t.kept) return false;
+    t.kept = true;
+    Toast copy = t;
+    copy.kept = false;
+    held.push_back(std::move(copy));
+    cap_held();
+    return true;
+}
+
+void Queue::cap_held() {
     if ((int)held.size() > kMaxHeld) {
         std::deque<Toast> left;
         for (Toast& t : held) {
@@ -150,7 +181,6 @@ int Queue::hold_unlocks() {
         }
         held = std::move(left);
     }
-    return n;
 }
 
 bool hold_wanted(const std::vector<Toast>& shown, bool unlocks_fit) {
@@ -181,6 +211,8 @@ void Queue::release_held(const std::function<Toast(int)>& summary) {
     held.clear();
     held_folded = 0;
     held_games.clear();
+    // One still shown thin gives way to its whole copy.
+    shown.erase(std::remove_if(shown.begin(), shown.end(), [](const Toast& t) { return t.kept; }), shown.end());
     for (auto it = back.rbegin(); it != back.rend(); ++it) {
         it->t = 0;
         it->cued = -1;
@@ -205,23 +237,39 @@ std::vector<Box> stack(const std::vector<std::pair<double, double>>& sizes, doub
     return out;
 }
 
-Margin fullscreen_margin(const std::vector<std::pair<double, double>>& sizes, const Box& page, const Box& picture, double margin) {
-    if (sizes.empty()) return {};
-    double w0 = 0, h0 = 0;
-    for (const auto& [w, h] : sizes) w0 = std::max(w0, w), h0 = std::max(h0, h);
-    if (w0 <= 0 || h0 <= 0) return {};
+std::vector<Level> margin_levels() {
+    return {{1.0}, {0.85}, {0.7}, {kMinMarginScale}, {kMinMarginScale, false, true}, {kMinMarginScale, true, true},
+            {kMinMarginScale, false, false, false, false, true}};
+}
+
+std::vector<Level> stage_levels() {
+    return {{1.0}, {1.0, false, false, true}, {1.0, false, true, true}, {1.0, false, true, true, true}};
+}
+
+MarginFit margin_fit(const Sizer& size, const Box& page, const Box& picture, double inset, double narrow_inset, double narrow_least,
+                     double narrow_most) {
     const double right = picture.x + picture.w, bottom = picture.y + picture.h;
-    const Box sides[] = {{page.x, page.y, page.w, picture.y - page.y},
-                         {page.x, bottom, page.w, page.y + page.h - bottom},
-                         {page.x, page.y, picture.x - page.x, page.h},
-                         {right, page.y, page.x + page.w - right, page.h}};
-    Margin best;
-    for (const Box& b : sides) {
-        const double k = std::min({1.0, (b.w - 2 * margin) / w0, (b.h - 2 * margin) / h0});
-        if (k > best.scale) best = {k, {b.x + margin, b.y + margin, b.w - 2 * margin, b.h - 2 * margin}};
+    const Box sides[] = {{page.x, page.y, picture.x - page.x, page.h},
+                         {right, page.y, page.x + page.w - right, page.h},
+                         {page.x, page.y, page.w, picture.y - page.y},
+                         {page.x, bottom, page.w, page.y + page.h - bottom}};
+    for (const Level& lv : margin_levels()) {
+        MarginFit best;
+        for (const Box& b : sides) {
+            const double in = lv.narrow || lv.thin ? narrow_inset : inset;
+            const Box inner{b.x + in, b.y + in, b.w - 2 * in, b.h - 2 * in};
+            if (inner.w <= 0 || inner.h <= 0 || (best.ok && inner.w <= best.inner.w)) continue;
+            const double room = lv.narrow || lv.thin ? std::min(inner.w, narrow_most) : inner.w;
+            if (lv.narrow && room < narrow_least) continue;
+            const auto sizes = size(lv, room);
+            const bool fits = !sizes.empty() && std::all_of(sizes.begin(), sizes.end(), [&](const auto& s) {
+                return s.first > 0 && s.first <= inner.w + 1e-6 && s.second <= inner.h + 1e-6;
+            });
+            if (fits) best = {true, lv, inner, room};
+        }
+        if (best.ok) return best;
     }
-    if (best.scale < kMinMarginScale) return {};
-    return best;
+    return {};
 }
 
 } // namespace pv::app::toast

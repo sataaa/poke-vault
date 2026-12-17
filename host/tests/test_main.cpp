@@ -22,7 +22,7 @@
 // leave out any folder. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,ToastLayout,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -2548,6 +2548,7 @@ static void test_json() {
 #include "achievement_progress_tests.hpp"
 #include "badge_case_tests.hpp"
 #include "unlock_moments_tests.hpp"
+#include "toast_layout_tests.hpp"
 #include "shelf_marks_tests.hpp"
 #include "trainer_card_tests.hpp"
 
@@ -5971,6 +5972,13 @@ int main(int argc, char** argv) {
         {"unlock_moment_beside", unlock_moments_tests::test_beside},
         {"unlock_moment_fullscreen", unlock_moments_tests::test_fullscreen_hold_and_summary},
         {"unlock_moment_held_bounded", unlock_moments_tests::test_held_bounded},
+        {"toast_words_wrap", toast_layout_tests::test_wrap},
+        {"toast_words_heights", toast_layout_tests::test_heights},
+        {"toast_margin_choice", toast_layout_tests::test_margin_choice},
+        {"toast_stage_levels", toast_layout_tests::test_stage_levels},
+        {"toast_unlocks_beside_waiting", toast_layout_tests::test_unlocks_beside_waiting},
+        {"toast_thin_form", toast_layout_tests::test_thin_form},
+        {"toast_thin_kept_for_stage", toast_layout_tests::test_thin_kept_for_stage},
         {"unlock_moment_panel_keys", unlock_moments_tests::test_panel_keys},
         {"trainer_card_recent", trainer_card_tests::test_recent_grouping},
         {"trainer_card_almost_there", trainer_card_tests::test_almost_there_order},

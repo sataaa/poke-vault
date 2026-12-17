@@ -39,6 +39,11 @@ bool may_fetch(bool signed_in, bool refused, bool achievements_on);
 // The bytes start like a PNG file.
 bool looks_like_png(const std::string& bytes);
 
+// The pictures to fetch: those of the unlock toasts first (each shows only a few seconds), then
+// the panel's, each key once.
+std::vector<std::pair<std::string, std::string>> merge_wants(const std::vector<std::pair<std::string, std::string>>& first,
+                                                             const std::vector<std::pair<std::string, std::string>>& then);
+
 // <data>\badges
 fs::path cache_dir(const fs::path& data_root);
 

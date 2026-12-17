@@ -154,17 +154,27 @@ inline void test_toast_places() {
     // A page: from above the hint band up.
     at = app::toast::stack(two, 640, 670, -1, 7, {}, page);
     CHECK(at.size() == 2 && at[0].y == 670 - 59 && at[1].y == 670 - 59 - 7 - 43);
-    // A game alone in fullscreen: the widest black margin, the toasts smaller when they must be.
+    // A game alone in fullscreen: the widest black margin, the toasts smaller when they must be
+    // (their sizes scale with the form's k here).
     const Box screen{0, 0, 1920, 1080};
-    auto mg = app::toast::fullscreen_margin(two, screen, {240, 0, 1440, 1080}, 12); // 4:3 picture, 240 px each side:
-    CHECK(mg.scale == 0);                                                          // 54 %, too small: they wait
-    mg = app::toast::fullscreen_margin(two, screen, {320, 0, 1280, 1080}, 12); // 320 px each side: 74 %
-    CHECK(std::abs(mg.scale - 296.0 / 400) < 1e-9 && mg.inner.x == 12 && mg.inner.y == 12);
-    mg = app::toast::fullscreen_margin(two, screen, {0, 0, 1920, 1080}, 12); // the picture fills the screen: they wait
-    CHECK(mg.scale == 0);
-    mg = app::toast::fullscreen_margin(two, screen, {420, 140, 1080, 800}, 12); // room above it: full size
-    CHECK(mg.scale == 1 && mg.inner.y == 12);
-    CHECK(app::toast::fullscreen_margin({}, screen, {420, 140, 1080, 800}, 12).scale == 0);
+    auto scaled = [&](const app::toast::Level& lv, double) {
+        std::vector<std::pair<double, double>> v;
+        if (lv.thin) return std::vector<std::pair<double, double>>{}; // this test's toasts have no thin form
+        for (const auto& [w, h] : two) v.push_back({lv.narrow ? 0.0 : w * lv.k, h * lv.k});
+        return v;
+    };
+    auto mg = app::toast::margin_fit(scaled, screen, {240, 0, 1440, 1080}, 12, 4, 48, 220); // 240 px each side: 54 %, too small
+    CHECK(!mg.ok);
+    mg = app::toast::margin_fit(scaled, screen, {250, 0, 1420, 1080}, 12, 4, 48, 220); // 250 px each side: 55 %
+    CHECK(mg.ok && mg.level.k == app::toast::kMinMarginScale && mg.inner.x == 12 && mg.inner.y == 12);
+    mg = app::toast::margin_fit(scaled, screen, {320, 0, 1280, 1080}, 12, 4, 48, 220); // 320 px each side: 70 %
+    CHECK(mg.ok && mg.level.k == 0.7);
+    mg = app::toast::margin_fit(scaled, screen, {0, 0, 1920, 1080}, 12, 4, 48, 220); // the picture fills the screen: they wait
+    CHECK(!mg.ok);
+    mg = app::toast::margin_fit(scaled, screen, {420, 140, 1080, 800}, 12, 4, 48, 220); // room beside it: full size
+    CHECK(mg.ok && mg.level.k == 1 && mg.inner.y == 12);
+    mg = app::toast::margin_fit(scaled, screen, {150, 0, 1620, 1080}, 12, 4, 48, 220); // 150 px: no narrow form, none
+    CHECK(!mg.ok);
     // In the margin the toasts are laid out at scale k: the boxes shrink with k, the text never
     // below the floor (a toast's 20 px text at 1280x720 and 55 %: 14 px, not 7.3).
     for (double k : {app::toast::kMinMarginScale, 0.7, 1.0})

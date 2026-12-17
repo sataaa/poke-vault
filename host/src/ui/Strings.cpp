@@ -726,8 +726,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Not asked yet. Press Refresh.", // BcNotAsked
     U"Nothing here with these choices.", // BcEmptyFilter
     U"Close (Esc)", // BcCloseTip
-    U"{0} · {1} points · {2}", // BcToastDetail
-    U"{0} · 1 point · {1}", // BcToastDetailOne
     U"Achievements", // BcMenuItem
     U"Off for this game", // BcOffForGame
     U"Could not be read just now · this is what was seen last", // BcNotRead
@@ -746,7 +744,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Game beaten · {0}", // BcToastBeaten
     U"Completed! {0}", // BcToastCompleted
     U"Mastered! {0}", // BcToastMastered
-    U"{0}/{1} · {2} points", // BcToastAll
+    U"{0}/{1}", // BcToastAll
     U"{0} achievements unlocked while in fullscreen", // RaFsSummary
     U"{0} · Click or press Ctrl+A to see them", // RaFsSummaryDetail
     U"Open the achievements panel", // RaFsSummaryTip
