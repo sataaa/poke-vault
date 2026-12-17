@@ -14,6 +14,11 @@ namespace fs = std::filesystem;
 
 std::string read_text(const fs::path& p);
 std::vector<uint8_t> read_bytes(const fs::path& p, bool* ok = nullptr);
+// Files read whole through read_bytes since the program started (every thread), and their bytes.
+struct ReadCount {
+    uint64_t files = 0, bytes = 0;
+};
+ReadCount read_count();
 // The last `max` bytes of a file (all of it when it is smaller).
 bool read_tail(const fs::path& p, uint64_t max, std::vector<uint8_t>* out);
 // The first `n` bytes of a file (fewer when it is smaller).

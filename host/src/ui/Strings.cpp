@@ -490,6 +490,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Nothing goes online until you sign in.",
     U"Hardcore: no save states, rewind, slow motion or cheats while you play.",
     U"Softcore: achievements unlock, but not as hardcore.",
+    U"Sign in first to choose hardcore.", // RaHardcoreSignedOut
     U"Sign in to RetroAchievements",
     U"Your password goes to RetroAchievements once and is never kept. This PC keeps only a sign-in token, locked to your Windows account.",
     U"Username",
@@ -844,6 +845,13 @@ constexpr const char32_t* kEnglish[] = {
     U"Another copy", // CopyKickerAnother
     U"This copy plays with achievements.", // CopyWithAchievements
     U"This copy plays without achievements: they count in one copy at a time.", // CopyWithoutAchievements
+    U"Display", // SetCatDisplay: the Settings category of what the screen shows
+    U"Folders", // SetCatFolders: the Settings category of the saves and ROMs folders
+    U"Game runtime & BIOS", // SetCatRuntime
+    U"Account", // RaAccountRow
+    U"Trainer Card", // SetTrainerCardRow
+    U"Category", // HintCategory: LB/RB on the Settings page
+    U"Your achievements unlock as you play, with your account.", // RaSignedInLine
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

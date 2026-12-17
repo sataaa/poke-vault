@@ -91,11 +91,9 @@ void HostApp::open_sign_in_mark() {
         open_trainer_card("the RetroAchievements mark", m_mark_rect);
         return;
     }
-    PV_LOG("RetroAchievements mark pressed (sign-in refused): the Game runtime page at its block");
+    PV_LOG("RetroAchievements mark pressed (sign-in refused): Settings, RetroAchievements");
     g_ui.play(Sfx::Tick);
-    m_rt_at_ra = true;
-    m_rt_return_row = kSettingsAchievementsRow;
-    open_runtime_page();
+    open_settings(app::settings::Category::Achievements, "the RetroAchievements mark", true);
     if (mark == app::cheevos::SignInMark::Refused) open_sign_in();
 }
 
@@ -276,64 +274,92 @@ void HostApp::poll_achievements() {
     if (r.result != LoginResult::Cancelled) g_ui.play(Sfx::Error);
 }
 
-// The block under the firewall row. Returns the y below it.
-double HostApp::draw_achievements_row(double x0, double y, double cw, std::vector<UiButton>& buttons) {
+// The RetroAchievements category of Settings: the account, hardcore, the shelf's marks and the
+// Trainer Card, a row each. Returns the y below them.
+double HostApp::draw_achievements_pane(double x0, double y, double cw, std::vector<UiButton>& buttons) {
     const Theme& t = T();
-    const double row_h = px(76);
-    const RectF r{x0, y, cw, row_h};
-    RoundRect rr = r.rounded(px(18));
-    rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
-    rr.draw(t.surface);
-    text_left_center(tr(Str::RaRow), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
+    const double row_h = px(76), gap = px(12);
     const bool games_on = running();
-    double right = r.x + r.w - px(24);
-    String pill;
-    int tone = 0;
-    if (m_ra && m_ra_refused) {
-        const String out = tr(Str::RaSignOut), again = tr(Str::RaSignInAgain);
-        const RectF ob{right - pill_width(out, 20, 26), r.center().y - px(26), pill_width(out, 20, 26), px(52)};
-        buttons.push_back({ob, out, ButtonKind::Secondary, true, kRaSignOut, 20});
-        const RectF ib{ob.x - px(12) - pill_width(again, 20, 26), r.center().y - px(26), pill_width(again, 20, 26), px(52)};
-        buttons.push_back({ib, again, ButtonKind::Secondary, !m_ra_job, kRaSignIn, 20});
-        right = ib.x - px(16);
-        pill = u8(m_ra->user);
-    } else if (m_ra) {
-        const String list = tr(Str::RaList), out = tr(Str::RaSignOut);
-        const RectF lb{right - pill_width(list, 20, 26), r.center().y - px(26), pill_width(list, 20, 26), px(52)};
-        buttons.push_back({lb, list, ButtonKind::Secondary, true, kRaList, 20});
-        const RectF ob{lb.x - px(12) - pill_width(out, 20, 26), r.center().y - px(26), pill_width(out, 20, 26), px(52)};
-        buttons.push_back({ob, out, ButtonKind::Secondary, true, kRaSignOut, 20});
-        const RectF sw{ob.x - px(24) - px(64), r.center().y - px(18), px(64), px(36)};
-        buttons.push_back({sw, U"", ButtonKind::Secondary, !games_on, kRaHardcore, 20, true, m_cfg.achievements_hardcore});
-        const double lw = text_width(tr(Str::RaHardcore), 20);
-        text_left_center(tr(Str::RaHardcore), 20, Vec2{sw.x - px(12) - lw, r.center().y}, games_on ? t.ink_muted : t.ink);
-        right = sw.x - px(12) - lw - px(20);
-        pill = U"✓ " + u8(m_ra->user);
-        tone = 1;
-    } else {
-        const String in = tr(Str::RaSignIn);
-        const RectF ib{right - pill_width(in, 20, 26), r.center().y - px(26), pill_width(in, 20, 26), px(52)};
-        buttons.push_back({ib, in, ButtonKind::Secondary, !m_ra_job, kRaSignIn, 20});
-        right = ib.x - px(16);
-        pill = m_ra_job ? tr(Str::RaPillSigningIn) : tr(Str::RaPillOff);
+    auto row = [&](const String& label, bool dim = false) {
+        const RectF r{x0, y, cw, row_h};
+        RoundRect rr = r.rounded(px(18));
+        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+        rr.draw(t.surface);
+        text_left_center(label, 24, Vec2{r.x + px(24), r.center().y}, dim ? t.ink_muted : t.ink);
+        return r;
+    };
+    auto button = [&](double right, const RectF& r, const String& label, int id, bool enabled) {
+        const double w = pill_width(label, 20, 26);
+        const RectF b{right - w, r.center().y - px(26), w, px(52)};
+        buttons.push_back({b, label, ButtonKind::Secondary, enabled, id, 20});
+        return b;
+    };
+    auto line = [&](const String& s, const ColorF& ink) {
+        text_left_center(s, 18, Vec2{x0 + px(8), y + px(16)}, ink);
+        y += px(44);
+    };
+
+    // The account: who is signed in, and Sign in or Sign out.
+    {
+        const RectF r = row(tr(Str::RaAccountRow));
+        double right = r.x + r.w - px(24);
+        String pill;
+        int tone = 0; // 1 signed in, -1 refused
+        if (m_ra && m_ra_refused) {
+            const RectF ob = button(right, r, tr(Str::RaSignOut), kRaSignOut, true);
+            const RectF ib = button(ob.x - px(12), r, tr(Str::RaSignInAgain), kRaSignIn, !m_ra_job);
+            right = ib.x - px(16);
+            pill = u8(m_ra->user);
+            tone = -1;
+        } else if (m_ra) {
+            const RectF ob = button(right, r, tr(Str::RaSignOut), kRaSignOut, true);
+            right = ob.x - px(16);
+            pill = U"✓ " + u8(m_ra->user);
+            tone = 1;
+        } else {
+            const RectF ib = button(right, r, tr(Str::RaSignIn), kRaSignIn, !m_ra_job);
+            right = ib.x - px(16);
+            pill = m_ra_job ? tr(Str::RaPillSigningIn) : tr(Str::RaPillOff);
+        }
+        const double pw = pill_width(pill, 18, 18);
+        const RectF p{right - pw, r.center().y - px(20), pw, px(40)};
+        p.rounded(p.h / 2).draw(tone > 0 ? with_alpha(t.success, 0.14) : tone < 0 ? with_alpha(t.warning, 0.16) : with_alpha(t.ink_muted, 0.12));
+        text_center(pill, 18, p.center(), tone > 0 ? t.success_text : tone < 0 ? t.warning_text : t.ink_muted);
+        y += row_h + px(10);
+        String said = tr(Str::RaOffLine);
+        if (m_ra) said = tr(Str::RaSignedInLine);
+        if (m_ra && m_ra_refused) said = tr(Str::RaRefusedLine);
+        if (m_ra_signing_out) said = tr(Str::RaErrForget);
+        line(said, t.ink_muted);
     }
-    const double pw = pill_width(pill, 18, 18);
-    const RectF p{right - pw, r.center().y - px(20), pw, px(40)};
-    p.rounded(p.h / 2).draw(tone > 0 ? with_alpha(t.success, 0.14) : with_alpha(t.ink_muted, 0.12));
-    text_center(pill, 18, p.center(), tone > 0 ? t.success_text : t.ink_muted);
-    y += row_h + px(10);
-    String line = tr(Str::RaOffLine);
-    if (m_ra) line = games_on ? tr(Str::RtGamesRunning) : m_cfg.achievements_hardcore ? tr(Str::RaHardcoreLine) : tr(Str::RaSoftcoreLine);
-    if (m_ra && m_ra_refused) line = tr(Str::RaRefusedLine);
-    if (m_ra_signing_out) line = tr(Str::RaErrForget);
-    text_left_center(line, 18, Vec2{x0 + px(8), y + px(16)}, t.ink_muted);
-    // Settings' "Show progress on the shelf", on a line of its own (signed in or not: it also hides the grey strips).
-    y += px(44);
-    const String shelf = tr(Str::RaShelfSwitch);
-    text_left_center(shelf, 20, Vec2{x0 + px(8), y + px(18)}, t.ink);
-    const RectF sw{x0 + px(8) + text_width(shelf, 20) + px(16), y, px(64), px(36)};
-    buttons.push_back({sw, U"", ButtonKind::Secondary, true, kRaShelf, 20, true, m_cfg.achievements_on_shelf});
-    return y + px(40);
+    // Hardcore: from the next start, only while signed in and no game runs.
+    {
+        const bool can = m_ra.has_value() && !games_on;
+        const RectF r = row(tr(Str::RaHardcore), !m_ra.has_value());
+        const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
+        text_right_center(m_cfg.achievements_hardcore ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
+        buttons.push_back({sw, U"", ButtonKind::Secondary, can, kRaHardcore, 20, true, m_cfg.achievements_hardcore});
+        y += row_h + px(10);
+        String said = m_cfg.achievements_hardcore ? tr(Str::RaHardcoreLine) : tr(Str::RaSoftcoreLine);
+        if (!m_ra) said = tr(Str::RaHardcoreSignedOut);
+        if (m_ra && games_on) said = tr(Str::RtGamesRunning);
+        line(said, t.ink_muted);
+    }
+    // Show progress on the shelf (signed in or not: it also hides the grey strips).
+    {
+        const RectF r = row(tr(Str::RaShelfSwitch));
+        const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
+        text_right_center(m_cfg.achievements_on_shelf ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
+        buttons.push_back({sw, U"", ButtonKind::Secondary, true, kRaShelf, 20, true, m_cfg.achievements_on_shelf});
+        y += row_h + gap;
+    }
+    // The Trainer Card: every game's achievements (signed in).
+    {
+        const RectF r = row(tr(Str::SetTrainerCardRow), !m_ra.has_value());
+        button(r.x + r.w - px(24), r, tr(Str::SetOpen), kRaList, m_ra.has_value());
+        y += row_h + gap;
+    }
+    return y;
 }
 
 void HostApp::achievements_page_press(int id) {

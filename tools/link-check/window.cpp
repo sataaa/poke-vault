@@ -244,7 +244,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -283,6 +283,7 @@ public:
             else if (o.what == "firewall") firewall();
             else if (o.what == "motion") motion();
             else if (o.what == "settings") settings();
+            else if (o.what == "saves") saves();
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
             else if (o.what == "gba") gba();
@@ -660,55 +661,136 @@ private:
             given ? " (installed runtime shown)" : "");
     }
 
-    // The rows host.log says the Settings walk reached at this window size, once it went round
-    // the page; each must have been fully visible.
+    // Waits for host.log to say `what` since the app started (`seconds` at most).
+    void wait_since_start(const std::string& what, size_t count, int seconds) {
+        const auto at = Clock::now();
+        while (count_of(log_since_start(), what) < count) {
+            require(seconds_since(at) < seconds, "host.log does not say \"" + what + "\" after " + std::to_string(seconds) + " s");
+            Sleep(100);
+        }
+    }
+
+    // The rows (and the categories of buttons) host.log says the Settings walk reached at this
+    // window size, once it went round every category; each must have been fully visible.
     void settings_walk(HWND w, int width, int height) {
         resize_client(w, width, height);
         const std::string size = std::to_string(width) + "x" + std::to_string(height);
-        const std::string tag = "settings walk " + size + " row ";
+        const std::string tag = "settings walk " + size + " ";
         const auto at = Clock::now();
-        std::map<int, std::string> rows;
-        int rounds = 0;
+        std::map<std::string, std::string> seen;
         for (;;) {
-            require(seconds_since(at) < 40, "the Settings walk did not go round the page at " + size);
+            require(seconds_since(at) < 45, "the Settings walk did not go round the categories at " + size);
             Sleep(500);
             std::istringstream log(text_of(paths.host_log()));
             std::string line;
-            rows.clear();
-            rounds = 0;
-            int last = -1;
+            seen.clear();
+            int rounds = 0;
             while (std::getline(log, line)) {
                 const size_t p = line.find(tag);
                 if (p == std::string::npos) continue;
-                const int row = atoi(line.c_str() + p + tag.size());
-                if (row < last) rounds++;
-                last = row;
-                if (rounds == 1) rows[row] = line.substr(p); // the first whole round after the resize settled
+                const std::string rest = line.substr(p + tag.size());
+                const size_t end = std::min({rest.find(" fully"), rest.find(" cut"), rest.find(':')});
+                const std::string key = rest.substr(0, end);
+                if (key == "general row 0") rounds++; // a round starts on the first row of General
+                if (rounds == 1) seen[key] = line.substr(p);
             }
             if (rounds >= 2) break;
         }
-        require(rows.size() >= 19, size + ": the walk reached " + std::to_string(rows.size()) + " rows, not 19");
-        require(rows.count(6) && rows.count(7) && rows.count(8),
-                size + ": the ROMs folder row (6), the Game runtime row (7) or the RetroAchievements row (8) was not reached");
-        for (const auto& [row, line] : rows) {
+        // General 6 (the licences last), Display 3, Controls 10 (the controller, eight buttons, reset), Folders 2, and the
+        // Game runtime & BIOS and RetroAchievements categories as a whole.
+        require(seen.size() == 23, size + ": the walk reached " + std::to_string(seen.size()) + " rows and categories, not 23");
+        require(seen.count("folders row 19") && seen.count("runtime") && seen.count("achievements"),
+                size + ": the ROMs folder row, the Game runtime & BIOS category or the RetroAchievements category was not reached");
+        for (const auto& [key, line] : seen) {
             say("  %s", line.c_str());
-            require(line.find("fully visible") != std::string::npos, size + ": a focused row was cut off: " + line);
+            require(line.find("fully visible") != std::string::npos, size + ": cut off: " + line);
         }
-        require(capture(w, "settings-walk-" + size), "the Settings picture is empty");
     }
 
     void settings() {
-        HWND w = start(L" --open settings --settings-walk");
+        HWND w = start(L" --mute --open settings --settings-walk");
         Sleep(2000);
         settings_walk(w, 1280, 720); // the smallest window
         settings_walk(w, 1920, 720); // wide and low
         close_normally(w, 30);
-        const std::string log = text_of(paths.host_log());
-        require(log.find("settings row 6: ROMs folder") != std::string::npos && log.find("settings row 7: Game Boy Advance BIOS") != std::string::npos &&
-                    log.find("settings row 8: Game runtime") != std::string::npos && log.find("settings row 9: RetroAchievements") != std::string::npos,
-                "host.log does not name the ROMs folder, Game Boy Advance BIOS, Game runtime and RetroAchievements rows");
-        say("PASS window settings: every Settings row (ROMs folder, Game runtime and RetroAchievements among them) reached by the keys and fully "
-            "visible at 1280x720 and 1920x720");
+        std::string log = text_of(paths.host_log());
+        for (const char* name : {"settings row folders/19: ROMs folder", "settings row display/7: Super Game Boy border", "settings row controls/8: Controller",
+                                 "settings: runtime shown", "settings: achievements shown"})
+            require(log.find(name) != std::string::npos, std::string("host.log does not say \"") + name + "\"");
+
+        // Each category at 1280x720 in both themes: a picture, and where its settings end.
+        const char* cats[] = {"general", "display", "controls", "folders", "runtime", "achievements"};
+        std::wstring tokens = L" --mute --open settings --then-open theme-pokeball";
+        for (const char* theme : {"pokeball", "ultraball"}) {
+            if (std::string(theme) == "ultraball") tokens += L",theme-ultraball";
+            for (const char* c : cats) tokens += L",settings-" + std::wstring(c, c + strlen(c));
+        }
+        w = start(tokens);
+        resize_client(w, 1280, 720);
+        int round = 0;
+        for (const char* theme : {"light", "dark"}) {
+            round++;
+            for (const char* c : cats) {
+                wait_since_start(std::string("--then-open settings-") + c + ": shown", (size_t)round, 20);
+                Sleep(1200);
+                require(capture(w, std::string("settings-") + c + "-" + theme + "-720"), std::string("the picture of ") + c + " is empty");
+            }
+        }
+        close_normally(w, 30);
+        log = log_since_start();
+        for (const char* c : cats) {
+            const std::string what = std::string("settings ") + c + ": content ends at ";
+            const size_t p = log.rfind(what);
+            require(p != std::string::npos, "host.log does not say where " + std::string(c) + "'s settings end");
+            const std::string line = log.substr(p, log.find('\n', p) - p);
+            say("  %s", line.c_str());
+            require(line.find("(all shown)") != std::string::npos, std::string(c) + " does not fit 1280x720: " + line);
+        }
+        say("PASS window settings: every category's rows reached by the keys and fully visible at 1280x720 and 1920x720; each category "
+            "pictured in both themes at 1280x720, all of it shown");
+    }
+
+    // The Saves page with the games of the ROMs folder: the console chips, a header per console
+    // under All, a chip shown, type-to-jump; pictured at 1280x720 in both themes.
+    void saves() {
+        require(!o.roms.empty(), "the saves check needs --roms");
+        HWND w = start(L" --mute --open saves --then-open wait-scan,theme-pokeball,savechip-gba,savechip-all,savejump-ye,theme-ultraball,savechip-gba,"
+                       L"savechip-all,savejump-ye");
+        resize_client(w, 1280, 720);
+        auto line_with = [&](const std::string& what) {
+            const std::string t = log_since_start();
+            const size_t p = t.rfind(what);
+            return p == std::string::npos ? std::string() : t.substr(p, t.find('\n', p) - p);
+        };
+        int round = 0;
+        for (const char* theme : {"light", "dark"}) {
+            round++;
+            wait_since_start(std::string("--then-open theme-") + (round == 1 ? "pokeball" : "ultraball"), 1, 30);
+            Sleep(1200);
+            const std::string list = line_with("saves list: ");
+            say("  %s", list.c_str());
+            require(list.find("chip all of ") != std::string::npos && list.find("chip all of 0") == std::string::npos,
+                    "the Saves page shows no console chips under All: " + list);
+            require(list.find(" 0 header(s)") == std::string::npos, "the Saves page shows no console headers under All: " + list);
+            require(list.find("OUT OF VIEW") == std::string::npos, "the open game is out of view: " + list);
+            require(capture(w, std::string("saves-all-") + theme + "-720"), "the Saves picture is empty");
+            wait_since_start("saves chip: gba shown", (size_t)round, 20);
+            Sleep(1200);
+            say("  %s", line_with("saves chip: gba shown").c_str());
+            require(line_with("saves list: ").find("chip gba of") != std::string::npos, "the Game Boy Advance chip did not show its games");
+            require(line_with("saves list: ").find(" 0 header(s)") != std::string::npos, "a console's own list shows headers");
+            require(capture(w, std::string("saves-gba-") + theme + "-720"), "the Saves picture is empty");
+            wait_since_start("saves type to jump: \"ye\"", (size_t)round, 20);
+            Sleep(1200);
+            const std::string jump = line_with("saves type to jump: \"ye\"");
+            say("  %s", jump.c_str());
+            require(jump.find(": pokeyellow") != std::string::npos, "typing ye did not open Yellow: " + jump);
+            require(line_with("saves list: ").find("OUT OF VIEW") == std::string::npos, "the game typed to is out of view");
+            require(capture(w, std::string("saves-jump-") + theme + "-720"), "the Saves picture is empty");
+        }
+        close_normally(w, 30);
+        say("PASS window saves: console chips and headers under All, a console's chip, type-to-jump to Yellow in view; pictured in both "
+            "themes at 1280x720");
     }
 
     // Pictures of one start of the app; true when host.log then holds `expect`.
@@ -2201,7 +2283,8 @@ private:
         const std::string n = std::to_string(saves), n_less = std::to_string(saves - 1);
         step("pad-1-rb", "tab saves", "RB from the shelf");
         step("pad-1-rb", "tab settings", "RB again");
-        step("pad-1-down", "settings row 1", "Down to the theme row");
+        step("pad-1-right", "settings general row 0", "Right into General's settings");
+        step("pad-1-down", "settings general row 1", "Down to the theme row");
         step("pad-1-right", "theme ultraball", "Right on the theme row");
         Sleep(500);
         pictures("settings");
@@ -4560,7 +4643,7 @@ private:
                 after_mark("settings", 30);
                 require(capture(w, "marks-settings-" + th + "-1280x720"), "empty picture");
                 {
-                    const std::string line = last_line(log_since_start(), "game runtime page: content ends at ");
+                    const std::string line = last_line(log_since_start(), "settings achievements: content ends at ");
                     check(line.find("all shown") != std::string::npos, th + ": " + line);
                 }
                 after_mark("signed-out", 30);
@@ -6743,19 +6826,19 @@ private:
         return hits;
     }
 
-    // The last "content ends" line of the Game runtime page since the app started: all shown?
+    // The last "content ends" line of Settings' RetroAchievements category since the app started: all shown?
     void runtime_page_fits(const std::string& what) {
         const auto at = Clock::now();
         for (;;) {
             const std::string t = log_since_start();
-            const size_t p = t.rfind("game runtime page: content ends at ");
+            const size_t p = t.rfind("settings achievements: content ends at ");
             if (p != std::string::npos) {
                 const std::string line = t.substr(p, t.find('\n', p) - p);
                 say("  %s: %s", what.c_str(), line.c_str());
-                require(line.find("(all shown)") != std::string::npos, what + ": the Game runtime page is cut off at 1280x720");
+                require(line.find("(all shown)") != std::string::npos, what + ": the RetroAchievements settings are cut off at 1280x720");
                 return;
             }
-            require(seconds_since(at) < 15, what + ": host.log does not say where the Game runtime page ends");
+            require(seconds_since(at) < 15, what + ": host.log does not say where the RetroAchievements settings end");
             Sleep(200);
         }
     }
@@ -7726,7 +7809,7 @@ private:
         require(!fs::exists(account) && !fs::exists(fs::path(account).concat(".tmp")), "the account file is still there after Sign out");
         require(!fs::exists(progress), "the achievements view's file is still there after Sign out");
         close_normally(w, 30);
-        w = start(L" --open settings --mute");
+        w = start(L" --open settings-achievements --mute");
         wait_since_start("RetroAchievements: not signed in", 20);
         resize_client(w, 1280, 720);
         Sleep(800);
@@ -8875,7 +8958,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
+        o.what != "n64-interrupt" && o.what != "settings" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

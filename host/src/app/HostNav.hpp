@@ -81,7 +81,7 @@ uint32_t dialog_gb_buttons(uint32_t nav);
 // The achievements panel: Expand (Enter), Show (LB/RB), Sort (X), Refresh (Y), Shelf (Right, docked),
 // Achievements (Ctrl+A / View: open or close it), TypeJump (letters: no button).
 enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves, ChangeTab, ChooseGame, ToGame,
-                       Expand, Show, Sort, Refresh, Shelf, Achievements, TypeJump, Section, OpenGame, Generation, Count };
+                       Expand, Show, Sort, Refresh, Shelf, Achievements, TypeJump, Section, OpenGame, Generation, Category, Count };
 const char* hint_label_name(HintLabel l); // for host.log
 struct HintItem {
     Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, Count: F1-F4, others none) or printed button
@@ -108,6 +108,10 @@ struct HintPage {
     bool detail_line = false;   // the keys on the selected game's achievements line: Enter opens the panel
     bool card = false;          // the Trainer Card is open: LB/RB (Tab) the sections, Enter opens a game, Esc closes
     bool card_games = false;    // ... with rows that open a game
+    bool settings = false;      // the Settings page: LB/RB change its category
+    bool settings_pane = false; // ... and the keys are on a category's settings: Esc goes back to the column
+    bool saves = false;         // the Saves page with games: letters jump to a game
+    bool saves_chips = false;   // ... with chips of two consoles or more: LB/RB change the chip
 };
 std::vector<HintItem> hint_items(const HintPage& p);
 // Tab and Shift+Tab move as the arrows do: across a row of stops (the tabs, the top row, a

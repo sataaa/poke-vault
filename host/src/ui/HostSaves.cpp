@@ -49,63 +49,25 @@ constexpr double kSaveRowH = 168, kSmallRowH = 112, kRowGap = 12, kHeadingH = 52
 // save summaries
 // ---------------------------------------------------------------------------
 
-const app::SaveSummary& HostApp::summary(const std::string& save_id) const {
-    if (m_library->revision() != m_sum_rev) {
-        m_summaries.clear();
-        m_file_summaries.clear();
-        m_gci_infos.clear();
-        m_gci_file_lines.clear();
-        m_sum_rev = m_library->revision();
-    }
-    auto it = m_summaries.find(save_id);
-    if (it == m_summaries.end()) it = m_summaries.emplace(save_id, m_library->summarize(save_id)).first;
-    return it->second;
-}
+// One cache for every page (Saves, the Pokédex, the Transfer Pak, the stage): each file is read
+// once per version of it, and the words are made from it each time in the language shown.
+const app::SaveSummary& HostApp::summary(const std::string& save_id) const { return m_saves_meta.save(*m_library, save_id); }
 
-const app::SaveSummary& HostApp::file_summary(const std::filesystem::path& file) {
-    if (m_library->revision() != m_sum_rev) {
-        m_summaries.clear();
-        m_file_summaries.clear();
-        m_gci_infos.clear();
-        m_gci_file_lines.clear();
-        m_sum_rev = m_library->revision();
-    }
-    auto it = m_file_summaries.find(file);
-    if (it == m_file_summaries.end()) it = m_file_summaries.emplace(file, app::summarize_file(file)).first;
-    return it->second;
-}
+const app::SaveSummary& HostApp::file_summary(const std::filesystem::path& file) { return m_saves_meta.file(*m_library, file); }
 
 const app::dolphin::GciInfo* HostApp::gci_of(const std::string& save_id) const {
-    if (m_library->revision() != m_sum_rev) {
-        m_summaries.clear();
-        m_file_summaries.clear();
-        m_gci_infos.clear();
-        m_gci_file_lines.clear();
-        m_sum_rev = m_library->revision();
-    }
-    if (save_id.empty()) return nullptr;
-    auto it = m_gci_infos.find(save_id);
-    if (it == m_gci_infos.end()) {
-        bool read = false;
-        const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(save_id), &read);
-        std::optional<app::dolphin::GciInfo> info;
-        if (read && !bytes.empty()) info = app::dolphin::gci_info(bytes);
-        it = m_gci_infos.emplace(save_id, info).first;
-    }
-    return it->second ? &*it->second : nullptr;
+    const auto& g = m_saves_meta.gci(*m_library, save_id);
+    return g ? &*g : nullptr;
 }
 
 String HostApp::gci_file_line(const std::filesystem::path& file) const {
-    if (m_library->revision() != m_sum_rev) gci_of(""); // clears the caches
-    auto it = m_gci_file_lines.find(file);
-    if (it != m_gci_file_lines.end()) return it->second;
-    bool read = false;
-    const app::dolphin::GciInfo g = app::dolphin::gci_info(platform::read_bytes(file, &read));
-    String line = !read ? tr(Str::SvUnreadable)
+    const app::SaveSummaries::Gci& f = m_saves_meta.gci_file(*m_library, file);
+    const app::dolphin::GciInfo& g = f.info;
+    String line = !f.read ? tr(Str::SvUnreadable)
                   : !g.whole ? tr(Str::SvGciDamaged)
                              : (g.blocks == 1 ? tr(Str::SvGciBlocksOne) : fill_first(tr(Str::SvGciBlocksMany), Format(g.blocks)));
-    if (read && g.whole && !g.modified.empty()) line += U" · " + fill_first(tr(Str::SvGciSaved), u8(g.modified));
-    return m_gci_file_lines.emplace(file, line).first->second;
+    if (f.read && g.whole && !g.modified.empty()) line += U" · " + fill_first(tr(Str::SvGciSaved), u8(g.modified));
+    return line;
 }
 
 String HostApp::gci_line(const std::string& save_id) const {
@@ -139,12 +101,66 @@ void HostApp::open_saves_on(int game_index) {
     if (game_index >= 0 && game_index < (int)m_games.size() && (m_games[game_index].game.handheld() || m_games[game_index].game.gamecube())) {
         if (m_sv_cart != game_index) m_sv_open_t = 0;
         m_sv_cart = game_index;
+        m_sv_chip = app::savespage::chip_for(m_sv_chip, m_games, game_index); // its chip, or All
+        m_sv_chip_focus = -1;
         m_sv_list_follow = true;
         m_sv_focus_save = m_library->cartridge_save(m_games[game_index].game.id);
         m_sv_pane = 1;
         m_sv_col = 0;
     }
     switch_tab(Tab::Saves);
+}
+
+void HostApp::set_saves_chip(const app::Shelf& chip, const char* how) {
+    const std::vector<int> listed = app::savespage::listed(m_games, m_consoles);
+    m_sv_chips = app::savespage::chips(m_games, listed);
+    const app::Shelf shown = app::savespage::shown_chip(chip, m_sv_chips);
+    const app::savespage::List list = app::savespage::lay_out(m_games, listed, shown);
+    if (shown != m_sv_chip) g_ui.play(Sfx::Tick);
+    m_sv_chip = shown;
+    for (size_t k = 0; k < m_sv_chips.size(); k++)
+        if (m_sv_chips[k] == shown && m_sv_chip_focus >= 0) m_sv_chip_focus = (int)k;
+    // The open game stays when it is under the chip, else the chip's first.
+    const std::vector<int> games = app::savespage::games_of(list);
+    if (!games.empty() && std::find(games.begin(), games.end(), m_sv_cart) == games.end()) {
+        m_sv_cart = games.front();
+        m_sv_open_t = 0;
+        m_sv_sc.s.jump(0);
+        m_sv_row = 0;
+        m_sv_pane = 0;
+    }
+    m_sv_list_sc.s.jump(0);
+    m_sv_list_follow = true;
+    PV_LOG("saves chip: %s shown (%s), %zu game(s)", shown.c_str(), how, games.size());
+}
+
+void HostApp::saves_type(char32 ch, const char* how) {
+    // ASCII letters and digits only (names are folded to ASCII); Space presses buttons, no name.
+    if (ch > 0x7F || !IsAlnum(ch)) return;
+    const double now = Scene::Time();
+    if (now - m_sv_jump_at > 1.0) m_sv_jump.clear();
+    const char c = (char)ToLower(ch);
+    const bool again = m_sv_jump.size() == 1 && c == m_sv_jump[0];
+    if (!again) m_sv_jump.push_back(c);
+    m_sv_jump_at = now;
+    const std::vector<int> listed = app::savespage::listed(m_games, m_consoles);
+    const app::savespage::List list = app::savespage::lay_out(m_games, listed, m_sv_chip);
+    std::vector<std::string> names(m_games.size());
+    for (size_t i = 0; i < m_games.size(); i++) names[i] = app::savespage::fold_ascii(app::cart_label(m_games[i].game.title).name);
+    const int to = app::savespage::jump_to(list, names, m_sv_jump, m_sv_cart, again);
+    if (to >= 0 && to != m_sv_cart) {
+        m_sv_cart = to;
+        m_sv_open_t = 0;
+        m_sv_sc.s.jump(0);
+        m_sv_row = 0;
+        g_ui.play(Sfx::Tick);
+    }
+    if (to >= 0) {
+        m_sv_pane = 0;
+        m_sv_chip_focus = -1;
+        m_sv_list_follow = true;
+    }
+    PV_LOG("saves type to jump: \"%s\" (%s): %s", m_sv_jump.c_str(), how, to >= 0 ? m_games[(size_t)to].game.id.c_str() : "no game");
 }
 
 void HostApp::saves_edit_failed(app::SaveEdit r, const std::string& err) {
@@ -169,11 +185,14 @@ void HostApp::draw_saves() {
     m_sv_open_t += g_ui.dt;
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
 
-    // The cartridges that hold saves (Game Boy and Game Boy Advance) and the GameCube discs with their
-    // memory card file; Stadium's own save is not listed here.
-    std::vector<int> carts;
-    for (int i = 0; i < (int)m_games.size(); i++)
-        if (m_games[i].game.handheld() || m_games[i].game.gamecube()) carts.push_back(i);
+    // The cartridges that hold saves (Game Boy, Game Boy Advance, Pokémon mini) and the GameCube discs
+    // with their memory card file, in shelf order; Stadium's own save is not listed here. With games
+    // of two consoles or more, the console chips choose which show, and All has a header per console.
+    const std::vector<int> listed = app::savespage::listed(m_games, m_consoles);
+    m_sv_chips = app::savespage::chips(m_games, listed);
+    m_sv_chip = app::savespage::shown_chip(m_sv_chip, m_sv_chips);
+    const app::savespage::List list = app::savespage::lay_out(m_games, listed, m_sv_chip);
+    const std::vector<int> carts = app::savespage::games_of(list);
     if (carts.empty()) {
         const RectF card{std::round(area.center().x - px(480)), area.y + px(116), px(960), px(300)};
         const RectF body = card_with_header(card, tr(Str::TabSaves), tr(Str::EmptyTitle), t.accent);
@@ -185,7 +204,8 @@ void HostApp::draw_saves() {
         return;
     }
     if (std::find(carts.begin(), carts.end(), m_sv_cart) == carts.end()) m_sv_cart = carts.front();
-    const int cart_pos = (int)(std::find(carts.begin(), carts.end(), m_sv_cart) - carts.begin());
+    if (m_sv_chips.empty()) m_sv_chip_focus = -1;
+    m_sv_chip_focus = std::min(m_sv_chip_focus, (int)m_sv_chips.size() - 1);
     const app::InstalledGame& game = m_games[m_sv_cart];
     const std::string gid = game.game.id;
     const String short_name = u8(app::cart_label(game.game.title).name);
@@ -263,27 +283,49 @@ void HostApp::draw_saves() {
     // --- keyboard
     bool activate = false;
     if (keys) {
-        if (m_sv_pane == 0) {
-            const int n = (int)carts.size();
+        auto open_cart = [&](int game) {
+            m_sv_cart = game;
+            m_sv_list_follow = true;
+            m_sv_open_t = 0;
+            m_sv_sc.s.jump(0);
+            g_ui.play(Sfx::Tick);
+        };
+        // Type to jump: letters go to the next game whose name starts with them (a second's buffer).
+        // Only while the keys are on the list or the chips, not on a game's saves.
+        if (!KeyControl.pressed() && !KeyAlt.pressed() && (m_sv_pane == 0 || m_sv_chip_focus >= 0))
+            for (const char32 ch : TextInput::GetRawInput()) saves_type(ch, "keys");
+        if (m_sv_chip_focus >= 0) { // the keys on the chips: Left/Right along them, Enter shows one
+            const int n = (int)m_sv_chips.size();
+            if (nav_left() && m_sv_chip_focus > 0) m_sv_chip_focus--, g_ui.play(Sfx::Tick);
+            if (nav_right() && m_sv_chip_focus + 1 < n) m_sv_chip_focus++, g_ui.play(Sfx::Tick);
+            if (nav_enter()) set_saves_chip(m_sv_chips[(size_t)m_sv_chip_focus], "Enter");
             if (nav_up()) {
-                if (cart_pos == 0) {
-                    m_zone = Zone::Tabs;
-                    m_tab_focus = (int)m_tab;
-                } else {
-                    m_sv_cart = carts[cart_pos - 1];
-                    m_sv_list_follow = true;
-                    m_sv_open_t = 0;
-                    m_sv_sc.s.jump(0);
-                    g_ui.play(Sfx::Tick);
-                }
+                m_zone = Zone::Tabs;
+                m_tab_focus = (int)m_tab;
             }
-            if (nav_down() && cart_pos + 1 < n) {
-                m_sv_cart = carts[cart_pos + 1];
+            if (nav_down()) {
+                m_sv_chip_focus = -1;
+                m_sv_pane = 0;
                 m_sv_list_follow = true;
-                m_sv_open_t = 0;
-                m_sv_sc.s.jump(0);
                 g_ui.play(Sfx::Tick);
             }
+        } else if (m_sv_pane == 0) {
+            if (nav_up()) {
+                const int up = app::savespage::step(list, m_sv_cart, -1);
+                if (up >= 0) open_cart(up);
+                else if (!m_sv_chips.empty()) { // up to the chips, on the one shown
+                    m_sv_chip_focus = (int)(std::find(m_sv_chips.begin(), m_sv_chips.end(), m_sv_chip) - m_sv_chips.begin());
+                    g_ui.play(Sfx::Tick);
+                } else {
+                    m_zone = Zone::Tabs;
+                    m_tab_focus = (int)m_tab;
+                }
+            }
+            if (nav_down()) {
+                if (const int down = app::savespage::step(list, m_sv_cart, 1); down >= 0) open_cart(down);
+            }
+            if (KeyHome.down() && carts.front() != m_sv_cart) open_cart(carts.front());
+            if (KeyEnd.down() && carts.back() != m_sv_cart) open_cart(carts.back());
             if (nav_right() || nav_enter()) {
                 m_sv_pane = 1;
                 m_sv_col = 0;
@@ -313,7 +355,7 @@ void HostApp::draw_saves() {
             if (nav_enter()) activate = true;
         }
     }
-    auto focused = [&](int row, int col) { return keys && m_sv_pane == 1 && m_sv_row == row && m_sv_col == col; };
+    auto focused = [&](int row, int col) { return keys && m_sv_chip_focus < 0 && m_sv_pane == 1 && m_sv_row == row && m_sv_col == col; };
     auto fire = [&](int row, int col, bool hit) {
         if (hit) {
             m_sv_pane = 1;
@@ -329,22 +371,43 @@ void HostApp::draw_saves() {
     const double left_w = px(360);
     const double right_x = x0 + left_w + px(40), right_w = px(1344) - left_w - px(40);
 
-    // Left: the cartridges, on the shared scroller. The open one is joined to the panel on the right.
-    text(tr(Str::SvCartsHeading), 26, Vec2{x0, top}, t.ink_muted);
+    // Top: the console chips (with games of two consoles or more), else the list's name.
+    double list_top = top + px(52);
+    if (!m_sv_chips.empty()) {
+        double cx = x0;
+        const bool live_chips = m_modal == Modal::None && !m_dex_open;
+        for (size_t k = 0; k < m_sv_chips.size(); k++) {
+            const app::Shelf& chip = m_sv_chips[k];
+            const RectF r{cx, top, pill_width(shelf_name(chip, false), 20, 22), px(40)};
+            int count = 0;
+            for (int i : listed) count += chip == app::kShelfAll || app::shelf_of(m_games[(size_t)i].game) == chip ? 1 : 0;
+            if (shelf_chip(r, chip, chip == m_sv_chip, keys && m_sv_chip_focus == (int)k, live_chips, count)) {
+                m_sv_chip_focus = -1;
+                set_saves_chip(chip, "click");
+            }
+            cx += r.w + px(10);
+        }
+        list_top = top + px(56);
+    } else {
+        text(tr(Str::SvCartsHeading), 26, Vec2{x0, top}, t.ink_muted);
+    }
+
+    // Left: the games, on the shared scroller; a header before each console's games under All. The
+    // open one is joined to the panel on the right.
     const double bottom = content_bottom() - px(16);
-    constexpr double kCartRowH = 128, kCartRowGap = 12;
-    const RectF list_view{x0, top + px(52), left_w, std::max(px(kCartRowH), bottom - (top + px(52)))};
+    constexpr double kCartRowH = app::savespage::kCartH;
+    const RectF list_view{x0, list_top, left_w, std::max(px(kCartRowH), bottom - list_top)};
     const double list_h = list_view.h / px(1);
-    const double list_max = std::max(0.0, carts.size() * (kCartRowH + kCartRowGap) - kCartRowGap - list_h);
+    const double list_max = std::max(0.0, list.height - list_h);
     const bool list_live = m_modal == Modal::None && !m_dex_open;
-    m_sv_list_sc.update(list_view, list_max, Axis::Y, kCartRowH + kCartRowGap, list_live);
+    m_sv_list_sc.update(list_view, list_max, Axis::Y, kCartRowH + app::savespage::kGap, list_live);
     // A resized window or carts come and gone: the open one is brought into view again.
     if (std::abs(list_h - m_sv_list_h_seen) > 0.5 || carts.size() != m_sv_list_n_seen) m_sv_list_follow = true;
     m_sv_list_h_seen = list_h;
     m_sv_list_n_seen = carts.size();
+    const auto [open_top, open_bottom] = app::savespage::view_span(list, m_sv_cart);
     if (m_sv_list_follow) {
-        const double at = cart_pos * (kCartRowH + kCartRowGap);
-        m_sv_list_sc.s.bring_into_view(at, at + kCartRowH, list_h, 16, g_ui.animations && m_tab_t > 0.05);
+        m_sv_list_sc.s.bring_into_view(open_top, open_bottom, list_h, 16, g_ui.animations && m_tab_t > 0.05);
         m_sv_list_follow = false;
     }
     const Rect list_old_scissor = Graphics2D::GetScissorRect();
@@ -355,14 +418,17 @@ void HostApp::draw_saves() {
     Graphics2D::SetScissorRect(RectF{x0 - px(30), list_view.y - px(10), left_w + px(40) + px(30), list_view.h + px(20)}.asRect());
     // Rows scrolled out of the list take no clicks.
     if (!list_view.mouseOver()) g_ui.mouse_consumed = true;
-    double cy = list_view.y - px(m_sv_list_sc.offset());
-    for (int i : carts) {
-        const auto& g = m_games[i];
-        const RectF row{x0, cy, left_w, px(kCartRowH)};
-        if (row.y > list_view.y + list_view.h + px(10) || row.y + row.h < list_view.y - px(10)) {
-            cy += px(kCartRowH + kCartRowGap);
+    const double ly = list_view.y - px(m_sv_list_sc.offset());
+    for (const app::savespage::Row& lr : list.rows) {
+        const RectF row{x0, ly + px(lr.y), left_w, px(lr.h)};
+        if (row.y > list_view.y + list_view.h + px(10) || row.y + row.h < list_view.y - px(10)) continue;
+        if (lr.header) { // the console's name, and a hairline to the row's end
+            const RectF name = text(shelf_name(lr.console, false), 22, Vec2{row.x + px(8), row.y + px(8)}, t.ink_muted);
+            RectF{name.x + name.w + px(14), name.center().y, row.x + row.w - (name.x + name.w + px(14)), px(2)}.draw(with_alpha(t.ink_muted, 0.25));
             continue;
         }
+        const int i = lr.game;
+        const auto& g = m_games[i];
         const bool open = i == m_sv_cart;
         const Feel f = feel(row);
         if (open) {
@@ -384,7 +450,7 @@ void HostApp::draw_saves() {
         const std::string sid = m_library->cartridge_save(g.game.id);
         text_fit(g.game.gamecube() ? gci_line(sid) : save_line(summary(sid), false), 20, 14, Vec2{tx, row.y + px(84)}, row.x + row.w - px(16) - tx,
                  t.ink_muted);
-        if (open && keys && m_sv_pane == 0) focus_ring(row.rounded(px(18)));
+        if (open && keys && m_sv_pane == 0 && m_sv_chip_focus < 0) focus_ring(row.rounded(px(18)));
         if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired && i != m_sv_cart) {
             m_sv_cart = i;
@@ -392,10 +458,10 @@ void HostApp::draw_saves() {
             m_sv_sc.s.jump(0);
             m_sv_row = 0;
             m_sv_pane = 0;
+            m_sv_chip_focus = -1;
             m_sv_list_follow = true;
             g_ui.play(Sfx::Tick);
         }
-        cy += px(kCartRowH + kCartRowGap);
     }
     Graphics2D::SetScissorRect(list_old_scissor);
     }
@@ -404,11 +470,15 @@ void HostApp::draw_saves() {
     if (list_max > 0) scrollbar(RectF{x0 - px(26), list_view.y, px(10), list_view.h}, m_sv_list_sc, list_h, list_live);
     {
         // For the window checks: how many carts, how far the list is scrolled, and whether the open one is in view.
-        const double open_y = list_view.y - px(m_sv_list_sc.offset()) + cart_pos * px(kCartRowH + kCartRowGap);
-        const bool in_view = open_y >= list_view.y - 0.5 && open_y + px(kCartRowH) <= list_view.y + list_view.h + 0.5;
-        char line[200];
-        snprintf(line, sizeof line, "saves list: %zu carts in a view of %.0f px from y %.0f, scrolled %.0f of %.0f, the open one (row %d) %s",
-                 carts.size(), list_view.h, list_view.y, m_sv_list_sc.offset(), list_max, cart_pos + 1, in_view ? "in view" : "OUT OF VIEW");
+        const double open_y = list_view.y - px(m_sv_list_sc.offset()) + px(open_top);
+        const bool in_view = open_y >= list_view.y - 0.5 && list_view.y - px(m_sv_list_sc.offset()) + px(open_bottom) <= list_view.y + list_view.h + 0.5;
+        const int cart_pos = (int)(std::find(carts.begin(), carts.end(), m_sv_cart) - carts.begin());
+        int headers = 0;
+        for (const auto& lr : list.rows) headers += lr.header ? 1 : 0;
+        char line[260];
+        snprintf(line, sizeof line, "saves list: %zu carts in a view of %.0f px from y %.0f, scrolled %.0f of %.0f, the open one (row %d) %s; chip %s of %zu, %d header(s)",
+                 carts.size(), list_view.h, list_view.y, m_sv_list_sc.offset(), list_max, cart_pos + 1, in_view ? "in view" : "OUT OF VIEW",
+                 m_sv_chip.c_str(), m_sv_chips.size(), headers);
         if (!m_sv_list_sc.s.moving() && !m_sv_list_sc.s.held() && m_sv_list_logged != line) {
             m_sv_list_logged = line;
             PV_LOG("%s", line);
@@ -418,7 +488,8 @@ void HostApp::draw_saves() {
     // Right: the open cartridge, sliding open when it changes.
     const double open_k = g_ui.animations ? ease_out(clamp01(m_sv_open_t / 0.16)) : 1.0;
     const ScopedColorMul2D fade{ColorF{1, open_k}};
-    const RectF panel{right_x - px(18) * (1.0 - open_k), top, right_w, std::max(px(400), bottom - top)};
+    const double panel_top = m_sv_chips.empty() ? top : list_top;
+    const RectF panel{right_x - px(18) * (1.0 - open_k), panel_top, right_w, std::max(px(400), bottom - panel_top)};
     const RectF body = card_with_header(panel, u8(game.game.title), tr(Str::SvTitle), game_color(gid));
     const RectF view{body.x + px(32), body.y + px(24), body.w - px(64), body.h - px(24 + 24)};
 

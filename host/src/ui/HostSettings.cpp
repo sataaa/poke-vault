@@ -18,11 +18,20 @@ String fill_first(const String& pattern, const String& arg) {
     return pattern.substr(0, at) + arg + pattern.substr(at + 2);
 }
 
-constexpr int kRowProfile = 0, kRowTheme = 1, kRowSounds = 2, kRowAnims = 3, kRowAppVolume = 4,
-              kRowSaves = 5, kRowRoms = 6, kRowBios = 7, kRowRuntime = 8, kRowAchievements = 9, kRowController = 10, kRowShowControls = 11, kRowFullscreen = 12, kRowSgbBorder = 13, kRowMapFirst = 14,
-              kRowReset = kRowMapFirst + app::kGbButtonCount, kRowCount = kRowReset + 1;
-static_assert(kRowRuntime == HostApp::kSettingsRuntimeRow);
-static_assert(kRowAchievements == HostApp::kSettingsAchievementsRow);
+namespace st = app::settings;
+using Row = st::Row;
+
+String category_name(st::Category c) {
+    switch (c) {
+    case st::Category::General: return tr(Str::SettingsGeneral);
+    case st::Category::Display: return tr(Str::SetCatDisplay);
+    case st::Category::Controls: return tr(Str::SettingsControls);
+    case st::Category::Folders: return tr(Str::SetCatFolders);
+    case st::Category::Runtime: return tr(Str::SetCatRuntime);
+    case st::Category::Achievements: return tr(Str::RaRow);
+    default: return U"";
+    }
+}
 
 const String& button_name(int i) {
     static constexpr Str names[app::kGbButtonCount] = {Str::BtnA,     Str::BtnB,    Str::BtnSelect, Str::BtnStart,
@@ -125,10 +134,7 @@ void HostApp::move_saves_to(const std::filesystem::path& target) {
     if (!m_library->move_saves(target, store, &mv, &err)) {
         PV_LOG("saves not moved to %s: %s", platform::path_utf8(target).c_str(), err.c_str());
         if (mv.busy) {
-            m_set_message = tr(Str::SavesFolderBusy);
-            m_set_message_t = 0;
-            m_set_message_ok = false;
-            g_ui.play(Sfx::Error);
+            settings_message(tr(Str::SavesFolderBusy), false);
             return;
         }
         open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
@@ -136,9 +142,7 @@ void HostApp::move_saves_to(const std::filesystem::path& target) {
         return;
     }
     if (mv.same_folder) {
-        m_set_message = tr(Str::SavesSameFolder);
-        m_set_message_t = 0;
-        m_set_message_ok = true;
+        settings_message(tr(Str::SavesSameFolder), true);
         return;
     }
     for (const auto& p : mv.left_behind) PV_LOG("old save left behind (could not delete): %s", platform::path_utf8(p).c_str());
@@ -162,21 +166,127 @@ String HostApp::gentle_bind_message(app::BindResult r, app::GbButton other) cons
     }
 }
 
+void HostApp::open_settings(st::Category c, const char* how, bool at_account) {
+    if (m_tab != Tab::Settings) switch_tab(Tab::Settings);
+    set_settings_category(c, how);
+    m_set_nav.in_pane = true; // the keys on its settings
+    m_set_nav.row = 0;
+    m_rt_focus = 0;
+    m_set_at_account = at_account && c == st::Category::Achievements;
+    m_zone = Zone::Content;
+}
+
+void HostApp::open_runtime_page() { open_settings(st::Category::Runtime, "Game runtime"); }
+
+void HostApp::set_settings_category(st::Category c, const char* how) {
+    if (c == m_set_nav.category) return;
+    m_set_nav.category = c;
+    m_set_nav.row = 0;
+    m_rt_focus = 0;
+    m_set_seen = -1;
+    m_set_content_h = 0;
+    m_set_cat_t = 0;
+    m_set_sc.s.jump(0);
+    m_edit = Edit::None;
+    m_capture_row = -1;
+    if (c == st::Category::Runtime) {
+        m_rt_check_done = false;
+        if (m_fw) m_fw->refresh(); // rules may have changed outside the app
+    }
+    PV_LOG("settings: %s shown (%s)", st::category_id(c), how);
+}
+
+// The Game Boy Advance BIOS row: the player's own, for a GameCube game's Game Boy Advance; found in
+// the ROMs folder, or chosen here once. The state on its own line under the name, wrapped so that
+// all of it shows (a long path too).
+double HostApp::draw_bios_row(double x, double y, double w, std::vector<UiButton>& buttons) {
+    const Theme& t = T();
+    using S = BiosLook::State;
+    const BiosLook& look = gba_bios_look();
+    String note;
+    ColorF ink = t.ink;
+    switch (look.state) {
+    case S::Chosen: note = fill_first(tr(Str::SetGbaBiosChosen), u8(m_cfg.gba_bios)); break;
+    case S::ChosenMissing: note = fill_first(tr(Str::SetGbaBiosMissing), u8(m_cfg.gba_bios)), ink = t.danger; break;
+    case S::ChosenWrong: note = fill_first(tr(Str::SetGbaBiosNotBios), u8(m_cfg.gba_bios)), ink = t.danger; break;
+    case S::Found: note = fill_first(tr(Str::SetGbaBiosFound), u8(look.found_path)); break;
+    case S::None: note = tr(Str::SetGbaBiosNone), ink = t.ink_muted; break;
+    }
+    const String choose = tr(Str::SetGbaBiosChoose);
+    const double bw = pill_width(choose, 20, 26);
+    const double nx = x + px(24), nw = w - px(24) - bw - px(24 + 16);
+    const double note_h = text_box_height(note, 18, nw);
+    const double h = std::max(px(st::kRowH), px(20) + px(32) + px(6) + note_h + px(18));
+    const RectF r{x, y, w, h};
+    RoundRect rr = r.rounded(px(18));
+    rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+    rr.draw(t.surface);
+    text_left_center(tr(Str::SetGbaBios), 24, Vec2{nx, r.y + px(20 + 16)}, t.ink);
+    const RectF nb{nx, r.y + px(20 + 32 + 6), nw, note_h + px(2)};
+    text_box(note, 18, nb, ink);
+    if (m_opts.data_dir) { // for the checks: the whole note, and in how many lines
+        const int lines = (int)std::lround(note_h / line_height(18));
+        const std::string said = "settings: Game Boy Advance BIOS note '" + note.toUTF8() + "' in " + std::to_string(lines) +
+                                 (lines == 1 ? " line" : " lines") + " under its name, " + std::to_string((int)nb.w) + " px wide";
+        if (said != m_bios_note_logged) PV_LOG("%s", (m_bios_note_logged = said).c_str());
+    }
+    buttons.push_back({RectF{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)}, choose, ButtonKind::Secondary, true, kBiosChoose, 20});
+    return y + h + px(st::kRowGap);
+}
+
+void HostApp::settings_message(const String& s, bool ok) {
+    m_set_message = s;
+    m_set_message_t = 0;
+    m_set_message_ok = ok;
+    m_set_message_cat = m_set_nav.category;
+    if (!ok) g_ui.play(Sfx::Error); // a soft "not that one" for rejected input
+}
+
+void HostApp::commit_settings_edit() {
+    if (m_edit == Edit::ProfileName) {
+        std::string name;
+        auto check = app::check_profile_name(m_edit_text.toUTF8(), &name);
+        if (check == app::NameCheck::Empty) return settings_message(tr(Str::NameEmpty), false);
+        if (check == app::NameCheck::TooLong) return settings_message(tr(Str::NameTooLong), false);
+        m_cfg.profile_name = name;
+    } else if (m_edit == Edit::SavesFolder) {
+        const String dir = m_edit_text.trimmed();
+        if (dir.isEmpty()) return settings_message(tr(Str::SavesFolderEmpty), false);
+        const std::filesystem::path target = platform::path_from_utf8(dir.toUTF8());
+        if (!target.is_absolute()) return settings_message(tr(Str::SavesFolderNotFull), false);
+        if (running()) return settings_message(tr(Str::SavesFolderBusy), false);
+        m_edit = Edit::None;
+        move_saves_to(target);
+        return;
+    }
+    m_edit = Edit::None;
+    save_config();
+    apply_theme_and_sound_prefs();
+    settings_message(tr(Str::SetSaved), true);
+}
+
 void HostApp::draw_settings() {
     const Theme& t = T();
     const RectF area = content_area();
-    const double W = page_w();
-    const double x0 = std::round((W - px(1344)) / 2);
-    const double col_w = px(640);
-    // The page scrolls (shared scroller) when it is taller than the window leaves room for;
-    // a page that fits does not move, so its controls stay plain clicks.
-    const double view_h = area.h / px(1);
-    const double page_max = std::max(0.0, m_set_content_h - view_h);
-    m_set_sc.update(area, page_max, Axis::Y, 76 + 12, m_modal == Modal::None && !m_dex_open && page_max > 0);
-    const double top = area.y - px(m_set_sc.offset());
+    const st::Columns cols = st::columns(page_w() / px(1));
+    const double x0 = px(cols.x), list_w = px(cols.list_w), pane_x = px(cols.pane_x), pane_w = px(cols.pane_w);
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
     const bool editing = m_edit != Edit::None;
     const bool capturing = m_capture_row >= 0;
+    m_set_cat_t += g_ui.dt;
+    const st::Category cat = m_set_nav.category;
+    const std::vector<Row> rows = st::rows(cat);
+
+    // The Game Boy Advance BIOS note is told to the checks wherever Settings opens (it is drawn in
+    // the Game runtime category; its words do not depend on where).
+    if (m_opts.data_dir && cat != st::Category::Runtime) {
+        std::vector<UiButton> unused;
+        const ScopedColorMul2D hidden{ColorF{1, 0}};
+        const bool consumed = g_ui.mouse_consumed;
+        g_ui.mouse_consumed = true;
+        draw_bios_row(pane_x, -px(1000), pane_w, unused);
+        g_ui.mouse_consumed = consumed;
+    }
 
     // The controller whose buttons the table shows and captures.
     app::ControllerKind pad_kind = app::ControllerKind::XInput;
@@ -189,51 +299,10 @@ void HostApp::draw_settings() {
         pad_index = m_controllers[0].index;
     }
 
-    auto message = [&](const String& s, bool ok) {
-        m_set_message = s;
-        m_set_message_t = 0;
-        m_set_message_ok = ok;
-        if (!ok) g_ui.play(Sfx::Error); // a soft "not that one" for rejected input
-    };
+    auto message = [&](const String& s, bool ok) { settings_message(s, ok); };
     auto changed = [&]() {
         save_config();
         apply_theme_and_sound_prefs();
-    };
-    auto begin_edit = [&](Edit e) {
-        m_edit = e;
-        m_edit_text = e == Edit::ProfileName ? u8(m_cfg.profile_name) : u8(m_library->saves_folder());
-        m_set_focus = e == Edit::ProfileName ? kRowProfile : kRowSaves;
-    };
-    auto commit_edit = [&]() {
-        if (m_edit == Edit::ProfileName) {
-            std::string name;
-            auto check = app::check_profile_name(m_edit_text.toUTF8(), &name);
-            if (check == app::NameCheck::Empty) return message(tr(Str::NameEmpty), false);
-            if (check == app::NameCheck::TooLong) return message(tr(Str::NameTooLong), false);
-            m_cfg.profile_name = name;
-        } else if (m_edit == Edit::SavesFolder) {
-            const String dir = m_edit_text.trimmed();
-            if (dir.isEmpty()) return message(tr(Str::SavesFolderEmpty), false);
-            const std::filesystem::path target = platform::path_from_utf8(dir.toUTF8());
-            if (!target.is_absolute()) return message(tr(Str::SavesFolderNotFull), false);
-            if (running()) return message(tr(Str::SavesFolderBusy), false);
-            m_edit = Edit::None;
-            move_saves_to(target);
-            return;
-        }
-        m_edit = Edit::None;
-        changed();
-        message(tr(Str::SetSaved), true);
-    };
-    auto start_capture = [&](int row, int col) {
-        if (col == 1 && pad_index < 0) return message(tr(Str::BindChooseController), false);
-        m_capture_row = row;
-        m_capture_col = col;
-        m_set_focus = kRowMapFirst + row;
-        m_set_col = col;
-        m_set_message_t = -1;
-        m_capture_armed_frame = Scene::FrameCount();
-        g_ui.play(Sfx::Tick);
     };
 
     // --- text editing and capture own the keyboard
@@ -241,7 +310,7 @@ void HostApp::draw_settings() {
         TextInput::UpdateText(m_edit_text, TextInputMode::AllowBackSpaceDelete);
         if (m_edit == Edit::ProfileName && m_edit_text.size() > app::kProfileNameMax)
             m_edit_text.resize(app::kProfileNameMax);
-        if (nav_enter() && TextInput::GetEditingText().isEmpty()) commit_edit();
+        if (nav_enter() && TextInput::GetEditingText().isEmpty()) commit_settings_edit();
         else if (nav_back()) m_edit = Edit::None;
     } else if (capturing && Scene::FrameCount() > m_capture_armed_frame) {
         const auto button = (app::GbButton)m_capture_row;
@@ -294,469 +363,519 @@ void HostApp::draw_settings() {
         }
     }
 
-    // --- keyboard navigation between rows
+    // --- the keys: the column of categories, then a category's rows (a category of buttons walks
+    // its buttons itself, below)
     int activate = -1, adjust = 0;
-    if (keys && !editing && !capturing) {
-        if (nav_up()) {
-            if (m_set_focus == 0 || m_set_focus == kRowController) {
+    bool left_pane = false; // the keys went up to the tabs this frame
+    const bool button_pane = rows.empty();
+    if (keys && !editing && !capturing && !(m_set_nav.in_pane && button_pane)) {
+        auto apply = [&](st::Key k) {
+            if (left_pane) return;
+            const st::Step step = st::key(m_set_nav, k);
+            if (step.to_tabs) {
                 m_zone = Zone::Tabs;
                 m_tab_focus = (int)m_tab;
-            } else {
-                m_set_focus--;
+                left_pane = true;
+                return;
+            }
+            if (step.category_changed) {
+                set_settings_category(step.focus.category, "keys");
+                g_ui.play(Sfx::Tick);
+            }
+            if (step.focus.in_pane != m_set_nav.in_pane) g_ui.play(Sfx::Tick);
+            m_set_nav = step.focus;
+            if (step.activate && m_set_nav.row < (int)rows.size()) activate = (int)rows[(size_t)m_set_nav.row];
+            if (step.adjust) adjust = step.adjust;
+        };
+        if (nav_up()) apply(st::Key::Up);
+        if (nav_down()) apply(st::Key::Down);
+        if (nav_left()) apply(st::Key::Left);
+        if (nav_right()) apply(st::Key::Right);
+        if (nav_enter() || key_space()) apply(st::Key::Enter);
+        if (KeyHome.down()) apply(st::Key::Home);
+        if (KeyEnd.down()) apply(st::Key::End);
+    }
+    const bool pane_keys = keys && !left_pane && m_set_nav.in_pane && m_set_nav.category == cat;
+
+    const Rect old_clip = Graphics2D::GetScissorRect();
+
+    // --- the heading and the column of categories
+    text(tr(Str::SettingsHeading), 32, Vec2{x0, area.y + px(st::kTop)}, t.ink);
+    {
+        const bool column_keys = keys && !left_pane && !m_set_nav.in_pane;
+        for (int k = 0; k < st::kCategories; k++) {
+            const st::Category c = (st::Category)k;
+            const RectF r{x0, area.y + px(st::kRowsTop + k * (st::kCategoryH + st::kCategoryGap)), list_w, px(st::kCategoryH)};
+            const bool on = c == m_set_nav.category;
+            const RoundRect rr = r.rounded(r.h / 2);
+            const Feel f = feel(r);
+            {
+                const Transformer2D squeeze{press_squeeze(f, r.center())};
+                rr.draw(on ? t.accent : t.surface);
+                draw_feel(rr, f, on);
+                text_fit(category_name(c), 22, 14, Vec2{r.x + px(24), r.center().y}, r.w - px(24 + 40), on ? t.accent_ink : t.ink);
+                // A dot for the state of the game runtime and of the account (green: ready, signed in).
+                if (c == st::Category::Runtime || c == st::Category::Achievements) {
+                    const bool good = c == st::Category::Runtime ? runtime_ready() : m_ra.has_value() && !m_ra_refused;
+                    const bool warn = c == st::Category::Runtime ? !runtime_ready() : m_ra.has_value() && m_ra_refused;
+                    const ColorF dot = good ? t.success : warn ? t.warning : with_alpha(t.ink_muted, 0.5);
+                    Circle{Vec2{r.x + r.w - px(26), r.center().y}, px(7)}.draw(on ? t.accent_ink : dot);
+                    if (on) Circle{Vec2{r.x + r.w - px(26), r.center().y}, px(5)}.draw(dot);
+                }
+            }
+            if (column_keys && on) focus_ring(rr);
+            if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+            // A click on another category while a field is being typed in keeps it, as Enter does
+            // (and stays when it is refused, with the reason under the field).
+            if (f.fired && editing && c != m_set_nav.category) commit_settings_edit();
+            if (f.fired && m_edit == Edit::None) {
+                set_settings_category(c, "click");
+                m_set_nav.in_pane = false;
+                m_zone = Zone::Content;
+                g_ui.play(Sfx::Tick);
             }
         }
-        if (nav_down()) m_set_focus = std::min(kRowCount - 1, m_set_focus + 1);
-        if (nav_left()) adjust = -1;
-        if (nav_right()) adjust = 1;
-        if (nav_enter() || key_space()) activate = m_set_focus;
     }
-    auto focus = [&](int row) { return keys && m_set_focus == row && !editing; };
-    // Home/End: the first and the last row.
-    if (keys && !editing && !capturing) {
-        if (KeyHome.down()) m_set_focus = 0;
-        if (KeyEnd.down()) m_set_focus = kRowCount - 1;
-    }
+    if (m_set_nav.category != cat) return; // a click showed another category: it draws from the next frame
+
+    // --- the category's settings, on the shared scroller when they are taller than the room
+    const RectF pane_view{pane_x - px(30), area.y, pane_w + px(60), area.h};
+    const double view_h = area.h / px(1);
+    const double page_max = std::max(0.0, m_set_content_h - view_h);
+    m_set_sc.update(pane_view, page_max, Axis::Y, 76 + 12, m_modal == Modal::None && !m_dex_open && page_max > 0);
+    const double top = area.y - px(m_set_sc.offset());
     // A row the keys reach comes fully into view (its place as drawn last frame).
-    if (m_set_focus != m_set_seen && m_set_focus >= 0 && m_set_focus < kRowCount && m_set_spans[m_set_focus].second > 0) {
-        m_set_sc.s.bring_into_view(m_set_spans[m_set_focus].first, m_set_spans[m_set_focus].second, view_h, 16, g_ui.animations);
-        m_set_seen = m_set_focus;
-    }
-    // Where each row is, in the page (reference pixels from its top).
-    double bottom = 0;
-    auto mark = [&](int id, const RectF& r) {
-        const double y0 = (r.y - top) / px(1), y1 = (r.y + r.h - top) / px(1);
-        if (id >= 0 && id < kRowCount) m_set_spans[id] = {y0, y1};
-        bottom = std::max(bottom, y1);
-    };
-    const Rect old_clip = Graphics2D::GetScissorRect();
-    const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
-    Graphics2D::SetScissorRect(area.asRect());
-
-    // --- heading
-    text(tr(Str::SettingsHeading), 32, Vec2{x0, top + px(30)}, t.ink);
-
-    // --- General column
-    const double row_h = px(76), gap = px(12);
-    double y = top + px(96);
-    text(tr(Str::SettingsGeneral), 26, Vec2{x0, y}, t.ink_muted);
-    y += px(46);
-    auto row = [&](double yy, const String& label, int id) {
-        const RectF r{x0, yy, col_w, row_h};
-        mark(id, r);
-        if (m_opts.settings_walk && id >= 0 && id < kRowCount && !m_set_named[(size_t)id]) { // for the window check
-            m_set_named[(size_t)id] = true;
-            PV_LOG("settings row %d: %s", id, label.toUTF8().c_str());
+    if (!button_pane && m_set_nav.in_pane && m_set_nav.row != m_set_seen && m_set_nav.row < (int)rows.size()) {
+        const auto span = m_set_spans[(size_t)rows[(size_t)m_set_nav.row]];
+        if (span.second > 0) {
+            m_set_sc.s.bring_into_view(span.first, span.second, view_h, 16, g_ui.animations);
+            m_set_seen = m_set_nav.row;
         }
+    }
+    const ScopedRenderStates2D clip_state{RasterizerState::SolidCullNoneScissor};
+    Graphics2D::SetScissorRect(pane_view.asRect());
+    const double appear = g_ui.animations ? ease_out(clamp01(m_set_cat_t / 0.16)) : 1.0;
+    const ScopedColorMul2D fade{ColorF{1, appear}};
+    const Transformer2D slide{Mat3x2::Translate(px(14) * (1.0 - appear), 0)};
+    text(category_name(cat), 26, Vec2{pane_x, top + px(st::kTop + 6)}, t.ink_muted);
+
+    double end = 0;
+    if (!button_pane) {
+        end = draw_settings_rows(cat, pane_x, top + px(st::kRowsTop), pane_w, top, pane_keys && !editing, activate, adjust);
+    } else {
+        std::vector<UiButton> buttons;
+        double y = top + px(st::kRowsTop);
+        if (cat == st::Category::Runtime) y = draw_runtime_pane(pane_x, y, pane_w, buttons);
+        else y = draw_achievements_pane(pane_x, y, pane_w, buttons);
+        end = y;
+        if (std::exchange(m_set_at_account, false)) m_rt_focus = m_ra ? kRaSignOut : kRaSignIn;
+        // The first button: Up goes to the tabs and Left back to the column (the others step along).
+        bool walk = pane_keys;
+        if (pane_keys) {
+            int first = -1;
+            for (const UiButton& b : buttons)
+                if (b.enabled && first < 0) first = b.id;
+            const bool on_first = m_rt_focus == first || m_rt_focus == 0;
+            if (on_first && nav_up()) {
+                m_zone = Zone::Tabs;
+                m_tab_focus = (int)m_tab;
+                walk = false;
+            } else if (on_first && nav_left()) {
+                m_set_nav.in_pane = false;
+                g_ui.play(Sfx::Tick);
+                walk = false;
+            }
+        }
+        const int pressed = run_buttons(buttons, m_rt_focus, walk);
+        if (pressed == kBiosChoose) choose_gba_bios();
+        else if (pressed >= 0 && cat == st::Category::Runtime) runtime_pane_press(pressed);
+        else if (pressed >= 0) achievements_page_press(pressed);
+        if (pressed >= 0) m_set_nav.in_pane = true;
+    }
+    Graphics2D::SetScissorRect(old_clip);
+    m_set_content_h = (end - top) / px(1) + 40;
+    edge_fades(pane_view, Axis::Y, m_set_sc.offset(), m_set_sc.s.max(), t.bg);
+    if (m_set_sc.s.max() > 0) scrollbar(RectF{pane_x + pane_w + px(14), area.y + px(8), px(10), area.h - px(16)}, m_set_sc, view_h,
+                                        m_modal == Modal::None && !m_dex_open);
+    // For the checks: where the category's settings end against the bottom of the page (scrolled to the top).
+    if (m_opts.data_dir) {
+        const int end_px = (int)std::ceil(end + px(m_set_sc.offset())), bottom = (int)std::floor(area.y + area.h);
+        char line[160];
+        snprintf(line, sizeof line, "settings %s: content ends at %d of %d (%s)", st::category_id(cat), end_px, bottom,
+                 end_px <= bottom ? "all shown" : "cut off");
+        if (m_set_cat_t > 0.3 && line != m_set_end_logged) PV_LOG("%s", (m_set_end_logged = line).c_str());
+        if (cat == st::Category::Runtime && m_set_cat_t > 0.3 && end_px != m_rt_logged_end) {
+            m_rt_logged_end = end_px;
+            PV_LOG("game runtime page: content ends at %d of %d (%s)", end_px, bottom, end_px <= bottom ? "all shown" : "cut off");
+        }
+    }
+
+    // Test option --settings-walk: the keys go through every category and its every row; host.log
+    // says whether each row was fully visible once the page had brought it into view.
+    if (m_opts.settings_walk) {
+        m_set_walk_t += g_ui.dt;
+        if (m_set_walk_t >= 0.4) {
+            m_set_walk_t = 0;
+            m_zone = Zone::Content;
+            if (button_pane) {
+                // A category of buttons: its settings fit (or not), said once per round.
+                PV_LOG("settings walk %dx%d %s: content ends at %.0f of %.0f (%s)", page_w(), page_h(), st::category_id(cat),
+                       m_set_content_h - 40, view_h, m_set_content_h - 40 <= view_h + 0.5 ? "fully visible" : "cut off");
+                set_settings_category(st::Category((((int)cat) + 1) % st::kCategories), "--settings-walk");
+                m_set_nav.in_pane = true;
+            } else {
+                m_set_nav.in_pane = true;
+                const Row r = rows[(size_t)std::clamp(m_set_nav.row, 0, (int)rows.size() - 1)];
+                const auto [a, b] = m_set_spans[(size_t)r];
+                const double shown_top = m_set_sc.offset(), shown_bottom = shown_top + view_h;
+                const bool whole = a >= shown_top - 0.5 && b <= shown_bottom + 0.5;
+                PV_LOG("settings walk %dx%d %s row %d %s (%.0f-%.0f in %.0f-%.0f)", page_w(), page_h(), st::category_id(cat), (int)r,
+                       whole ? "fully visible" : "cut off", a, b, shown_top, shown_bottom);
+                if (m_set_nav.row + 1 < (int)rows.size()) m_set_nav.row++;
+                else {
+                    set_settings_category(st::Category((((int)cat) + 1) % st::kCategories), "--settings-walk");
+                    m_set_nav.in_pane = true;
+                }
+            }
+        }
+    }
+}
+
+// The rows of General, Display, Controls and Folders from y; returns the y below the last.
+double HostApp::draw_settings_rows(st::Category cat, double x, double y, double w, double top, bool keys, int activate, int adjust) {
+    const Theme& t = T();
+    const std::vector<Row> rows = st::rows(cat);
+    const bool editing = m_edit != Edit::None;
+    auto focus = [&](Row r) { return keys && m_set_nav.row < (int)rows.size() && rows[(size_t)m_set_nav.row] == r; };
+    auto act = [&](Row r) { return activate == (int)r; };
+    auto side = [&](Row r) { return focus(r) ? adjust : 0; };
+    const double row_h = px(st::kRowH), gap = px(st::kRowGap);
+    // Where each row is, in the pane (reference pixels from its top).
+    auto mark = [&](Row id, const RectF& r) { m_set_spans[(size_t)id] = {(r.y - top) / px(1), (r.y + r.h - top) / px(1)}; };
+    auto named = [&](Row id, const String& label) {
+        if (m_opts.settings_walk && !m_set_named[(size_t)id]) { // for the window check
+            m_set_named[(size_t)id] = true;
+            PV_LOG("settings row %s/%d: %s", st::category_id(cat), (int)id, label.toUTF8().c_str());
+        }
+    };
+    auto row = [&](double yy, const String& label, Row id) {
+        const RectF r{x, yy, w, row_h};
+        mark(id, r);
+        named(id, label);
         RoundRect rr = r.rounded(px(18));
         rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
         rr.draw(t.surface);
         text_left_center(label, 24, Vec2{r.x + px(24), r.center().y}, t.ink);
         return r;
     };
-
-    // Profile name
-    {
-        const RectF r = row(y, tr(Str::SetProfileName), kRowProfile);
-        const RectF f{r.x + r.w - px(24 + 300), r.center().y - px(26), px(300), px(52)};
-        text_field(f, u8(m_cfg.profile_name), m_edit == Edit::ProfileName, m_edit_text, focus(kRowProfile));
-        if (clicked(f) || activate == kRowProfile) {
-            if (m_edit == Edit::ProfileName) commit_edit();
-            else begin_edit(Edit::ProfileName);
-        }
-        y += row_h + gap;
-    }
-    // Theme
-    {
-        const RectF r = row(y, tr(Str::SetTheme), kRowTheme);
-        const double cw = px(178), ch = px(48);
-        const RectF ultra{r.x + r.w - px(24) - cw, r.center().y - ch / 2, cw, ch};
-        const RectF poke{ultra.x - px(12) - cw, ultra.y, cw, ch};
-        const bool is_ultra = m_cfg.theme == "ultraball";
-        bool pick_poke = chip(poke, U"", !is_ultra, focus(kRowTheme) && !is_ultra);
-        ball_icon(Vec2{poke.x + px(26), poke.center().y}, px(11), ball::red);
-        text_left_center(tr(Str::ThemePokeBall), 20, Vec2{poke.x + px(44), poke.center().y}, !is_ultra ? t.accent_ink : t.ink);
-        bool pick_ultra = chip(ultra, U"", is_ultra, focus(kRowTheme) && is_ultra);
-        ultra_ball_icon(Vec2{ultra.x + px(26), ultra.center().y}, px(11));
-        text_left_center(tr(Str::ThemeUltraBall), 20, Vec2{ultra.x + px(44), ultra.center().y}, is_ultra ? t.accent_ink : t.ink);
-        if (focus(kRowTheme) && (adjust != 0 || activate == kRowTheme)) (is_ultra ? pick_poke : pick_ultra) = true;
-        if ((pick_poke && is_ultra) || (pick_ultra && !is_ultra)) {
-            m_cfg.theme = pick_ultra ? "ultraball" : "pokeball";
-            changed();
-            g_ui.play(Sfx::Tick);
-        }
-        y += row_h + gap;
-    }
-    // UI sounds / Animations
-    for (int which = 0; which < 2; which++) {
-        const int id = which == 0 ? kRowSounds : kRowAnims;
-        bool& value = which == 0 ? m_cfg.ui_sounds : m_cfg.animations;
-        const RectF r = row(y, tr(which == 0 ? Str::SetUiSounds : Str::SetAnimations), id);
+    auto changed = [&]() {
+        save_config();
+        apply_theme_and_sound_prefs();
+    };
+    auto set_message = [&](const String& s, bool ok) { settings_message(s, ok); };
+    auto onoff = [&](const RectF& r, bool value, Row id) { // a switch at the row's right; true when it flips
         const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
         text_right_center(value ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
         bool hit = toggle_switch(sw, value, focus(id));
-        if (focus(id) && (activate == id || adjust != 0)) hit = true;
-        if (hit) {
-            value = !value;
-            changed();
-            g_ui.play(Sfx::Tick);
-        }
-        y += row_h + gap;
-    }
-    // Volumes
-    {
-        const RectF r = row(y, tr(Str::SetAppVolume), kRowAppVolume);
-        const RectF sr{r.x + r.w - px(24 + 56 + 260), r.y, px(260), r.h};
-        text_right_center(Format(m_cfg.app_volume), 22, Vec2{r.x + r.w - px(24), r.center().y}, t.ink);
-        const bool was_drag = m_drag_app_volume;
-        int value = m_cfg.app_volume;
-        if (slider(sr, value, focus(kRowAppVolume), m_drag_app_volume)) set_app_volume(value);
-        if (focus(kRowAppVolume) && adjust != 0) {
-            set_app_volume(value + adjust * 5);
-            save_config();
-            g_ui.play(Sfx::Tick);
-        }
-        if (was_drag && !m_drag_app_volume) save_config();
-        if (m_drag_app_volume) m_set_sc.disarm();
-        y += row_h + gap;
-    }
-    // Saves folder: changing it moves the saves there
-    {
-        const RectF r = row(y, tr(Str::SetSavesFolder), kRowSaves);
-        const RectF f{r.x + px(200), r.center().y - px(26), r.w - px(200 + 24), px(52)};
-        text_field(f, u8(m_library->saves_folder()), m_edit == Edit::SavesFolder, m_edit_text, focus(kRowSaves));
-        if (clicked(f) || activate == kRowSaves) {
-            if (m_edit == Edit::SavesFolder) commit_edit();
-            else begin_edit(Edit::SavesFolder);
-        }
-        y += row_h + gap;
-    }
-    // ROMs folder: where the games are read from; Choose… opens the Windows folder picker
-    {
-        const RectF r = row(y, tr(Str::SetRomsFolder), kRowRoms);
-        const String choose = tr(Str::SetChoose);
-        const double bw = pill_width(choose, 20, 26);
-        const RectF cb{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)};
-        const double tx = r.x + px(200), tw = cb.x - px(16) - tx;
-        if (m_rv.scanning && m_rv.chosen)
-            text_fit(tr(Str::RomsLooking).replaced(U"{0}", Format(m_rv.seen)).replaced(U"{1}", Format(m_rv.total)), 20, 13,
-                     Vec2{tx, r.center().y}, tw, t.ink_muted);
-        else if (m_rv.folder.empty()) text_fit(tr(Str::RomsNotChosen), 20, 13, Vec2{tx, r.center().y}, tw, t.ink_muted);
-        else if (m_rv.missing)
-            text_fit(tr(Str::RomsFolderNotFound) + U": " + u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.warning_text);
-        else text_fit(u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.ink);
-        if (pill_button(cb, choose, ButtonKind::Secondary, focus(kRowRoms), true, 20) || activate == kRowRoms) pick_roms_folder();
-        y += row_h + gap;
-    }
-    // Game Boy Advance BIOS: the player's own, for a GameCube game's Game Boy Advance; found in the
-    // ROMs folder, or chosen here once
-    // The state on its own line under the name, wrapped so that all of it shows (a long path too).
-    {
-        using S = BiosLook::State;
-        const BiosLook& look = gba_bios_look();
-        String note;
-        ColorF ink = t.ink;
-        switch (look.state) {
-        case S::Chosen: note = fill_first(tr(Str::SetGbaBiosChosen), u8(m_cfg.gba_bios)); break;
-        case S::ChosenMissing: note = fill_first(tr(Str::SetGbaBiosMissing), u8(m_cfg.gba_bios)), ink = t.danger; break;
-        case S::ChosenWrong: note = fill_first(tr(Str::SetGbaBiosNotBios), u8(m_cfg.gba_bios)), ink = t.danger; break;
-        case S::Found: note = fill_first(tr(Str::SetGbaBiosFound), u8(look.found_path)); break;
-        case S::None: note = tr(Str::SetGbaBiosNone), ink = t.ink_muted; break;
-        }
-        const String choose = tr(Str::SetGbaBiosChoose);
-        const double bw = pill_width(choose, 20, 26);
-        const double nx = x0 + px(24), nw = col_w - px(24) - bw - px(24 + 16);
-        const double note_h = text_box_height(note, 18, nw);
-        const double h = std::max(row_h, px(20) + px(32) + px(6) + note_h + px(18));
-        const RectF r{x0, y, col_w, h};
-        mark(kRowBios, r);
-        if (m_opts.settings_walk && !m_set_named[(size_t)kRowBios]) {
-            m_set_named[(size_t)kRowBios] = true;
-            PV_LOG("settings row %d: %s", kRowBios, tr(Str::SetGbaBios).toUTF8().c_str());
-        }
-        RoundRect rr = r.rounded(px(18));
-        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
-        rr.draw(t.surface);
-        text_left_center(tr(Str::SetGbaBios), 24, Vec2{nx, r.y + px(20 + 16)}, t.ink);
-        const RectF nb{nx, r.y + px(20 + 32 + 6), nw, note_h + px(2)};
-        text_box(note, 18, nb, ink);
-        if (m_opts.data_dir) { // for the checks: the whole note, and in how many lines
-            const int lines = (int)std::lround(note_h / line_height(18));
-            const std::string said = "settings: Game Boy Advance BIOS note '" + note.toUTF8() + "' in " + std::to_string(lines) +
-                                     (lines == 1 ? " line" : " lines") + " under its name, " + std::to_string((int)nb.w) + " px wide";
-            if (said != m_bios_note_logged) PV_LOG("%s", (m_bios_note_logged = said).c_str());
-        }
-        const RectF cb{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)};
-        if (pill_button(cb, choose, ButtonKind::Secondary, focus(kRowBios), true, 20) || activate == kRowBios) choose_gba_bios();
-        y += h + gap;
-    }
-    // Game runtime: its status, and the page that manages it
-    {
-        const RectF r = row(y, tr(Str::SetGameRuntime), kRowRuntime);
-        const String open = tr(Str::SetOpen);
-        const RectF ob{r.x + r.w - px(24) - pill_width(open, 20, 26), r.center().y - px(26), pill_width(open, 20, 26), px(52)};
-        String state;
-        bool ok = false;
-        if (m_rt.state == app::RuntimeState::Busy || m_rt.state == app::RuntimeState::Paused)
-            state = U"{} %"_fmt(app::runtime_percent(m_rt));
-        else if (runtime_ready()) state = U"✓ " + u8(m_runtime->pins().version), ok = true;
-        else if (m_rt.installed_set > 0) state = tr(Str::RtPillDamaged);
-        else state = tr(Str::RtPillMissing);
-        const double sw = pill_width(state, 18, 18);
-        const RectF sp{ob.x - px(16) - sw, r.center().y - px(20), sw, px(40)};
-        sp.rounded(sp.h / 2).draw(with_alpha(ok ? t.success : t.warning, ok ? 0.14 : 0.16));
-        text_center(state, 18, sp.center(), ok ? t.success_text : t.warning_text);
-        if (pill_button(ob, open, ButtonKind::Secondary, focus(kRowRuntime), true, 20) || activate == kRowRuntime) {
-            g_ui.play(Sfx::Tick);
-            open_runtime_page();
-        }
-        y += row_h + gap;
-    }
-    // RetroAchievements: signed in or not; Open goes to its block on the Game runtime page
-    {
-        const RectF r = row(y, tr(Str::RaRow), kRowAchievements);
-        const String open = tr(Str::SetOpen);
-        const RectF ob{r.x + r.w - px(24) - pill_width(open, 20, 26), r.center().y - px(26), pill_width(open, 20, 26), px(52)};
-        const bool on = m_ra.has_value();
-        const bool refused = on && m_ra_refused; // the saved sign-in was not accepted: signed in again from the page
-        const String state = refused ? tr(Str::RaSignInAgain) : on ? U"✓ " + u8(m_ra->user) : tr(Str::RaPillOff);
-        const double sw = pill_width(state, 18, 18);
-        const RectF sp{ob.x - px(16) - sw, r.center().y - px(20), sw, px(40)};
-        sp.rounded(sp.h / 2).draw(refused ? with_alpha(t.warning, 0.16) : on ? with_alpha(t.success, 0.14) : with_alpha(t.ink_muted, 0.12));
-        text_center(state, 18, sp.center(), refused ? t.warning_text : on ? t.success_text : t.ink_muted);
-        if (pill_button(ob, open, ButtonKind::Secondary, focus(kRowAchievements), true, 20) || activate == kRowAchievements) {
-            g_ui.play(Sfx::Tick);
-            m_rt_at_ra = true;
-            m_rt_return_row = kRowAchievements;
-            open_runtime_page();
-        }
-        y += row_h + gap;
-        // The edit hint, and the licences of OpenSiv3D and the libraries it bundles (they open in the browser).
-        const String lic = tr(Str::Licences);
-        const RectF lb{x0 + col_w - pill_width(lic, 20, 28), y, pill_width(lic, 20, 28), px(52)};
-        text_fit(tr(Str::EditHint), 17, 13, Vec2{x0 + px(8), lb.center().y}, lb.x - x0 - px(24), t.ink_muted);
-        if (pill_button(lb, lic, ButtonKind::Secondary, false, true, 20)) LicenseManager::ShowInBrowser();
-        mark(-1, lb);
-    }
+        if (focus(id) && (act(id) || side(id) != 0)) hit = true;
+        return hit;
+    };
+    auto note = [&](const String& s) {
+        text(s, 17, Vec2{x + px(8), y - px(6)}, t.ink_muted);
+        y += px(st::kNoteH);
+    };
 
-    // --- Controls column
-    const double cx = x0 + col_w + px(64);
-    y = top + px(96);
-    text(tr(Str::SettingsControls), 26, Vec2{cx, y}, t.ink_muted);
-    y += px(46);
-    {
-        const RectF r{cx, y, col_w, row_h};
-        mark(kRowController, r);
-        RoundRect rr = r.rounded(px(18));
-        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
-        rr.draw(t.surface);
-        text_left_center(tr(Str::SetController), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
-        // Choices: Keyboard only, then every detected controller.
-        struct Choice {
-            String label;
-            int index;
-            app::ControllerKind kind;
-        };
-        std::vector<Choice> choices{{tr(Str::KeyboardOnly), -1, app::ControllerKind::XInput}};
-        for (auto& c : m_controllers) choices.push_back({c.name, c.index, c.kind});
-        int current = 0;
-        for (size_t i = 1; i < choices.size(); i++)
-            if (choices[i].index == m_cfg.controller.index && choices[i].kind == m_cfg.controller.kind) current = (int)i;
-        double chx = r.x + px(170);
-        const double avail = r.x + r.w - px(16) - chx;
-        const double each = std::min(px(230), (avail - px(8) * (choices.size() - 1)) / choices.size());
-        int pick = -1;
-        for (size_t i = 0; i < choices.size(); i++) {
-            const RectF c{chx, r.center().y - px(22), each, px(44)};
-            RoundRect cr = c.rounded(c.h / 2);
-            const bool on = (int)i == current;
-            const Feel f = feel(c);
-            const Transformer2D squeeze{press_squeeze(f, c.center())};
-            cr.draw(on ? t.accent : t.surface_alt);
-            draw_feel(cr, f, on);
-            text_fit(choices[i].label, 18, 12, Vec2{c.x + px(16), c.center().y}, c.w - px(32), on ? t.accent_ink : t.ink);
-            if (focus(kRowController) && on) focus_ring(cr);
-            if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
-            if (f.fired) pick = (int)i;
-            chx += each + px(8);
+    switch (cat) {
+    case st::Category::General: {
+        { // Profile name
+            const RectF r = row(y, tr(Str::SetProfileName), Row::ProfileName);
+            const RectF f{r.x + r.w - px(24 + 300), r.center().y - px(26), px(300), px(52)};
+            text_field(f, u8(m_cfg.profile_name), m_edit == Edit::ProfileName, m_edit_text, focus(Row::ProfileName));
+            if (clicked(f) || act(Row::ProfileName)) {
+                if (m_edit == Edit::ProfileName) {
+                    commit_settings_edit();
+                } else {
+                    m_edit = Edit::ProfileName;
+                    m_edit_text = u8(m_cfg.profile_name);
+                    m_set_nav.in_pane = true;
+                    m_set_nav.row = 0;
+                }
+            }
+            y += row_h + gap;
         }
-        if (focus(kRowController) && (adjust != 0 || activate == kRowController))
-            pick = (current + (adjust < 0 ? -1 : 1) + (int)choices.size()) % (int)choices.size();
-        if (pick >= 0 && pick != current) {
-            m_cfg.controller.index = choices[pick].index;
-            m_cfg.controller.kind = choices[pick].kind;
-            m_cfg.controller.name = pick == 0 ? std::string() : choices[pick].label.toUTF8();
-            save_config();
-            g_ui.play(Sfx::Tick);
+        { // Theme
+            const RectF r = row(y, tr(Str::SetTheme), Row::Theme);
+            const double cw = px(178), ch = px(48);
+            const RectF ultra{r.x + r.w - px(24) - cw, r.center().y - ch / 2, cw, ch};
+            const RectF poke{ultra.x - px(12) - cw, ultra.y, cw, ch};
+            const bool is_ultra = m_cfg.theme == "ultraball";
+            bool pick_poke = chip(poke, U"", !is_ultra, focus(Row::Theme) && !is_ultra);
+            ball_icon(Vec2{poke.x + px(26), poke.center().y}, px(11), ball::red);
+            text_left_center(tr(Str::ThemePokeBall), 20, Vec2{poke.x + px(44), poke.center().y}, !is_ultra ? t.accent_ink : t.ink);
+            bool pick_ultra = chip(ultra, U"", is_ultra, focus(Row::Theme) && is_ultra);
+            ultra_ball_icon(Vec2{ultra.x + px(26), ultra.center().y}, px(11));
+            text_left_center(tr(Str::ThemeUltraBall), 20, Vec2{ultra.x + px(44), ultra.center().y}, is_ultra ? t.accent_ink : t.ink);
+            if (focus(Row::Theme) && (side(Row::Theme) != 0 || act(Row::Theme))) (is_ultra ? pick_poke : pick_ultra) = true;
+            if ((pick_poke && is_ultra) || (pick_ultra && !is_ultra)) {
+                m_cfg.theme = pick_ultra ? "ultraball" : "pokeball";
+                changed();
+                g_ui.play(Sfx::Tick);
+            }
+            y += row_h + gap;
         }
-        y += row_h + gap;
-        if (m_controllers.empty()) {
-            text(tr(Str::SetNoControllers), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
-            y += px(24);
+        // UI sounds / Animations
+        for (int which = 0; which < 2; which++) {
+            const Row id = which == 0 ? Row::UiSounds : Row::Animations;
+            bool& value = which == 0 ? m_cfg.ui_sounds : m_cfg.animations;
+            const RectF r = row(y, tr(which == 0 ? Str::SetUiSounds : Str::SetAnimations), id);
+            if (onoff(r, value, id)) {
+                value = !value;
+                changed();
+                g_ui.play(Sfx::Tick);
+            }
+            y += row_h + gap;
         }
+        { // Volume
+            const RectF r = row(y, tr(Str::SetAppVolume), Row::AppVolume);
+            const RectF sr{r.x + r.w - px(24 + 56 + 260), r.y, px(260), r.h};
+            text_right_center(Format(m_cfg.app_volume), 22, Vec2{r.x + r.w - px(24), r.center().y}, t.ink);
+            const bool was_drag = m_drag_app_volume;
+            int value = m_cfg.app_volume;
+            if (slider(sr, value, focus(Row::AppVolume), m_drag_app_volume)) set_app_volume(value);
+            if (side(Row::AppVolume) != 0) {
+                set_app_volume(value + side(Row::AppVolume) * 5);
+                save_config();
+                g_ui.play(Sfx::Tick);
+            }
+            if (was_drag && !m_drag_app_volume) save_config();
+            if (m_drag_app_volume) m_set_sc.disarm();
+            y += row_h + gap;
+        }
+        { // The edit hint, and the licences of OpenSiv3D and the libraries it bundles (they open in the browser).
+            const String lic = tr(Str::Licences);
+            const RectF lb{x + w - pill_width(lic, 20, 28), y, pill_width(lic, 20, 28), px(52)};
+            text_fit(tr(Str::EditHint), 17, 13, Vec2{x + px(8), lb.center().y}, lb.x - x - px(24), t.ink_muted);
+            mark(Row::Licences, lb);
+            named(Row::Licences, lic);
+            if (pill_button(lb, lic, ButtonKind::Secondary, focus(Row::Licences), true, 20) || act(Row::Licences))
+                LicenseManager::ShowInBrowser();
+            y += px(52 + 12);
+        }
+        break;
     }
-    // Show controls on screen: the key caps on the running games' buttons
-    {
-        const RectF r{cx, y, col_w, row_h};
-        mark(kRowShowControls, r);
-        if (m_opts.settings_walk && !m_set_named[(size_t)kRowShowControls]) { // for the window check
-            m_set_named[(size_t)kRowShowControls] = true;
-            PV_LOG("settings row %d: %s", kRowShowControls, tr(Str::SetShowControls).toUTF8().c_str());
+    case st::Category::Display: {
+        { // Show controls on screen: the key caps on the running games' buttons
+            const RectF r = row(y, tr(Str::SetShowControls), Row::ShowControls);
+            if (onoff(r, m_cfg.show_controls, Row::ShowControls)) {
+                m_cfg.show_controls = !m_cfg.show_controls;
+                PV_LOG("show controls on screen: %s", m_cfg.show_controls ? "on" : "off");
+                changed();
+                g_ui.play(Sfx::Tick);
+            }
+            y += row_h + gap;
         }
-        RoundRect rr = r.rounded(px(18));
-        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
-        rr.draw(t.surface);
-        text_left_center(tr(Str::SetShowControls), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
-        const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
-        text_right_center(m_cfg.show_controls ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
-        bool hit = toggle_switch(sw, m_cfg.show_controls, focus(kRowShowControls));
-        if (focus(kRowShowControls) && (activate == kRowShowControls || adjust != 0)) hit = true;
-        if (hit) {
-            m_cfg.show_controls = !m_cfg.show_controls;
-            PV_LOG("show controls on screen: %s", m_cfg.show_controls ? "on" : "off");
-            changed();
-            g_ui.play(Sfx::Tick);
+        { // Fullscreen picture: a game shown alone at a whole multiple of its picture, or as large as fits
+            const RectF r = row(y, tr(Str::SetFullscreenPicture), Row::FullscreenPicture);
+            const double ch = px(48);
+            const double ww = std::max(px(120), text_width(tr(Str::FullscreenWhole), 20) + px(36));
+            const double fw = std::max(px(96), text_width(tr(Str::FullscreenFit), 20) + px(36));
+            const RectF whole{r.x + r.w - px(24) - ww, r.center().y - ch / 2, ww, ch};
+            const RectF fit{whole.x - px(12) - fw, whole.y, fw, ch};
+            const bool is_whole = m_cfg.fullscreen_whole;
+            bool pick_fit = chip(fit, tr(Str::FullscreenFit), !is_whole, focus(Row::FullscreenPicture) && !is_whole);
+            bool pick_whole = chip(whole, tr(Str::FullscreenWhole), is_whole, focus(Row::FullscreenPicture) && is_whole);
+            // Left: Fit, Right: Whole-number (as the chips stand); Enter or Space switches.
+            if (side(Row::FullscreenPicture) < 0) pick_fit = true;
+            if (side(Row::FullscreenPicture) > 0) pick_whole = true;
+            if (focus(Row::FullscreenPicture) && act(Row::FullscreenPicture)) (is_whole ? pick_fit : pick_whole) = true;
+            if ((pick_fit && is_whole) || (pick_whole && !is_whole)) {
+                set_fullscreen_whole(pick_whole, "Settings");
+                g_ui.play(Sfx::Tick);
+            }
+            y += row_h + gap;
+            note(tr(Str::SetFullscreenPictureNote));
         }
-        y += row_h + gap;
+        { // Super Game Boy border: Red and Blue on mGBA with the border, or the colours alone; games started from now on
+            y += gap;
+            const RectF r = row(y, tr(Str::SetSgbBorder), Row::SgbBorder);
+            const bool shown = m_cfg.sgb_border;
+            if (onoff(r, shown, Row::SgbBorder)) {
+                set_sgb_border(!shown, "Settings");
+                g_ui.play(Sfx::Tick);
+            }
+            y += row_h + gap;
+            note(tr(Str::SetSgbBorderNoteSwitch));
+        }
+        break;
     }
-    // Fullscreen picture: a game shown alone at a whole multiple of its picture, or as large as fits
-    {
-        const RectF r{cx, y, col_w, row_h};
-        mark(kRowFullscreen, r);
-        if (m_opts.settings_walk && !m_set_named[(size_t)kRowFullscreen]) { // for the window check
-            m_set_named[(size_t)kRowFullscreen] = true;
-            PV_LOG("settings row %d: %s", kRowFullscreen, tr(Str::SetFullscreenPicture).toUTF8().c_str());
+    case st::Category::Controls: {
+        app::ControllerKind pad_kind = app::ControllerKind::XInput;
+        int pad_index = -1;
+        if (m_cfg.controller.index >= 0) {
+            pad_kind = m_cfg.controller.kind;
+            pad_index = m_cfg.controller.index;
+        } else if (!m_controllers.empty()) {
+            pad_kind = m_controllers[0].kind;
+            pad_index = m_controllers[0].index;
         }
-        RoundRect rr = r.rounded(px(18));
-        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
-        rr.draw(t.surface);
-        text_left_center(tr(Str::SetFullscreenPicture), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
-        const double ch = px(48);
-        const double ww = std::max(px(120), text_width(tr(Str::FullscreenWhole), 20) + px(36));
-        const double fw = std::max(px(96), text_width(tr(Str::FullscreenFit), 20) + px(36));
-        const RectF whole{r.x + r.w - px(24) - ww, r.center().y - ch / 2, ww, ch};
-        const RectF fit{whole.x - px(12) - fw, whole.y, fw, ch};
-        const bool is_whole = m_cfg.fullscreen_whole;
-        bool pick_fit = chip(fit, tr(Str::FullscreenFit), !is_whole, focus(kRowFullscreen) && !is_whole);
-        bool pick_whole = chip(whole, tr(Str::FullscreenWhole), is_whole, focus(kRowFullscreen) && is_whole);
-        // Left: Fit, Right: Whole-number (as the chips stand); Enter or Space switches.
-        if (focus(kRowFullscreen)) {
-            if (adjust < 0) pick_fit = true;
-            if (adjust > 0) pick_whole = true;
-            if (activate == kRowFullscreen) (is_whole ? pick_fit : pick_whole) = true;
-        }
-        if ((pick_fit && is_whole) || (pick_whole && !is_whole)) {
-            set_fullscreen_whole(pick_whole, "Settings");
-            g_ui.play(Sfx::Tick);
-        }
-        y += row_h + gap;
-        text(tr(Str::SetFullscreenPictureNote), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
-        y += px(24);
-    }
-    // Super Game Boy border: Red and Blue on mGBA with the border, or the colours alone (the Game
-    // Boy's 160x144 picture); games started from now on
-    {
-        y += gap;
-        const RectF r{cx, y, col_w, row_h};
-        mark(kRowSgbBorder, r);
-        if (m_opts.settings_walk && !m_set_named[(size_t)kRowSgbBorder]) { // for the window check
-            m_set_named[(size_t)kRowSgbBorder] = true;
-            PV_LOG("settings row %d: %s", kRowSgbBorder, tr(Str::SetSgbBorder).toUTF8().c_str());
-        }
-        RoundRect rr = r.rounded(px(18));
-        rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
-        rr.draw(t.surface);
-        text_left_center(tr(Str::SetSgbBorder), 24, Vec2{r.x + px(24), r.center().y}, t.ink);
-        // On or off, as every other two-way setting: the switch.
-        const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
-        const bool shown = m_cfg.sgb_border;
-        text_right_center(shown ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
-        bool hit = toggle_switch(sw, shown, focus(kRowSgbBorder));
-        if (focus(kRowSgbBorder) && (activate == kRowSgbBorder || adjust != 0)) hit = true;
-        if (hit) {
-            set_sgb_border(!shown, "Settings");
-            g_ui.play(Sfx::Tick);
-        }
-        y += row_h + gap;
-        text(tr(Str::SetSgbBorderNoteSwitch), 17, Vec2{cx + px(8), y - px(6)}, t.ink_muted);
-        y += px(24);
-    }
-    // Mapping table
-    {
-        y += px(18);
-        const double c1 = cx + px(24), c2 = cx + px(200), c3 = cx + px(420), cell_w = px(200);
-        text(tr(Str::SetMapButton), 20, Vec2{c1, y}, t.ink_muted);
-        text(tr(Str::SetMapKeyboard), 20, Vec2{c2, y}, t.ink_muted);
-        text(tr(Str::SetMapController), 20, Vec2{c3, y}, t.ink_muted);
-        y += px(34);
-        const double mrow_h = px(52), mgap = px(8);
-        for (int i = 0; i < app::kGbButtonCount; i++) {
-            const int id = kRowMapFirst + i;
-            const RectF r{cx, y, col_w, mrow_h};
-            mark(id, r);
-            r.rounded(px(18)).draw(t.surface);
-            text_left_center(button_name(i), 22, Vec2{c1, r.center().y}, t.ink);
-            for (int col = 0; col < 2; col++) {
-                const RectF cell{col == 0 ? c2 : c3, r.y + px(5), cell_w, mrow_h - px(10)};
-                RoundRect cr = cell.rounded(cell.h / 2);
-                const bool cap = m_capture_row == i && m_capture_col == col;
-                const Feel f = feel(cell);
-                cr.draw(cap ? with_alpha(t.accent, 0.12) : t.surface_alt);
-                draw_feel(cr, f, false);
+        { // Controller: Keyboard only, then every detected controller
+            const RectF r = row(y, tr(Str::SetController), Row::Controller);
+            struct Choice {
                 String label;
-                if (cap) label = col == 0 ? tr(Str::SetPressKey) : tr(Str::SetPressButton);
-                else if (col == 0) label = key_label(m_cfg.bindings.key[i]);
-                else if (i >= 4 && m_cfg.bindings.pad(pad_kind)[i] == app::kNoBinding)
-                    label = tr(Str::DpadOrStick); // directions always come from the hat and stick too
-                else label = pad_label(pad_kind, m_cfg.bindings.pad(pad_kind)[i]);
-                text_fit(label, 20, 13, Vec2{cell.x + px(18), cell.center().y}, cell.w - px(36),
-                         cap ? t.accent_text : t.ink);
-                if (cap || (focus(id) && m_set_col == col)) focus_ring(cr);
+                int index;
+                app::ControllerKind kind;
+            };
+            std::vector<Choice> choices{{tr(Str::KeyboardOnly), -1, app::ControllerKind::XInput}};
+            for (auto& c : m_controllers) choices.push_back({c.name, c.index, c.kind});
+            int current = 0;
+            for (size_t i = 1; i < choices.size(); i++)
+                if (choices[i].index == m_cfg.controller.index && choices[i].kind == m_cfg.controller.kind) current = (int)i;
+            double chx = r.x + px(220);
+            const double avail = r.x + r.w - px(16) - chx;
+            const double each = std::min(px(230), (avail - px(8) * (choices.size() - 1)) / choices.size());
+            int pick = -1;
+            for (size_t i = 0; i < choices.size(); i++) {
+                const RectF c{chx, r.center().y - px(22), each, px(44)};
+                RoundRect cr = c.rounded(c.h / 2);
+                const bool on = (int)i == current;
+                const Feel f = feel(c);
+                const Transformer2D squeeze{press_squeeze(f, c.center())};
+                cr.draw(on ? t.accent : t.surface_alt);
+                draw_feel(cr, f, on);
+                text_fit(choices[i].label, 18, 12, Vec2{c.x + px(16), c.center().y}, c.w - px(32), on ? t.accent_ink : t.ink);
+                if (focus(Row::Controller) && on) focus_ring(cr);
                 if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
-                if (f.fired) start_capture(i, col);
+                if (f.fired) pick = (int)i;
+                chx += each + px(8);
             }
-            if (focus(id)) {
-                if (adjust != 0) m_set_col = adjust < 0 ? 0 : 1;
-                if (activate == id) start_capture(i, m_set_col);
+            if (focus(Row::Controller) && (side(Row::Controller) != 0 || act(Row::Controller)))
+                pick = (current + (side(Row::Controller) < 0 ? -1 : 1) + (int)choices.size()) % (int)choices.size();
+            if (pick >= 0 && pick != current) {
+                m_cfg.controller.index = choices[pick].index;
+                m_cfg.controller.kind = choices[pick].kind;
+                m_cfg.controller.name = pick == 0 ? std::string() : choices[pick].label.toUTF8();
+                save_config();
+                g_ui.play(Sfx::Tick);
             }
-            y += mrow_h + mgap;
+            y += row_h + gap;
+            if (m_controllers.empty()) note(tr(Str::SetNoControllers));
         }
+        { // The button table
+            const double c1 = x + px(24), c2 = x + px(220), c3 = x + px(220 + 240), cell_w = px(220);
+            y += px(st::kMapHeadH - 34);
+            text(tr(Str::SetMapButton), 20, Vec2{c1, y}, t.ink_muted);
+            text(tr(Str::SetMapKeyboard), 20, Vec2{c2, y}, t.ink_muted);
+            text(tr(Str::SetMapController), 20, Vec2{c3, y}, t.ink_muted);
+            y += px(34);
+            const double mrow_h = px(st::kMapRowH), mgap = px(st::kMapRowGap);
+            for (int i = 0; i < app::kGbButtonCount; i++) {
+                const Row id = (Row)((int)Row::Map0 + i);
+                const RectF r{x, y, w, mrow_h};
+                mark(id, r);
+                named(id, button_name(i));
+                r.rounded(px(18)).draw(t.surface);
+                text_left_center(button_name(i), 22, Vec2{c1, r.center().y}, t.ink);
+                for (int col = 0; col < 2; col++) {
+                    const RectF cell{col == 0 ? c2 : c3, r.y + px(5), cell_w, mrow_h - px(10)};
+                    RoundRect cr = cell.rounded(cell.h / 2);
+                    const bool cap = m_capture_row == i && m_capture_col == col;
+                    const Feel f = feel(cell);
+                    cr.draw(cap ? with_alpha(t.accent, 0.12) : t.surface_alt);
+                    draw_feel(cr, f, false);
+                    String label;
+                    if (cap) label = col == 0 ? tr(Str::SetPressKey) : tr(Str::SetPressButton);
+                    else if (col == 0) label = key_label(m_cfg.bindings.key[i]);
+                    else if (i >= 4 && m_cfg.bindings.pad(pad_kind)[i] == app::kNoBinding)
+                        label = tr(Str::DpadOrStick); // directions always come from the hat and stick too
+                    else label = pad_label(pad_kind, m_cfg.bindings.pad(pad_kind)[i]);
+                    text_fit(label, 20, 13, Vec2{cell.x + px(18), cell.center().y}, cell.w - px(36), cap ? t.accent_text : t.ink);
+                    if (cap || (focus(id) && m_set_col == col)) focus_ring(cr);
+                    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+                    if (f.fired && !editing) {
+                        if (col == 1 && pad_index < 0) set_message(tr(Str::BindChooseController), false);
+                        else {
+                            m_capture_row = i, m_capture_col = col, m_set_col = col, m_set_message_t = -1;
+                            m_set_nav.in_pane = true, m_set_nav.row = 1 + i;
+                            m_capture_armed_frame = Scene::FrameCount();
+                            g_ui.play(Sfx::Tick);
+                        }
+                    }
+                }
+                if (focus(id)) {
+                    if (side(id) != 0) m_set_col = side(id) < 0 ? 0 : 1;
+                    if (act(id)) {
+                        if (m_set_col == 1 && pad_index < 0) set_message(tr(Str::BindChooseController), false);
+                        else {
+                            m_capture_row = i, m_capture_col = m_set_col, m_set_message_t = -1;
+                            m_capture_armed_frame = Scene::FrameCount();
+                            g_ui.play(Sfx::Tick);
+                        }
+                    }
+                }
+                y += mrow_h + mgap;
+            }
+        }
+        { // Reset to the defaults
+            y += px(10);
+            const String reset = tr(Str::SetResetDefaults);
+            const RectF rb{x, y, pill_width(reset, 22, 32), px(56)};
+            mark(Row::ResetButtons, rb);
+            named(Row::ResetButtons, reset);
+            if (pill_button(rb, reset, ButtonKind::Secondary, focus(Row::ResetButtons), true, 22) || act(Row::ResetButtons)) {
+                m_cfg.bindings = app::default_bindings();
+                save_config();
+                set_message(tr(Str::SetSaved), true);
+                g_ui.play(Sfx::Tick);
+            }
+            // The message beside it (the button table's).
+            if (m_set_message_cat == cat && m_set_message_t >= 0 && m_set_message_t < 4.0)
+                text_box(m_set_message, 20, RectF{rb.x + rb.w + px(20), rb.y + px(4), w - rb.w - px(20), px(56)},
+                         m_set_message_ok ? t.success_text : t.warning_text);
+            y += px(56);
+        }
+        return y;
     }
-    // Reset + message
-    {
-        y += px(10);
-        const String reset = tr(Str::SetResetDefaults);
-        const RectF rb{cx, y, pill_width(reset, 22, 32), px(56)};
-        mark(kRowReset, rb);
-        if (pill_button(rb, reset, ButtonKind::Secondary, focus(kRowReset), true, 22) || activate == kRowReset) {
-            m_cfg.bindings = app::default_bindings();
-            save_config();
-            message(tr(Str::SetSaved), true);
-            g_ui.play(Sfx::Tick);
+    case st::Category::Folders: {
+        { // Saves folder: changing it moves the saves there
+            const RectF r = row(y, tr(Str::SetSavesFolder), Row::SavesFolder);
+            const RectF f{r.x + px(200), r.center().y - px(26), r.w - px(200 + 24), px(52)};
+            text_field(f, u8(m_library->saves_folder()), m_edit == Edit::SavesFolder, m_edit_text, focus(Row::SavesFolder));
+            if ((clicked(f) || act(Row::SavesFolder)) && m_edit == Edit::SavesFolder) {
+                commit_settings_edit();
+            } else if (clicked(f) || act(Row::SavesFolder)) {
+                m_edit = Edit::SavesFolder;
+                m_edit_text = u8(m_library->saves_folder());
+                m_set_nav.in_pane = true;
+                m_set_nav.row = 0;
+            }
+            y += row_h + gap;
         }
-        if (m_set_message_t >= 0 && m_set_message_t < 4.0) {
-            text_box(m_set_message, 20, RectF{rb.x + rb.w + px(20), rb.y + px(4), col_w - rb.w - px(20), px(56)},
-                     m_set_message_ok ? t.success_text : t.warning_text);
+        { // ROMs folder: where the games are read from; Choose… opens the Windows folder picker
+            const RectF r = row(y, tr(Str::SetRomsFolder), Row::RomsFolder);
+            const String choose = tr(Str::SetChoose);
+            const double bw = pill_width(choose, 20, 26);
+            const RectF cb{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)};
+            const double tx = r.x + px(200), tw = cb.x - px(16) - tx;
+            if (m_rv.scanning && m_rv.chosen)
+                text_fit(tr(Str::RomsLooking).replaced(U"{0}", Format(m_rv.seen)).replaced(U"{1}", Format(m_rv.total)), 20, 13,
+                         Vec2{tx, r.center().y}, tw, t.ink_muted);
+            else if (m_rv.folder.empty()) text_fit(tr(Str::RomsNotChosen), 20, 13, Vec2{tx, r.center().y}, tw, t.ink_muted);
+            else if (m_rv.missing)
+                text_fit(tr(Str::RomsFolderNotFound) + U": " + u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.warning_text);
+            else text_fit(u8(m_rv.folder), 20, 13, Vec2{tx, r.center().y}, tw, t.ink);
+            if (pill_button(cb, choose, ButtonKind::Secondary, focus(Row::RomsFolder), true, 20) || act(Row::RomsFolder)) pick_roms_folder();
+            y += row_h + gap;
         }
+        break;
     }
-    Graphics2D::SetScissorRect(old_clip);
-    m_set_content_h = bottom + 40;
-    edge_fades(area, Axis::Y, m_set_sc.offset(), m_set_sc.s.max(), t.bg);
-
-    // Test option --settings-walk: the focus goes through every row; host.log says whether each
-    // one was fully visible once the page had brought it into view.
-    if (m_opts.settings_walk) {
-        m_set_walk_t += g_ui.dt;
-        if (m_set_walk_t >= 0.4) {
-            m_set_walk_t = 0;
-            const auto [a, b] = m_set_spans[m_set_focus];
-            const double shown_top = m_set_sc.offset(), shown_bottom = shown_top + view_h;
-            const bool whole = a >= shown_top - 0.5 && b <= shown_bottom + 0.5;
-            PV_LOG("settings walk %dx%d row %d %s (%.0f-%.0f in %.0f-%.0f)", page_w(), page_h(), m_set_focus,
-                   whole ? "fully visible" : "cut off", a, b, shown_top, shown_bottom);
-            m_set_focus = (m_set_focus + 1) % kRowCount;
-            m_zone = Zone::Content;
-        }
+    default: break;
     }
+    // The message (a name or a folder refused, or saved) under the rows of the category it is about.
+    if (m_set_message_cat == cat && m_set_message_t >= 0 && m_set_message_t < 4.0) {
+        text_box(m_set_message, 20, RectF{x + px(8), y, w - px(16), px(56)}, m_set_message_ok ? t.success_text : t.warning_text);
+        y += px(56);
+    }
+    return y;
 }
 
 } // namespace pv::ui

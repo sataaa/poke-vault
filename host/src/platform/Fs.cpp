@@ -1,6 +1,7 @@
 #include "Fs.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -28,12 +29,21 @@ std::string read_text(const fs::path& p) {
     return ss.str();
 }
 
+namespace {
+std::atomic<uint64_t> g_reads{0}, g_read_bytes{0};
+}
+
 std::vector<uint8_t> read_bytes(const fs::path& p, bool* ok) {
     std::ifstream f(p, std::ios::binary);
     if (ok) *ok = (bool)f;
     if (!f) return {};
-    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> out((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    g_reads++;
+    g_read_bytes += out.size();
+    return out;
 }
+
+ReadCount read_count() { return ReadCount{g_reads.load(), g_read_bytes.load()}; }
 
 bool read_tail(const fs::path& p, uint64_t max, std::vector<uint8_t>* out) {
     out->clear();
