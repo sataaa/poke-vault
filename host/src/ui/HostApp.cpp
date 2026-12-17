@@ -475,6 +475,7 @@ void HostApp::load_catalogue() {
     for (const app::LeftOutGame& g : read.left_out) PV_LOG("catalogue: %s is left out: %s", g.id.c_str(), g.reason.c_str());
     for (const app::LeftOutGame& g : read.notes) PV_LOG("catalogue: %s: %s", g.id.c_str(), g.reason.c_str());
     m_catalog = std::move(read.games);
+    m_dex_data.set_roster(app::dex::roster(m_catalog)); // the games whose saves the Pokédex reads
     app::use_game_definitions(m_catalog);
     m_consoles = app::parse_consoles(catalog_text);
     {
@@ -934,6 +935,18 @@ void HostApp::run_then_open(bool setup) {
         // A shelf tab picked, as a click on it does (shelf-all, shelf-gb, shelf-gbc, shelf-gba, shelf-n64, shelf-gc).
         set_shelf(app::clean_shelf_id(tab.substr(6)), "--then-open");
         PV_LOG("--then-open %s: shelf %s shown", tab.c_str(), m_shelf_shown.c_str());
+    } else if (test && tab == "wait-scan") {
+        // The rest of the list waits until the first ROMs folder scan has ended (and the shelf and the
+        // Pokédex pictures followed it): looked at again every half second, for 60 s.
+        if (tab != m_shelf_wait_token) m_shelf_wait_token = tab, m_shelf_wait_tries = 0;
+        if (m_roms && (m_rv.scanning || m_rv_rev <= 1) && ++m_shelf_wait_tries < 120) {
+            m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+            m_opts.then_open_at = g_ui.clock + 0.5;
+        } else {
+            m_shelf_wait_tries = 0;
+            m_shelf_wait_token.clear();
+            PV_LOG("--then-open wait-scan: the ROMs folder scan has ended, %zu cartridge(s) on the shelf", m_games.size());
+        }
     } else if (test && tab.rfind("wait-shelf-", 0) == 0) {
         // The rest of the list waits until the shelf holds that many cartridges (the checks change the
         // ROMs folder meanwhile): looked at again every half second, for 60 s.
@@ -1328,6 +1341,12 @@ void HostApp::run_then_open(bool setup) {
         m_opts.then_open_at = g_ui.clock + 3.0;
     } else if (tab == "pokedex-open" && m_opts.mute && m_opts.data_dir) open_dex(); // stays open
     else if (tab == "pokedex-close" && m_opts.mute && m_opts.data_dir) close_dex();
+    else if (tab == "pokedex-end" && m_opts.mute && m_opts.data_dir && m_dex_open) {
+        // As End in the list: the last species focused and in view.
+        m_dex_focus = DexFocus::List;
+        move_dex_cursor((int)m_dex_data.list().size() - 1);
+        PV_LOG("--then-open pokedex-end: the list's last species focused");
+    }
     else if (tab.rfind("wait-", 0) == 0 && tab != "wait-runtime") {
         char* end = nullptr;
         const double s = std::strtod(tab.c_str() + 5, &end);
@@ -1855,7 +1874,8 @@ void HostApp::handle_global_keys() {
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
         } else if (m_dex_open) {
-            close_dex();
+            if (m_dexv.card) close_dex_card(); // the species card first, then the Pokédex
+            else close_dex();
         } else if (m_menu_open) {
             close_handheld_menu();
         } else if (m_cable_menu != 0) {
@@ -1891,10 +1911,15 @@ void HostApp::handle_global_keys() {
         if ((KeyZ.down() && KeyControl.pressed() && !KeyAlt.pressed()) || pad_pressed(app::nav::Button::Undo)) undo_last();
     }
     if (m_modal != Modal::None || editing || m_volume_serial) return;
-    // LB / RB: the tabs (in the Pokédex, its filters); Menu: the tabs, as Esc on a page.
+    // LB / RB: the tabs (in the Pokédex, its generations); Menu: the tabs, as Esc on a page.
     const int tab_step = pad_pressed(app::nav::Button::TabNext) - pad_pressed(app::nav::Button::TabPrev);
     if (m_dex_open) {
-        if (tab_step) set_dex_filter((app::dex::Filter)std::clamp((int)m_dex_filter + tab_step, 0, 2));
+        if (tab_step && !m_dexv.card) {
+            // Between the generations; with one, between the filters as before. Nothing at an end.
+            const auto key = app::dex::generation_key(m_dexv.sections, m_dexv.lit, m_dex_data.filter(), tab_step);
+            if (key.section >= 0) jump_dex_section(key.section, tab_step > 0 ? "RB" : "LB");
+            else if (key.filter >= 0) set_dex_filter((app::dex::Filter)key.filter);
+        }
         if (pad_pressed(app::nav::Button::Menu)) close_dex();
         handle_dex_keys();
         return;

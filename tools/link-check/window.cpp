@@ -54,7 +54,12 @@
 //                shows exactly that catch, not saved yet, with its pop; no read while it is minimised, and at
 //                most one every 2 s while open. Turned off, Red's stored save still lacks Pikachu. With
 //                --gen2-saves DIR (gold_cable.sav and crystal_cable.sav, as link-check cable leaves them) the
-//                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060
+//                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060. With --gen3-saves DIR
+//                first the National Pokédex (scene national, no game running): a copy of emerald\emerald-center.srm
+//                owning No.252 and No.386 in Emerald's cartridge, every game of --roms on the shelf: 386 species
+//                with Emerald's pictures, RB jumps to Johto and Hoenn (lit), A opens No.252's card, B closes it,
+//                the list's end shows No.386; pictures at 1280x720 and 1910x800 (more columns). --scenes
+//                national,red,gen2 runs only those
 //   frame        the app's own title strip (--save-a, --runtime-dir, --roms): what the window answers at each point
 //                (strip, top edge and corners, the system's edges, the three buttons, the page), restored and
 //                maximised; a window asked to be smaller than the smallest; the maximised inside equal to the
@@ -1845,6 +1850,15 @@ private:
 
     void dex() {
         m_own_appdata = true;
+        auto scene = [&](const char* what) { return o.scenes.empty() || ("," + o.scenes + ",").find("," + std::string(what) + ",") != std::string::npos; };
+        if (scene("national")) {
+            if (o.gen3_saves.empty()) say("  the National Pokédex NOT CHECKED (no --gen3-saves)");
+            else dex_national();
+        }
+        if (!scene("red") && !scene("gen2")) {
+            say("PASS window dex: the National Pokédex");
+            return;
+        }
         dex_pass("red", {{"pokered", o.save_a}}, {"pokeblue"}, 15);
         if (o.gen2_saves.empty()) {
             say("  Gold and Crystal NOT CHECKED (no --gen2-saves)");
@@ -1854,6 +1868,90 @@ private:
         dex_pass("gen2", {{"pokegold", o.gen2_saves / "gold_cable.sav"}, {"pokecrystal", o.gen2_saves / "crystal_cable.sav"}}, {},
                  15);
         say("PASS window dex: Red and Blue, Gold and Crystal");
+    }
+
+    // The National Pokédex with no game running: Emerald's save owning No.252 and No.386 (set in a copy,
+    // in both copies of the save's trainer section, resealed), every game of the ROMs folder installed.
+    void dex_national() {
+        fresh_profile(true);
+        const std::vector<uint8_t> raw = read_file(o.gen3_saves / "emerald" / "emerald-center.srm");
+        std::vector<uint8_t> sram, footer;
+        require(app::gen3::split(raw, &sram, &footer) && app::gen3::detect(sram) == app::gen3::Layout::Emerald,
+                "emerald-center.srm is not an Emerald save");
+        const int before = app::gen3::owned_count(sram);
+        for (size_t at = 0; at < app::gen3::kFlashSize; at += app::gen3::kSectorSize) {
+            uint8_t* sec = &sram[at];
+            const int id = sec[0xFF4] | sec[0xFF5] << 8;
+            const uint32_t sig = sec[0xFF8] | sec[0xFF9] << 8 | sec[0xFFA] << 16 | (uint32_t)sec[0xFFB] << 24;
+            if (id != 0 || sig != app::gen3::kSectorSignature) continue;
+            for (int n : {252, 386}) sec[0x28 + (n - 1) / 8] |= (uint8_t)(1 << ((n - 1) % 8));
+            const uint16_t sum = app::gen3::sector_checksum(sec, app::gen3::sector_size(app::gen3::Layout::Emerald, 0));
+            sec[0xFF6] = (uint8_t)sum;
+            sec[0xFF7] = (uint8_t)(sum >> 8);
+        }
+        app::gen1::Info info;
+        require(app::gen3::parse(sram, &info) && info.owned[251] && info.owned[385], "the edited copy does not own No.252 and No.386");
+        const int owned = (int)info.owned.count();
+        say("  Emerald's save: owned %d, %d after the edit (No.252 and No.386)", before, owned);
+        sram.insert(sram.end(), footer.begin(), footer.end());
+        const fs::path copy = o.data / "emerald-national.srm";
+        std::string werr;
+        require(platform::write_file_atomic(copy, sram.data(), sram.size(), &werr), "cannot write the edited copy: " + werr);
+        {
+            const auto text = read_file(o.app / "games.json");
+            std::string err;
+            const auto catalog = app::parse_games_json(std::string(text.begin(), text.end()), &err);
+            app::InstalledGame em;
+            for (const auto& g : catalog)
+                if (g.id == "pokeemerald") em.game = g;
+            require(em.game.id == "pokeemerald", "games.json has no Emerald");
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed({em});
+            std::string id;
+            require(library.import_save("pokeemerald", copy, &id, &err) == app::SaveEdit::Ok, "cannot import the Emerald save: " + err);
+            if (library.cartridge_save("pokeemerald") != id) library.swap("pokeemerald", id);
+        }
+        // The ROMs folder is scanned first (a fresh data folder hashes every ROM): the steps wait for it.
+        HWND w = start(L" --mute --then-open wait-scan,pokedex-open,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-3,pad-1-a,wait-3,pad-1-b,wait-1,"
+                       L"pokedex-end,wait-4,pokedex-close");
+        resize_client(w, 1280, 720);
+        const std::string loaded = wait_log("Pokedex: 386 pictures from pokeemerald", 60);
+        (void)loaded;
+        wait_log("Pokedex view: ", 30);
+        // Kanto first, then RB: Johto, RB: Hoenn.
+        wait_log("Pokedex: jumped to Johto (No.152 Chikorita) by RB", 30);
+        wait_log("Pokedex: jumped to Hoenn (No.252 Treecko) by RB", 10);
+        wait_log("Pokedex: Hoenn in view", 5);
+        Sleep(1200);
+        require(capture(w, "dex-national-hoenn-1280"), "cannot capture the Pokédex at Hoenn");
+        const std::string card = wait_log("Pokedex: card No.252 Treecko by Enter, in 1 save(s), with its picture", 10);
+        (void)card;
+        Sleep(800);
+        require(capture(w, "dex-national-card-252"), "cannot capture the card");
+        wait_log("--then-open pokedex-end: the list's last species focused", 10);
+        Sleep(1500);
+        const std::string end = log_after("--then-open pokedex-end");
+        require(end.find("to No.386 in view") != std::string::npos, "the list's end is not in view after End");
+        require(capture(w, "dex-national-end-1280"), "cannot capture the list's end");
+        // Wider: more columns.
+        resize_client(w, 1910, 800);
+        Sleep(1500);
+        require(capture(w, "dex-national-end-1910x800"), "cannot capture the Pokédex at 1910x800");
+        const std::string wide = log_after("--then-open pokedex-end");
+        const size_t cols_at = wide.rfind("Pokedex view: ");
+        require(cols_at != std::string::npos, "no view line at 1910x800");
+        const int cols_wide = std::atoi(wide.c_str() + cols_at + 14);
+        const size_t first_view = text_of(paths.host_log()).find("Pokedex view: ");
+        const int cols_first = std::atoi(text_of(paths.host_log()).c_str() + first_view + 14);
+        require(cols_wide > cols_first, "the columns did not follow the width (" + std::to_string(cols_first) + " and " +
+                                            std::to_string(cols_wide) + ")");
+        const std::string all = text_of(paths.host_log());
+        require(all.find("386 species, pictures from pokeemerald") != std::string::npos, "the Pokédex is not 386 long with Emerald's pictures");
+        say("  National Pokédex: 386 species, Emerald's pictures; RB to Johto and Hoenn, No.252's card, No.386 at the end; %d columns at "
+            "1280x720, %d at 1910x800",
+            cols_first, cols_wide);
+        close_normally(w, 45);
     }
 
     // One start: the `played` games hold their saves and are played to them, the `blank` ones stay at
@@ -1929,7 +2027,7 @@ private:
             players.emplace_back([&, game = game, seed = seed++] {
                 try {
                     linkplay::RuntimePad pad(*ch[game]);
-                    if (app::dex::game_slot(game) >= app::dex::kFirstGen2Slot) linkplay::Gen2Player(pad, game, seed).boot();
+                    if (app::dex::generation_of_game(game)->number == 2) linkplay::Gen2Player(pad, game, seed).boot();
                     else linkplay::Player(pad, game, seed).boot();
                 } catch (const std::exception& e) {
                     errors[game] = e.what();
@@ -1947,7 +2045,7 @@ private:
             const uint32_t flags = game == "pokecrystal" ? 0xDE99
                                    : game == "pokegold" || game == "pokesilver" ? 0xDBE4
                                    : game == "pokeyellow" ? 0xD2F6 : 0xD2F7;
-            const uint32_t bytes = app::dex::game_slot(game) >= app::dex::kFirstGen2Slot ? 32 : 19;
+            const uint32_t bytes = app::dex::generation_of_game(game)->number == 2 ? 32 : 19;
             std::vector<uint8_t> now;
             require(ch[game]->read(flags, bytes, &now), game + ": cannot read its owned flags");
             require(app::gen1::read_owned(now.data(), bytes == 19 ? 151 : 251) == owned_before[game],

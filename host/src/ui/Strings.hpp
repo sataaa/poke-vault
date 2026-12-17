@@ -271,13 +271,6 @@ enum class Str : int {
     DexFilterAll,
     DexFilterOwned,
     DexFilterMissing,
-    DexLegend,
-    DexGameRed, // the six games in the order of app::dex::kGameIds
-    DexGameBlue,
-    DexGameYellow,
-    DexGameGold,
-    DexGameSilver,
-    DexGameCrystal,
     DexNumber,
     DexNoneOwned,
     DexNoneMissing,
@@ -793,6 +786,19 @@ enum class Str : int {
     PlayNoAchievementsVersion,
     LinkSameGame,
     GbOtherFamily,
+    DexKanto, // the generations' regions, in the order of app::dex::generations()
+    DexJohto,
+    DexHoenn,
+    DexSectionChip,
+    DexJumpTip,
+    DexInOneSave,
+    DexInSaves,
+    DexPictureFrom,
+    DexCardSaves,
+    DexCardNone,
+    DexCardMore,
+    HintGeneration,
+    DexUnknownName,
     Count
 };
 

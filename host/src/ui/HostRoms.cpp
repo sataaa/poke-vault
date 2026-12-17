@@ -173,14 +173,13 @@ void HostApp::rebuild_games() {
         m_selected = m_on_shelf.empty() ? 0 : m_on_shelf.front();
         m_shelf_snap = true;
     }
-    m_dex_rev = 0; // the Pokédex's size follows the games
+    m_dex_data.invalidate(); // the Pokédex's size follows the games
     PV_LOG("shelf: %zu cartridge(s) from %s", m_games.size(), m_rv.folder.empty() ? "no ROMs folder" : m_rv.folder.c_str());
     log_held_games();
     // The Transfer Pak picker lists cartridges by their place: listed again from the new games (one
     // whose cartridge left is taken out, and the picker says so).
     if (m_modal == Modal::TransferPak) refresh_pak();
-    const auto sources = app::dex::picture_sources(m_games);
-    if (!sources.empty() && sources[0].game.id != m_dex_source) load_dex_pictures();
+    if (app::dex::pictures_stale(m_games, m_dexv.last_read)) load_dex_pictures();
 }
 
 // host.log, after the games changed: what the open dialog or a waiting start holds, and whether that

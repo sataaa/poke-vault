@@ -145,6 +145,7 @@ const char* hint_label_name(HintLabel l) {
     case HintLabel::TypeJump: return "Type to jump";
     case HintLabel::Section: return "Section";
     case HintLabel::OpenGame: return "Open game";
+    case HintLabel::Generation: return "Generation";
     default: return "?";
     }
 }
@@ -185,7 +186,9 @@ std::vector<HintItem> hint_items(const HintPage& p) {
         return h;
     }
     if (p.dex) {
-        h = {{Button::TabNext, HintLabel::Filter}, {Button::Back, HintLabel::Close}};
+        if (p.dex_sections) h.push_back({Button::TabNext, HintLabel::Generation});
+        h.push_back({Button::Confirm, HintLabel::Choose});
+        h.push_back({Button::Back, HintLabel::Close});
     } else if (p.shelf && p.shelves) {
         h = {{Button::Confirm, HintLabel::Choose}, {Button::TabNext, HintLabel::Shelves}, {Button::Menu, HintLabel::Tabs}};
     } else {

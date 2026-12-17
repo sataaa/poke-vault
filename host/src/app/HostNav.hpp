@@ -81,7 +81,7 @@ uint32_t dialog_gb_buttons(uint32_t nav);
 // The achievements panel: Expand (Enter), Show (LB/RB), Sort (X), Refresh (Y), Shelf (Right, docked),
 // Achievements (Ctrl+A / View: open or close it), TypeJump (letters: no button).
 enum class HintLabel { Play, Choose, Back, Close, Tabs, Menu, Manage, Filter, Undo, Scroll, Shelves, ChangeTab, ChooseGame, ToGame,
-                       Expand, Show, Sort, Refresh, Shelf, Achievements, TypeJump, Section, OpenGame, Count };
+                       Expand, Show, Sort, Refresh, Shelf, Achievements, TypeJump, Section, OpenGame, Generation, Count };
 const char* hint_label_name(HintLabel l); // for host.log
 struct HintItem {
     Button button; // its key (Confirm: Enter, Back and Menu: Esc, Undo: Ctrl+Z, Down: Down, Count: F1-F4, others none) or printed button
@@ -91,7 +91,8 @@ struct HintPage {
     bool onboarding = false, transfer_pak = false; // no bar (the picker has its own guide)
     bool modal = false;  // a dialog is open
     bool scroll = false; // ... and its keys are on a list that Up/Down scroll
-    bool dex = false;    // the Pokédex is open
+    bool dex = false;    // the Pokédex is open: Enter chooses (a species opens its card), Esc closes
+    bool dex_sections = false; // ... with more than one generation: LB/RB (Tab) jump between them
     bool stage = false;  // games run and the stage is shown: no bar while a game has the keys
     bool row = false;    // ... the keys on the top row's shelves: Choose, LB/RB Shelves, Menu (the pages)
     bool host_keys = false; // ... the host has the keys (the tabs, the top row): F1-F4 a game, Esc back to it

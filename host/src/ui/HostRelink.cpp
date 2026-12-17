@@ -192,8 +192,7 @@ bool HostApp::relaunch(Handheld& h) {
     h.ra_times_asked = false;
     h.ra_test_loaded = 0;
     h.ra_test_user.clear();
-    h.dex_read_seq = 0;
-    h.dex_live.reset();
+    if (h.session) m_dex_data.forget(h.session->instance_id()); // the new session says what it owns afresh
     h.log_seq = 0;
     h.log_time = -1;
     h.booting_logged = false;
