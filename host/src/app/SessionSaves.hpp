@@ -19,6 +19,10 @@ struct SetAside {
 // Before reusing a slot, preserve any runtime save missed by stale-lock recovery.
 bool clear_session_slot(SaveLibrary& library, const std::string& game, const std::string& instance, std::string* err);
 
+// At start, before any game runs: every session folder a previous run left (the app was killed or
+// crashed) is cleared as its slot would be, its runtime saves set aside first. Returns how many went.
+int clear_leftover_sessions(SaveLibrary& library);
+
 class SessionSaves {
 public:
     enum class Open {

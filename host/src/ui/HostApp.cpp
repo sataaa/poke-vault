@@ -7,6 +7,7 @@
 #include "../app/Catalogue.hpp"
 #include "../app/InputMap.hpp"
 #include "../app/Stage.hpp"
+#include "../app/SessionSaves.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "../platform/Win32Util.hpp"
@@ -379,6 +380,7 @@ void HostApp::init() {
     err.clear();
     auto quarantined = m_library->load(&err);
     if (!err.empty()) PV_LOG("%s", err.c_str());
+    app::clear_leftover_sessions(*m_library); // no game runs yet: what a killed run left goes now
     load_games();
     load_dex_pictures();
     // The themes: the app's folders, then the player's (a theme there is data only, checked before use).

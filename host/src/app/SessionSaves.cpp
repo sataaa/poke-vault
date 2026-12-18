@@ -123,6 +123,30 @@ bool clear_session_slot(SaveLibrary& library, const std::string& game, const std
     return true;
 }
 
+int clear_leftover_sessions(SaveLibrary& library) {
+    const fs::path root = library.paths().sessions();
+    std::error_code ec;
+    std::vector<std::string> slots;
+    for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::error_code e;
+        if (it->is_directory(e)) slots.push_back(platform::path_utf8(it->path().filename()));
+    }
+    int cleared = 0;
+    for (const std::string& instance : slots) {
+        // A slot is named <game>-<n>; anything else is not the app's to remove.
+        const size_t dash = instance.rfind('-');
+        if (dash == std::string::npos || dash == 0 || dash + 1 == instance.size() ||
+            instance.find_first_not_of("0123456789", dash + 1) != std::string::npos)
+            continue;
+        std::string err;
+        if (clear_session_slot(library, instance.substr(0, dash), instance, &err)) {
+            PV_LOG("[%s] session folder left by an earlier run: cleared", instance.c_str());
+            cleared++;
+        }
+    }
+    return cleared;
+}
+
 SessionSaves::Open SessionSaves::open() {
     // One save or several: a game starts only once its locks are in library.json. Without them a
     // host that ended early would not find the working copies again.

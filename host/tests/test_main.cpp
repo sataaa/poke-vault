@@ -776,6 +776,28 @@ static void test_orphan_runtime_save() {
     CHECK(platform::read_text(lib.canonical_path("pokered")) == "OLD");
 }
 
+static void test_leftover_sessions_at_start() {
+    // A killed run left two slots: one with a copy the stale lock missed, one with only its config.
+    app::DataPaths paths{fresh_dir("leftover-sessions")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    write_file(lib.canonical_path("pokered"), "OLD");
+    write_file(paths.sessions() / "pokered-1" / "saves" / "Red Version.srm", "NEW");
+    write_file(paths.sessions() / "pokeblue-2" / "retroarch.cfg", "cfg");
+    write_file(paths.sessions() / "notes" / "keep.txt", "not a slot");
+    CHECK(app::clear_leftover_sessions(lib) == 2);
+    CHECK(!fs::exists(paths.sessions() / "pokered-1"));
+    CHECK(!fs::exists(paths.sessions() / "pokeblue-2"));
+    CHECK(fs::exists(paths.sessions() / "notes" / "keep.txt"));
+    auto copies = lib.list_quarantined("pokered");
+    CHECK(copies.size() == 1);
+    if (!copies.empty()) CHECK(platform::read_text(copies.front().file) == "NEW");
+    CHECK(platform::read_text(lib.canonical_path("pokered")) == "OLD");
+    CHECK(app::clear_leftover_sessions(lib) == 0);
+}
+
 static void test_move_saves() {
     app::DataPaths paths{fresh_dir("data-move")};
     app::SaveLibrary lib(paths);
@@ -5893,6 +5915,7 @@ int main(int argc, char** argv) {
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
         {"orphan_runtime_save", test_orphan_runtime_save},
+        {"leftover_sessions_at_start", test_leftover_sessions_at_start},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
