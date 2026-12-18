@@ -22,7 +22,7 @@
 // leave out any folder. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,ToastLayout,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SaveFormats,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,ToastLayout,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
 
 #include <algorithm>
 #include <atomic>
@@ -5761,6 +5761,7 @@ static void test_n64_interrupted_store() {
 #include "settings_saves_tests.hpp"
 #include "game_copies_tests.hpp"
 #include "save_summaries_tests.hpp"
+#include "save_formats_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5797,6 +5798,10 @@ int main(int argc, char** argv) {
         {"confirmation_and_start_agree", launch_plan_tests::test_confirmation_and_start_agree},
         {"held_game_across_rescans", held_game_tests::test_held_game_across_rescans},
         {"save_summaries_read_once_per_version", save_summaries_tests::test_reads_once_per_version},
+        {"save_commit_and_recovery_table", save_formats_tests::test_commit_and_recovery_table},
+        {"save_import_table", save_formats_tests::test_import_table},
+        {"save_set_aside_table", save_formats_tests::test_set_aside_table},
+        {"save_quarantine_table", save_formats_tests::test_quarantine_table},
         {"settings_categories", settings_saves_tests::test_settings_categories},
         {"settings_keys", settings_saves_tests::test_settings_keys},
         {"settings_fit_1280x720", settings_saves_tests::test_settings_fit},

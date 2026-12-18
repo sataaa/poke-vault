@@ -1,7 +1,8 @@
 // The save library: the only module that creates save records, grants save
 // locks and writes library.json (the installed-game index, the save records
 // and the locks). Games never see a canonical save: each session gets a
-// working copy, and the library commits it back atomically.
+// working copy, and the library commits it back atomically. What a save of each
+// format looks like, and how a copy becomes the library's form, is in SaveFormats.
 #pragma once
 
 #include <atomic>
@@ -16,10 +17,10 @@
 #include <vector>
 
 #include "Catalogue.hpp"
-#include "Gen1Save.hpp"
 #include "../platform/Fs.hpp"
 #include "Paths.hpp"
 #include "RomScan.hpp"
+#include "SaveFormats.hpp"
 
 namespace pv::app {
 
@@ -41,60 +42,6 @@ struct SaveRecord {
     // it is while its game is not in the catalogue.
     std::string layout;
 };
-
-// The save formats the library reads. Told from the bytes of a save, not its name.
-// Stadium: the 1 Mbit FlashRAM of the Nintendo 64 cartridge. It is only known by its game.
-// Gen 3: the 128 KiB flash of a Game Boy Advance cartridge, with mGBA's 16-byte clock footer
-// after it for Ruby, Sapphire and Emerald once their clock was stored.
-// GameCube: the game's file from its memory card, as a .gci (Dolphin's memory card folder holds one
-// per game). Only known by its game.
-// Battery: a cartridge's battery-backed save as the core writes it, of any size, kept as it is (no
-// reading of its contents, no clock). Only known by its game.
-enum class SaveFormat { Unknown, Gen1, GoldSilver, Crystal, Stadium, RubySapphire, Emerald, FireRedLeafGreen, GameCube, Battery };
-constexpr size_t kStadiumSaveSize = 0x20000;
-// The format of a whole Game Boy save file, with or without a clock block.
-SaveFormat detect_format(const std::vector<uint8_t>& file);
-// The format of a save layout of games.json ("gen1", "battery", ...); Unknown for "none" and for
-// a key that is no layout.
-SaveFormat layout_format(const std::string& layout);
-// The games whose saves this process knows: each checked game of the catalogue with its save
-// layout and its cable (use_link_cables). Set once the catalogue is read, before the library is
-// loaded (a store interrupted at the last start is finished by the format of its game). Replaces
-// the games set before.
-void use_game_definitions(const std::vector<CatalogGame>& games);
-// The format a game reads and writes, from its definition; Unknown for a game not in the catalogue
-// or one with no save ("none").
-SaveFormat format_for_game(const std::string& game_id);
-// The save layout key of a game in the catalogue; empty for a game that is not in it.
-std::string layout_of_game(const std::string& game_id);
-// A Nintendo 64 game has exactly one save, in its own folder. It is no part of the
-// saves folder and never listed, imported, exported, swapped or deleted.
-bool has_own_save(const std::string& game_id);
-// A GameCube memory card file: its 64-byte directory entry and whole 8 KiB blocks.
-bool gci_size_ok(size_t size);
-// And its block count (big-endian at 0x38) matches its length.
-bool gci_blocks_ok(const std::vector<uint8_t>& gci);
-// Ruby, Sapphire, Emerald, FireRed and LeafGreen: a Game Boy Advance save.
-bool is_gen3_format(SaveFormat f);
-// Ruby, Sapphire and Emerald: their cartridge has a clock, kept after the flash.
-bool gen3_has_clock(const std::string& game_id);
-
-// What a save says about itself.
-struct SaveSummary {
-    bool has_data = false; // the file holds a save (not empty, blank or never saved)
-    bool valid = false;    // it is a Gen 1, Gen 2 or Gen 3 save with good checksums
-    bool gen1 = false;     // valid, and of Red, Blue or Yellow
-    bool gen3 = false;     // valid, and of a Game Boy Advance game: its species are read, its badges not
-    gen1::Info info;
-};
-
-// Reads any save file (a backup, a set-aside copy) and what it says.
-SaveSummary summarize_file(const fs::path& file);
-// The same for bytes already read.
-SaveSummary summarize_bytes(std::vector<uint8_t> data);
-// The clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
-// In the library the clock is part of the save file itself.
-fs::path rtc_companion(const fs::path& save_file);
 
 struct BackupInfo {
     fs::path path;
@@ -349,9 +296,8 @@ private:
     // Edits of saves of a game the catalogue does not have are refused: their saves stay as they are.
     bool refuse_missing_game(const std::string& game_id, std::string* err) const;
     fs::path backups_dir_locked(const std::string& save_id) const;
-    bool read_working_copy(const SaveRecord& r, const SaveUse& use, bool must_exist, std::vector<uint8_t>* data,
-                           std::string* err) const;
-    bool check_size(const SaveRecord& r, const fs::path& file, size_t size, std::string* err) const;
+    // The working copy of one save of a session as format steps see it.
+    WorkingCopy working_copy(const SaveRecord& r, const fs::path& working, CopyPurpose purpose, bool pak_port) const;
     std::string next_id_locked(const std::string& game_id) const;
     bool in_cartridge_locked(const std::string& save_id) const;
     bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err);
