@@ -1,4 +1,5 @@
 // The Settings page.
+#include "../app/PageLayout.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -801,9 +802,13 @@ double HostApp::draw_settings_rows(st::Category cat, double x, double y, double 
                 if (choices[i].index == m_cfg.controller.index && choices[i].kind == m_cfg.controller.kind) current = (int)i;
             double chx = r.x + px(220);
             const double avail = r.x + r.w - px(16) - chx;
-            const double each = std::min(px(230), (avail - px(8) * (choices.size() - 1)) / choices.size());
+            // Each chip as wide as its name (never under 160); only when the row runs short do the widest narrow.
+            std::vector<double> wanted;
+            for (const Choice& c : choices) wanted.push_back(std::max(px(160), text_width(c.label, 18) + px(32)));
+            const std::vector<double> widths = app::page::fit_widths(wanted, avail, px(8));
             int pick = -1;
             for (size_t i = 0; i < choices.size(); i++) {
+                const double each = widths[i];
                 const RectF c{chx, r.center().y - px(22), each, px(44)};
                 RoundRect cr = c.rounded(c.h / 2);
                 const bool on = (int)i == current;

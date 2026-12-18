@@ -252,6 +252,23 @@ inline void test_dialog_footer() {
 }
 
 // Tab and Shift+Tab: the next and the previous stop, as the arrows go there.
+// Chips side by side: as wide as their labels when they fit; else the widest give way first.
+inline void test_chip_widths() {
+    using app::page::fit_widths;
+    using app::page::row_fits;
+    CHECK(row_fits({100, 200}, 310, 10) && !row_fits({100, 200}, 309, 10) && row_fits({}, 0, 10));
+    CHECK((fit_widths({100, 200}, 400, 10) == std::vector<double>{100, 200}));
+    // 290 for two chips: the short one stays whole, the long one takes what is left.
+    CHECK((fit_widths({100, 300}, 300, 10) == std::vector<double>{100, 190}));
+    // Two long ones share alike.
+    const std::vector<double> w = fit_widths({100, 300, 400}, 520, 10);
+    CHECK(w[0] == 100 && w[1] == 200 && w[2] == 200);
+    // No room for even the short ones whole: all alike.
+    const std::vector<double> e = fit_widths({100, 300}, 110, 10);
+    CHECK(e[0] == 50 && e[1] == 50);
+    CHECK(fit_widths({}, 100, 10).empty());
+}
+
 inline void test_tab_order() {
     using app::nav::Button;
     using app::nav::TabAxis;

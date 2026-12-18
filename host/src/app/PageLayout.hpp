@@ -2,6 +2,8 @@
 // the page that holds the button hints. Pure rules, in physical pixels of the page.
 #pragma once
 
+#include <vector>
+
 namespace pv::app::page {
 
 // The smallest text, in physical pixels at 100 % display scale (96 dpi). Every size the app uses
@@ -25,5 +27,11 @@ constexpr double kHintPadPx = 10; // physical px at 96 dpi, above and below the 
 double hint_band(double u, double display);
 // Where the pages' content ends: the page's height less the band (when the band is reserved).
 double content_bottom(double page_h, double u, double display, bool band);
+
+// A row of chips side by side, `gap` apart: whether chips this wide fit in `room`.
+bool row_fits(const std::vector<double>& widths, double room, double gap);
+// Their widths in `room`: as wanted when they fit; else the widest give way first (each one no
+// narrower than the next widest), so a short chip keeps its whole label.
+std::vector<double> fit_widths(const std::vector<double>& wanted, double room, double gap);
 
 } // namespace pv::app::page

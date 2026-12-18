@@ -6008,6 +6008,7 @@ int main(int argc, char** argv) {
         {"toast_places", page_tests::test_toast_places},
         {"dialog_footer", page_tests::test_dialog_footer},
         {"tab_order", page_tests::test_tab_order},
+        {"chip_widths", page_tests::test_chip_widths},
         {"nav_booting_slot", nav_tests::test_nav_booting_slot},
         {"nav_routing_agrees", nav_tests::test_nav_routing_agrees},
         {"plain_keys", nav_tests::test_plain_keys},
