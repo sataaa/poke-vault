@@ -137,7 +137,7 @@
 //                its legend under it) and Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
 //                controller with its legend, the Game Boy Advance's under its shell, then Full's caps); host.log
 //                names every pair or cap, clear of every game picture
-//   shelves      every shelf tab (the Pokémon mini's too) with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
+//   shelves      every shelf tab (the Pokémon mini's and the Nintendo DS's too) with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
 //                in the top row (Red running), 1280x720 and maximised, both themes, the choice kept over a
 //                restart; then made-up shelves of 2, 12 and 60 games (--catalogue: a games.json of the real
 //                looks with small made-up dumps written under --out) at 1280x720, 1366x768, 1280x1024 and
@@ -773,9 +773,9 @@ private:
             }
             if (rounds >= 2) break;
         }
-        // General 6 (the licences last), Display 3, Controls 10 (the controller, eight buttons, reset), Folders 2, and the
-        // Game runtime & BIOS and RetroAchievements categories as a whole.
-        require(seen.size() == 23, size + ": the walk reached " + std::to_string(seen.size()) + " rows and categories, not 23");
+        // General 6 (the licences last), Display 4 (the DS screens too), Controls 11 (the controller, the show-controls row,
+        // eight buttons, reset), Folders 2, and the Game runtime & BIOS and RetroAchievements categories as a whole.
+        require(seen.size() == 25, size + ": the walk reached " + std::to_string(seen.size()) + " rows and categories, not 25");
         require(seen.count("folders row 19") && seen.count("runtime") && seen.count("achievements"),
                 size + ": the ROMs folder row, the Game runtime & BIOS category or the RetroAchievements category was not reached");
         for (const auto& [key, line] : seen) {
@@ -4567,6 +4567,7 @@ private:
         }
         if (count == 2) all = {all[0], all[1]};
         if (count == 12) {
+            all.resize(std::min<size_t>(all.size(), 16)); // the sixteen games of the first catalogue
             std::vector<Made> twelve;
             for (const Made& m : all)
                 if (m.id != "pokesilver" && m.id != "pokesapphire" && m.id != "pokeleafgreen" && m.id != "pokeboxrs") twelve.push_back(m);
@@ -4630,7 +4631,7 @@ private:
     void shelves() {
         m_own_appdata = true;
         int failures = 0;
-        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "mini", "n64", "gc"};
+        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "mini", "nds", "n64", "gc"};
         auto scene = [&](const std::string& what, const std::function<void()>& run) {
             // --scenes a,b: only those scenes.
             if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return;
@@ -4709,7 +4710,7 @@ private:
         scene("library-light", [&] {
             fresh_profile(true);
             const HWND w = start(L" --mute" + chain);
-            wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
+            wait_new("shelves: all gb gbc gba mini nds n64 gc;", 90);
             walk(w, "library", "light", false);
             // The chain's last token picks Game Boy Advance a second time (after the GameCube).
             for (const auto at = Clock::now();;) {
@@ -4733,7 +4734,7 @@ private:
         scene("library-dark", [&] {
             set_theme("ultraball");
             const HWND w = start(L" --mute" + chain);
-            const std::string log = wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
+            const std::string log = wait_new("shelves: all gb gbc gba mini nds n64 gc;", 90);
             const std::string first = last_line(log, "shelves: ");
             say("  after the restart: %s", first.c_str());
             if (first.find("shown gba (chosen gba)") == std::string::npos) {
