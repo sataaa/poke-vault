@@ -8,7 +8,8 @@
 // becomes Gambatte's .rtc at the start and comes back at the end.
 //
 // Without --save, a new game is played first (the clock set, the name GOLD, saved in the
-// bedroom) and its save RAM is kept as <work>\gold-new-game.sav for later runs.
+// bedroom) and its save RAM is kept as <work>\gold-new-game.sav for later runs. A --save may be the
+// 32 KiB alone or with a clock block behind them (48 bytes, or 44); it may stand anywhere on the map.
 //
 // Then, from that save:
 //   later    the save with a clock of day 3 10:00:00 stored two hours ago: the game's clock reads
@@ -156,17 +157,30 @@ void new_game(Player& p) {
     until(300, "the bedroom", p, [&] {
         if (in_room(p)) return true;
         const auto s = p.screen();
-        if (Player::has(s, "NEW NAME")) p.tap(Player::has(s, ">GOLD") ? linkplay::kA : linkplay::kDown);
-        else p.tap(linkplay::kA);
+        if (Player::has(s, "NEW NAME")) {
+            // The list does not wrap: the cursor goes up or down to GOLD by its row, read again after each step.
+            int want = -1, at = -1;
+            for (int y = 0; y < 18; y++) {
+                if (s[y].find("GOLD") != std::string::npos && want < 0) want = y;
+                if (s[y].find('>') != std::string::npos && at < 0) at = y;
+            }
+            if (want >= 0 && at == want) p.tap(linkplay::kA);
+            else if (want >= 0 && at >= 0) p.tap(at < want ? linkplay::kDown : linkplay::kUp);
+            else p.wait_frames(4);
+            p.wait_frames(10);
+        } else p.tap(linkplay::kA);
         return false;
     });
     save_in_game(p);
 }
 
-// CONTINUE, then the save's information, until the player stands in the room.
+// Standing on a map with the buttons free (wherever the save was made).
+bool standing(Player& p) { return p.byte(kMapGroup) != 0 && p.byte(kJoypadDisable) == 0; }
+
+// CONTINUE, then the save's information, until the player stands where the game was saved.
 void continue_game(Player& p) {
-    int calm = 0; // looks in a row at the room with no menu or box on the screen
-    until(60, "the room after CONTINUE", p, [&] {
+    int calm = 0; // looks in a row at the map with no menu or box on the screen
+    until(60, "the map after CONTINUE", p, [&] {
         const auto s = p.screen();
         const bool menu = Player::has(s, "BADGES") || Player::has(s, "CONTINUE");
         if (menu) {
@@ -174,11 +188,13 @@ void continue_game(Player& p) {
             p.tap(linkplay::kA);
             p.wait_frames(30);
         } else {
-            calm = in_room(p) ? calm + 1 : 0;
+            calm = standing(p) ? calm + 1 : 0;
             p.wait_frames(20);
         }
         return calm >= 4;
     });
+    const auto map = p.bytes(kMapGroup, 2);
+    printf("  standing on map %u:%u\n", map[0], map[1]);
 }
 
 struct Rig {
@@ -380,8 +396,13 @@ void run(int argc, char** argv) {
         printf("  saved: %s (%zu bytes), its clock %s\n", platform::path_utf8(save).c_str(), s.sram.size(),
                hms(s.clock.seconds).c_str());
     }
-    const auto sram = platform::read_bytes(save);
-    check(app::gen2::detect(sram) == app::gen2::Layout::GoldSilver, "--save is no valid 32 KiB Gold save");
+    // A save with the clock block behind its 32 KiB (as the library and other emulators keep it) gives
+    // its 32 KiB; each run below puts a clock of its own behind them.
+    std::vector<uint8_t> sram = platform::read_bytes(save), footer;
+    check(app::gen2::split(std::vector<uint8_t>(sram), &sram, &footer),
+          "--save is " + std::to_string(sram.size()) + " bytes: not 32 KiB, with or without a clock block");
+    if (!footer.empty()) printf("  --save holds a %zu-byte clock block behind its 32 KiB; only the 32 KiB are used\n", footer.size());
+    check(app::gen2::detect(sram) == app::gen2::Layout::GoldSilver, "--save is no valid Gold save");
 
     // later: day 3 10:00:00 two hours ago, imported with its clock as a player would.
     const int64_t ten = 3 * kDay + 10 * 3600;
