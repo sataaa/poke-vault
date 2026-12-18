@@ -406,6 +406,7 @@ void HostApp::draw_gen3_link_modal(double scale) {
     lines.push_back({tr(Str::RestartLose), 22, t.ink_muted, 10});
     for (const String& w : m_link_warn) lines.push_back({w, 21, t.danger, 12});
     const RectF card = dialog_card(960, lines, W, H);
+    log_dialog_lines("link", lines, card);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const RectF body = card_with_header(card, tr(Str::RelinkKicker), tr(cart ? Str::Gen3StartTitle : Str::Gen3LinkTitle), t.accent);

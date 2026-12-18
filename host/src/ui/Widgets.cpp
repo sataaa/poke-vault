@@ -110,7 +110,9 @@ double dialog_lines_height(const std::vector<DialogLine>& lines, double w) {
 void draw_dialog_lines(const std::vector<DialogLine>& lines, double x, double y, double w, double bottom) {
     for (const DialogLine& l : lines) {
         y += px(l.gap_before);
-        const double h = std::min(text_box_height(l.text, l.size, w), bottom - y);
+        // A card sized for its lines leaves the last one exactly its height: a hair less from
+        // rounding still holds it.
+        const double h = std::min(text_box_height(l.text, l.size, w), bottom - y + 0.5);
         if (h < line_height(l.size)) break; // not even one row fits above the buttons
         text_box(l.text, l.size, RectF{x, y, w, h + px(2)}, l.color);
         y += h;
