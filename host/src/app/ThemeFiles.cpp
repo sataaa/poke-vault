@@ -218,6 +218,32 @@ bool check_picture(const fs::path& file, std::vector<uint8_t>* out, std::string*
     return true;
 }
 
+bool natural_less(const std::string& a, const std::string& b) {
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (digit(a[i]) && digit(b[j])) {
+            size_t ie = i, je = j;
+            while (ie < a.size() && digit(a[ie])) ie++;
+            while (je < b.size() && digit(b[je])) je++;
+            size_t iz = i, jz = j; // the number without its leading zeros
+            while (iz + 1 < ie && a[iz] == '0') iz++;
+            while (jz + 1 < je && b[jz] == '0') jz++;
+            if (ie - iz != je - jz) return ie - iz < je - jz;
+            const int c = a.compare(iz, ie - iz, b, jz, je - jz);
+            if (c != 0) return c < 0;
+            if (ie - i != je - j) return ie - i < je - j; // "1" before "01"
+            i = ie;
+            j = je;
+            continue;
+        }
+        if (a[i] != b[j]) return (unsigned char)a[i] < (unsigned char)b[j];
+        i++;
+        j++;
+    }
+    return a.size() - i < b.size() - j;
+}
+
 Found load(const fs::path& app_dir, const fs::path& player_dir) {
     Found f;
     for (const fs::path& base : {app_dir, player_dir}) {
@@ -233,7 +259,9 @@ Found load(const fs::path& app_dir, const fs::path& player_dir) {
             }
             dirs.push_back(it->path());
         }
-        std::sort(dirs.begin(), dirs.end());
+        std::sort(dirs.begin(), dirs.end(), [](const fs::path& a, const fs::path& b) {
+            return natural_less(platform::path_utf8(a.filename()), platform::path_utf8(b.filename()));
+        });
         for (const fs::path& d : dirs) {
             const std::string id = platform::path_utf8(d.filename());
             const std::string where = platform::path_utf8(d);

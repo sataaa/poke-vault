@@ -68,6 +68,9 @@ bool png_size(const std::vector<uint8_t>& bytes, int* w, int* h);
 // A theme from its theme.json text; false and `err` when it is refused.
 bool parse_theme(const std::string& id, const std::string& text, ThemeFile* out, std::string* err);
 
+// Folder names in reading order: runs of digits compare as numbers, so "mine2" comes before "mine10".
+bool natural_less(const std::string& a, const std::string& b);
+
 struct Found {
     std::vector<ThemeFile> themes;     // the app's own first, then the player's; the default is always there
     std::vector<std::string> problems; // why a folder was left out, one line each

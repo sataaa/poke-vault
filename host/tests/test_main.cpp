@@ -6023,6 +6023,7 @@ int main(int argc, char** argv) {
         {"shipped_theme_colours", collection_tests::test_shipped_theme_colours},
         {"theme_files_checked", collection_tests::test_theme_files_checked},
         {"theme_folders", collection_tests::test_theme_folders},
+        {"theme_natural_order", collection_tests::test_theme_natural_order},
         {"theme_ids", collection_tests::test_theme_ids},
         {"tab_stops", nav_tests::test_tab_stops},
         {"host_shortcuts", nav_tests::test_host_shortcuts},
