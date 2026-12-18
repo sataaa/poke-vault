@@ -500,7 +500,7 @@ inline void test_real_roms_folder() {
     const auto set = app::dex::load_pictures(carts);
     printf("  Pokedex pictures from %s read in %lld ms\n", set.game_id.c_str(),
            (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - read_from).count());
-    CHECK(set.game_id == "pokeblack" && set.pictures.size() == 649); // Black first: every species, its archive early in the ROM
+    CHECK(set.game_id == "pokeblack2" && set.pictures.size() == 649); // the newest release first: every species
     // Each main cartridge alone gives all its pictures, as many as the Pokédex it makes; any other
     // gives none.
     int decoded = 0;

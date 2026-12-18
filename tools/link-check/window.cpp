@@ -60,7 +60,7 @@
 //                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060. With --gen3-saves DIR
 //                first the National Pokédex (scene national, no game running): a copy of emerald\emerald-center.srm
 //                owning No.252 and No.386 in Emerald's cartridge, made-up Platinum and Black saves owning No.387 and
-//                No.493, No.494 and No.649, every game of --roms on the shelf: 649 species with Black's pictures
+//                No.493, No.494 and No.649, every game of --roms on the shelf: 649 species with Black 2's pictures
 //                (read on a worker), RB jumps to Johto, Hoenn, Sinnoh and Unova (lit), A opens No.494's card, Left
 //                steps to No.493, B closes it, the list's end shows No.649; pictures at 1280x720 and 1910x800
 //                (more columns). --scenes national,red,gen2 runs only those
@@ -2139,14 +2139,14 @@ private:
             }
         }
         // The ROMs folder is scanned first (a fresh data folder hashes every ROM): the steps wait for it,
-        // and the pictures stream out of Black's ROM on a worker meanwhile.
+        // and the pictures stream out of Black 2's ROM on a worker meanwhile.
         HWND w = start(L" --mute --then-open wait-scan,wait-8,pokedex-open,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-4,"
                        L"pad-1-rb,wait-4,pad-1-a,wait-3,pad-1-left,wait-3,pad-1-b,wait-1,pokedex-end,wait-4,pokedex-close");
         resize_client(w, 1280, 720);
-        wait_log("Pokedex: 649 pictures from pokeblack", 120);
+        wait_log("Pokedex: 649 pictures from pokeblack2", 120);
         {
             const std::string log = text_of(paths.host_log());
-            const size_t at = log.find("Pokedex: 649 pictures from pokeblack");
+            const size_t at = log.find("Pokedex: 649 pictures from pokeblack2");
             say("  %s", log.substr(at, log.find('\n', at) - at).c_str()); // how long the read took, and how much it unpacked
         }
         wait_log("Pokedex view: ", 60);
@@ -2185,8 +2185,8 @@ private:
         require(cols_wide > cols_first, "the columns did not follow the width (" + std::to_string(cols_first) + " and " +
                                             std::to_string(cols_wide) + ")");
         const std::string all = text_of(paths.host_log());
-        require(all.find("649 species, pictures from pokeblack") != std::string::npos, "the Pokédex is not 649 long with Black's pictures");
-        say("  National Pokédex: 649 species, Black's pictures; RB to Johto, Hoenn, Sinnoh and Unova, No.494's and No.493's cards, "
+        require(all.find("649 species, pictures from pokeblack2") != std::string::npos, "the Pokédex is not 649 long with Black 2's pictures");
+        say("  National Pokédex: 649 species, Black 2's pictures; RB to Johto, Hoenn, Sinnoh and Unova, No.494's and No.493's cards, "
             "No.649 at the end; %d columns at 1280x720, %d at 1910x800",
             cols_first, cols_wide);
         close_normally(w, 45);

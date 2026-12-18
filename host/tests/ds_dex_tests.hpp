@@ -622,12 +622,12 @@ inline void test_ds_pictures() {
     CHECK(!dex::decode_ds_rom("pokeblack", rom_of("IRAO", narc), &p, &err) && err == "the ROM is another game" && p.empty());
     CHECK(!dex::decode_ds_rom("pokeheartgold", rom_of("IPKE", narc), &p, &err) && p.empty()); // a Gen 5 archive in a Gen 4 game
     CHECK(!dex::decode_ds_rom("pokeranger", rom_of("ARGE", narc), &p, &err));
-    // The picture order: the DS games first, Black and White before Black 2 and White 2, Gen 4 before Gen 3.
+    // The picture order: the DS games first, the newest release first: Black 2 and White 2 before Black and White, Gen 4 before Gen 3.
     const auto order = dex::picture_sources({game("pokeemerald"), game("pokediamond"), game("pokewhite2"), game("pokeblack"),
                                              game("pokeplatinum"), game("pokered")});
     std::string ids;
     for (const auto& g : order) ids += g.game.id + ",";
-    CHECK(ids == "pokeblack,pokewhite2,pokeplatinum,pokediamond,pokeemerald,pokered,");
+    CHECK(ids == "pokewhite2,pokeblack,pokeplatinum,pokediamond,pokeemerald,pokered,");
 }
 
 } // namespace ds_dex_tests

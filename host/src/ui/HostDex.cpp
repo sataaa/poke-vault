@@ -669,7 +669,7 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
         if (tile.owned && (focus || f.over)) {
             const size_t n = dex::saves_owning(tile.number, m_dex_data.saved(), m_dex_data.live()).size();
             String tip = n == 1 ? tr(Str::DexInOneSave) : fill_first(tr(Str::DexInSaves), Format(n));
-            if (!has_picture(tile.number) && tile.number > dex::kGen2Size) tip += U". " + tr(picture_from(tile.number));
+            if (!has_picture(tile.number) && tile.number > dex::kGen2Size && !m_opts.placeholder_games) tip += U". " + tr(picture_from(tile.number));
             tooltip_offer(tipkey::kDexTile | (uint64)tile.number, tile.r, tip, focus);
         }
         if (!tile.owned) continue;
@@ -748,7 +748,7 @@ void HostApp::draw_dex_card(const RectF& device, bool live) {
     }
     if (const dex::Generation* g = dex::generation_at(n))
         text_center(tr(region_name(*g)), 20, Vec2{wr.center().x, wr.y + box + px(30)}, t.ink_muted);
-    if (owned && !picture && n > dex::kGen2Size)
+    if (owned && !picture && n > dex::kGen2Size && !m_opts.placeholder_games) // a check's pictures read no ROM on purpose
         text_box(tr(picture_from(n)), 15, RectF{wr.x - px(10), wr.y + box + px(52), box + px(20), px(80)}, t.ink_muted);
 
     // The saves that own it.
