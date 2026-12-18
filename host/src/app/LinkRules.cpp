@@ -4,6 +4,7 @@
 
 #include "CableRelay.hpp"
 #include "Gen3Link.hpp"
+#include "Collection.hpp"
 #include "PokemonRules.hpp"
 
 namespace pv::app {
@@ -66,7 +67,7 @@ RelinkPlan plan_relink(const CableSide& a, const CableSide& b) {
         return p;
     }
     for (const CableSide* g : {&a, &b})
-        if (g->super_game_boy && super_game_boy_game(g->id)) p.restart.push_back(g->game);
+        if (g->super_game_boy && collection::super_game_boy_title(g->id)) p.restart.push_back(g->game);
     p.plug_now = p.restart.empty();
     return p;
 }

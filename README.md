@@ -12,7 +12,7 @@ Early development. The downloads are beta versions.
 
 You need a Windows 10 or 11 PC (64-bit), about 1 GB of free disk space, and your own dumps of the games. No compiler and no other program is needed.
 
-Download the zip of the latest release from the [Releases page](https://github.com/sataaa/poke-vault/releases) and unpack it into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
+Download the zip of the latest release from the [Releases page](https://github.com/sataaa/poke-vault/releases) and unpack it into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `themes\` (the Poké Ball and Ultra Ball themes, one folder each), `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
 
 To build it yourself instead, see [Building from source](docs/building.md#building-from-source).
 

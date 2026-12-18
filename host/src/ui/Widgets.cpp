@@ -439,6 +439,21 @@ void ultra_ball_icon(const Vec2& c, double r) {
     Circle{c, r * 0.34}.draw(ball::white).drawFrame(o, 0, ball::outline);
 }
 
+void theme_mark(const Theme& t, const Vec2& c, double r, const ColorF& top) {
+    if (const Texture* p = theme_picture(t)) {
+        p->resized(2 * r, 2 * r).drawAt(c);
+        return;
+    }
+    switch (t.mark) {
+    case BrandMark::UltraBall: return ultra_ball_icon(c, r);
+    case BrandMark::Disc: Circle{c, r}.draw(top).drawFrame(std::max(1.0, r * 0.13), 0, ball::outline); return;
+    case BrandMark::PokeBall: break;
+    }
+    ball_icon(c, r, top);
+}
+
+void brand_mark(const Vec2& c, double r, const ColorF& top) { theme_mark(T(), c, r, top); }
+
 void h_bar(const RectF& a) {
     const ColorF c = T().h_bar;
     if (c.a <= 0) return;

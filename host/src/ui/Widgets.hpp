@@ -21,7 +21,7 @@ namespace pv::ui {
 enum class Sfx { Tick, Seat, PowerOn, PowerOff, Prompt, Chime, Error, Count };
 
 struct Ui {
-    const Theme* t = &theme_pokeball();
+    const Theme* t = &theme_pokeball(); // until the app applies the player's theme
     double u = 1.0; // layout scale
     double display = 1.0; // the display scale (the window's dpi / 96): the text floor grows with it
     bool text_floor_on = true; // off while a drawn object (a cart, a device) prints its own markings
@@ -268,6 +268,10 @@ void edge_fades(const RectF& view, Axis axis, double offset, double max, const C
 
 void ball_icon(const Vec2& center, double radius, const ColorF& top);
 void ultra_ball_icon(const Vec2& center, double radius);
+// The theme's emblem (its BrandMark, or its picture): a Poké Ball with `top` above, an Ultra Ball, or
+// a plain disc of `top`. theme_mark: that of another theme (Settings' theme chips).
+void brand_mark(const Vec2& center, double radius, const ColorF& top);
+void theme_mark(const Theme& t, const Vec2& center, double radius, const ColorF& top);
 void h_bar(const RectF& area); // Ultra Ball header motif
 
 // A card with a header band (kicker + title + ball). Returns the body rect.

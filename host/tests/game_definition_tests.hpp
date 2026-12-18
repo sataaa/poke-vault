@@ -70,64 +70,69 @@ inline void test_shipped_game_routes() {
         app::SaveFormat format;
         const char* ext;
         bool own_save; // in gamedata/<id>, not the saves folder
+        const char* solo;   // the core it starts on alone (mGBA installed)
+        const char* linked; // the core it starts on for its cable or link; none: it takes no cable
+        app::LaunchWarning warned; // told before that cable or link, signed in, the save not read
+        const char* work;   // the extension of its working copy in a session folder
     };
     using F = app::SaveFormat;
+    using W = app::LaunchWarning;
     static const Row kRows[] = {
-        {"pokered", "gb", "gambatte", "gb", F::Gen1, ".sav", false},
-        {"pokeblue", "gb", "gambatte", "gb", F::Gen1, ".sav", false},
-        {"pokeyellow", "gb", "gambatte", "gb", F::Gen1, ".sav", false},
-        {"pokegold", "gb", "gambatte", "gbc", F::GoldSilver, ".sav", false},
-        {"pokesilver", "gb", "gambatte", "gbc", F::GoldSilver, ".sav", false},
-        {"pokecrystal", "gb", "gambatte", "gbc", F::Crystal, ".sav", false},
-        {"pokeruby", "gba", "mgba", "gba", F::RubySapphire, ".sav", false},
-        {"pokesapphire", "gba", "mgba", "gba", F::RubySapphire, ".sav", false},
-        {"pokeemerald", "gba", "mgba", "gba", F::Emerald, ".sav", false},
-        {"pokefirered", "gba", "mgba", "gba", F::FireRedLeafGreen, ".sav", false},
-        {"pokeleafgreen", "gba", "mgba", "gba", F::FireRedLeafGreen, ".sav", false},
-        {"pokestadium", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true},
-        {"pokestadium2", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true},
-        {"pokecolosseum", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
-        {"pokexd", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
-        {"pokeboxrs", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
-        {"poketcg", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
-        {"poketcg2", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
-        {"pokepinball", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
-        {"pokepuzzlechallenge", "gb", "gambatte", "gbc", F::Battery, ".sav", false},
-        {"pokepinballrs", "gba", "mgba", "gba", F::Battery, ".sav", false},
-        {"pokemdred", "gba", "mgba", "gba", F::Battery, ".sav", false},
-        {"pokesnap", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true},
-        {"pokepuzzleleague", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true},
-        {"pokechannel", "gc", "dolphin", "gc", F::GameCube, ".gci", true},
-        {"pokepartymini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokepinballmini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokepuzzlemini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokepuzzlemini2", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokezanycards", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"poketetrismini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokeracemini", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokepichubros", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"poketogepi", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokesodateyasan", "mini", "pokemini", "mini", F::Battery, ".sav", false},
-        {"pokediamond", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokepearl", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokeplatinum", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokeheartgold", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokesoulsilver", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokeblack", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokewhite", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokeblack2", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokewhite2", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokeranger", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokerangersoa", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokerangergs", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokemdblue", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokemdtime", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokemddarkness", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokemdsky", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokedash", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"poketrozei", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokeconquest", "nds", "melondsds", "nds", F::Battery, ".sav", false},
-        {"pokeasobikata", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokered", "gb", "gambatte", "gb", F::Gen1, ".sav", false, "mgba", "gambatte", W::None, ".srm"},
+        {"pokeblue", "gb", "gambatte", "gb", F::Gen1, ".sav", false, "mgba", "gambatte", W::CatchTradeBlocks, ".srm"},
+        {"pokeyellow", "gb", "gambatte", "gb", F::Gen1, ".sav", false, "gambatte", "gambatte", W::None, ".srm"},
+        {"pokegold", "gb", "gambatte", "gbc", F::GoldSilver, ".sav", false, "gambatte", "gambatte", W::None, ".srm"},
+        {"pokesilver", "gb", "gambatte", "gbc", F::GoldSilver, ".sav", false, "gambatte", "gambatte", W::CatchTradeBlocks, ".srm"},
+        {"pokecrystal", "gb", "gambatte", "gbc", F::Crystal, ".sav", false, "gambatte", "gambatte", W::None, ".srm"},
+        {"pokeruby", "gba", "mgba", "gba", F::RubySapphire, ".sav", false, "mgba", "gpsp", W::CatchNotCounted, ".srm"},
+        {"pokesapphire", "gba", "mgba", "gba", F::RubySapphire, ".sav", false, "mgba", "gpsp", W::None, ".srm"},
+        {"pokeemerald", "gba", "mgba", "gba", F::Emerald, ".sav", false, "mgba", "gpsp", W::CatchNotCounted, ".srm"},
+        {"pokefirered", "gba", "mgba", "gba", F::FireRedLeafGreen, ".sav", false, "mgba", "gpsp", W::CatchNotCounted, ".srm"},
+        {"pokeleafgreen", "gba", "mgba", "gba", F::FireRedLeafGreen, ".sav", false, "mgba", "gpsp", W::CatchTradeBlocks, ".srm"},
+        {"pokestadium", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true, "mupen64plus_next", nullptr, W::None, ".srm"},
+        {"pokestadium2", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true, "mupen64plus_next", nullptr, W::None, ".srm"},
+        {"pokecolosseum", "gc", "dolphin", "gc", F::GameCube, ".gci", true, "dolphin", nullptr, W::None, ".gci"},
+        {"pokexd", "gc", "dolphin", "gc", F::GameCube, ".gci", true, "dolphin", nullptr, W::None, ".gci"},
+        {"pokeboxrs", "gc", "dolphin", "gc", F::GameCube, ".gci", true, "dolphin", nullptr, W::None, ".gci"},
+        {"poketcg", "gb", "gambatte", "gbc", F::Battery, ".sav", false, "gambatte", "gambatte", W::None, ".srm"},
+        {"poketcg2", "gb", "gambatte", "gbc", F::Battery, ".sav", false, "gambatte", "gambatte", W::None, ".srm"},
+        {"pokepinball", "gb", "gambatte", "gbc", F::Battery, ".sav", false, "gambatte", nullptr, W::None, ".srm"},
+        {"pokepuzzlechallenge", "gb", "gambatte", "gbc", F::Battery, ".sav", false, "gambatte", nullptr, W::None, ".srm"},
+        {"pokepinballrs", "gba", "mgba", "gba", F::Battery, ".sav", false, "mgba", nullptr, W::None, ".srm"},
+        {"pokemdred", "gba", "mgba", "gba", F::Battery, ".sav", false, "mgba", nullptr, W::None, ".srm"},
+        {"pokesnap", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true, "mupen64plus_next", nullptr, W::None, ".srm"},
+        {"pokepuzzleleague", "n64", "mupen64plus_next", "n64", F::Stadium, ".sav", true, "mupen64plus_next", nullptr, W::None, ".srm"},
+        {"pokechannel", "gc", "dolphin", "gc", F::GameCube, ".gci", true, "dolphin", nullptr, W::None, ".gci"},
+        {"pokepartymini", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokepinballmini", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokepuzzlemini", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokepuzzlemini2", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokezanycards", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"poketetrismini", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokeracemini", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokepichubros", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"poketogepi", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokesodateyasan", "mini", "pokemini", "mini", F::Battery, ".sav", false, "pokemini", nullptr, W::None, ".eep"},
+        {"pokediamond", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokepearl", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokeplatinum", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokeheartgold", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokesoulsilver", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokeblack", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokewhite", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokeblack2", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokewhite2", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokeranger", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokerangersoa", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokerangergs", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokemdblue", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokemdtime", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokemddarkness", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokemdsky", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokedash", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"poketrozei", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokeconquest", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
+        {"pokeasobikata", "nds", "melondsds", "nds", F::Battery, ".sav", false, "melondsds", nullptr, W::None, ".srm"},
     };
     std::string err;
     const auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
@@ -159,6 +164,28 @@ inline void test_shipped_game_routes() {
         CHECK_MSG(where == (r.own_save ? dir / "gamedata" / r.id : dir / "saves"), r.id);
         // Red and Blue only may start as a Super Game Boy; the cable keeps them on Gambatte.
         CHECK_MSG(g->super_game_boy == (std::string(r.id) == "pokered" || std::string(r.id) == "pokeblue"), r.id);
+        // Alone, then on its cable or link: the core, and what a signed-in player is told first.
+        app::LaunchSettings set;
+        set.sgb_allowed = true;
+        set.signed_in = true;
+        const app::LaunchPlan solo = app::plan_launch(*g, {}, set);
+        CHECK_MSG(solo.core == r.solo && solo.warning == W::None, r.id);
+        CHECK_MSG((g->cable != app::LinkCable::None) == (r.linked != nullptr), r.id);
+        if (r.linked) {
+            app::LaunchRequest q;
+            q.mode = app::link_mode(g->cable);
+            if (g->cable == app::LinkCable::GameBoyAdvance) q.role = app::NetplayRole::Client;
+            const app::LaunchPlan linked = app::plan_launch(*g, q, set);
+            CHECK_MSG(linked.core == r.linked && linked.warning == r.warned, r.id);
+        }
+        // Its working copy in a session folder (a made-up content name in a temporary root): the
+        // game runtime's save file, or the GameCube memory card file in Dolphin's own folders.
+        const fs::path session = dir / "session" / r.id;
+        const fs::path work = std::string(r.core) == "dolphin"
+                                  ? app::dolphin::memcard_dir(session / "User") / (std::string(r.id) + ".gci")
+                                  : app::session_save_file(session, fs::path("content.bin"), solo.core);
+        CHECK_MSG(work.extension() == r.work, r.id);
+        CHECK_MSG(work.parent_path() == (std::string(r.core) == "dolphin" ? session / "User" / "GC" / "memcard" : session / "saves"), r.id);
     }
     // The cartridges each port takes: Stadium the Gen 1 games, Stadium 2 the Gen 1 and 2 games, the
     // GameCube games but Channel the five Game Boy Advance games.

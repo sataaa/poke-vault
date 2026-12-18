@@ -40,7 +40,9 @@ bool HostApp::copy_source_live(const Handheld& h) const {
 bool HostApp::second_copy_offered(const Handheld& h) const {
     if (h.game < 0 || h.game >= (int)m_games.size() || !copy_source_live(h)) return false;
     const app::CatalogGame& g = m_games[h.game].game;
-    return app::copies::second_copy_offered(app::link_self(g.id), g.handheld() && !is_n64(h.game), copies_running(h.game), at_cap(),
+    // A collection without second copies has no menu item for them (nor the check token that presses it).
+    const bool self_link = app::collection::current().has(app::collection::Feature::SecondCopy) && app::link_self(g.id);
+    return app::copies::second_copy_offered(self_link, g.handheld() && !is_n64(h.game), copies_running(h.game), at_cap(),
                                             m_pending.waiting());
 }
 

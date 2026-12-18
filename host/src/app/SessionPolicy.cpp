@@ -1,6 +1,7 @@
 #include "SessionPolicy.hpp"
 
 #include "CableRelay.hpp"
+#include "Collection.hpp"
 
 namespace pv::app {
 
@@ -17,7 +18,7 @@ bool has_session_layout(const std::string& game_id) {
 
 CoreChoice core_for_start(const CatalogGame& game, bool with_cable, bool sgb_allowed) {
     if (!with_cable && sgb_allowed && game.super_game_boy && game.platform == "gb" && game.core == "gambatte" &&
-        super_game_boy_game(game.id))
+        collection::super_game_boy_title(game.id))
         return {"mgba", true};
     return {game.core, false};
 }

@@ -99,8 +99,6 @@ enum class Str : int {
     SettingsControls,
     SetProfileName,
     SetTheme,
-    ThemePokeBall,
-    ThemeUltraBall,
     SetUiSounds,
     SetAnimations,
     SetAppVolume,

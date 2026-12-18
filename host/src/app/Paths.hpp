@@ -23,6 +23,8 @@ struct DataPaths {
     fs::path config() const { return root / "config.json"; }
     fs::path library() const { return root / "library.json"; }
     fs::path host_log() const { return logs() / "host.log"; }
+    // The player's own themes, one folder each: <root>\themes\<id>\theme.json.
+    fs::path themes() const { return root / "themes"; }
 
     // The default root, %LOCALAPPDATA%\PokeVault.
     static DataPaths standard();

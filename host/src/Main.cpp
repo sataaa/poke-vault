@@ -247,6 +247,8 @@ void Main() {
     }
     ui::g_ui.sfx.clear();
     ui::g_ui.background.reset();
+    ui::g_ui.t = &ui::theme_pokeball(); // the themes read from folders hold pictures: dropped with the engine still up
+    ui::release_themes();
     ui::g_ui.font_ptr.reset();
     ui::g_ui.fallback_ptr.reset();
     PV_LOG("Poke Vault closed");

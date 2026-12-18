@@ -369,7 +369,11 @@ void HostApp::init() {
     if (!err.empty()) PV_LOG("%s", err.c_str());
     load_games();
     load_dex_pictures();
+    // The themes: the app's folders, then the player's (a theme there is data only, checked before use).
+    for (const std::string& line : load_themes(platform::exe_dir() / "themes", m_paths.themes())) PV_LOG("themes: %s", line.c_str());
     apply_theme_and_sound_prefs();
+    if (g_ui.t->id.toUTF8() != m_cfg.theme)
+        PV_LOG("theme %s: not found, %s shown (the setting is kept)", m_cfg.theme.c_str(), g_ui.t->id.toUTF8().c_str());
     m_controllers = detect_controllers();
     stop_leftover_rumble();
     record_clickables(m_opts.log_clickables);
@@ -468,7 +472,7 @@ void HostApp::autostart() {
 // The catalogue: every entry checked, the games that pass it and their save layouts. An entry
 // that fails is named in host.log with its reason and never reaches the shelf or the library.
 void HostApp::load_catalogue() {
-    std::filesystem::path catalog_path = platform::exe_dir() / "games.json";
+    std::filesystem::path catalog_path = platform::exe_dir() / app::collection::current().catalogue;
     if (m_opts.catalogue && m_opts.data_dir) catalog_path = *m_opts.catalogue; // a made-up shelf for the checks
     std::string err;
     const std::string catalog_text = platform::read_text(catalog_path);
@@ -476,7 +480,7 @@ void HostApp::load_catalogue() {
     for (const app::LeftOutGame& g : read.left_out) PV_LOG("catalogue: %s is left out: %s", g.id.c_str(), g.reason.c_str());
     for (const app::LeftOutGame& g : read.notes) PV_LOG("catalogue: %s: %s", g.id.c_str(), g.reason.c_str());
     m_catalog = std::move(read.games);
-    m_dex_data.set_roster(app::dex::roster(m_catalog)); // the games whose saves the Pokédex reads
+    if (m_dex_parts.save_reads) m_dex_data.set_roster(app::dex::roster(m_catalog)); // the games whose saves the Pokédex reads
     app::use_game_definitions(m_catalog);
     m_consoles = app::parse_consoles(catalog_text);
     {
@@ -520,7 +524,9 @@ int HostApp::held_game_now(const app::HeldGame& held, const char* what) {
 }
 
 void HostApp::apply_theme_and_sound_prefs() {
-    g_ui.t = &theme_by_id(u8(m_cfg.theme));
+    std::vector<std::string> ids;
+    for (const auto& t : themes()) ids.push_back(t->id.toUTF8());
+    g_ui.t = &theme_by_id(u8(app::themes::theme_for(ids, m_cfg.theme)));
     g_ui.animations = m_cfg.animations;
     g_ui.sounds = m_cfg.ui_sounds && !m_opts.mute;
     g_ui.ui_volume = m_cfg.app_volume / 100.0;
@@ -753,7 +759,7 @@ void HostApp::run_frame() {
     } else if (badge_case_takes_pointer()) {
         // The achievements tab and panel lie above the page.
         g_ui.mouse_consumed = true;
-    } else if (!solo() && pokedex_dock_rect().mouseOver()) {
+    } else if (m_dex_parts.dock && !solo() && pokedex_dock_rect().mouseOver()) {
         // The dock lies above the page, so it takes the click first.
         Cursor::RequestStyle(CursorStyle::Hand);
         tooltip_offer(tipkey::kDock, pokedex_dock_rect(), tr(Str::TipDock), false);
@@ -990,12 +996,12 @@ void HostApp::run_then_open(bool setup) {
             m_shelf_wait_token.clear();
             PV_LOG("--then-open %s: the shelf holds %zu cartridge(s)", tab.c_str(), m_games.size());
         }
-    } else if (test && (tab == "theme-pokeball" || tab == "theme-ultraball")) {
-        // Settings' Theme, as its chips set it.
+    } else if (test && tab.rfind("theme-", 0) == 0 && app::themes::valid_id(tab.substr(6))) {
+        // Settings' Theme, as its chips set it (a theme that was not found shows the default).
         m_cfg.theme = tab.substr(6);
         apply_theme_and_sound_prefs();
         save_config();
-        PV_LOG("--then-open %s: theme %s", tab.c_str(), m_cfg.theme.c_str());
+        PV_LOG("--then-open %s: theme %s (%s shown)", tab.c_str(), m_cfg.theme.c_str(), g_ui.t->id.toUTF8().c_str());
     } else if (test && (tab == "picture-fit" || tab == "picture-whole")) {
         // Settings' Fullscreen picture, as its chips set it.
         set_fullscreen_whole(tab == "picture-whole", "--then-open");
@@ -1363,6 +1369,8 @@ void HostApp::run_then_open(bool setup) {
         } else {
             PV_LOG("--then-open cable-menu: no cable");
         }
+    } else if (!app::collection::token_allowed(app::collection::current(), tab)) {
+        PV_LOG("--then-open %s: the %s collection has no Pokédex; nothing happens", tab.c_str(), app::collection::current().id.c_str());
     } else if (tab == "pokedex" && m_opts.mute && m_opts.data_dir) {
         // Open for 3 s, then the rest of the list.
         open_dex();
@@ -2052,8 +2060,8 @@ void HostApp::handle_global_keys() {
             return;
         }
         const bool mark = sign_in_mark() != app::cheevos::SignInMark::None;
-        if (nav_left()) m_tab_focus = app::nav::tab_stop(m_tab_focus, -1, mark);
-        if (nav_right()) m_tab_focus = app::nav::tab_stop(m_tab_focus, 1, mark);
+        if (nav_left()) m_tab_focus = app::nav::tab_stop(m_tab_focus, -1, mark, m_dex_parts.tab_stop);
+        if (nav_right()) m_tab_focus = app::nav::tab_stop(m_tab_focus, 1, mark, m_dex_parts.tab_stop);
         if (nav_enter() || key_space()) {
             if (m_tab_focus == 3) open_dex();
             else if (m_tab_focus == app::nav::kTabStopMark) open_sign_in_mark();
@@ -2441,8 +2449,7 @@ void HostApp::draw_top_bar() {
     bar.draw(t.band);
     draw_texture_pattern(bar, t.band_texture);
     double x = px(24);
-    if (t.dark) ultra_ball_icon(Vec2{x + px(15), bar.center().y}, px(15));
-    else ball_icon(Vec2{x + px(15), bar.center().y}, px(15), t.accent);
+    brand_mark(Vec2{x + px(15), bar.center().y}, px(15), t.accent);
     const RectF brand = text_left_center(tr(Str::AppName), 24, Vec2{x + px(30 + 12), bar.center().y}, t.band_ink);
     x = brand.x + brand.w + px(24 + 8);
     draw_tabs(Vec2{x, bar.center().y}, false);

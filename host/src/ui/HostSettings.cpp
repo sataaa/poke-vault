@@ -603,21 +603,39 @@ double HostApp::draw_settings_rows(st::Category cat, double x, double y, double 
             }
             y += row_h + gap;
         }
-        { // Theme
+        { // Theme: a chip for each theme found (its emblem and its name), or one chip stepping through them
             const RectF r = row(y, tr(Str::SetTheme), Row::Theme);
-            const double cw = px(178), ch = px(48);
-            const RectF ultra{r.x + r.w - px(24) - cw, r.center().y - ch / 2, cw, ch};
-            const RectF poke{ultra.x - px(12) - cw, ultra.y, cw, ch};
-            const bool is_ultra = m_cfg.theme == "ultraball";
-            bool pick_poke = chip(poke, U"", !is_ultra, focus(Row::Theme) && !is_ultra);
-            ball_icon(Vec2{poke.x + px(26), poke.center().y}, px(11), ball::red);
-            text_left_center(tr(Str::ThemePokeBall), 20, Vec2{poke.x + px(44), poke.center().y}, !is_ultra ? t.accent_ink : t.ink);
-            bool pick_ultra = chip(ultra, U"", is_ultra, focus(Row::Theme) && is_ultra);
-            ultra_ball_icon(Vec2{ultra.x + px(26), ultra.center().y}, px(11));
-            text_left_center(tr(Str::ThemeUltraBall), 20, Vec2{ultra.x + px(44), ultra.center().y}, is_ultra ? t.accent_ink : t.ink);
-            if (focus(Row::Theme) && (side(Row::Theme) != 0 || act(Row::Theme))) (is_ultra ? pick_poke : pick_ultra) = true;
-            if ((pick_poke && is_ultra) || (pick_ultra && !is_ultra)) {
-                m_cfg.theme = pick_ultra ? "ultraball" : "pokeball";
+            const auto& all = themes();
+            std::vector<std::string> ids;
+            for (const auto& th : all) ids.push_back(th->id.toUTF8());
+            const std::string shown = app::themes::theme_for(ids, m_cfg.theme);
+            const int n = std::max(1, (int)all.size());
+            const double cw = px(n > 2 ? 164 : 178), ch = px(48), gap_x = px(12), room = r.w - px(24 + 280);
+            std::string pick;
+            auto label = [&](const RectF& c, const Theme& th, bool on, double right) {
+                theme_mark(th, Vec2{c.x + px(26), c.center().y}, px(11), th.mark == BrandMark::PokeBall ? ball::red : th.accent);
+                text_fit(th.name, 20, 14, Vec2{c.x + px(44), c.center().y}, c.x + c.w - right - (c.x + px(44)), on ? t.accent_ink : t.ink);
+            };
+            if (n * cw + (n - 1) * gap_x <= room) {
+                for (int i = 0; i < (int)all.size(); i++) {
+                    const double from_right = (double)(n - i);
+                    const RectF c{r.x + r.w - px(24) - from_right * cw - (from_right - 1) * gap_x, r.center().y - ch / 2, cw, ch};
+                    const bool on = shown == ids[(size_t)i];
+                    if (chip(c, U"", on, focus(Row::Theme) && on)) pick = ids[(size_t)i];
+                    label(c, *all[(size_t)i], on, px(12));
+                }
+            } else {
+                // More themes than fit: the one shown, with arrows; a click goes to the next one.
+                const double w2 = std::min(room, px(340));
+                const RectF c{r.x + r.w - px(24) - w2, r.center().y - ch / 2, w2, ch};
+                if (chip(c, U"", true, focus(Row::Theme))) pick = app::themes::theme_step(ids, shown, 0);
+                label(c, theme_by_id(Unicode::FromUTF8(shown)), true, px(40));
+                text_right_center(U"‹ ›", 20, Vec2{c.x + c.w - px(14), c.center().y}, t.accent_ink);
+            }
+            if (focus(Row::Theme) && (side(Row::Theme) != 0 || act(Row::Theme)))
+                pick = app::themes::theme_step(ids, shown, side(Row::Theme));
+            if (!pick.empty() && pick != m_cfg.theme) {
+                m_cfg.theme = pick;
                 changed();
                 g_ui.play(Sfx::Tick);
             }

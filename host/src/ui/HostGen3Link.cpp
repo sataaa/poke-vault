@@ -552,7 +552,7 @@ std::vector<String> HostApp::catch_warnings(const std::vector<std::pair<std::str
         def.id = game;
         if (index >= 0) def = m_games[index].game;
         app::LaunchSave facts;
-        facts.owned = app::catch_em_all_target(game) > 0 ? gen3_owned(save) : -1;
+        facts.owned = app::collection::catch_target(game) > 0 ? gen3_owned(save) : -1;
         app::LaunchRequest request;
         request.mode = app::link_mode(def.cable);
         const app::LaunchWarning w = app::plan_launch(def, request, launch_settings(), facts).warning;
@@ -613,6 +613,7 @@ void HostApp::clear_box_warning() {
 
 bool HostApp::ask_box_warning(int game, const std::vector<app::PakCart>& carts) {
     if (game < 0 || game >= (int)m_games.size() || carts.empty() || !m_library) return false;
+    if (!app::collection::current().has(app::collection::Feature::BoxNotes)) return false; // no save is read for it
     // Signed in only (launch_settings): never in muted runs, the checks' account is inert.
     const app::PakCart& c = carts[0];
     int national = -1;
