@@ -104,8 +104,10 @@ String HostApp::save_line(const app::SaveSummary& s, bool badges) const {
 }
 
 void HostApp::open_saves_on(int game_index) {
-    // Handheld cartridges and the GameCube games (their memory card file) have saves here.
-    if (game_index >= 0 && game_index < (int)m_games.size() && (m_games[game_index].game.handheld() || m_games[game_index].game.gamecube())) {
+    // Handheld cartridges, the Nintendo 64 games (their cartridge's save) and the GameCube games (their
+    // memory card file) have saves here.
+    if (game_index >= 0 && game_index < (int)m_games.size() &&
+        (m_games[game_index].game.handheld() || m_games[game_index].game.n64() || m_games[game_index].game.gamecube())) {
         if (m_sv_cart != game_index) m_sv_open_t = 0;
         m_sv_cart = game_index;
         m_sv_chip = app::savespage::chip_for(m_sv_chip, m_games, game_index); // its chip, or All
@@ -193,8 +195,8 @@ void HostApp::draw_saves() {
     m_sv_open_t += g_ui.dt;
     const bool keys = m_zone == Zone::Content && page_has_keys() && Scene::FrameCount() != m_keys_used_frame;
 
-    // The cartridges that hold saves (Game Boy, Game Boy Advance, Pokémon mini) and the GameCube discs
-    // with their memory card file, in shelf order; Stadium's own save is not listed here. With games
+    // The cartridges that hold saves (Game Boy, Game Boy Advance, Pokémon mini, DS, and the Nintendo 64
+    // games with their one save) and the GameCube discs with their memory card file, in shelf order. With games
     // of two consoles or more, the console chips choose which show, and All has a header per console.
     const std::vector<int> listed = app::savespage::listed(m_games, m_consoles);
     m_sv_chips = app::savespage::chips(m_games, listed);
@@ -220,6 +222,10 @@ void HostApp::draw_saves() {
     // A GameCube game: one save, its memory card file. Export, import (it replaces the file, the one
     // before kept in Backups) and its backups; no new save, no swap, no delete.
     const bool gc = game.game.gamecube();
+    // A Nintendo 64 game likewise: one save, its cartridge's FlashRAM, imported from the game runtime's .srm and
+    // exported as the .srm.
+    const bool n64 = game.game.n64();
+    const bool own = gc || n64;
 
     // Lists of the open cartridge, read again only when the library changes.
     SavesCache& c = m_sv_cache;
@@ -229,9 +235,9 @@ void HostApp::draw_saves() {
         c.saves = m_library->saves_for_game(gid);
         c.deleted = m_library->deleted_saves(gid);
         c.set_aside = m_library->list_quarantined(gid);
-        if (gc) {
+        if (own) {
             c.saves.clear();
-            if (const auto own = m_library->record(m_library->cartridge_save(gid))) c.saves.push_back(*own);
+            if (const auto one = m_library->record(m_library->cartridge_save(gid))) c.saves.push_back(*one);
             c.deleted.clear();
             c.set_aside.clear();
         }
@@ -250,10 +256,10 @@ void HostApp::draw_saves() {
     std::vector<SvRow> rows;
     std::vector<std::pair<double, String>> headings;
     double y = 0;
-    rows.push_back({RowKind::Actions, 0, y, 52, gc ? 1 : 2});
+    rows.push_back({RowKind::Actions, 0, y, 52, own ? 1 : 2});
     y += 52 + 20;
     for (size_t i = 0; i < c.saves.size(); i++) {
-        rows.push_back({RowKind::Save, (int)i, y, kSaveRowH, gc ? 2 : 4});
+        rows.push_back({RowKind::Save, (int)i, y, kSaveRowH, own ? 2 : 4});
         y += kSaveRowH + kRowGap;
     }
     if (!c.set_aside.empty()) {
@@ -279,7 +285,7 @@ void HostApp::draw_saves() {
                 m_sv_row = (int)r;
                 m_sv_follow = true;
                 // Start on a button that works: the save in the cartridge cannot be put in again.
-                if (gc) m_sv_col = 0;
+                if (own) m_sv_col = 0;
                 else if (m_sv_focus_save == in_cart) m_sv_col = summary(m_sv_focus_save).has_data ? 1 : 2;
                 else m_sv_col = 0;
             }
@@ -457,7 +463,7 @@ void HostApp::draw_saves() {
         const double tx = row.x + px(148);
         text_fit(u8(label.name), 26, 18, Vec2{tx, row.y + px(44)}, row.x + row.w - px(16) - tx, t.ink);
         const std::string sid = m_library->cartridge_save(g.game.id);
-        text_fit(g.game.gamecube() ? gci_line(sid) : save_line(summary(sid), false), 20, 14, Vec2{tx, row.y + px(84)}, row.x + row.w - px(16) - tx,
+        text_fit(g.game.gamecube() ? gci_line(sid) : g.game.n64() ? n64_line(summary(sid)) : save_line(summary(sid), false), 20, 14, Vec2{tx, row.y + px(84)}, row.x + row.w - px(16) - tx,
                  t.ink_muted);
         if (open && keys && m_sv_pane == 0 && m_sv_chip_focus < 0) focus_ring(row.rounded(px(18)));
         if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
@@ -560,9 +566,9 @@ void HostApp::draw_saves() {
         }
         switch (r.kind) {
         case RowKind::Actions: {
-            if (gc) {
-                text_left_center(tr(Str::SvGciCount), 24, Vec2{rr.x + px(4), rr.center().y}, t.ink);
-                const String imp = tr(Str::SvGciImport);
+            if (own) {
+                text_left_center(tr(gc ? Str::SvGciCount : Str::SvN64Count), 24, Vec2{rr.x + px(4), rr.center().y}, t.ink);
+                const String imp = tr(gc ? Str::SvGciImport : Str::SvN64Import);
                 const double iw = pill_width(imp, 20, 26);
                 const RectF ib{rr.x + rr.w - iw, rr.y, iw, rr.h};
                 if (fire(ri, 0, pill_button(ib, imp, ButtonKind::Secondary, focused(ri, 0), !cart_locked, 20)) && !cart_locked)
@@ -586,6 +592,10 @@ void HostApp::draw_saves() {
             const app::SaveRecord& rec = c.saves[r.index];
             if (gc) {
                 draw_gci_row(rr, rec, ri, focused(ri, 0), focused(ri, 1), fire, do_export, do_backups);
+                break;
+            }
+            if (n64) {
+                draw_n64_row(rr, rec, ri, focused(ri, 0), focused(ri, 1), fire, do_export, do_backups);
                 break;
             }
             const app::SaveSummary& s = summary(rec.id);
@@ -702,6 +712,10 @@ void HostApp::draw_saves() {
         const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}, FileFilter{tr(Str::SvAllFiles), {}}}, U"",
                                            fill_first(tr(Str::SvGciImportDialog), u8(game.game.title)));
         if (file) import_gci(m_sv_cart, to_path(*file));
+    } else if (do_import && n64) {
+        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvN64Filter), {U"srm"}}, FileFilter{tr(Str::SvAllFiles), {}}}, U"",
+                                           fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
+        if (file) import_n64(m_sv_cart, to_path(*file));
     } else if (do_import) {
         // A DS save may also be DeSmuME's .dsv (taken in whole, its footer too).
         const Array<String> exts = game.game.ds() ? Array<String>{U"sav", U"dsv"} : Array<String>{U"sav"};
@@ -737,6 +751,25 @@ void HostApp::draw_saves() {
         const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}}, U"",
                                            fill_first(tr(Str::SvGciExportDialog), u8(game.game.title)), suggested);
         if (file) export_gci(do_export, to_path(*file));
+        do_export.clear();
+    }
+    if (!do_export.empty() && n64) {
+        const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvN64ExportFilter), {U"srm"}}}, U"",
+                                           fill_first(tr(Str::SvExportDialog), u8(game.game.title)),
+                                           safe_file_name(u8(game.game.title)) + U".srm");
+        if (file) {
+            std::filesystem::path p = to_path(*file);
+            if (!p.has_extension()) p += ".srm";
+            const auto r = m_library->export_save(do_export, p, &err);
+            if (r == app::SaveEdit::Ok) {
+                g_ui.play(Sfx::Tick);
+                show_toast(fill_first(tr(Str::SvExported), u8(p.filename())));
+            } else {
+                PV_LOG("export of '%s' to %s failed: %s", do_export.c_str(), platform::path_utf8(p).c_str(), err.c_str());
+                open_notice(tr(Str::TabSaves), tr(Str::SvExportFailedTitle),
+                            fill_first(tr(Str::SvExportFailedBody), u8(err.empty() ? std::string("-") : err)));
+            }
+        }
         do_export.clear();
     }
     if (!do_export.empty()) {
@@ -822,12 +855,13 @@ void HostApp::draw_backups_modal(double scale) {
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
     const auto rec = m_library->record(m_sv_target);
     const bool gci_game = rec && app::format_for_game(rec->game_id) == app::SaveFormat::GameCube;
+    const bool n64_game = rec && app::format_for_game(rec->game_id) == app::SaveFormat::Stadium;
     String title = u8(m_sv_target);
     if (rec) {
         const int gi = game_index(rec->game_id);
         const app::SaveSummary& s = m_sv_target_deleted ? app::SaveSummary{} : summary(m_sv_target);
         const String game = gi >= 0 ? u8(app::cart_label(m_games[gi].game.title).name) : u8(rec->game_id);
-        title = game + U" · " + (m_sv_target_deleted ? u8(m_sv_target) : gci_game ? tr(Str::SvGciName) : save_name(s));
+        title = game + U" · " + (m_sv_target_deleted ? u8(m_sv_target) : gci_game ? tr(Str::SvGciName) : n64_game ? tr(Str::SvN64Name) : save_name(s));
     }
     const ColorF ball = rec ? game_color(rec->game_id) : t.accent;
     const RectF body = card_with_header(card, tr(Str::SvBackupsKicker), title, ball);
@@ -855,7 +889,8 @@ void HostApp::draw_backups_modal(double scale) {
         rr.rounded(px(18)).draw(t.surface_alt);
         text_left_center(u8(b.when), 20, Vec2{rr.x + px(20), rr.center().y}, t.ink);
         const RectF rb{rr.x + rr.w - px(6) - lw, rr.y + px(5), lw, row_h - px(10)};
-        text_fit(gci_game ? gci_file_line(b.path) : save_line(file_summary(b.path, rec ? rec->game_id : std::string()), true), 20, 14, Vec2{rr.x + px(250), rr.center().y},
+        const app::SaveSummary& bs = file_summary(b.path, rec ? rec->game_id : std::string());
+        text_fit(gci_game ? gci_file_line(b.path) : n64_game ? n64_line(bs) : save_line(bs, true), 20, 14, Vec2{rr.x + px(250), rr.center().y},
                  rb.x - px(16) - (rr.x + px(250)), t.ink_muted);
         if (pill_button(rb, label, ButtonKind::Secondary, m_modal_focus == i, !locked, 20) && !locked) restore = i;
         if (enter && m_modal_focus == i && !locked) restore = i;
@@ -1010,6 +1045,77 @@ void HostApp::import_gci(int game_index, const std::filesystem::path& file) {
                            : r == app::SaveEdit::WrongSize  ? fill_first(tr(Str::SvGciImportWrongSize), Format(ec ? 0 : (uint64)size))
                            : r == app::SaveEdit::WrongGame  ? fill_first(tr(Str::SvGciImportWrongGame), u8(app::cart_label(game.game.title).name))
                                                             : tr(Str::SvImportUnreadable);
+        open_notice(tr(Str::TabSaves), tr(Str::SvImportFailedTitle), why);
+        return;
+    }
+    saves_edit_failed(r, err);
+}
+
+// ---------------------------------------------------------------------------
+// a Nintendo 64 game's own save
+// ---------------------------------------------------------------------------
+
+// The short line of a Nintendo 64 game's save, in the list of cartridges and in Backups.
+String HostApp::n64_line(const app::SaveSummary& s) const {
+    return tr(s.has_data ? Str::SvN64ListSaved : Str::SvN64ListNone);
+}
+
+void HostApp::draw_n64_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
+                           const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups) {
+    const Theme& t = T();
+    const bool locked = m_library->is_locked(rec.id);
+    const app::SaveSummary& s = summary(rec.id);
+    RoundRect box = rr.rounded(px(18));
+    box.draw(t.surface_alt);
+    box.drawFrame(px(2), 0, with_alpha(t.success, 0.8));
+    ball_icon(Vec2{rr.x + px(24 + 20), rr.y + px(18 + 17)}, px(17), game_color(rec.game_id));
+    const double tx = rr.x + px(80);
+    const RectF name = text(tr(Str::SvN64Name), 26, Vec2{tx, rr.y + px(16)}, t.ink);
+    double tagx = name.x + name.w + px(16);
+    if (locked) {
+        const double ph = std::max(px(30), line_height(17) + px(8));
+        tagx += status_pill(Vec2{tagx, name.center().y}, false, Tone::Warn, PillIcon::None, tr(Str::SvInUse), ph, 17).w + px(8);
+    }
+    const String note = locked ? tr(Str::SvInUseHint) : rec.imported_from.empty() ? String() : fill_first(tr(Str::SvFromFile), u8(rec.imported_from));
+    if (!note.isEmpty()) {
+        const double nx = std::max(tagx + px(8), rr.x + rr.w - px(24) - text_width(note, 17));
+        text_fit(note, 17, 13, Vec2{nx, name.center().y}, rr.x + rr.w - px(24) - nx, t.ink_muted);
+    }
+    const String meta = (s.has_data ? tr(Str::SvN64Saved) : tr(Str::SvN64None)) + U" · " + last_played_line(rec.last_played);
+    text_fit(meta, 20, 15, Vec2{tx, rr.y + px(70)}, rr.w - px(80 + 24), t.ink);
+
+    const String exp = tr(Str::SvN64Export), bk = tr(Str::SvBackups);
+    const double bh = px(48), by = rr.y + rr.h - px(16) - bh;
+    const double bw = pill_width(bk, 20, 24), ew = pill_width(exp, 20, 24);
+    const RectF bk_r{rr.x + rr.w - px(20) - bw, by, bw, bh};
+    const RectF exp_r{bk_r.x - px(10) - ew, by, ew, bh};
+    const bool can_export = s.has_data;
+    if (fire(ri, 0, pill_button(exp_r, exp, ButtonKind::Secondary, focus_export, can_export, 20)) && can_export) do_export = rec.id;
+    if (fire(ri, 1, pill_button(bk_r, bk, ButtonKind::Secondary, focus_backups, true, 20))) do_backups = rec.id;
+}
+
+void HostApp::import_n64(int game_index, const std::filesystem::path& file) {
+    if (game_index < 0 || game_index >= (int)m_games.size()) return;
+    const app::InstalledGame& game = m_games[game_index];
+    std::string err;
+    std::filesystem::path backup;
+    const auto r = m_library->import_own_save(game.game.id, file, {}, &err, &backup);
+    if (r == app::SaveEdit::Ok) {
+        g_ui.play(Sfx::Seat);
+        show_toast(tr(Str::SvN64Imported));
+        m_sv_focus_save = m_library->cartridge_save(game.game.id);
+        PV_LOG("save of %s imported from %s%s", game.game.id.c_str(), platform::path_utf8(file).c_str(),
+               backup.empty() ? " (there was none before)" : (", the one before kept as " + platform::path_utf8(backup.filename())).c_str());
+        return;
+    }
+    if (r == app::SaveEdit::WrongSize || r == app::SaveEdit::WrongGame || r == app::SaveEdit::BadChecksum || r == app::SaveEdit::Unreadable) {
+        PV_LOG("import of %s refused: %s", platform::path_utf8(file).c_str(), err.c_str());
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file, ec);
+        const String why = r == app::SaveEdit::WrongSize     ? fill_first(tr(Str::SvN64ImportWrongSize), Format(ec ? 0 : (uint64)size))
+                           : r == app::SaveEdit::WrongGame   ? tr(Str::SvN64ImportNoFlash)
+                           : r == app::SaveEdit::BadChecksum ? tr(Str::SvN64ImportOrder)
+                                                             : tr(Str::SvImportUnreadable);
         open_notice(tr(Str::TabSaves), tr(Str::SvImportFailedTitle), why);
         return;
     }

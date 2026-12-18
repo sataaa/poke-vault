@@ -7,7 +7,7 @@ namespace pv::app::savespage {
 std::vector<int> listed(const std::vector<InstalledGame>& games, const std::vector<ConsoleInfo>& consoles) {
     std::vector<int> out;
     for (int i : shelf_games(games, kShelfAll, consoles))
-        if (games[(size_t)i].game.handheld() || games[(size_t)i].game.gamecube()) out.push_back(i);
+        if (games[(size_t)i].game.handheld() || games[(size_t)i].game.n64() || games[(size_t)i].game.gamecube()) out.push_back(i);
     return out;
 }
 

@@ -651,6 +651,22 @@ constexpr const char32_t* kEnglish[] = {
     U"That memory card file is from another game or another region's disc. Import a {} file made with the same disc. Nothing was imported.",
     U"Import .gci",
     U"Export .gci",
+    U"Cartridge save", // SvN64Name: a Nintendo 64 game's own save, in its FlashRAM
+    U"The game's save in its cartridge", // SvN64Count
+    U"Saved", // SvN64ListSaved: the short line of a Nintendo 64 game with a save, in lists
+    U"No save yet", // SvN64ListNone
+    U"Saved in the cartridge's FlashRAM", // SvN64Saved
+    U"No save yet · the game makes one when you save", // SvN64None
+    U"Game runtime save (.srm)", // SvN64Filter
+    U"Game runtime save (.srm)", // SvN64ExportFilter
+    U"Save imported · the one before is in Backups", // SvN64Imported
+    U"This file is {} bytes. Import the game runtime's save (.srm, 296,960 bytes). Nothing was imported.", // SvN64ImportWrongSize
+    U"This game keeps its save in the cartridge's FlashRAM, and that file holds none: an EEPROM (.eep), SRAM (.sra) or "
+    U"Controller Pak (.mpk) file, or an .srm whose FlashRAM is empty. Nothing was imported.", // SvN64ImportNoFlash
+    U"This is a FlashRAM file alone (.fla, 131,072 bytes). Emulators write it in different byte orders and nothing in it "
+    U"tells which, so it isn't read. Import the game runtime's save (.srm) instead. Nothing was imported.", // SvN64ImportOrder
+    U"Import .srm", // SvN64Import
+    U"Export .srm", // SvN64Export
     U"Fullscreen picture",
     U"Whole-number keeps every pixel the same size",
     U"Fit",
