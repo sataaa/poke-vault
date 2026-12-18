@@ -5683,7 +5683,14 @@ private:
         const std::vector<std::string> shots = script_list(o.shots);
         const bool games = o.app_args.find("--play") != std::string::npos;
         for (int run = 1; run <= std::max(1, o.runs); run++) {
-            const std::string& chain = run > 1 && !o.chain2.empty() ? o.chain2 : o.chain;
+            std::string chain = run > 1 && !o.chain2.empty() ? o.chain2 : o.chain;
+            // As start() does it: a list that opens with a fixed wait or a play step waits for the scan first,
+            // and wait-scan is then a step of its own (waited for in host.log).
+            if (!o.roms.empty() && !chain.empty()) {
+                const std::wstring w = after_scan(L"--then-open " + wide(chain));
+                chain.clear();
+                for (size_t i = 12; i < w.size(); i++) chain += (char)w[i]; // ASCII
+            }
             const std::vector<std::string> steps = script_list(chain);
             if (run > 1) script_config(script_pairs(o.config_set, ','));
             std::wstring opts = L" --mute" + (o.app_args.empty() ? std::wstring() : L" " + wide(o.app_args));
