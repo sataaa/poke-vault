@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <fstream>
 #include <set>
 
 #include "../platform/Fs.hpp"
@@ -619,6 +620,37 @@ bool read_rom(const RomSource& source, std::vector<uint8_t>* out, std::string* e
         return false;
     }
     return true;
+}
+
+bool stream_rom(const RomSource& source, const std::function<bool(const uint8_t* data, size_t n)>& sink,
+                std::string* err) {
+    if (source.file.empty()) {
+        if (err) *err = "no ROM";
+        return false;
+    }
+    if (source.inner.empty()) {
+        std::ifstream f(source.file, std::ios::binary);
+        if (!f) {
+            if (err) *err = "cannot read " + path_utf8(source.file);
+            return false;
+        }
+        std::vector<uint8_t> buffer(0x100000);
+        for (;;) {
+            f.read((char*)buffer.data(), (std::streamsize)buffer.size());
+            const size_t got = (size_t)f.gcount();
+            if (!got || !sink(buffer.data(), got)) return true;
+        }
+    }
+    std::vector<platform::ZipEntry> entries;
+    std::string why = "the zip does not hold that file any more";
+    if (platform::zip_entries_file(source.file, &entries, &why))
+        for (const platform::ZipEntry& e : entries)
+            if (e.name == source.inner) {
+                if (platform::zip_stream_entry(source.file, e, sink, &why)) return true;
+                break;
+            }
+    if (err) *err = path_utf8(source.file) + ": " + why;
+    return false;
 }
 
 bool list_rom_files(const fs::path& folder, std::vector<RomFileStamp>* out, const std::atomic<bool>* cancel) {

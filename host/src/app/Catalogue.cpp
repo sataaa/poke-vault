@@ -37,7 +37,8 @@ bool supported_runtime(const std::string& system, const std::string& core) {
 
 const std::vector<std::string>& save_layouts() {
     static const std::vector<std::string> kLayouts = {"gen1",     "goldsilver", "crystal",  "stadium", "n64flash", "rubysapphire",
-                                                      "emerald",  "fireredleafgreen", "gamecube", "battery", "none"};
+                                                      "emerald",  "fireredleafgreen", "gamecube", "battery", "none",
+                                                      "diamondpearl", "platinum", "heartgoldsoulsilver", "blackwhite", "black2white2"};
     return kLayouts;
 }
 

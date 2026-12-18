@@ -1621,6 +1621,7 @@ void HostApp::shutdown() {
     close_volume();
     if (m_drag_app_volume) save_config();
     m_closing = true;
+    m_dexv.cancel_read->store(true); // a picture read on its worker ends at its next piece
     m_runtime.reset(); // stops a download; its partial file waits for the next start
     m_fw.reset();      // waits for a status read (or for Windows' prompt, if one is up)
     // Every game saves and exits at the same time, within one shared budget.

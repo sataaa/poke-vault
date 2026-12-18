@@ -56,10 +56,11 @@
 //                --gen2-saves DIR (gold_cable.sav and crystal_cable.sav, as link-check cable leaves them) the
 //                same for Gold and Crystal together. Pictures at 1280x720 and 1910x1060. With --gen3-saves DIR
 //                first the National Pokédex (scene national, no game running): a copy of emerald\emerald-center.srm
-//                owning No.252 and No.386 in Emerald's cartridge, every game of --roms on the shelf: 386 species
-//                with Emerald's pictures, RB jumps to Johto and Hoenn (lit), A opens No.252's card, B closes it,
-//                the list's end shows No.386; pictures at 1280x720 and 1910x800 (more columns). --scenes
-//                national,red,gen2 runs only those
+//                owning No.252 and No.386 in Emerald's cartridge, made-up Platinum and Black saves owning No.387 and
+//                No.493, No.494 and No.649, every game of --roms on the shelf: 649 species with Black's pictures
+//                (read on a worker), RB jumps to Johto, Hoenn, Sinnoh and Unova (lit), A opens No.494's card, Left
+//                steps to No.493, B closes it, the list's end shows No.649; pictures at 1280x720 and 1910x800
+//                (more columns). --scenes national,red,gen2 runs only those
 //   frame        the app's own title strip (--save-a, --runtime-dir, --roms): what the window answers at each point
 //                (strip, top edge and corners, the system's edges, the three buttons, the page), restored and
 //                maximised; a window asked to be smaller than the smallest; the maximised inside equal to the
@@ -195,6 +196,7 @@
 #include <ctime>
 #include <shellapi.h>
 #include <set>
+#include <tuple>
 
 #include "Png.hpp"
 #include "app/Json.hpp"
@@ -212,6 +214,7 @@
 #include "app/Gen2Save.hpp"
 #include "app/DolphinSession.hpp"
 #include "app/Gen3Save.hpp"
+#include "app/Gen45Save.hpp"
 #include "app/N64Stage.hpp"
 #include "app/Pokedex.hpp"
 #include "app/SaveLibrary.hpp"
@@ -1960,6 +1963,30 @@ private:
         say("PASS window dex: Red and Blue, Gold and Crystal");
     }
 
+    // A DS save as the Pokédex reads it: one whole copy owning `species` (Gen 4: the general block with its
+    // footer and checksum; Gen 5: the Pokédex block and its checksum), the rest erased.
+    static std::vector<uint8_t> made_ds_save(app::gen45::Layout layout, const std::vector<int>& species) {
+        std::vector<uint8_t> s(app::gen45::kSaveSize, 0xFF);
+        const app::gen45::Geometry g = app::gen45::geometry(layout);
+        auto le = [&](size_t at, uint32_t v, int n) {
+            for (int i = 0; i < n; i++) s[at + i] = (uint8_t)(v >> (8 * i));
+        };
+        const size_t dex = g.dex; // Gen 4: inside the general block at 0; Gen 5: the Pokédex block itself
+        const size_t start = app::gen45::gen4(layout) ? 0 : g.dex, end = app::gen45::gen4(layout) ? g.block : g.dex + g.block;
+        std::fill(s.begin() + start, s.begin() + end, 0);
+        le(dex, 0xBEEFCAFE, 4);
+        for (int n : species) s[dex + g.owned + (n - 1) / 8] |= (uint8_t)(1 << ((n - 1) % 8));
+        if (app::gen45::gen4(layout)) {
+            le(g.block - g.footer, 1, 4);
+            le(g.block - 0xC, (uint32_t)g.block, 4);
+            le(g.block - 0x8, 0x20060623, 4);
+            le(g.block - 2, app::gen45::crc16(&s[0], g.block - g.footer), 2);
+        } else {
+            le(g.dex + g.block + 2, app::gen45::crc16(&s[g.dex], g.block), 2);
+        }
+        return s;
+    }
+
     // The National Pokédex with no game running: Emerald's save owning No.252 and No.386 (set in a copy,
     // in both copies of the save's trainer section, resealed), every game of the ROMs folder installed.
     void dex_national() {
@@ -2001,28 +2028,58 @@ private:
             std::string id;
             if (library.import_save("pokeemerald", copy, &id, &err) != app::SaveEdit::Ok) require(false, "cannot import the Emerald save: " + err);
             if (library.cartridge_save("pokeemerald") != id) library.swap("pokeemerald", id);
+            // Made-up DS saves: a Platinum one owning No.387 and No.493, a Black one owning No.494 and No.649.
+            for (const auto& [game_id, layout, species] :
+                 std::vector<std::tuple<std::string, app::gen45::Layout, std::vector<int>>>{
+                     {"pokeplatinum", app::gen45::Layout::Platinum, {387, 493}}, {"pokeblack", app::gen45::Layout::BlackWhite, {494, 649}}}) {
+                app::InstalledGame ds;
+                for (const auto& g : catalog)
+                    if (g.id == game_id) ds.game = g;
+                library.set_installed({em, ds});
+                // A new save in the cartridge, its file then written as the game would.
+                const std::vector<uint8_t> save = made_ds_save(layout, species);
+                std::string ds_id;
+                const app::SaveEdit made = library.create_save(game_id, &ds_id, &err);
+                require(made == app::SaveEdit::Ok, "cannot make a save for " + game_id);
+                require(platform::write_file_atomic(library.canonical_path(ds_id), save.data(), save.size(), &werr),
+                        "cannot write " + game_id + "'s save");
+                app::gen1::OwnedSet owned;
+                require(app::gen45::read(save, &owned) == layout && (int)owned.count() == 2, game_id + "'s save does not read back");
+            }
         }
-        // The ROMs folder is scanned first (a fresh data folder hashes every ROM): the steps wait for it.
-        HWND w = start(L" --mute --then-open wait-scan,pokedex-open,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-3,pad-1-a,wait-3,pad-1-b,wait-1,"
-                       L"pokedex-end,wait-4,pokedex-close");
+        // The ROMs folder is scanned first (a fresh data folder hashes every ROM): the steps wait for it,
+        // and the pictures stream out of Black's ROM on a worker meanwhile.
+        HWND w = start(L" --mute --then-open wait-scan,wait-8,pokedex-open,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-4,"
+                       L"pad-1-rb,wait-4,pad-1-a,wait-3,pad-1-left,wait-3,pad-1-b,wait-1,pokedex-end,wait-4,pokedex-close");
         resize_client(w, 1280, 720);
-        const std::string loaded = wait_log("Pokedex: 386 pictures from pokeemerald", 60);
-        (void)loaded;
-        wait_log("Pokedex view: ", 30);
-        // Kanto first, then RB: Johto, RB: Hoenn.
-        wait_log("Pokedex: jumped to Johto (No.152 Chikorita) by RB", 30);
+        wait_log("Pokedex: 649 pictures from pokeblack", 120);
+        {
+            const std::string log = text_of(paths.host_log());
+            const size_t at = log.find("Pokedex: 649 pictures from pokeblack");
+            say("  %s", log.substr(at, log.find('\n', at) - at).c_str()); // how long the read took, and how much it unpacked
+        }
+        wait_log("Pokedex view: ", 60);
+        // Kanto first, then RB: Johto, Hoenn, Sinnoh, Unova.
+        wait_log("Pokedex: jumped to Johto (No.152 Chikorita) by RB", 60);
         wait_log("Pokedex: jumped to Hoenn (No.252 Treecko) by RB", 10);
-        wait_log("Pokedex: Hoenn in view", 5);
-        Sleep(1200);
-        require(capture(w, "dex-national-hoenn-1280"), "cannot capture the Pokédex at Hoenn");
-        const std::string card = wait_log("Pokedex: card No.252 Treecko by Enter, in 1 save(s), with its picture", 10);
-        (void)card;
+        wait_log("Pokedex: jumped to Sinnoh (No.387 Turtwig) by RB", 10);
+        wait_log("Pokedex: Sinnoh in view", 5);
+        Sleep(1500);
+        require(capture(w, "dex-national-sinnoh-1280"), "cannot capture the Pokédex at Sinnoh");
+        wait_log("Pokedex: jumped to Unova (No.494 Victini) by RB", 10);
+        wait_log("Pokedex: Unova in view", 5);
+        Sleep(1500);
+        require(capture(w, "dex-national-unova-1280"), "cannot capture the Pokédex at Unova");
+        wait_log("Pokedex: card No.494 Victini by Enter, in 1 save(s), with its picture", 10);
         Sleep(800);
-        require(capture(w, "dex-national-card-252"), "cannot capture the card");
-        wait_log("--then-open pokedex-end: the list's last species focused", 10);
+        require(capture(w, "dex-national-card-494"), "cannot capture No.494's card");
+        wait_log("Pokedex: card No.493 Arceus by Left, in 1 save(s), with its picture", 10);
+        Sleep(800);
+        require(capture(w, "dex-national-card-493"), "cannot capture No.493's card");
+        wait_log("--then-open pokedex-end: the list's last species focused", 15);
         Sleep(1500);
         const std::string end = log_after("--then-open pokedex-end");
-        require(end.find("to No.386 in view") != std::string::npos, "the list's end is not in view after End");
+        require(end.find("to No.649 in view") != std::string::npos, "the list's end is not in view after End");
         require(capture(w, "dex-national-end-1280"), "cannot capture the list's end");
         // Wider: more columns.
         resize_client(w, 1910, 800);
@@ -2037,9 +2094,9 @@ private:
         require(cols_wide > cols_first, "the columns did not follow the width (" + std::to_string(cols_first) + " and " +
                                             std::to_string(cols_wide) + ")");
         const std::string all = text_of(paths.host_log());
-        require(all.find("386 species, pictures from pokeemerald") != std::string::npos, "the Pokédex is not 386 long with Emerald's pictures");
-        say("  National Pokédex: 386 species, Emerald's pictures; RB to Johto and Hoenn, No.252's card, No.386 at the end; %d columns at "
-            "1280x720, %d at 1910x800",
+        require(all.find("649 species, pictures from pokeblack") != std::string::npos, "the Pokédex is not 649 long with Black's pictures");
+        say("  National Pokédex: 649 species, Black's pictures; RB to Johto, Hoenn, Sinnoh and Unova, No.494's and No.493's cards, "
+            "No.649 at the end; %d columns at 1280x720, %d at 1910x800",
             cols_first, cols_wide);
         close_normally(w, 45);
     }

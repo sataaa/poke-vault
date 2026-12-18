@@ -1,8 +1,10 @@
 #include "DexPictures.hpp"
 
 #include <algorithm>
+#include <functional>
 
 #include "../platform/Fs.hpp"
+#include "NitroFs.hpp"
 #include "Pokedex.hpp"
 #include "RomScan.hpp"
 
@@ -75,6 +77,41 @@ constexpr size_t kGen3PictureBytes = kGen3PictureSize * kGen3PictureSize / 2; //
 constexpr size_t kGen3PaletteBytes = 16 * 2;
 // Castform keeps its four forms one under the other; nothing is larger.
 constexpr size_t kGen3MaxUnpacked = 4 * kGen3PictureBytes;
+
+// The DS games, known by the first three letters of the game code in their header (the fourth is
+// the region), and the path of their Pokémon picture archive in the ROM's file system.
+struct DsRom {
+    const char* id;
+    char code[4];
+    const char* archive;
+    DsArchive kind;
+    int species;
+};
+constexpr DsRom kDsRoms[] = {
+    {"pokeblack", "IRB", "a/0/0/4", DsArchive::Gen5, kGen5Size},
+    {"pokewhite", "IRA", "a/0/0/4", DsArchive::Gen5, kGen5Size},
+    {"pokeblack2", "IRE", "a/0/0/4", DsArchive::Gen5, kGen5Size},
+    {"pokewhite2", "IRD", "a/0/0/4", DsArchive::Gen5, kGen5Size},
+    {"pokeheartgold", "IPK", "a/0/0/4", DsArchive::Gen4, kGen4Size},
+    {"pokesoulsilver", "IPG", "a/0/0/4", DsArchive::Gen4, kGen4Size},
+    {"pokeplatinum", "CPU", "poketool/pokegra/pl_pokegra.narc", DsArchive::Gen4, kGen4Size},
+    {"pokediamond", "ADA", "poketool/pokegra/pokegra.narc", DsArchive::Gen4FromEnd, kGen4Size},
+    {"pokepearl", "APA", "poketool/pokegra/pokegra.narc", DsArchive::Gen4FromEnd, kGen4Size},
+};
+constexpr size_t kDsCodeAt = 0x0C;
+constexpr uint64_t kMaxArchive = 32ull << 20; // the archives are about 8 to 12 MiB
+constexpr int kGen4Files = 6, kGen4MaleFront = 3, kGen4FemaleFront = 2, kGen4Palette = 4;
+constexpr int kGen5Files = 20, kGen5Front = 0, kGen5Palette = 18;
+// A Gen 5 front picture is 96x96 drawn from four pieces whose tiles follow one another: 64x64 at
+// the top left, 32x64 to its right, 64x32 under it and 32x32 in the corner (x, y, width, height).
+constexpr int kGen5Pieces[4][4] = {{0, 0, 64, 64}, {64, 0, 32, 64}, {0, 64, 64, 32}, {64, 64, 32, 32}};
+constexpr size_t kGen5MaxUnpacked = 0x4000;
+
+const DsRom* ds_rom(const std::string& game_id) {
+    for (const DsRom& r : kDsRoms)
+        if (game_id == r.id) return &r;
+    return nullptr;
+}
 
 using Rgb = std::array<uint8_t, 3>;
 using Palette = std::array<Rgb, 4>;
@@ -404,29 +441,29 @@ bool decode_gen3_pictures(const std::vector<uint8_t>& rom, const Gen3Tables& t, 
                           std::string* err) {
     out->clear();
     const size_t entries = (size_t)t.species + 1; // the picture tables start with species 0
-    if (t.species < kNationalSize || (size_t)t.national + (size_t)t.species * 2 > rom.size() ||
+    if (t.species < kGen3Size || (size_t)t.national + (size_t)t.species * 2 > rom.size() ||
         (size_t)t.pictures + entries * 8 > rom.size() || (size_t)t.palettes + entries * 8 > rom.size()) {
         *err = "the ROM has no species tables there";
         return false;
     }
     // Each National number from exactly one internal species; numbers past 386 are not in the Pokédex.
-    std::vector<int> internal(kNationalSize + 1, 0);
+    std::vector<int> internal(kGen3Size + 1, 0);
     for (int i = 1; i <= t.species; i++) {
         const int n = u16le(&rom[t.national + (size_t)(i - 1) * 2]);
-        if (n < 1 || n > kNationalSize) continue;
+        if (n < 1 || n > kGen3Size) continue;
         if (internal[n]) {
             *err = "No." + std::to_string(n) + " comes from two species";
             return false;
         }
         internal[n] = i;
     }
-    for (int n = 1; n <= kNationalSize; n++)
+    for (int n = 1; n <= kGen3Size; n++)
         if (!internal[n]) {
             *err = "picture " + std::to_string(n) + " has no species";
             return false;
         }
     std::vector<uint8_t> tiles, colours;
-    for (int n = 1; n <= kNationalSize; n++) {
+    for (int n = 1; n <= kGen3Size; n++) {
         const std::string where = "picture " + std::to_string(n);
         const size_t i = (size_t)internal[n];
         // A form beyond the first (Castform's weathers, Deoxys's other form) follows it: only the first is shown.
@@ -457,6 +494,118 @@ bool decode_gen3_pictures(const std::vector<uint8_t>& rom, const Gen3Tables& t, 
     return true;
 }
 
+namespace {
+
+// A DS picture: colour 0 only marks what is not drawn.
+Picture ds_picture(int size, const std::array<Rgb, 16>& palette, const std::function<int(int, int)>& index) {
+    Picture p;
+    p.size = size;
+    p.background = {255, 255, 255};
+    p.rgba.resize((size_t)size * size * 4);
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            const int c = index(x, y);
+            uint8_t* px = &p.rgba[((size_t)y * size + x) * 4];
+            const Rgb& rgb = c ? palette[c] : p.background;
+            std::copy(rgb.begin(), rgb.end(), px);
+            px[3] = c ? 255 : 0;
+        }
+    return p;
+}
+
+// The colour index of a Gen 5 front picture at x, y (see kGen5Pieces).
+int gen5_index(const nitro::Tiles& t, int x, int y) {
+    int first = 0; // the piece's first tile
+    for (const auto& piece : kGen5Pieces) {
+        const int px = piece[0], py = piece[1], w = piece[2], h = piece[3];
+        if (x >= px && x < px + w && y >= py && y < py + h) {
+            const int dx = x - px, dy = y - py;
+            const size_t i = (size_t)(first + dy / 8 * (w / 8) + dx / 8) * 32 + (dy % 8) * 4 + (dx % 8) / 2;
+            return dx % 2 ? t.data[i] >> 4 : t.data[i] & 0x0F;
+        }
+        first += w / 8 * (h / 8);
+    }
+    return 0;
+}
+
+// The ROM is known by its header code alone here: the stream stops once the picture archive is whole,
+// so the dump's own checksum is never reached. A changed ROM that still parses can only give other
+// pictures; every read is bounded, so it cannot crash or read outside the ROM.
+bool ds_from_reader(const DsRom& r, const nitro::FileReader& reader, std::vector<Picture>* out, std::string* err) {
+    if (!reader.whole()) {
+        *err = reader.error().empty() ? "the ROM ends before its picture archive" : reader.error();
+        return false;
+    }
+    if (reader.header().size() < kDsCodeAt + 3 || !std::equal(r.code, r.code + 3, reader.header().begin() + kDsCodeAt)) {
+        *err = "the ROM is another game";
+        return false;
+    }
+    return decode_ds_pictures(reader.file(), r.kind, r.species, out, err);
+}
+
+} // namespace
+
+bool decode_ds_pictures(const std::vector<uint8_t>& narc, DsArchive kind, int species, std::vector<Picture>* out,
+                        std::string* err) {
+    out->clear();
+    std::vector<nitro::Span> files;
+    if (!nitro::narc_files(narc, &files)) {
+        *err = "the picture archive is damaged";
+        return false;
+    }
+    const bool gen5 = kind == DsArchive::Gen5;
+    const int per = gen5 ? kGen5Files : kGen4Files;
+    if (species < 1 || files.size() < (size_t)(species + 1) * per) {
+        *err = "the picture archive has " + std::to_string(files.size()) + " files";
+        return false;
+    }
+    auto bytes = [&](int i) { return narc.data() + files[i].at; };
+    std::vector<uint8_t> unpacked;
+    for (int n = 1; n <= species; n++) {
+        const std::string where = "picture " + std::to_string(n);
+        const int base = n * per;
+        std::array<Rgb, 16> palette;
+        nitro::Tiles tiles;
+        bool ok = nitro::read_nclr(bytes(base + (gen5 ? kGen5Palette : kGen4Palette)),
+                                   (size_t)files[base + (gen5 ? kGen5Palette : kGen4Palette)].size, &palette);
+        if (gen5) {
+            const nitro::Span& f = files[base + kGen5Front];
+            ok = ok && nitro::decompress_lz11(bytes(base + kGen5Front), (size_t)f.size, kGen5MaxUnpacked, &unpacked) &&
+                 nitro::read_ncgr(unpacked.data(), unpacked.size(), &tiles) && tiles.width * tiles.height == 144 &&
+                 !tiles.scanned;
+        } else {
+            // Species with only a female form have no male picture.
+            const int front = base + (files[base + kGen4MaleFront].size ? kGen4MaleFront : kGen4FemaleFront);
+            ok = ok && nitro::read_ncgr(bytes(front), (size_t)files[front].size, &tiles) && tiles.width * 8 >= kGen4PictureSize &&
+                 tiles.height * 8 >= kGen4PictureSize;
+            if (ok) nitro::unscramble(&tiles.data, kind == DsArchive::Gen4FromEnd);
+        }
+        if (!ok) {
+            *err = where + " is damaged";
+            out->clear();
+            return false;
+        }
+        // Gen 4 keeps two frames side by side: the first is the picture.
+        if (gen5) out->push_back(ds_picture(kGen5PictureSize, palette, [&](int x, int y) { return gen5_index(tiles, x, y); }));
+        else out->push_back(ds_picture(kGen4PictureSize, palette, [&](int x, int y) { return tiles.at(x, y); }));
+    }
+    return true;
+}
+
+bool decode_ds_rom(const std::string& game_id, const std::vector<uint8_t>& rom, std::vector<Picture>* out, std::string* err) {
+    out->clear();
+    const DsRom* r = ds_rom(game_id);
+    if (!r) {
+        *err = "no pictures are known for this game";
+        return false;
+    }
+    nitro::FileReader reader(r->archive, kMaxArchive);
+    constexpr size_t kPiece = 0x8000;
+    for (size_t at = 0; at < rom.size() && reader.feed(rom.data() + at, std::min(kPiece, rom.size() - at)); at += kPiece) {
+    }
+    return ds_from_reader(*r, reader, out, err);
+}
+
 bool decode_pictures(const std::string& game_id, const std::vector<uint8_t>& rom, std::vector<Picture>* out,
                      std::string* err) {
     std::string reason = "no pictures are known for this game";
@@ -476,20 +625,37 @@ bool decode_pictures(const std::string& game_id, const std::vector<uint8_t>& rom
 
 std::vector<InstalledGame> picture_sources(const std::vector<InstalledGame>& installed) {
     std::vector<InstalledGame> out;
-    for (const char* id : {"pokeemerald", "pokefirered", "pokeleafgreen", "pokeruby", "pokesapphire", "pokecrystal", "pokegold",
+    for (const char* id : {"pokeblack", "pokewhite", "pokeblack2", "pokewhite2", "pokeheartgold", "pokesoulsilver",
+                           "pokeplatinum", "pokediamond", "pokepearl", "pokeemerald", "pokefirered", "pokeleafgreen", "pokeruby", "pokesapphire", "pokecrystal", "pokegold",
                            "pokesilver", "pokeyellow", "pokered", "pokeblue"})
         for (const InstalledGame& g : installed)
             if (g.game.id == id) out.push_back(g);
     return out;
 }
 
-PictureSet load_pictures(const std::vector<InstalledGame>& installed) {
+PictureSet load_pictures(const std::vector<InstalledGame>& installed, const std::atomic<bool>* cancel) {
     PictureSet set;
+    auto cancelled = [&] { return cancel && cancel->load(); };
     for (const InstalledGame& g : picture_sources(installed)) {
+        if (cancelled()) return {};
         // From the ROMs folder, unpacked in memory.
         std::string err = "the ROM could not be read";
-        std::vector<uint8_t> rom;
         set.tried.push_back(source_key(g));
+        if (const DsRom* r = ds_rom(g.game.id)) {
+            // Only the archive is kept, as the ROM streams by: a DS ROM is up to 512 MiB.
+            nitro::FileReader reader(r->archive, kMaxArchive);
+            const bool read =
+                stream_rom(g.source, [&](const uint8_t* data, size_t n) { return !cancelled() && reader.feed(data, n); }, &err);
+            if (cancelled()) return {};
+            set.rom_read = reader.read();
+            if (read && ds_from_reader(*r, reader, &set.pictures, &err)) {
+                set.game_id = g.game.id;
+                break;
+            }
+            set.problems.push_back(g.game.id + ": " + err);
+            continue;
+        }
+        std::vector<uint8_t> rom;
         const bool read = read_rom(g.source, &rom, &err);
         if (read && decode_pictures(g.game.id, rom, &set.pictures, &err)) {
             set.game_id = g.game.id;
