@@ -47,7 +47,7 @@ A pushed tag that starts with `v`, such as `v0.1.0-beta.1`, also publishes the z
 
 A run of `main` without a tag (the nightly one, or **Run workflow** on `main`) also:
 
-- publishes the zip as the rolling **snapshot** pre-release: the tag `snapshot` moves to the built commit, and `PokeVault-snapshot-windows-x64.zip` and its `.sha256` are replaced, so `https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip` always gives the newest build;
+- publishes the zip as the rolling **snapshot** release, marked **Latest** so the repository's front page links it: the tag `snapshot` moves to the built commit, and `PokeVault-snapshot-windows-x64.zip` and its `.sha256` are replaced, so `https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip` always gives the newest build;
 - measures the line coverage of the unit tests on Linux with [`tools/coverage/coverage.sh`](../tools/coverage/coverage.sh) (g++ `--coverage` and gcov, no other tool): an HTML report and two [shields.io](https://shields.io/) endpoint badges, `coverage.json` and `checks.json`;
 - builds the home page from [`site/`](../site/) with `python3 site/build.py --out _site --coverage DIR` (the pictures of `docs/images`, the supported games from `protocol/games.json`, the coverage report under `/coverage/`, a sitemap), checks its links, pictures and alt text and those of the README and `docs/` with [`tools/check-links.py`](../tools/check-links.py), and deploys it to GitHub Pages (Settings → Pages → Source: **GitHub Actions**).
 

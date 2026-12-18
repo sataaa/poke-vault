@@ -98,6 +98,7 @@ def main():
             shutil.copy2(f, out / "images" / f.name)
     shutil.copy2(here / "style.css", out / "style.css")
     shutil.copy2(here / "viewer.js", out / "viewer.js")
+    shutil.copy2(here / "theme.js", out / "theme.js")
     shutil.copytree(here / "fonts", out / "fonts") # Kosugi Maru, cut to the page's letters, with its licence
     sizes = json.loads((repo / "docs" / "images" / "images.json").read_text(encoding="utf-8"))
     alts = {k: v["alt"] for k, v in sizes.items()}

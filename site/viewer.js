@@ -22,10 +22,11 @@
   let opener = null; // the link that opened the viewer gets the focus back
   let swiped = false; // the click that ends a swipe does not close the viewer
 
-  // The picture as the page shows it (light or dark), else the link's file.
+  // The picture in the theme the page shows (its dark source when that applies), else the link's file.
+  // A picture not loaded yet (lazy) has no currentSrc, so the source is asked instead.
   const src = (i) => {
-    const shown = links[i].querySelector("img");
-    return (shown && shown.currentSrc) || links[i].href;
+    const dark = links[i].querySelector("source");
+    return dark && matchMedia(dark.media).matches ? new URL(dark.srcset, document.baseURI).href : links[i].href;
   };
   const show = (i) => {
     at = (i + links.length) % links.length;
