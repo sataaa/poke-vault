@@ -65,6 +65,16 @@ bool write_text(const fs::path& p, const std::string& text, std::string* err) {
     return true;
 }
 
+// RetroArch's config, replaced whole: a reader finds the old text or the new one, never a part.
+// The replace is tried again for a moment while something else has the file open.
+bool write_config_file(const fs::path& p, const std::string& text, std::string* err) {
+    for (int attempt = 0;; ++attempt) {
+        if (platform::write_text_atomic(p, text, err)) return true;
+        if (attempt >= 20) return false;
+        Sleep(25);
+    }
+}
+
 } // namespace
 
 struct Session::Impl {
@@ -641,8 +651,13 @@ void Session::runtime_worker() {
             err = "the inert account is not in the config";
             return false;
         }
-        return write_text(config, text, &err);
+        return write_config_file(config, text, &err);
     };
+    // The config is there before the link port opens: a cable plugged in from now on (by the
+    // partner, before RetroArch has started) finds achievements off in this session's folder.
+    // The full config replaces it just before RetroArch starts.
+    if (!write_config_file(config, retroarch_cfg_before_start(cfg), &err))
+        return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
     const std::string program = path_utf8(rt.exe.lexically_normal());
     // The link cable needs Winsock in RetroArch, which only its command interface starts: a game
     // without a verified block rule has no link port.
