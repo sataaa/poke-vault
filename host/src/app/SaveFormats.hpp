@@ -60,17 +60,21 @@ bool gen3_has_clock(const std::string& game_id);
 // What a save says about itself.
 struct SaveSummary {
     bool has_data = false; // the file holds a save (not empty, blank or never saved)
-    bool valid = false;    // its name and play time were read: a Gen 1 to 5 save with good checksums
+    bool valid = false;    // its name and play time were read: a Gen 1 to 5 or Trading Card Game save with good checksums
     bool gen1 = false;     // valid, and of Red, Blue or Yellow
     bool gen3 = false;     // valid, and of a Game Boy Advance game: its species are read, its badges not
     // A DS game's save (Diamond to White 2) whose Pokédex is whole: info.owned is read. It is `valid`
     // too when its trainer (name, play time, badges) is read.
     bool ds_dex = false;
+    // A save of the Trading Card Game: its name and play time are in `info`, its badges are not.
+    // `medals` and `cards` (the album: the cards ever owned) are read instead.
+    bool tcg = false;
+    int medals = 0, cards = 0;
     gen1::Info info;
 };
 
 // Reads a save file of a game with the save layout `layout` (games.json's key: "gen1",
-// "diamondpearl", ...) and what it says. Only that layout's reader is used: a save of
+// "diamondpearl", "tcg", ...) and what it says. Only that layout's reader is used: a save of
 // another layout is never read as one of its own (a plain battery save may pass Gen 1's one-byte
 // checksum by chance), and a layout without a reader gives `has_data` alone.
 SaveSummary summarize_file(const fs::path& file, const std::string& layout);
@@ -82,6 +86,10 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data);
 // The Trading Card Game's RAM as the game leaves it when it was started but never saved in: it
 // still offers only New Game (the summaries call it no save).
 bool tcg_never_saved(const std::vector<uint8_t>& sram);
+// What a Trading Card Game save says: the player's name, play time, medals and the cards of the
+// album, from the saved game, or from its backup copy when it is not whole (each checked by its byte sum). False, `out`
+// unchanged, when neither copy is whole or a value is one the game never writes.
+bool read_tcg(const std::vector<uint8_t>& sram, SaveSummary* out);
 // The clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
 // In the library the clock is part of the save file itself.
 fs::path rtc_companion(const fs::path& save_file);

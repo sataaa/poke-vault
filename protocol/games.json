@@ -434,7 +434,7 @@
       "system": "gb",
       "console": "gbc",
       "core": "gambatte",
-      "save": "battery",
+      "save": "tcg",
       "cable": "gb",
       "cableGroup": "poketcg",
       "header": "POKECARD",

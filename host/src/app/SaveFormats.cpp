@@ -71,7 +71,7 @@ SaveFormat layout_format(const std::string& layout) {
         {"crystal", SaveFormat::Crystal},   {"stadium", SaveFormat::Stadium}, {"n64flash", SaveFormat::Stadium},
         {"rubysapphire", SaveFormat::RubySapphire}, {"emerald", SaveFormat::Emerald},
         {"fireredleafgreen", SaveFormat::FireRedLeafGreen}, {"gamecube", SaveFormat::GameCube},
-        {"battery", SaveFormat::Battery},   {"none", SaveFormat::Unknown},
+        {"battery", SaveFormat::Battery},   {"tcg", SaveFormat::Battery},     {"none", SaveFormat::Unknown},
         // The DS games with a Pokédex: their save is kept as the core writes it; only its Pokédex is read.
         {"diamondpearl", SaveFormat::Battery}, {"platinum", SaveFormat::Battery}, {"heartgoldsoulsilver", SaveFormat::Battery},
         {"blackwhite", SaveFormat::Battery},   {"black2white2", SaveFormat::Battery}};
@@ -180,6 +180,74 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data) {
     return s;
 }
 
+namespace {
+
+// The Trading Card Game's characters in a name: a letter is two bytes (0x03, then its code), a digit
+// or a space one. A byte of none of them shows as "?".
+std::string tcg_name(const uint8_t* p, size_t size) {
+    std::string out;
+    for (size_t i = 0; i < size && p[i] != 0x00; i++) {
+        const uint8_t c = p[i];
+        if (c >= 0x60 && c <= 0x69) out += (char)('0' + (c - 0x60));
+        else if (c == 0x70) out += ' ';
+        else if (c == 0x03 && i + 1 < size) {
+            static const char kLow[] = "abdefhijklnopqstuvwxyz"; // 0x64.., with g, c, m and r apart
+            const uint8_t l = p[++i];
+            if (l >= 0x30 && l <= 0x49) out += (char)('A' + (l - 0x30));
+            else if (l >= 0x64 && l <= 0x79) out += kLow[l - 0x64];
+            else if (l == 0x4A) out += 'g';
+            else if (l == 0x4B) out += 'c';
+            else if (l == 0x4C) out += 'm';
+            else if (l == 0x8E) out += 'r';
+            else out += '?';
+        } else {
+            out += '?';
+        }
+    }
+    return out;
+}
+
+// A whole copy of the Trading Card Game's saved game at `at`: 08 00, the byte count and the 16-bit
+// sum of the bytes after its 8-byte header.
+bool tcg_whole(const std::vector<uint8_t>& s, size_t at) {
+    constexpr size_t kBlockSize = 0x100;
+    if (s[at] != 0x08 || s[at + 1] != 0x00) return false;
+    const size_t count = (size_t)(s[at + 2] | s[at + 3] << 8);
+    if (count == 0 || count > kBlockSize - 8) return false;
+    uint16_t sum = 0;
+    for (size_t i = 0; i < count; i++) sum = (uint16_t)(sum + s[at + 8 + i]);
+    return sum == (uint16_t)(s[at + 4] | s[at + 5] << 8);
+}
+
+} // namespace
+
+bool read_tcg(const std::vector<uint8_t>& s, SaveSummary* out) {
+    // The saved game is in the first bank at 0x1800, its backup copy in the third at 0x5800, each
+    // beside the card collection it was saved with (one byte per card, 0x100 and 0x4100).
+    constexpr size_t kCards = 228;
+    if (s.size() != 0x8000 || s[0] != 0x04 || s[1] != 0x21 || s[2] != 0x05) return false;
+    size_t bank = 0;
+    if (!tcg_whole(s, 0x1800)) {
+        if (!tcg_whole(s, 0x5800)) return false;
+        bank = 0x4000;
+    }
+    const uint8_t* b = &s[bank + 0x1808];
+    // The medals, the map, then the play time: 1/60 s, seconds, minutes, hours (16 bits).
+    const int medals = b[0], frames = b[2], seconds = b[3], minutes = b[4], hours = b[5] | b[6] << 8;
+    if (medals > 8 || frames > 59 || seconds > 59 || minutes > 59) return false;
+    int cards = 0;
+    for (size_t id = 1; id <= kCards; id++)
+        if (!(s[bank + 0x100 + id] & 0x80)) cards++; // the high bit: never owned
+    out->tcg = true;
+    out->medals = medals;
+    out->cards = cards;
+    out->info.name = tcg_name(&s[0x10], 16);
+    out->info.hours = hours;
+    out->info.minutes = minutes;
+    out->info.seconds = seconds;
+    return true;
+}
+
 SaveSummary summarize_file(const fs::path& p, const std::string& layout) {
     SaveSummary s;
     std::error_code ec;
@@ -231,6 +299,12 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data, const std::string& layout
         }
         // A blank cartridge is no save; anything else is one that cannot be read.
         s.has_data = !all_same(data);
+        return s;
+    }
+    if (layout == "tcg") {
+        if (tcg_never_saved(data) || all_same(data)) return s;
+        s.has_data = true;
+        s.valid = read_tcg(data, &s);
         return s;
     }
     // A layout with no reader: only whether anything was saved (the Trading Card Game's RAM formatted

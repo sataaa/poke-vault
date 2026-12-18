@@ -233,6 +233,10 @@ constexpr const char32_t* kEnglish[] = {
     U"{}m", // SvPlayTimeMinutes
     U"1 badge",
     U"{} badges",
+    U"1 medal", // SvMedalsOne: the Trading Card Game's
+    U"{} medals", // SvMedalsMany
+    U"1 card", // SvCardsOne: the cards of the Trading Card Game's album
+    U"{} cards", // SvCardsMany
     U"From {}",
     U"Set-aside copies",
     U"Set aside {} when a game stopped unexpectedly",

@@ -573,6 +573,63 @@ inline void test_quarantine_table() {
     }
 }
 
+// A Trading Card Game save, made up: its signature, a player's name, the card collection and the
+// saved game in the first bank, sealed by its byte sum, and its backup copy in the third.
+inline std::vector<uint8_t> tcg_save(int medals, int hours, int minutes, int owned_cards) {
+    std::vector<uint8_t> ram(0x8000, 0);
+    ram[0] = 0x04, ram[1] = 0x21, ram[2] = 0x05;
+    const uint8_t name[] = {0x03, 0x3C, 0x03, 0x64, 0x03, 0x8E, 0x03, 0x6C, 0x62}; // "Mark2"
+    std::copy(std::begin(name), std::end(name), ram.begin() + 0x10);
+    for (size_t bank : {(size_t)0, (size_t)0x4000}) {
+        for (size_t id = 0; id < 0x100; id++) ram[bank + 0x100 + id] = id >= 1 && (int)id <= owned_cards ? (uint8_t)(id % 3) : 0x80;
+        uint8_t* b = &ram[bank + 0x1800];
+        b[0] = 0x08, b[1] = 0x00, b[2] = 0xB3, b[3] = 0x00;
+        b[8] = (uint8_t)medals, b[9] = 4, b[10] = 30, b[11] = 15, b[12] = (uint8_t)minutes, b[13] = (uint8_t)hours, b[14] = (uint8_t)(hours >> 8);
+        for (size_t i = 15; i < 0xB3 + 8; i++) b[i] = (uint8_t)(i * 5);
+        uint16_t sum = 0;
+        for (size_t i = 0; i < 0xB3; i++) sum = (uint16_t)(sum + b[8 + i]);
+        b[4] = (uint8_t)sum, b[5] = (uint8_t)(sum >> 8);
+    }
+    return ram;
+}
+
+inline void test_tcg_read() {
+    auto ram = tcg_save(5, 300, 7, 200);
+    app::SaveSummary s;
+    CHECK(app::read_tcg(ram, &s));
+    CHECK(s.tcg && s.medals == 5 && s.cards == 200 && s.info.hours == 300 && s.info.minutes == 7 && s.info.seconds == 15);
+    CHECK(s.info.name == "Mark2");
+    const app::SaveSummary sum = app::summarize_bytes(ram, "tcg");
+    CHECK(sum.has_data && sum.valid && sum.tcg && sum.info.name == "Mark2" && sum.cards == 200 && !sum.gen1);
+    // The first copy damaged: the backup copy is read, with its own card collection.
+    ram[0x1800 + 0x40] ^= 1;
+    ram[0x4100 + 201] = 1;
+    CHECK(app::read_tcg(ram, &s) && s.cards == 201);
+    // Both damaged: a save that cannot be read; a value the game never writes is none read either.
+    ram[0x5800 + 0x40] ^= 1;
+    app::SaveSummary none;
+    CHECK(!app::read_tcg(ram, &none) && !none.tcg);
+    const app::SaveSummary broken = app::summarize_bytes(ram, "tcg");
+    CHECK(broken.has_data && !broken.valid);
+    CHECK(!app::read_tcg(tcg_save(9, 1, 2, 3), &none));
+    CHECK(!app::read_tcg(tcg_save(1, 1, 60, 3), &none));
+    // A character outside the game's table is "?"; a name stops at 00.
+    ram = tcg_save(0, 0, 1, 0);
+    ram[0x10] = 0x03, ram[0x11] = 0x30, ram[0x12] = 0x07, ram[0x13] = 0x70, ram[0x14] = 0x60, ram[0x15] = 0x00, ram[0x16] = 0x03;
+    CHECK(app::read_tcg(ram, &s) && s.info.name == "A? 0");
+    // Not its signature or size: not read.
+    ram[1] = 0x22;
+    CHECK(!app::read_tcg(ram, &none));
+    CHECK(!app::read_tcg(std::vector<uint8_t>(0x2000, 0), &none));
+    // Started but never saved: no save, by this layout as by any.
+    std::vector<uint8_t> fresh(0x8000, 0);
+    fresh[0] = 0x04, fresh[1] = 0x21, fresh[2] = 0x05, fresh[0x100] = 0x80;
+    CHECK(!app::summarize_bytes(fresh, "tcg").has_data);
+    // The second game's saves are not read as the first's.
+    const app::SaveSummary two = app::summarize_bytes(tcg_save(5, 300, 7, 200), "battery");
+    CHECK(two.has_data && !two.valid && !two.tcg);
+}
+
 // A save is read by its game's layout, never told from its bytes: a plain 32 KiB battery save that
 // passes Gen 1's checksum shows no trainer; a Gen 2 save is no Red save.
 inline void test_summary_by_layout() {
@@ -580,7 +637,7 @@ inline void test_summary_by_layout() {
     CHECK(app::summarize_bytes(red).valid); // told from its bytes, as for a game not known
     const app::SaveSummary as_red = app::summarize_bytes(red, "gen1");
     CHECK(as_red.valid && as_red.gen1 && as_red.info.name == "RED" && as_red.info.badges == 2);
-    for (const char* layout : {"battery", "stadium", "n64flash", "gamecube", "diamondpearl", "goldsilver", "crystal", "emerald"}) {
+    for (const char* layout : {"battery", "tcg", "stadium", "n64flash", "gamecube", "diamondpearl", "goldsilver", "crystal", "emerald"}) {
         const app::SaveSummary s = app::summarize_bytes(red, layout);
         CHECK_MSG(s.has_data && !s.valid && !s.gen1 && !s.gen3 && s.info.name.empty() && s.info.badges == 0, layout);
     }

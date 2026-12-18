@@ -86,10 +86,14 @@ String HostApp::save_name(const app::SaveSummary& s) const {
     return s.info.name.empty() ? tr(Str::SvEmptySave) : u8(s.info.name);
 }
 
-// A valid save's play time and, when asked and read, its badges (a Game Boy Advance save's are not).
+// A valid save's play time and, when asked and read, its badges (a Game Boy Advance save's are not;
+// the Trading Card Game shows its medals and the cards of its album instead).
 String HostApp::save_meta(const app::SaveSummary& s, bool badges) const {
     String meta = play_time(s.info.hours, s.info.minutes);
-    if (badges && !s.gen3)
+    if (badges && s.tcg) {
+        meta += U" · " + (s.medals == 1 ? tr(Str::SvMedalsOne) : fill_first(tr(Str::SvMedalsMany), Format(s.medals)));
+        meta += U" · " + (s.cards == 1 ? tr(Str::SvCardsOne) : fill_first(tr(Str::SvCardsMany), Format(s.cards)));
+    } else if (badges && !s.gen3)
         meta += U" · " + (s.info.badges == 1 ? tr(Str::SvBadgesOne) : fill_first(tr(Str::SvBadgesMany), Format(s.info.badges)));
     return meta;
 }
