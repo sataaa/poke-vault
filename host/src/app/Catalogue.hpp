@@ -71,7 +71,8 @@ std::vector<std::string> colours_under_title(const GameLook& look);
 // The ink the title is printed in: the data's title colour where it stands out (3:1) from every
 // colour under it; else dark or light, whichever stands out more. Where neither does against all
 // of them (a light band beside a dark block), the title stands on a plate of the band's colour
-// under its middle. `outline`: still under 4.5:1, so it gets a thin edge in the other ink.
+// under its middle. Dark ink under 4.5:1 becomes the deeper dark where that reaches it.
+// `outline`: still under 4.5:1, so it gets a thin edge in the other ink.
 struct TitleInk {
     std::string colour;
     bool outline = false;
@@ -79,6 +80,7 @@ struct TitleInk {
 };
 inline constexpr const char* kLabelInkDark = "#3A2A31";
 inline constexpr const char* kLabelInkLight = "#FFFFFF";
+inline constexpr const char* kLabelInkDeep = "#140E12";
 TitleInk title_ink(const GameLook& look);
 
 // A console the shelf has a board for (games.json "consoles", in shelf order).

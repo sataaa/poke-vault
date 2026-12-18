@@ -310,6 +310,11 @@ static void test_shelf_looks() {
     CHECK(std::abs(app::colour_contrast("#FFFFFF", "#000000") - 21) < 1e-9 && app::colour_contrast("#FFF", "#000000") == 1);
     CHECK(app::title_ink(look("pokeyellow")).colour != "#E2C627"); // yellow on yellow: 1.03
     CHECK(row("poketcg") && app::title_ink(*row("poketcg")).colour == "#F5DB51"); // yellow on navy
+    // Red, Blue and Gold: dark letters on a mid-tone label, printed deeper with no edge.
+    for (const char* id : {"pokered", "pokeblue", "pokegold", "pokecrystal"}) {
+        const app::TitleInk ink = app::title_ink(look(id));
+        CHECK_MSG(ink.colour == app::kLabelInkDeep && !ink.outline && ink.plate.empty(), id);
+    }
     {
         app::GameLook two; // a light band with a dark block over the title: a plate
         two.label = {{"#F0F0F0", 0, 1}};
