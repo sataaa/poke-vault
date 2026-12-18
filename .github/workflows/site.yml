@@ -1,0 +1,78 @@
+name: Website
+
+# Deploys the home page (site/) to GitHub Pages as soon as main changes what it shows, without
+# waiting for the nightly build. The coverage report under /coverage/ is the newest one a Build run
+# of main measured (kept 7 days); without one, the page says it comes with the next nightly.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'protocol/games.json'
+      - 'tools/check-links.py'
+      - '.github/workflows/site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; the nightly build's deploy shares this group.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    name: Home page
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the newest coverage report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT: ${{ runner.temp }}/coverage
+        run: |
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --branch main --status completed \
+                        --limit 10 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n coverage -D "$OUT" 2>/dev/null; then
+              echo "coverage report of run $id"
+              exit 0
+            fi
+            rm -rf "$OUT"
+          done
+          echo "::notice::no coverage report in the last Build runs; the page says it comes with the next nightly"
+
+      - name: Build the site
+        env:
+          COVERAGE: ${{ runner.temp }}/coverage
+        run: |
+          if [[ -f "$COVERAGE/index.html" ]]; then
+            python3 site/build.py --out _site --coverage "$COVERAGE"
+          else
+            python3 site/build.py --out _site
+          fi
+          python3 tools/check-links.py --site _site README.md docs
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

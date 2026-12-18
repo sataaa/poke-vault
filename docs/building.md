@@ -51,6 +51,8 @@ A run of `main` without a tag (the nightly one, or **Run workflow** on `main`) a
 - measures the line coverage of the unit tests on Linux with [`tools/coverage/coverage.sh`](../tools/coverage/coverage.sh) (g++ `--coverage` and gcov, no other tool): an HTML report and two [shields.io](https://shields.io/) endpoint badges, `coverage.json` and `checks.json`;
 - builds the home page from [`site/`](../site/) with `python3 site/build.py --out _site --coverage DIR` (the pictures of `docs/images`, the supported games from `protocol/games.json`, the coverage report under `/coverage/`, a sitemap), checks its links, pictures and alt text and those of the README and `docs/` with [`tools/check-links.py`](../tools/check-links.py), and deploys it to GitHub Pages (Settings → Pages → Source: **GitHub Actions**).
 
+The home page also goes up on its own, without the app's build, whenever a push to `main` changes `site/`, `docs/`, the README or `protocol/games.json` (or by **Run workflow**): [`.github/workflows/site.yml`](../.github/workflows/site.yml) builds and checks it the same way, with the coverage report of the newest Build run of `main` (kept 7 days). Both deploys share one queue, so they never overlap.
+
 The same commands run on any PC with Python 3 and g++: `bash tools/coverage/coverage.sh OUT_DIR`, then `python3 site/build.py --out _site --coverage OUT_DIR` and `python3 tools/check-links.py --site _site README.md docs`. The logo and the app's icon come from [`tools/logo/logo.py`](../tools/logo/logo.py) (`python3 tools/logo/logo.py docs/images` writes the SVG and PNG files).
 
 ## Testing

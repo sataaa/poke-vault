@@ -291,6 +291,10 @@ jobs:
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One deploy at a time, shared with site.yml (which deploys when main changes the page).
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       contents: read
       pages: write
