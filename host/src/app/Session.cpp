@@ -872,14 +872,66 @@ void Session::runtime_worker() {
         PV_LOG("[%s] SAVE_FILES before WM_CLOSE: %s", instance.c_str(), answered ? "status received" : "no status");
     }
     if (!m_kill && ra->request_close()) {
-        const int64_t limit = times.flush + times.exit;
+        // Past the usual limit a game is waited for while it still works (its log or its save file
+        // changing, or its log showing the save written and the game unloading), up to the extra
+        // time; one that shows nothing is given up on (killed, its working copy set aside).
+        const fs::path ra_log = session_log_file(session_dir);
+        struct Stamp {
+            uintmax_t log_size = 0, save_size = 0;
+            fs::file_time_type save_time{};
+            bool operator!=(const Stamp& o) const { return log_size != o.log_size || save_size != o.save_size || save_time != o.save_time; }
+        };
+        auto stamp_now = [&] {
+            Stamp st;
+            std::error_code ec;
+            st.log_size = fs::file_size(ra_log, ec);
+            if (ec) st.log_size = 0;
+            st.save_size = fs::file_size(working, ec);
+            if (ec) st.save_size = 0;
+            st.save_time = fs::last_write_time(working, ec);
+            if (ec) st.save_time = {};
+            return st;
+        };
+        Stamp last = stamp_now();
+        uintmax_t logged_size = last.log_size;
+        int64_t last_work = -1, next_look = t0 + 100;
+        bool past_save = false, told = false;
         for (;;) {
             if (ra->wait_exit(10, &code, m_impl->kill_event)) {
                 exited = ra->process_exited();
                 break;
             }
-            if (m_kill || steady_ms() - t0 >= limit) break;
+            const int64_t now = steady_ms();
+            if (now >= next_look) {
+                next_look = now + 100;
+                const Stamp st = stamp_now();
+                if (st != last) {
+                    last_work = now;
+                    last = st;
+                }
+                // Its log is read on every look past the usual limit (its size may not show a write
+                // while RetroArch holds it open), and at each change before.
+                if (st.log_size != logged_size || now - t0 >= (int64_t)times.flush + times.exit) {
+                    logged_size = st.log_size;
+                    past_save = quit_log_past_save(platform::read_text(ra_log));
+                }
+            }
+            QuitSigns signs;
+            signs.elapsed_ms = now - t0;
+            signs.since_work_ms = last_work < 0 ? -1 : now - last_work;
+            signs.past_save = past_save;
+            signs.kill_asked = m_kill;
+            if (quit_wait(times, signs) == QuitWait::GiveUp) break;
+            if (!told && signs.elapsed_ms >= (int64_t)times.flush + times.exit) {
+                told = true;
+                PV_LOG("[%s] still quitting after %lld ms (%s): waited for", instance.c_str(), (long long)signs.elapsed_ms,
+                       past_save ? "its save is written, it is unloading" : "its log or its save is still changing");
+            }
         }
+        past_save = quit_log_past_save(platform::read_text(ra_log));
+        PV_LOG("[%s] %s after %lld ms: work seen while quitting %s, its log past its save %s", instance.c_str(),
+               exited ? "ended" : m_kill ? "ended without waiting" : "given up on", (long long)(steady_ms() - t0),
+               last_work >= 0 ? "yes" : "no", past_save ? "yes" : "no");
     }
     if (exited && exit_allows_commit(true, code) && netplay != NetplayRole::None) {
         // A linked game: the save is in the file RetroArch's log names last (a netplay client may

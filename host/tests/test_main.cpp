@@ -2372,7 +2372,64 @@ static void test_session_save_policy() {
         const app::OffTimes t = app::off_times(true, true);
         CHECK(app::closing_budget_ms(true, paks) >= t.flush + t.exit + (paks ? 500 : 0));
     }
-    CHECK(app::closing_budget_ms(false, 0) == 1800);
+    // It also allows for a slow but working quit, and for the store after it.
+    CHECK(app::closing_budget_ms(false, 0) == 1800 + app::kSlowQuitExtraMs + 500);
+    for (bool own : {false, true}) {
+        const app::OffTimes t = app::off_times(own, true);
+        CHECK(app::closing_budget_ms(own, 0) > t.flush + t.exit + app::kSlowQuitExtraMs);
+    }
+    // Waiting for a game that quits: the usual limit, then only while it shows work, never past the extra time.
+    {
+        using app::QuitWait;
+        const app::OffTimes t = app::off_times(false, true); // 900 + 900, the window closing
+        const int64_t limit = t.flush + t.exit;
+        auto wait = [&](int64_t elapsed, int64_t since_work, bool past_save, bool kill) {
+            app::QuitSigns s;
+            s.elapsed_ms = elapsed;
+            s.since_work_ms = since_work;
+            s.past_save = past_save;
+            s.kill_asked = kill;
+            return app::quit_wait(t, s);
+        };
+        // Within the usual limit: waited for, whatever it shows.
+        CHECK(wait(0, -1, false, false) == QuitWait::Wait);
+        CHECK(wait(limit - 1, -1, false, false) == QuitWait::Wait);
+        // A kill asked for ends the wait at once.
+        CHECK(wait(10, 5, true, true) == QuitWait::GiveUp);
+        // Stuck or crashed: nothing changed since the turn off, or not for a while: given up at the limit.
+        CHECK(wait(limit, -1, false, false) == QuitWait::GiveUp);
+        CHECK(wait(limit + 1, app::kQuitQuietMs, false, false) == QuitWait::GiveUp);
+        CHECK(wait(limit + 1, 5000, false, false) == QuitWait::GiveUp);
+        // Slow but working: its log or save changed lately, or it is past its save and unloading.
+        CHECK(wait(limit, 0, false, false) == QuitWait::Wait);
+        CHECK(wait(limit + 2000, app::kQuitQuietMs - 1, false, false) == QuitWait::Wait);
+        CHECK(wait(limit + 2000, -1, true, false) == QuitWait::Wait);
+        CHECK(wait(limit + 2000, 4000, true, false) == QuitWait::Wait);
+        // Never past the extra time, however busy it looks.
+        CHECK(wait(limit + app::kSlowQuitExtraMs - 1, 0, true, false) == QuitWait::Wait);
+        CHECK(wait(limit + app::kSlowQuitExtraMs, 0, true, false) == QuitWait::GiveUp);
+        CHECK(wait(limit + app::kSlowQuitExtraMs + 1, 0, false, false) == QuitWait::GiveUp);
+        // The same rule for a turn off while the app runs on (its usual limit is longer).
+        const app::OffTimes on = app::off_times(false, false);
+        app::QuitSigns s;
+        s.elapsed_ms = limit + 100;
+        CHECK(app::quit_wait(on, s) == QuitWait::Wait);
+        s.elapsed_ms = (int64_t)on.flush + on.exit;
+        CHECK(app::quit_wait(on, s) == QuitWait::GiveUp);
+    }
+    // Past its save in RetroArch's log: unloading, after the last save write it began was done.
+    {
+        const std::string saving = "[INFO] [SRAM] Saving RAM type #0 to \"x.srm\".\n";
+        const std::string saved = "[INFO] [SRAM] Saved successfully to \"x.srm\".\n";
+        const std::string unloading = "[INFO] [Core] Unloading game...\n";
+        CHECK(!app::quit_log_past_save(""));
+        CHECK(!app::quit_log_past_save(saving + saved)); // saved on request, still running
+        CHECK(app::quit_log_past_save(saving + saved + saving + saved + unloading + "[INFO] [Core] Unloading core...\n"));
+        CHECK(!app::quit_log_past_save(saving + saved + saving + unloading)); // the last write never said it was done
+        CHECK(!app::quit_log_past_save(saving + saved + saving)); // writing now
+        CHECK(app::quit_log_past_save(unloading)); // nothing written through RetroArch (a core with its own file)
+        CHECK(!app::quit_log_past_save(unloading + saving + saved)); // an unload from before the last write
+    }
     // Exit: only a self-exit with code 0 commits.
     CHECK(app::exit_allows_commit(true, 0));
     CHECK(!app::exit_allows_commit(true, 1));

@@ -45,8 +45,29 @@ struct OffTimes {
     int flush, exit;
 };
 OffTimes off_times(bool has_own_save, bool closing);
-// What closing the app allows for the whole turn off, with the time to store the saves.
+// What closing the app allows for the whole turn off, with the time to store the saves: the
+// usual limit, the extra time a slow but working quit may take (quit_wait), and the store.
 int closing_budget_ms(bool has_own_save, int paks);
+
+// A game asked to quit that is slow but still working is waited for past the usual limit (its
+// flush and exit times), up to this much more. One that shows no work is given up at the usual
+// limit: it is killed and its working copy is set aside, as before.
+constexpr int kSlowQuitExtraMs = 5000;
+// No sign of work for this long, past the usual limit: the game is stuck.
+constexpr int kQuitQuietMs = 1000;
+// What the host sees of a game while it quits.
+struct QuitSigns {
+    int64_t elapsed_ms = 0;     // since the turn off
+    int64_t since_work_ms = -1; // since its log or its save file last changed; -1: not since the turn off
+    bool past_save = false;     // its log shows every save write finished and the game unloading
+    bool kill_asked = false;    // the player (or the app's own budget) asked to end it now
+};
+enum class QuitWait { Wait, GiveUp };
+// Keep waiting for a quitting game, or give up on it (it is then killed and never committed).
+QuitWait quit_wait(const OffTimes& times, const QuitSigns& signs);
+// Whether RetroArch's log shows the game past its save while it quits: the game unloading, and the
+// last save write it began reported as done.
+bool quit_log_past_save(const std::string& log);
 
 // After the close, the game's final save is committed only if it exited by itself with code 0.
 bool exit_allows_commit(bool exited, uint32_t exit_code);
