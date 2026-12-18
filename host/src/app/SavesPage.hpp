@@ -17,6 +17,8 @@ std::vector<int> listed(const std::vector<InstalledGame>& games, const std::vect
 std::vector<Shelf> chips(const std::vector<InstalledGame>& games, const std::vector<int>& listed);
 // The chip shown: the chosen one while it has a chip, else All.
 Shelf shown_chip(const Shelf& chosen, const std::vector<Shelf>& chips);
+// LB (dir -1) and RB (+1): the chip before (after) the one shown, round the row; All when there are none.
+Shelf step_chip(const Shelf& shown, const std::vector<Shelf>& chips, int dir);
 // The chip to show for `game`: the one shown when the game is under it, else All.
 Shelf chip_for(const Shelf& shown, const std::vector<InstalledGame>& games, int game);
 

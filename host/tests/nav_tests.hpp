@@ -325,7 +325,8 @@ inline void test_nav_routing_agrees() {
 
 // Which controllers may move the host UI. The game runtime reads XInput slots in the background,
 // so a slot a running game holds is never the host's; a generic controller, whose order among the
-// runtime's controllers is not known, is not the host's while any game runs there.
+// runtime's controllers is not known, is not the host's while any game runs there. An app dialog
+// takes them all.
 inline void test_nav_gate() {
     using app::nav::Use;
     const int x0 = app::pad_key(ControllerKind::XInput, 0), x1 = app::pad_key(ControllerKind::XInput, 1);
@@ -371,6 +372,29 @@ inline void test_nav_gate() {
     g.game_pads.clear();
     g.menu_pad = x0;
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Game);
+    // An app dialog open over the games: every controller answers it, the games' own included
+    // (the runtime still reads its slot, so the game sees the press too); not in the background.
+    g.runtime_slots = {0};
+    g.game_pads = {x1};
+    g.generic_connected = true;
+    g.dialog = true;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Host);
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Host);
+    CHECK(app::nav::pad_use(g, ControllerKind::Generic, 0, g0) == Use::Host);
+    g.window_active = false;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Off);
+    g.window_active = true;
+    g.capturing = true;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Off);
+    g.capturing = false;
+    // A button the game had held when the dialog opened does nothing in it until let go.
+    app::nav::PadState p;
+    const uint32_t b = app::nav::bit(app::nav::Button::Back);
+    CHECK(app::nav::presses(p, 0, false, 0.0) == 0);
+    CHECK(app::nav::presses(p, b, false, 0.1) == 0);
+    CHECK(app::nav::presses(p, b, true, 0.2) == 0);
+    CHECK(app::nav::presses(p, 0, true, 0.3) == 0);
+    CHECK(app::nav::presses(p, b, true, 0.4) == b);
 }
 
 inline void test_tab_stops() {

@@ -166,11 +166,14 @@ struct Gate {
     bool generic_connected = false;  // a controller that is not XInput is connected
     std::vector<int> game_pads;      // pad keys a game holds besides its slot (Stadium's controller ports)
     int menu_pad = -1;               // the pad key that drives an open handheld menu
+    bool dialog = false;             // an app dialog is open (it covers the games' windows)
 };
 enum class Use { Host, Game, Off };
-// Off: the window is in the background or Settings waits for a button. Game: a running game reads
-// it (its slot, its own controller or a Stadium port), or may (a generic controller while the game
-// runtime runs: its order among RetroArch's controllers is not known).
+// Off: the window is in the background or Settings waits for a button. Host, with the window in
+// front: every controller while an app dialog is open, so the one a game holds can answer it (the
+// game runtime reads its slot in the background, so that game sees the press too). Else Game: a
+// running game reads it (its slot, its own controller or a Stadium port), or may (a generic
+// controller while the game runtime runs: its order among RetroArch's controllers is not known).
 Use pad_use(const Gate& g, ControllerKind kind, int index, int key);
 
 // Ctrl+Tab (dir +1) and Ctrl+Shift+Tab (-1): the running game after (before) `focus`, round the

@@ -2008,10 +2008,7 @@ void HostApp::handle_global_keys() {
     // On Saves with games of two consoles or more: its chips, as the library's shelves.
     if (tab_step && m_tab == Tab::Saves && m_zone == Zone::Content && m_sv_chips.size() > 1 && m_cart_menu < 0 && !m_menu_open &&
         m_cable_menu == 0) {
-        const auto at = std::find(m_sv_chips.begin(), m_sv_chips.end(), m_sv_chip);
-        const int k = at == m_sv_chips.end() ? 0 : (int)(at - m_sv_chips.begin());
-        const int n = (int)m_sv_chips.size();
-        set_saves_chip(m_sv_chips[(size_t)(((k + tab_step) % n + n) % n)], tab_step > 0 ? "RB" : "LB");
+        set_saves_chip(app::savespage::step_chip(m_sv_chip, m_sv_chips, tab_step), tab_step > 0 ? "RB" : "LB");
         m_keys_used_frame = Scene::FrameCount();
         return;
     }
@@ -2311,7 +2308,8 @@ app::InputRouting HostApp::routing() const {
     // A menu opened with a controller takes the keyboard and that controller only.
     const bool pad_menu = m_menu_open && m_menu_pad >= 0 && m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys();
     r.keyboard_to_focus = game_has_keyboard() || pad_menu;
-    // The same rule decides which controllers move the host UI (pad_gate): never both.
+    // The same rule decides which controllers move the host UI (pad_gate): never both. An open
+    // dialog takes every controller there and none plays here.
     r.pads_to_games = m_tab == Tab::Library && page_has_keys();
     r.focus = m_focus;
     r.settings_pad = app::pad_key(m_cfg.controller.kind, m_cfg.controller.index);
@@ -2641,7 +2639,7 @@ int HostApp::shelf_pos(int game) const {
     return -1;
 }
 
-void HostApp::set_shelf(const app::Shelf& s, const char* how) {
+void HostApp::set_shelf(app::Shelf s, const char* how) { // a copy: callers may pass one of m_shelf_tabs
     if (m_drag_cart >= 0 || m_drag_back >= 0) return; // a cart in the hand keeps its row
     const bool changed = s != m_shelf_shown || m_cfg.shelf != s;
     if (changed) {
@@ -2680,10 +2678,12 @@ void HostApp::draw_shelf_tabs(double y, double alpha, bool live) {
     const bool consumed = g_ui.mouse_consumed;
     if (!live) g_ui.mouse_consumed = true; // sliding away under the top row
     double x = x0;
+    const ChipRow row = shelf_chip_row(m_shelf_tabs, px(shelf_width()));
     for (size_t k = 0; k < m_shelf_tabs.size(); k++) {
         const app::Shelf s = m_shelf_tabs[k];
-        const RectF r{x, y, pill_width(shelf_name(s, false), 20, 22), px(40)};
-        if (shelf_chip(r, s, s == m_shelf_shown, keys && m_shelf_focus == (int)k, live, (int)app::shelf_games(m_games, s, m_consoles).size())) {
+        const RectF r{x, y, row.widths[k], px(40)};
+        if (shelf_chip(r, s, row.labels[k], s == m_shelf_shown, keys && m_shelf_focus == (int)k, live,
+                       (int)app::shelf_games(m_games, s, m_consoles).size())) {
             m_shelf_focus = (int)k;
             set_shelf(s, "click");
         }
@@ -2694,9 +2694,25 @@ void HostApp::draw_shelf_tabs(double y, double alpha, bool live) {
     (void)t;
 }
 
-bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, bool on, bool focused, bool live, int games) {
+HostApp::ChipRow HostApp::shelf_chip_row(const std::vector<app::Shelf>& shelves, double room) const {
+    const double gap = px(10);
+    ChipRow row;
+    for (const bool short_name : {false, true}) {
+        row.labels.clear();
+        row.widths.clear();
+        for (const app::Shelf& s : shelves) {
+            row.labels.push_back(shelf_name(s, short_name));
+            row.widths.push_back(pill_width(row.labels.back(), 20, 22));
+        }
+        if (app::page::row_fits(row.widths, room, gap)) return row;
+    }
+    row.widths = app::page::fit_widths(row.widths, room, gap);
+    return row;
+}
+
+bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, const String& name, bool on, bool focused, bool live, int games) {
     const Theme& t = T();
-    const String label = shelf_name(s, false);
+    const String label = shelf_name(s, false); // the tip names the console in full
     // A chip; the shown shelf in the accent, as the page tab that is on in the Ultra Ball theme.
     const s3d::RoundRect rr = r.rounded(r.h / 2);
     const Feel f = feel(r);
@@ -2704,7 +2720,8 @@ bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, bool on, bool focu
         const Transformer2D squeeze{press_squeeze(f, r.center())};
         rr.draw(on ? t.accent : t.surface_alt);
         draw_feel(rr, f, on);
-        text_center(label, 20, r.center(), on ? t.accent_ink : t.ink);
+        if (text_width(name, 20) <= r.w - px(28)) text_center(name, 20, r.center(), on ? t.accent_ink : t.ink);
+        else text_fit(name, 20, 20, Vec2{r.x + px(14), r.center().y}, r.w - px(28), on ? t.accent_ink : t.ink);
         if (focused) focus_ring(rr);
     }
     if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
@@ -3105,6 +3122,17 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const RectF view{0, top + px(band_top), W, px(view_h)};
     const double max_scroll = app::shelf::max_scroll(boards, rows, pitch);
     m_shelf_sc.update(view, max_scroll, Axis::Y, pitch, live);
+    // The card under the boards shows a game of the shown shelf: a selection left off it (picked
+    // while a dialog or a start held it, or by a check's select-) moves to the shelf's first cart
+    // once nothing holds it.
+    if (!m_on_shelf.empty() && m_selected >= 0 && m_selected < n &&
+        app::nav::snap_selection_to_shelf(true, on_shelf(m_selected), m_modal != Modal::None, running(),
+                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak_game.held()))) {
+        PV_LOG("selection: %s is not on the %s shelf; %s selected instead", m_games[m_selected].game.id.c_str(), m_shelf_shown.c_str(),
+               m_games[m_on_shelf.front()].game.id.c_str());
+        m_selected = m_on_shelf.front();
+        m_shelf_snap = true;
+    }
     const int sel_board = app::shelf::board_of(lay, m_selected);
     if (n > 0) {
         m_selected = std::clamp(m_selected, 0, n - 1);

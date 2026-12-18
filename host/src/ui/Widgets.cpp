@@ -110,7 +110,9 @@ double dialog_lines_height(const std::vector<DialogLine>& lines, double w) {
 void draw_dialog_lines(const std::vector<DialogLine>& lines, double x, double y, double w, double bottom) {
     for (const DialogLine& l : lines) {
         y += px(l.gap_before);
-        const double h = std::min(text_box_height(l.text, l.size, w), bottom - y);
+        // A card sized for its lines leaves the last one exactly its height: a hair less from
+        // rounding still holds it.
+        const double h = std::min(text_box_height(l.text, l.size, w), bottom - y + 0.5);
         if (h < line_height(l.size)) break; // not even one row fits above the buttons
         text_box(l.text, l.size, RectF{x, y, w, h + px(2)}, l.color);
         y += h;
@@ -566,6 +568,28 @@ void plastic_frame(const Polygon& outline, const CartArt& art, double s) {
 
 void small_name(const RectF& label, const Vec2& c, const CartArt& art, double s, double name_size);
 
+// A cart's name that is wider than its label at the text floor (app::page::fit_label): its letters
+// drawn narrower, as the tall, condensed lettering of a printed label; then, on the smallest labels
+// (the Pokémon mini's in the top row), a little smaller, down to kLabelTightPx (under the text
+// floor, as the label art's own lettering); past that, ending in "…". Centred on `c`, `room` wide.
+constexpr double kLabelTightPx = 10;
+struct NameFit {
+    double size, squeeze, drawn_w;
+    bool cut;
+};
+NameFit name_fit(const String& name, double fs, double room) {
+    const app::page::LabelFit f = app::page::fit_label(text_width(name, fs), fs, room, kLabelTightPx / g_ui.u);
+    const double w = text_width(name, f.size); // measured again at the size taken
+    const double k = f.squeeze < 1 ? std::max(app::page::kLabelSqueeze, std::min(1.0, room / w)) : 1.0;
+    return {f.size, k, std::min(room, w * k), w * k > room + 0.01};
+}
+void squeezed_name(const String& name, double fs, const Vec2& c, double room, const ColorF& ink) {
+    const NameFit f = name_fit(name, fs, room);
+    const Transformer2D squeeze{Mat3x2::Scale(f.squeeze, 1.0, c)};
+    if (!f.cut) text_center(name, f.size, c, ink);
+    else text_fit(name, f.size, f.size, Vec2{c.x - room / f.squeeze / 2, c.y}, room / f.squeeze, ink);
+}
+
 // The app's own label: white body, the game's colour band with its name.
 void draw_label(const RectF& label, double lr, double head_h, const CartArt& art, bool small, double s, double name_size = 13) {
     const RoundRect lab{label, lr};
@@ -586,22 +610,22 @@ void draw_label(const RectF& label, double lr, double head_h, const CartArt& art
                  label_body_muted);
 }
 
-// The name on a small label (games.json "short" where it has one), centred on `c`, at least at the
-// text floor; a long one narrows to fit (never below the floor), then ends in "…".
+// The name on a small label (games.json "short" where it has one), centred on `c`, at the text
+// floor or larger; a long one shrinks to the floor, then its letters narrow (squeezed_name).
 void small_name(const RectF& label, const Vec2& c, const CartArt& art, double s, double name_size) {
     const String name = art.short_name.uppercased();
     const double room = label.w - 8 * s;
     const ColorF ink = game_label_ink(art.game_id);
     double fs = std::max(name_size * s, kTextFloorPx) / g_ui.u;
     if (const double w = text_width(name, fs); w > room) fs = std::max(kTextFloorPx / g_ui.u, fs * room / w);
-    if (text_width(name, fs) <= room) text_center(name, fs, c, ink);
-    else text_fit(name, fs, fs, Vec2{label.x + 4 * s, c.y}, room, ink);
+    squeezed_name(name, fs, c, room, ink);
 }
 
 // A small cartridge's label in its recess: the game's colour all over (no white body), a sheen
 // along the top, the name in the middle.
-// The game's short name in `ink` centred in `area` (within `label`), at least at the text floor; on
-// a plate where `plate` is set, outlined in the other ink where `outline`.
+// The game's short name in `ink` centred in `area` (within `label`), at the text floor or larger,
+// then narrowed as squeezed_name does; on a plate where `plate` is set, outlined in the other ink
+// where `outline`.
 void label_title(const RectF& label, const RectF& area, const ColorF& ink, const ColorF& plate, bool outline, const CartArt& art, double s) {
     const String name = art.short_name.uppercased();
     const double room = std::max(area.w, label.w * 0.9) - 4 * s;
@@ -609,13 +633,10 @@ void label_title(const RectF& label, const RectF& area, const ColorF& ink, const
     if (const double w = text_width(name, fs); w > room) fs = std::max(kTextFloorPx / g_ui.u, fs * room / w);
     const double x = std::clamp(area.center().x, label.x + room / 2 + 2 * s, label.x + label.w - room / 2 - 2 * s);
     const Vec2 c{text_width(name, fs) <= area.w - 4 * s ? area.center().x : x, area.center().y};
-    auto draw_at = [&](const Vec2& at, const ColorF& col) {
-        if (text_width(name, fs) <= room) text_center(name, fs, at, col);
-        else text_fit(name, fs, fs, Vec2{at.x - room / 2, at.y}, room, col);
-    };
+    auto draw_at = [&](const Vec2& at, const ColorF& col) { squeezed_name(name, fs, at, room, col); };
     if (plate.a > 0) {
-        const double tw = std::min(room, text_width(name, fs));
-        RectF{Arg::center = c, tw + 6 * s, std::min(area.h, px(fs) + 4 * s)}.rounded(2 * s).draw(plate);
+        const NameFit f = name_fit(name, fs, room); // as wide as the name is drawn
+        RectF{Arg::center = c, f.drawn_w + 6 * s, std::min(area.h, px(f.size) + 4 * s)}.rounded(2 * s).draw(plate);
     }
     if (outline) {
         const ColorF edge = luminance(ink) > 0.3 ? ColorF{0.08, 0.08, 0.1, 0.85} : ColorF{1, 1, 1, 0.85};

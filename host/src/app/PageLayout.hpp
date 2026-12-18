@@ -2,6 +2,8 @@
 // the page that holds the button hints. Pure rules, in physical pixels of the page.
 #pragma once
 
+#include <vector>
+
 namespace pv::app::page {
 
 // The smallest text, in physical pixels at 100 % display scale (96 dpi). Every size the app uses
@@ -25,5 +27,23 @@ constexpr double kHintPadPx = 10; // physical px at 96 dpi, above and below the 
 double hint_band(double u, double display);
 // Where the pages' content ends: the page's height less the band (when the band is reserved).
 double content_bottom(double page_h, double u, double display, bool band);
+
+// A row of chips side by side, `gap` apart: whether chips this wide fit in `room`.
+bool row_fits(const std::vector<double>& widths, double room, double gap);
+// Their widths in `room`: as wanted when they fit; else the widest give way first (each one no
+// narrower than the next widest), so a short chip keeps its whole label.
+std::vector<double> fit_widths(const std::vector<double>& wanted, double room, double gap);
+
+// A cart's name on its label, `width` wide at text `size`, in `room`: as it is when it fits; else its
+// letters narrower (squeeze, down to kLabelSqueeze); then, where even that is too wide, smaller,
+// down to `tight` (never larger than `size`); past that it ends in "…" (cut). The width is taken
+// to grow with the size.
+constexpr double kLabelSqueeze = 0.6;
+struct LabelFit {
+    double size = 0;
+    double squeeze = 1;
+    bool cut = false;
+};
+LabelFit fit_label(double width, double size, double room, double tight);
 
 } // namespace pv::app::page

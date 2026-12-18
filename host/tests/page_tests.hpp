@@ -252,6 +252,38 @@ inline void test_dialog_footer() {
 }
 
 // Tab and Shift+Tab: the next and the previous stop, as the arrows go there.
+// Chips side by side: as wide as their labels when they fit; else the widest give way first.
+inline void test_chip_widths() {
+    using app::page::fit_widths;
+    using app::page::row_fits;
+    CHECK(row_fits({100, 200}, 310, 10) && !row_fits({100, 200}, 309, 10) && row_fits({}, 0, 10));
+    CHECK((fit_widths({100, 200}, 400, 10) == std::vector<double>{100, 200}));
+    // 290 for two chips: the short one stays whole, the long one takes what is left.
+    CHECK((fit_widths({100, 300}, 300, 10) == std::vector<double>{100, 190}));
+    // Two long ones share alike.
+    const std::vector<double> w = fit_widths({100, 300, 400}, 520, 10);
+    CHECK(w[0] == 100 && w[1] == 200 && w[2] == 200);
+    // No room for even the short ones whole: all alike.
+    const std::vector<double> e = fit_widths({100, 300}, 110, 10);
+    CHECK(e[0] == 50 && e[1] == 50);
+    CHECK(fit_widths({}, 100, 10).empty());
+}
+
+// A cart's name on its label: whole, then narrower letters, then a little smaller, then "…".
+inline void test_label_fit() {
+    using app::page::fit_label;
+    const auto whole = fit_label(40, 12, 50, 10);
+    CHECK(whole.size == 12 && whole.squeeze == 1 && !whole.cut);
+    const auto narrow = fit_label(60, 12, 48, 10); // 0.8 of its width
+    CHECK(narrow.size == 12 && narrow.squeeze == 0.8 && !narrow.cut);
+    const auto smaller = fit_label(90, 12, 48, 10); // 0.6 needs 54: 10.67 px at 0.6
+    CHECK(smaller.size < 12 && smaller.size > 10 && smaller.squeeze == app::page::kLabelSqueeze && !smaller.cut);
+    const auto cut = fit_label(200, 12, 48, 10); // even 10 px at 0.6 is 100
+    CHECK(cut.size == 10 && cut.squeeze == app::page::kLabelSqueeze && cut.cut);
+    const auto big_floor = fit_label(90, 9, 48, 10); // the tight size never grows the text
+    CHECK(big_floor.size <= 9);
+}
+
 inline void test_tab_order() {
     using app::nav::Button;
     using app::nav::TabAxis;

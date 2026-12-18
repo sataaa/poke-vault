@@ -26,6 +26,14 @@ Shelf shown_chip(const Shelf& chosen, const std::vector<Shelf>& chips) {
     return std::find(chips.begin(), chips.end(), chosen) != chips.end() ? chosen : kShelfAll;
 }
 
+Shelf step_chip(const Shelf& shown, const std::vector<Shelf>& chips, int dir) {
+    if (chips.empty()) return kShelfAll;
+    const auto at = std::find(chips.begin(), chips.end(), shown);
+    const int k = at == chips.end() ? 0 : (int)(at - chips.begin());
+    const int n = (int)chips.size();
+    return chips[(size_t)(((k + dir) % n + n) % n)];
+}
+
 Shelf chip_for(const Shelf& shown, const std::vector<InstalledGame>& games, int game) {
     if (game < 0 || game >= (int)games.size() || shown == kShelfAll) return shown;
     return shelf_of(games[(size_t)game].game) == shown ? shown : kShelfAll;

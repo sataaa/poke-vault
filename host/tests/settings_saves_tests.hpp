@@ -181,6 +181,13 @@ inline void test_saves_chips_and_headers() {
     CHECK(sp::shown_chip("gba", chips) == "gba" && sp::shown_chip("n64", chips) == "all" && sp::shown_chip("gba", {}) == "all");
     CHECK(sp::chip_for("gbc", games, first_gbc) == "gbc");
     CHECK(sp::chip_for("gba", games, first_gbc) == "all");
+    // LB and RB step through the chips round the row, from the one shown (All when it has none).
+    CHECK(sp::step_chip("all", chips, 1) == chips[1]);
+    CHECK(sp::step_chip("all", chips, -1) == chips.back());
+    CHECK(sp::step_chip(chips.back(), chips, 1) == "all");
+    CHECK(sp::step_chip(chips[1], chips, -1) == "all");
+    CHECK(sp::step_chip("n64", chips, 1) == chips[1]);
+    CHECK(sp::step_chip("gba", {}, 1) == "all");
 }
 
 inline void test_saves_type_to_jump() {
