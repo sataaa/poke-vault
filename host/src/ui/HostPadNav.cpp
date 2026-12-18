@@ -56,6 +56,7 @@ app::nav::Gate HostApp::pad_gate() const {
         for (int key : stadium_ports())
             if (key >= 0) g.game_pads.push_back(key);
     g.menu_pad = m_menu_open ? m_menu_pad : -1;
+    g.dialog = m_modal != Modal::None;
     return g;
 }
 

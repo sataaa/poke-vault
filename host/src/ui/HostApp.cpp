@@ -2308,7 +2308,8 @@ app::InputRouting HostApp::routing() const {
     // A menu opened with a controller takes the keyboard and that controller only.
     const bool pad_menu = m_menu_open && m_menu_pad >= 0 && m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys();
     r.keyboard_to_focus = game_has_keyboard() || pad_menu;
-    // The same rule decides which controllers move the host UI (pad_gate): never both.
+    // The same rule decides which controllers move the host UI (pad_gate): never both. An open
+    // dialog takes every controller there and none plays here.
     r.pads_to_games = m_tab == Tab::Library && page_has_keys();
     r.focus = m_focus;
     r.settings_pad = app::pad_key(m_cfg.controller.kind, m_cfg.controller.index);
