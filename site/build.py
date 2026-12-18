@@ -60,10 +60,12 @@ FAQ = [
 ]
 
 
-def picture(name, alt, w, h, eager=False):
+def picture(name, alt, w, h, caption, eager=False):
+    # A link to the full-size file; viewer.js opens it over the page instead, with the next and previous ones.
     lazy = "" if eager else ' loading="lazy"'
-    return (f'<picture><source srcset="images/readme-{name}-dark.webp" media="(prefers-color-scheme: dark)">'
-            f'<img src="images/readme-{name}-light.webp" width="{w}" height="{h}" alt="{html.escape(alt)}"{lazy}></picture>')
+    return (f'<a class="zoom" href="images/readme-{name}-light.webp" data-caption="{html.escape(caption)}">'
+            f'<picture><source srcset="images/readme-{name}-dark.webp" media="(prefers-color-scheme: dark)">'
+            f'<img src="images/readme-{name}-light.webp" width="{w}" height="{h}" alt="{html.escape(alt)}"{lazy}></picture></a>')
 
 
 def games_html(games_json):
@@ -95,13 +97,14 @@ def main():
         if f.suffix in (".webp", ".png", ".svg"):
             shutil.copy2(f, out / "images" / f.name)
     shutil.copy2(here / "style.css", out / "style.css")
+    shutil.copy2(here / "viewer.js", out / "viewer.js")
     shutil.copytree(here / "fonts", out / "fonts") # Kosugi Maru, cut to the page's letters, with its licence
     sizes = json.loads((repo / "docs" / "images" / "images.json").read_text(encoding="utf-8"))
     alts = {k: v["alt"] for k, v in sizes.items()}
     cards = []
     for name, head, text in FEATURES:
         s = sizes[f"readme-{name}-light.webp"]
-        cards.append(f'      <article class="card">{picture(name, alts[f"readme-{name}-light.webp"], s["width"], s["height"])}'
+        cards.append(f'      <article class="card">{picture(name, alts[f"readme-{name}-light.webp"], s["width"], s["height"], head)}'
                      f"<h3>{html.escape(head)}</h3><p>{html.escape(text)}</p></article>")
     faq = "\n".join(f"    <details><summary>{html.escape(q)}</summary><p>{html.escape(ans)}</p></details>" for q, ans in FAQ)
     page = (here / "index.html").read_text(encoding="utf-8")
