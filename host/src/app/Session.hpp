@@ -140,6 +140,9 @@ struct SessionSettings {
     bool link_port = false;
     bool cable_after_restart = false;
     bool planned = false; // use_plan was called
+    // Checks only (--placeholder-games): no game starts. The session runs at once with the neutral
+    // picture of app/Placeholder as its still and ends clean when turned off; no save is touched.
+    bool placeholder = false;
     // The plan's choices: the core, the Super Game Boy, the link port, the cable after a restart and
     // its part in a Game Boy Advance link (the caller adds the host's port for a client).
     void use_plan(const LaunchPlan& p) {
@@ -217,6 +220,7 @@ public:
     bool finished() const { return m_phase.load() == SessionPhase::Ended; }
     double seconds_since_start() const;
     bool has_frame() const { return m_has_frame.load(); }
+    bool placeholder() const { return m_settings.placeholder; } // set at construction, never changed
     bool take_frame(Frame& out, uint64_t after_sequence);
     std::optional<SessionOutcome> outcome() const;
     const std::string& game_id() const { return m_settings.game.game.id; }
@@ -270,6 +274,7 @@ private:
     void worker();
     void runtime_worker();
     void dolphin_worker();
+    void placeholder_worker();
 
     SaveLibrary& m_library;
     SessionSettings m_settings;

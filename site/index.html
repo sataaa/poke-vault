@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poke Vault: a Pokémon game launcher and save manager for Windows</title>
+<meta name="description" content="Poke Vault is a free Windows app that plays your own Pokémon game dumps from Game Boy to Nintendo DS in official RetroArch and Dolphin, keeps every save in one library, links games with a cable and shows RetroAchievements.">
+<link rel="canonical" href="{{BASE}}">
+<meta name="theme-color" content="#2B1F26">
+<link rel="icon" type="image/png" sizes="32x32" href="images/favicon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="images/favicon-64.png">
+<link rel="apple-touch-icon" href="images/icon-512.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Poke Vault">
+<meta property="og:title" content="Poke Vault: a Pokémon game launcher and save manager for Windows">
+<meta property="og:description" content="Play your own Pokémon game dumps from Game Boy to Nintendo DS, up to four at once, with one save library, link cable trading and RetroAchievements.">
+<meta property="og:url" content="{{BASE}}">
+<meta property="og:image" content="{{BASE}}images/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Poke Vault's window with four handhelds on its stage">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Poke Vault">
+<meta name="twitter:description" content="A Pokémon game launcher and save manager for Windows: official RetroArch and Dolphin, link cable trading, RetroAchievements.">
+<meta name="twitter:image" content="{{BASE}}images/og-image.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="band">
+  <div class="in">
+    <a class="brand" href="./"><img src="images/favicon-64.png" alt="" width="36" height="36">Poke Vault</a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="#games">Games</a>
+      <a href="#faq">FAQ</a>
+      <a href="{{DISCORD}}">Discord</a>
+      <a href="{{REPO}}">GitHub</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+  <section class="hero" aria-labelledby="title">
+    <h1 id="title" class="logo">
+      <picture>
+        <source srcset="images/logo-dark.svg" media="(prefers-color-scheme: dark)">
+        <img src="images/logo-light.svg" alt="Poke Vault" width="560" height="99">
+      </picture>
+    </h1>
+    <p class="lead">A Pokémon game launcher and save manager for Windows. Play your own dumps of the Pokémon games from Game Boy, Game Boy Advance, Nintendo 64, GameCube, Pokémon mini and Nintendo DS, up to four at once, keep every save in one library, trade over a link cable and earn RetroAchievements.</p>
+    <div class="actions">
+      <a class="pill primary" href="{{SNAPSHOT_ZIP}}">Download for Windows</a>
+      <a class="pill secondary" href="{{REPO}}/releases">All releases</a>
+    </div>
+    <p class="note">Windows 10 or 11, 64-bit. Free and open source. No ROMs or game content are included: you bring your own dumps.</p>
+    <div class="shot">
+      <picture>
+        <source srcset="images/readme-stage-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="images/readme-stage-light.webp" width="1600" height="932" alt="Poke Vault's window: four handhelds side by side on its stage, two Game Boy Color and two Game Boy Advance, each screen showing a placeholder where the game runs, and the cartridges of the shelf in the row above them.">
+      </picture>
+    </div>
+  </section>
+
+  <section id="features" aria-labelledby="features-title">
+    <h2 id="features-title">What it does</h2>
+    <p>Poke Vault is a frontend: the games run in <a href="https://www.retroarch.com/">RetroArch</a> and <a href="https://dolphin-emu.org/">Dolphin</a> exactly as their teams release them, and Poke Vault downloads, checks and sets up both for you. It draws its own shelf, handhelds, consoles and cable around them.</p>
+    <div class="cards">
+{{FEATURES}}
+    </div>
+  </section>
+
+  <section id="download" aria-labelledby="download-title">
+    <h2 id="download-title">Download</h2>
+    <p>The newest build of Poke Vault is published every night that something changed. Download the zip, unpack it into a folder of its own (for example <code>C:\Games\PokeVault\app</code>) and start <code>PokeVault.exe</code>. Each zip has its SHA-256 in a <code>.sha256</code> file beside it.</p>
+    <div class="actions" style="justify-content:flex-start">
+      <a class="pill primary" href="{{SNAPSHOT_ZIP}}">Download the newest build</a>
+      <a class="pill secondary" href="{{SNAPSHOT_SHA}}">SHA-256</a>
+      <a class="pill secondary" href="{{REPO}}/releases">Versioned pre-releases</a>
+    </div>
+    <h3>First start</h3>
+    <ol class="steps">
+      <li><strong>Start <code>PokeVault.exe</code></strong> and pick a profile name.</li>
+      <li><strong>Get the game runtime.</strong> Poke Vault offers RetroArch with its cores and Dolphin (about 450 MB, from the libretro and Dolphin servers, every file checked against the hashes Poke Vault pins). If you already have the files, it can install them from a folder instead.</li>
+      <li><strong>Allow the firewall rule</strong> that keeps other computers away from the games (needed for the link cable; you can skip it).</li>
+      <li><strong>Choose your ROMs folder.</strong> Poke Vault only reads it: nothing is copied, moved or changed. Each dump it knows becomes a cartridge on the shelf.</li>
+      <li><strong>Play.</strong> Pick a cartridge and press Play: it slides into a handheld that powers on.</li>
+    </ol>
+    <p>Everything else is in the <a href="{{REPO}}/blob/main/docs/guide.md">player's guide</a>.</p>
+  </section>
+
+  <section id="games" aria-labelledby="games-title">
+    <h2 id="games-title">Supported games</h2>
+    <p>The Pokémon games that RetroArch, Dolphin and RetroAchievements cover, recognised by the hashes of their dumps, so file names do not matter. The exact dumps are listed in the <a href="{{REPO}}#roms">README</a>.</p>
+    <div class="games">
+{{GAMES}}
+    </div>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-title">
+    <h2 id="faq-title">Questions</h2>
+{{FAQ}}
+  </section>
+</main>
+<footer>
+  <div class="in">
+    <p>Poke Vault is an unaffiliated fan project. Pokémon is © Nintendo / Creatures / GAME FREAK. No ROMs, BIOS files or game content are included or distributed.</p>
+    <p>Built on <a href="https://www.retroarch.com/">RetroArch</a> (GPL-3.0) and its cores, <a href="https://dolphin-emu.org/">Dolphin</a> (GPL-2.0-or-later), both downloaded unmodified at setup, and <a href="https://siv3d.github.io/">OpenSiv3D</a> (MIT). Font: Kosugi Maru (Apache-2.0). Sounds: Kenney (CC0).</p>
+    <p><a href="{{REPO}}">Source on GitHub</a> · <a href="{{DISCORD}}">Discord</a> · <a href="coverage/">Unit test coverage</a> · Built {{BUILD_DATE}}</p>
+  </div>
+</footer>
+</body>
+</html>

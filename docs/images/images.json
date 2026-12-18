@@ -1,0 +1,102 @@
+{
+  "readme-library-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Poke Vault's library: a shelf of cartridges for every supported Pokémon game, sorted by console, with the selected cartridge lifted and its Play button."
+  },
+  "readme-library-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Poke Vault's library: a shelf of cartridges for every supported Pokémon game, sorted by console, with the selected cartridge lifted and its Play button."
+  },
+  "readme-saves-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Saves page: the cartridges on the left and the saves of the selected game with their backups and buttons to import, export and swap."
+  },
+  "readme-saves-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Saves page: the cartridges on the left and the saves of the selected game with their backups and buttons to import, export and swap."
+  },
+  "readme-settings-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Settings page: the ROMs folder, the game runtime, RetroAchievements, themes, sound and controls."
+  },
+  "readme-settings-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Settings page: the ROMs folder, the game runtime, RetroAchievements, themes, sound and controls."
+  },
+  "readme-pokedex-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Pokédex open over the library: a grid of species numbers and names with the ones owned across all saves marked."
+  },
+  "readme-pokedex-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Pokédex open over the library: a grid of species numbers and names with the ones owned across all saves marked."
+  },
+  "readme-stage-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Four handhelds side by side on Poke Vault's stage, two Game Boy Color and two Game Boy Advance, each screen showing a placeholder where the game runs, with the cartridges in the row above."
+  },
+  "readme-stage-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Four handhelds side by side on Poke Vault's stage, two Game Boy Color and two Game Boy Advance, each screen showing a placeholder where the game runs, with the cartridges in the row above."
+  },
+  "readme-cable-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Two Game Boy handhelds joined by a drawn link cable, each screen showing a placeholder where the game runs."
+  },
+  "readme-cable-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Two Game Boy handhelds joined by a drawn link cable, each screen showing a placeholder where the game runs."
+  },
+  "readme-tv-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Pokémon Stadium's place: a TV on a Nintendo 64 style console with a controller and Transfer Pak, its screen showing a placeholder where the game runs."
+  },
+  "readme-tv-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Pokémon Stadium's place: a TV on a Nintendo 64 style console with a controller and Transfer Pak, its screen showing a placeholder where the game runs."
+  },
+  "readme-gamecube-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A GameCube game on the TV with a Game Boy Advance beside it on port 2, both screens showing a placeholder where the games run."
+  },
+  "readme-gamecube-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A GameCube game on the TV with a Game Boy Advance beside it on port 2, both screens showing a placeholder where the games run."
+  },
+  "readme-ds-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A Nintendo DS game in its handheld with both screens, each showing a placeholder where the game runs."
+  },
+  "readme-ds-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A Nintendo DS game in its handheld with both screens, each showing a placeholder where the game runs."
+  },
+  "readme-fullscreen-light.webp": {
+    "width": 1920,
+    "height": 1080,
+    "alt": "A Game Boy Advance game in fullscreen, its picture scaled in whole-number steps with black around it, showing a placeholder where the game runs."
+  },
+  "readme-fullscreen-dark.webp": {
+    "width": 1920,
+    "height": 1080,
+    "alt": "A Game Boy Advance game in fullscreen, its picture scaled in whole-number steps with black around it, showing a placeholder where the game runs."
+  }
+}

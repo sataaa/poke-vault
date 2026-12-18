@@ -75,6 +75,9 @@ struct StartupOptions {
                                             // for each offer back to the Super Game Boy), in turn
     bool settings_walk = false; // --settings-walk: Settings focus walks the rows, host.log says what was visible
     bool mute = false;          // --mute: every game is muted (checks and other runs without a listener)
+    // --placeholder-games (checks only, with --mute and --data-dir): Play starts no game; each screen
+    // shows a neutral pattern instead (the pictures of the project's home page).
+    bool placeholder_games = false;
     bool no_sgb = false;        // --no-sgb: with --mute and --data-dir, Red and Blue start on Gambatte (checks of other things)
     double turn_off_at = -1;    // --turn-off-at S: turn every game off S seconds after the start (wall clock)
     std::optional<std::filesystem::path> roms_dir; // --roms-dir: the ROMs folder for this run (not stored)
@@ -134,6 +137,7 @@ private:
         int copy = 1;
         std::unique_ptr<app::Session> session;
         DynamicTexture tex;
+        Texture gba_placeholder; // a check's stand-in picture on the Game Boy Advance beside the TV
         Image img;
         app::Frame frame;
         uint64 frame_seq = 0;

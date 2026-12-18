@@ -4,11 +4,13 @@
 // Four controller ports: the keyboard and the controllers find theirs by themselves.
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 #include "../app/Catalogue.hpp"
 #include "../app/DolphinSession.hpp"
 #include "../app/InputMap.hpp"
+#include "../app/Placeholder.hpp"
 #include "../app/Stage.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
@@ -136,6 +138,17 @@ void HostApp::draw_stadium_stage(Handheld& h) {
         body.rounded(10 * k).drawFrame(2 * k, 0, ColorF{0, 0.12});
         scr.stretched(4 * k).rounded(6 * k).draw(ColorF{0, 0.45});
         scr.draw(t.tv_screen);
+        if (h.session->placeholder() && powered && open >= 1.0) { // a check's pictures: the neutral pattern, no game
+            if (!h.gba_placeholder) {
+                const app::placeholder::Size size = app::placeholder::size_for("gba", false, false);
+                Image img{(size_t)size.width, (size_t)size.height};
+                const std::vector<uint8_t> px = app::placeholder::picture(size);
+                std::memcpy(img.data(), px.data(), px.size());
+                h.gba_placeholder = Texture{img};
+            }
+            const ScopedRenderStates2D rs{SamplerState::ClampNearest};
+            h.gba_placeholder.resized(scr.w, scr.h).draw(scr.pos);
+        }
         if (place.label) text_center(tr(Str::GbaPortName), std::max(12.0, 11 * k / g_ui.u), Vec2{place.label_x + tv_off.x, place.label_y}, ColorF{0, 0.55});
         h.gba_screen = scr;
         gba_body = body; // with its label above it

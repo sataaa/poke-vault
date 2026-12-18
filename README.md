@@ -1,8 +1,38 @@
-# Poke Vault
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" width="480" alt="Poke Vault">
+  </picture>
+</p>
 
-A Windows desktop app for the Game Boy Pokémon games (Red, Blue, Yellow, Gold, Silver and Crystal), the Game Boy Advance ones (Ruby, Sapphire, Emerald, FireRed and LeafGreen), Pokémon Stadium 1 and 2, and the GameCube games Pokémon Colosseum, XD: Gale of Darkness and Box: Ruby & Sapphire, along with the spin-offs that have RetroAchievements sets on those systems (Trading Card Game 1 and 2, Pinball, Puzzle Challenge, Pinball: Ruby & Sapphire, Mystery Dungeon: Red Rescue Team, Snap, Puzzle League and Channel) the Pokémon mini games and the Nintendo DS games (Diamond to White 2, Ranger, Mystery Dungeon, Dash, Trozei!, Conquest and Card Game: How to Play DS). It runs up to four games at once in one window, keeps every save in one library, joins games with a link cable and boots Stadium with your Game Boy saves in its Transfer Pak. The games run in [RetroArch](https://www.retroarch.com/), exactly as the libretro team releases it, and the GameCube games in [Dolphin](https://dolphin-emu.org/), exactly as the Dolphin team releases it; Poke Vault downloads and sets up both for you.
+<p align="center">
+<a href="https://github.com/sataaa/poke-vault/actions/workflows/build.yml"><img alt="Nightly build" src="https://img.shields.io/github/actions/workflow/status/sataaa/poke-vault/build.yml?branch=main&amp;event=schedule&amp;label=nightly%20build"></a>
+<a href="https://github.com/sataaa/poke-vault/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/sataaa/poke-vault?include_prereleases&amp;label=download"></a>
+<img alt="Platform: Windows 10 and 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6">
+<a href="https://sataaa.github.io/poke-vault/coverage/"><img alt="Unit test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fsataaa.github.io%2Fpoke-vault%2Fcoverage%2Fcoverage.json"></a>
+<a href="https://sataaa.github.io/poke-vault/coverage/"><img alt="Unit checks" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fsataaa.github.io%2Fpoke-vault%2Fcoverage%2Fchecks.json"></a>
+<a href="https://github.com/sataaa/poke-vault/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/sataaa/poke-vault"></a>
+<a href="https://github.com/sataaa/poke-vault/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/sataaa/poke-vault"></a>
+<a href="https://discord.gg/ysXzuw8jU"><img alt="Discord" src="https://img.shields.io/discord/1582922988133679106?label=Discord&amp;logo=discord"></a>
+</p>
 
-**No ROMs or game content are included or distributed.** You supply your own dumps.
+<p align="center"><b>A Pokémon game launcher and save manager for Windows, from Game Boy to Nintendo DS.</b></p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-stage-dark.webp"><img src="docs/images/readme-stage-light.webp" width="900" alt="Four handhelds side by side on Poke Vault's stage, two Game Boy Color and two Game Boy Advance, each screen showing a placeholder where the game runs, with the cartridges in the row above."></picture></p>
+
+Poke Vault plays your own dumps of the Pokémon games on Windows: Game Boy and Game Boy Color, Game Boy Advance, Nintendo 64, GameCube, Pokémon mini and Nintendo DS. It is a frontend for [RetroArch](https://www.retroarch.com/) and [Dolphin](https://dolphin-emu.org/), which run exactly as their teams release them; Poke Vault downloads and sets up both for you. Up to four games run at once in one window, every save is kept in one library with backups, games trade over a link cable, Pokémon Stadium boots with your Game Boy saves in its Transfer Pak, and [RetroAchievements](https://retroachievements.org/) unlock as you play.
+
+**No ROMs or game content are included or distributed.** You supply your own dumps. The pictures show Poke Vault with a placeholder where each game's picture goes.
+
+## Features
+
+<table>
+<tr><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-library-dark.webp"><img src="docs/images/readme-library-light.webp" width="420" alt="Poke Vault's library: a shelf of cartridges for every supported Pokémon game, sorted by console, with the selected cartridge lifted and its Play button."></picture><br><b>A shelf of cartridges</b><br>Every dump Poke Vault knows becomes a cartridge, sorted by console.</td><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-stage-dark.webp"><img src="docs/images/readme-stage-light.webp" width="420" alt="Four handhelds side by side on Poke Vault's stage, two Game Boy Color and two Game Boy Advance, each screen showing a placeholder where the game runs, with the cartridges in the row above."></picture><br><b>Up to four games at once</b><br>Each game runs in its own drawn handheld, side by side in one window.</td></tr>
+<tr><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-cable-dark.webp"><img src="docs/images/readme-cable-light.webp" width="420" alt="Two Game Boy handhelds joined by a drawn link cable, each screen showing a placeholder where the game runs."></picture><br><b>Link cable trading</b><br>Trade and battle between two games over a drawn link cable, on this computer only.</td><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-tv-dark.webp"><img src="docs/images/readme-tv-light.webp" width="420" alt="Pokémon Stadium's place: a TV on a Nintendo 64 style console with a controller and Transfer Pak, its screen showing a placeholder where the game runs."></picture><br><b>Stadium with your saves</b><br>Stadium and Stadium 2 on a TV, with the Game Boy save you pick in the Transfer Pak.</td></tr>
+<tr><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-gamecube-dark.webp"><img src="docs/images/readme-gamecube-light.webp" width="420" alt="A GameCube game on the TV with a Game Boy Advance beside it on port 2, both screens showing a placeholder where the games run."></picture><br><b>GameCube with a Game Boy Advance</b><br>Colosseum, XD and Box in Dolphin, with a Game Boy Advance save on port 2 beside the TV.</td><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-ds-dark.webp"><img src="docs/images/readme-ds-light.webp" width="420" alt="A Nintendo DS game in its handheld with both screens, each showing a placeholder where the game runs."></picture><br><b>Nintendo DS games</b><br>Both screens, touch on the lower one, and the saves in the library.</td></tr>
+<tr><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-saves-dark.webp"><img src="docs/images/readme-saves-light.webp" width="420" alt="The Saves page: the cartridges on the left and the saves of the selected game with their backups and buttons to import, export and swap."></picture><br><b>One save library</b><br>Every save in one place, with backups, import and export.</td><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-pokedex-dark.webp"><img src="docs/images/readme-pokedex-light.webp" width="420" alt="The Pokédex open over the library: a grid of species numbers and names with the ones owned across all saves marked."></picture><br><b>A Pokédex of everything you own</b><br>Counts the Pokémon you own across all your saves.</td></tr>
+<tr><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-fullscreen-dark.webp"><img src="docs/images/readme-fullscreen-light.webp" width="420" alt="A Game Boy Advance game in fullscreen, its picture scaled in whole-number steps with black around it, showing a placeholder where the game runs."></picture><br><b>Fullscreen, pixel for pixel</b><br>Whole-number scaling, or as large as fits.</td><td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-settings-dark.webp"><img src="docs/images/readme-settings-light.webp" width="420" alt="The Settings page: the ROMs folder, the game runtime, RetroAchievements, themes, sound and controls."></picture><br><b>Keyboard or controller</b><br>Keys, controllers, themes and RetroAchievements in Settings.</td></tr>
+</table>
 
 ## Status
 
@@ -12,7 +42,9 @@ Early development. The downloads are beta versions.
 
 You need a Windows 10 or 11 PC (64-bit), about 1 GB of free disk space, and your own dumps of the games. No compiler and no other program is needed.
 
-Download the zip of the latest release from the [Releases page](https://github.com/sataaa/poke-vault/releases) and unpack it into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `themes\` (the Poké Ball and Ultra Ball themes, one folder each), `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
+**[Download the newest build](https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip)** (a zip, with its [SHA-256](https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip.sha256)). It is built every night that something changed. Versioned pre-releases are on the [Releases page](https://github.com/sataaa/poke-vault/releases).
+
+Unpack the zip into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `themes\` (the Poké Ball and Ultra Ball themes, one folder each), `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
 
 To build it yourself instead, see [Building from source](docs/building.md#building-from-source).
 
@@ -25,6 +57,20 @@ To build it yourself instead, see [Building from source](docs/building.md#buildi
 5. **Play.** Pick a cartridge and press **Play**. The game boots inside a handheld.
 
 Your settings and saves are kept in `%LOCALAPPDATA%\PokeVault\` (see [Data folder](docs/guide.md#data-folder) for what is in it), so a new version of the app can simply replace the old folder. Data folders of earlier versions load as they are.
+
+## Supported games
+
+| Console | Games |
+|---|---|
+| Game Boy | Red, Blue, Yellow |
+| Game Boy Color | Gold, Silver, Crystal, Trading Card Game, Trading Card Game 2: The Invasion of Team GR!, Pinball, Puzzle Challenge |
+| Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen, Pinball: Ruby & Sapphire, Mystery Dungeon: Red Rescue Team |
+| Pokémon mini | Party mini, Pinball mini, Puzzle Collection, Puzzle Collection Vol. 2, Zany Cards, Shock Tetris, Race mini, Pichu Bros. mini, Togepi no Daibouken, Breeder mini |
+| Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2, Ranger, Ranger: Shadows of Almia, Ranger: Guardian Signs, Mystery Dungeon: Blue Rescue Team, Mystery Dungeon: Explorers of Time, Mystery Dungeon: Explorers of Darkness, Mystery Dungeon: Explorers of Sky, Dash, Trozei!, Conquest, Card Game: How to Play DS |
+| Nintendo 64 | Stadium, Stadium 2, Snap, Puzzle League |
+| GameCube | Colosseum, XD: Gale of Darkness, Box: Ruby & Sapphire, Channel |
+
+Which dumps are recognised, and which play without achievements, is under [ROMs](#roms).
 
 ## ROMs
 
@@ -82,14 +128,29 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 - **Windows 10 cannot unpack the game runtime.** Its `tar.exe` cannot open `.7z` files; use **I have the files in a folder** with an unpacked RetroArch.
 - **A game stopped unexpectedly.** Its working copy is set aside, never stored over your save; **Set-aside copies** in the **Saves** tab can keep it as a new save. See [Saves](docs/guide.md#saves).
 
-## More
+## FAQ
 
-- [Player's guide](docs/guide.md): everything above in full.
+**Does Poke Vault come with games?** No. No ROMs, BIOS files or game content are included or distributed. You supply your own dumps of games you own, and Poke Vault only reads your ROMs folder.
+
+**What does it download?** Only when you press **Download**: RetroArch with the cores the games need, from the libretro build server, and Dolphin, from the Dolphin team's server. Every file is checked against a SHA-256 that Poke Vault pins, and both run unmodified.
+
+**Is the link cable online?** No. Linked games talk through Poke Vault on this computer only, and the firewall rule keeps other computers away from them.
+
+**Where are my saves?** In `%LOCALAPPDATA%\PokeVault\`, with a backup before each session. See [Saves](docs/guide.md#saves).
+
+**Is it affiliated with Nintendo or The Pokémon Company?** No. Poke Vault is an unaffiliated fan project.
+
+## Documentation and community
+
+- [Home page](https://sataaa.github.io/poke-vault/): the same tour, with the download.
+- [Player's guide](docs/guide.md): every screen, key and button.
 - [Building and testing](docs/building.md): building from source, the release build and the checks.
 - [Host build](tools/host-build/README.md): the build's steps, options and pinned versions.
+- [Unit test coverage](https://sataaa.github.io/poke-vault/coverage/), measured by the nightly build.
 - [Third-party notices](tools/host-build/THIRD-PARTY-NOTICES.txt).
+- [Discord](https://discord.gg/ysXzuw8jU): questions, help and your shelves.
 
-## Built on
+## Credits
 
 - [Dolphin](https://dolphin-emu.org/) 2609b (GPL-2.0-or-later), downloaded unmodified at setup
 - [RetroArch](https://www.retroarch.com/) (GPL-3.0) with the [Gambatte](https://github.com/libretro/gambatte-libretro), [mGBA](https://github.com/libretro/mgba) (MPL-2.0), [gpSP](https://github.com/libretro/gpsp) (GPL-2.0) and [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), PokeMini and [melonDS DS](https://github.com/JesseTG/melonds-ds) (GPL-3.0) cores, downloaded unmodified at setup

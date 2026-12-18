@@ -83,6 +83,8 @@ games.json
 PokeVault.exe
 pv-firewall.exe
 runtime.json
+themes/pokeball/theme.json
+themes/ultraball/theme.json
 THIRD-PARTY-NOTICES.txt
 vc-runtime/manifest.sha256
 vc-runtime/msvcp140.dll

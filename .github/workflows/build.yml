@@ -2,6 +2,9 @@ name: Build
 
 # At most one build a day: a nightly run of main that is skipped when main did not change in the
 # last 24 hours, plus a run by hand or for a pushed version tag. Pull requests are not built.
+# A run of main without a version tag also publishes the newest build as the rolling `snapshot`
+# pre-release, measures the unit tests' coverage on Linux and deploys the home page (site/) with
+# the coverage report to GitHub Pages.
 on:
   schedule:
     - cron: '0 4 * * *'
@@ -191,5 +194,139 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           sha256sum "$ZIP" | sed 's|  dist/|  |' > "$ZIP.sha256"
+          # The notes list the changes since the newest earlier version tag (never since `snapshot`;
+          # a pre-release such as v0.1.0-beta.1 sorts before v0.1.0); the first version gets plain
+          # generated notes.
+          prev=$(gh api "repos/$GH_REPO/tags" --paginate --jq '.[].name' | grep -E '^v[0-9]' | grep -vxF "$TAG" |
+            { cat; echo "$TAG"; } | sed 's/-/~/' | sort -V | sed 's/~/-/' | grep -xF -B1 "$TAG" | grep -vxF "$TAG" || true)
+          start=()
+          if [[ -n "$prev" ]]; then start=(--notes-start-tag "$prev"); fi
           gh release create "$TAG" "$ZIP" "$ZIP.sha256" \
-            --prerelease --target "$SHA" --title "Poke Vault $TAG" --generate-notes
+            --prerelease --target "$SHA" --title "Poke Vault $TAG" --generate-notes "${start[@]}"
+
+  # The rolling `snapshot` pre-release: the newest build of main, under a fixed name, so the home
+  # page and the README link one stable URL. Each run moves the tag to the built commit and
+  # replaces the zip and its SHA-256.
+  snapshot:
+    name: Snapshot pre-release
+    needs: build
+    if: needs.build.outputs.tag == '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.zip }}
+          path: dist
+
+      - name: Publish the snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILT: dist/${{ needs.build.outputs.zip }}
+          SHA: ${{ github.sha }}
+        run: |
+          zip=PokeVault-snapshot-windows-x64.zip
+          mv "$BUILT" "dist/$zip"
+          (cd dist && sha256sum "$zip" > "$zip.sha256")
+          date=$(date -u +%Y-%m-%d)
+          notes="The newest build of Poke Vault, from commit ${SHA:0:12} on $date (UTC). It is replaced by the next nightly build that has changes.
+
+          Download $zip, check it against $zip.sha256 if you like, unpack it into a folder of its own and start PokeVault.exe. No ROMs or game content are included: you supply your own dumps."
+          # The tag follows the built commit (created the first time).
+          if gh api "repos/$GH_REPO/git/ref/tags/snapshot" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/snapshot" -f sha="$SHA" -F force=true > /dev/null
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/snapshot -f sha="$SHA" > /dev/null
+          fi
+          if gh release view snapshot > /dev/null 2>&1; then
+            gh release edit snapshot --prerelease --title "Poke Vault snapshot ($date)" --notes "$notes"
+            # The zip first, then its SHA-256, so the .sha256 never names a zip not there yet.
+            gh release upload snapshot "dist/$zip" --clobber
+            gh release upload snapshot "dist/$zip.sha256" --clobber
+          else
+            gh release create snapshot "dist/$zip" --verify-tag --prerelease \
+              --title "Poke Vault snapshot ($date)" --notes "$notes"
+            gh release upload snapshot "dist/$zip.sha256" --clobber
+          fi
+
+  # Line coverage of the host's unit tests, built and run on Linux, as an HTML report and two
+  # shields.io endpoint badges (coverage and the number of checks) for the home page.
+  coverage:
+    name: Unit test coverage (Linux)
+    needs: changed
+    if: needs.changed.outputs.run == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Measure
+        env:
+          OUT: ${{ runner.temp }}/coverage
+        run: bash tools/coverage/coverage.sh "$OUT"
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
+          if-no-files-found: error
+          retention-days: 7
+
+  # The home page on GitHub Pages (Settings > Pages > Source: GitHub Actions), with the coverage
+  # report under /coverage/ (a page saying it comes later when the coverage job failed). Its links
+  # and pictures are checked before it goes up. A repository with Pages not enabled yet fails this
+  # job without failing the run.
+  pages:
+    name: Home page
+    needs: [changed, coverage]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.changed.outputs.run == 'true' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the coverage report
+        if: needs.coverage.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
+
+      - name: Build the site
+        env:
+          COVERAGE: ${{ runner.temp }}/coverage
+        run: |
+          if [[ -f "$COVERAGE/index.html" ]]; then
+            python3 site/build.py --out _site --coverage "$COVERAGE"
+          else
+            python3 site/build.py --out _site
+          fi
+          python3 tools/check-links.py --site _site README.md docs
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

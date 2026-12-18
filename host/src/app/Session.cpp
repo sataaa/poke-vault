@@ -21,6 +21,7 @@
 #include "LoopbackPort.hpp"
 #include "DolphinSession.hpp"
 #include "N64Stage.hpp"
+#include "Placeholder.hpp"
 #include "RomScan.hpp"
 #include "RetroArchConfig.hpp"
 #include "TransferPak.hpp"
@@ -201,6 +202,15 @@ bool Session::window_shown() const {
 }
 
 bool Session::take_frame(Frame& out, uint64_t after_sequence) {
+    if (m_settings.placeholder) { // one still, the pattern, once it runs
+        if (after_sequence != 0 || !m_has_frame.load()) return false;
+        const placeholder::Size size = placeholder::size_for(m_settings.game.game.platform, m_settings.super_game_boy, m_settings.ds_side);
+        out.width = (uint32_t)size.width;
+        out.height = (uint32_t)size.height;
+        out.sequence = 1;
+        out.rgba = placeholder::picture(size);
+        return true;
+    }
     // Stills of the game window: drawn under it, and in its place while it is hidden.
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
     platform::GameStill st;
@@ -272,6 +282,7 @@ bool Session::shutdown(int budget_ms) {
 }
 
 void Session::worker() {
+    if (m_settings.placeholder) return placeholder_worker();
     if (m_settings.runtime && m_settings.game.game.gamecube()) return dolphin_worker();
     if (m_settings.runtime) return runtime_worker();
     // Every game runs in the game runtime: a session without one cannot start.
@@ -280,6 +291,32 @@ void Session::worker() {
     out.problem = SessionProblem::SpawnFailed;
     out.technical = "no game runtime";
     PV_LOG("session of %s not started: no game runtime", m_settings.game.game.id.c_str());
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_outcome = out;
+    }
+    m_phase = SessionPhase::Ended;
+}
+
+// A check's stand-in for a game (--placeholder-games): nothing starts and no save is read or
+// written; it runs until it is turned off and then ends clean.
+void Session::placeholder_worker() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_instance_id = m_settings.game.game.id + "-placeholder";
+    }
+    // Its link port, so a cable can be drawn plugged in (nothing ever talks on it).
+    if (m_settings.link_port && m_settings.relay) m_settings.relay->open_port(m_settings.link_id);
+    m_has_frame = true;
+    m_phase = SessionPhase::Running;
+    PV_LOG("[%s] placeholder running (no game)", m_settings.game.game.id.c_str());
+    WaitForSingleObject(m_impl->turn_off_event, INFINITE);
+    if (m_settings.relay) {
+        m_settings.relay->unplug_game(m_settings.link_id);
+        m_settings.relay->close_port(m_settings.link_id);
+    }
+    SessionOutcome out;
+    out.end = SessionEnd::TurnedOff;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_outcome = out;
