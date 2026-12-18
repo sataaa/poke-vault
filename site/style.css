@@ -3,14 +3,18 @@
 /* The app's font, served from here: Kosugi Maru (Apache-2.0, fonts/LICENSE-KosugiMaru.txt), the
    app's own copy cut to Latin and a few signs with fontTools
    (pyftsubset --unicodes="U+0020-007E,U+00A0-00FF,U+2010-2027,U+2190-2194,U+21C4,U+25B6,U+2713" --flavor=woff2). */
-@font-face { font-family: "Kosugi Maru"; src: url("fonts/kosugi-maru.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+/* Kosugi Maru and the Japanese fonts after it draw the backslash as a yen sign (the Japanese custom),
+   so the backslash alone comes from a Latin system font. */
+@font-face { font-family: "PV Backslash"; src: local("Segoe UI"), local("Arial"), local("Helvetica Neue"), local("Helvetica"), local("DejaVu Sans"), local("Roboto"); unicode-range: U+005C; }
+@font-face { font-family: "Kosugi Maru"; src: url("fonts/kosugi-maru.woff2") format("woff2"); font-weight: 400; font-display: swap;
+  unicode-range: U+0020-005B, U+005D-007E, U+00A0-00FF, U+2010-2027, U+2190-2194, U+21C4, U+25B6, U+2713; }
 :root {
   color-scheme: light dark;
   --bg: #F1ECEE; --surface: #FFFFFF; --surface-alt: #FFF2F5; --ink: #3A2A31; --muted: #776670;
   --accent: #E3101E; --accent-ink: #FFFFFF; --accent-text: #CC0F1C; --band: #2B1F26; --band-ink: #FFF4F7;
   --band-muted: #CDBFC6; --focus: #FFB300; --focus-edge: #B87D00; --shadow: 0 8px 24px rgba(90, 30, 50, .10);
   --cable: #6E56CF;
-  --font: "Kosugi Maru", "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "Yu Gothic UI", system-ui, sans-serif;
+  --font: "PV Backslash", "Kosugi Maru", "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "Yu Gothic UI", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -24,6 +28,7 @@
 html { scroll-behavior: smooth; scroll-padding-top: 80px; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.65 var(--font); }
+code, kbd, samp { font-family: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace; font-size: .9em; }
 a { color: var(--accent-text); text-underline-offset: 3px; }
 a:focus-visible, button:focus-visible, summary:focus-visible {
   outline: 3px solid var(--focus); outline-offset: 3px; box-shadow: 0 0 0 4px var(--focus-edge); border-radius: 999px;
