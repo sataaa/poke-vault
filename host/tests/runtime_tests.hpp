@@ -182,14 +182,16 @@ static void test_runtime_pins() {
     CHECK(p.archive_of("cores/mgba_libretro.dll") != nullptr);
     CHECK(p.archive_of("cores/gpsp_libretro.dll") != nullptr);
     CHECK(p.archive_of("cores/pokemini_libretro.dll") != nullptr);
-    CHECK(p.cores.size() == 5);
+    CHECK(p.archive_of("cores/melondsds_libretro.dll") != nullptr);
+    CHECK(p.cores.size() == 6);
     // The Game Boy Advance core came with set 2, its link core (gpSP) with set 3, Dolphin with 4, the
-    // Pokémon mini's core (PokeMini, from the same pinned cores archive) with 5.
-    CHECK(p.set_version >= 5);
+    // Pokémon mini's core (PokeMini, from the same pinned cores archive) with 5, the Nintendo DS's
+    // (melonDS DS, the same archive) with 6.
+    CHECK(p.set_version >= 6);
     for (const auto& a : p.archives)
         CHECK(a.url.rfind("https://buildbot.libretro.com/stable/", 0) == 0 || a.url.rfind("https://dl.dolphin-emu.org/releases/", 0) == 0);
     CHECK(p.download_size() > 400ull << 20 && p.download_size() < 500ull << 20);
-    CHECK(p.credits.size() == 7);
+    CHECK(p.credits.size() == 8);
     // Dolphin, in its own folder of the install; never its updater as a program we run.
     CHECK(p.dolphin.present() && p.dolphin.version == "2609b");
     CHECK(p.dolphin.executable == "dolphin/Dolphin.exe" && p.dolphin.tool == "dolphin/DolphinTool.exe");
@@ -218,7 +220,7 @@ static void test_runtime_pins() {
     CHECK(refused("https://buildbot.libretro.com/stable/1.22.2/windows/x86_64/RetroArch.7z", "http://buildbot.libretro.com/RetroArch.7z"));
     CHECK(refused("\"retroarch.exe\": \"81c11b6f", "\"../retroarch.exe\": \"81c11b6f"));
     CHECK(refused("81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a", "81C11B6F"));
-    CHECK(refused("\"setVersion\": 5", "\"setVersion\": 0"));
+    CHECK(refused("\"setVersion\": 6", "\"setVersion\": 0"));
     CHECK(refused("\"dolphin/DolphinTool.exe\": \"", "\"DolphinTool.exe\": \"")); // outside its folder
     CHECK(refused("\"tool\": \"dolphin/DolphinTool.exe\"", "\"tool\": \"dolphin/Missing.exe\""));
     CHECK(refused("\"size\": 202509078", "\"size\": -5"));

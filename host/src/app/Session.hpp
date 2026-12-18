@@ -132,6 +132,7 @@ struct SessionSettings {
     // in starts it again on Gambatte.
     bool super_game_boy = false;
     bool sgb_border = true; // as a Super Game Boy: with its border (Settings)
+    bool ds_side = false;   // a Nintendo DS game: its two screens side by side, else stacked (chosen at its start)
     // From its launch plan only, through use_plan (never set by hand): it opens a port on `relay`
     // (the Game Boy cable on Gambatte, under a verified block rule), and it can take a cable after
     // a restart onto the cable's core. A session whose settings did not come from a plan has

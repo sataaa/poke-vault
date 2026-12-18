@@ -1,6 +1,6 @@
 # Poke Vault
 
-A Windows desktop app for the Game Boy Pokémon games (Red, Blue, Yellow, Gold, Silver and Crystal), the Game Boy Advance ones (Ruby, Sapphire, Emerald, FireRed and LeafGreen), Pokémon Stadium 1 and 2, and the GameCube games Pokémon Colosseum, XD: Gale of Darkness and Box: Ruby & Sapphire, along with the spin-offs that have RetroAchievements sets on those systems (Trading Card Game 1 and 2, Pinball, Puzzle Challenge, Pinball: Ruby & Sapphire, Mystery Dungeon: Red Rescue Team, Snap, Puzzle League and Channel) and the Pokémon mini games. It runs up to four games at once in one window, keeps every save in one library, joins games with a link cable and boots Stadium with your Game Boy saves in its Transfer Pak. The games run in [RetroArch](https://www.retroarch.com/), exactly as the libretro team releases it, and the GameCube games in [Dolphin](https://dolphin-emu.org/), exactly as the Dolphin team releases it; Poke Vault downloads and sets up both for you.
+A Windows desktop app for the Game Boy Pokémon games (Red, Blue, Yellow, Gold, Silver and Crystal), the Game Boy Advance ones (Ruby, Sapphire, Emerald, FireRed and LeafGreen), Pokémon Stadium 1 and 2, and the GameCube games Pokémon Colosseum, XD: Gale of Darkness and Box: Ruby & Sapphire, along with the spin-offs that have RetroAchievements sets on those systems (Trading Card Game 1 and 2, Pinball, Puzzle Challenge, Pinball: Ruby & Sapphire, Mystery Dungeon: Red Rescue Team, Snap, Puzzle League and Channel) the Pokémon mini games and the Nintendo DS games (Diamond to White 2, Ranger, Mystery Dungeon, Dash, Trozei!, Conquest and Card Game: How to Play DS). It runs up to four games at once in one window, keeps every save in one library, joins games with a link cable and boots Stadium with your Game Boy saves in its Transfer Pak. The games run in [RetroArch](https://www.retroarch.com/), exactly as the libretro team releases it, and the GameCube games in [Dolphin](https://dolphin-emu.org/), exactly as the Dolphin team releases it; Poke Vault downloads and sets up both for you.
 
 **No ROMs or game content are included or distributed.** You supply your own dumps.
 
@@ -19,7 +19,7 @@ To build it yourself instead, see [Building from source](docs/building.md#buildi
 ## First start
 
 1. **Start `PokeVault.exe`.** The first start asks for a profile name.
-2. **Get the game runtime.** The next step offers RetroArch with the five cores the games need (Gambatte, mGBA, gpSP, Mupen64Plus-Next and PokeMini) and Dolphin 2609b for the GameCube games; press **Download** (about 450 MB, from `buildbot.libretro.com` and `dl.dolphin-emu.org`, every file checked against the hashes Poke Vault pins). It goes into `retroarch\` beside the app folder. If you already have the files, **I have the files in a folder** installs them without the network. More in [Game runtime](docs/guide.md#game-runtime).
+2. **Get the game runtime.** The next step offers RetroArch with the six cores the games need (Gambatte, mGBA, gpSP, Mupen64Plus-Next, PokeMini and melonDS DS) and Dolphin 2609b for the GameCube games; press **Download** (about 450 MB, from `buildbot.libretro.com` and `dl.dolphin-emu.org`, every file checked against the hashes Poke Vault pins). It goes into `retroarch\` beside the app folder. If you already have the files, **I have the files in a folder** installs them without the network. More in [Game runtime](docs/guide.md#game-runtime).
 3. **Allow the firewall rule.** The last step asks Windows once for permission to add a rule that keeps other computers away from the games. You can skip it; see [Firewall rule](docs/guide.md#firewall-rule) for what that changes.
 4. **Choose your ROMs folder.** The Library shows **Choose your ROMs folder**; pick the folder with your dumps (see [ROMs](#roms)). You can change the folder later in Settings.
 5. **Play.** Pick a cartridge and press **Play**. The game boots inside a handheld.
@@ -42,11 +42,12 @@ These dumps are recognised, by their hashes in [`protocol/games.json`](protocol/
 - Pokémon Snap and Puzzle League (USA)
 - Pokémon Channel (Europe, with achievements; USA without)
 - Pokémon mini: Party mini (USA), Pinball mini and Puzzle Collection (USA, Europe), Zany Cards (USA, Europe), Shock Tetris (Europe), and the English translations RetroAchievements accepts of Puzzle Collection Vol. 2, Race mini and Breeder mini (Sodateyasan mini) by Mr. Blinky and of Pichu Bros. mini by NikcDC; Togepi no Daibouken (an English translation) plays with no achievements, as it has no set
+- Nintendo DS: Diamond, Pearl, Platinum, HeartGold and SoulSilver (USA), Black, White, Black 2 and White 2 (USA, Europe), Ranger, Shadows of Almia and Guardian Signs (Europe), Mystery Dungeon: Blue Rescue Team, Explorers of Sky (Europe) and Explorers of Darkness (USA), Dash and Link! (Trozei!) (Europe), Conquest (USA, Australia) and Card Game: How to Play DS (Japan); Explorers of Time (Europe) plays with no achievements, as it has no set. Wireless trading between DS games is not available yet
 - Pokémon Colosseum, XD: Gale of Darkness and Box: Ruby & Sapphire (USA or Europe), told by the game ID in the disc's header. Achievements need the disc RetroAchievements accepts (Colosseum USA, XD Europe, Box Europe Rev 1); another disc of the same game plays with achievements off and says why. A disc inside a `.zip` is listed under **Not recognised**: unzip it first.
 
 Hey You, Pikachu! needs the Voice Recognition Unit, which no emulator has: it is listed under **Not recognised** as a game that cannot be played. The event distribution carts (10th Anniversary, Aura Mew, Aurora Ticket, Liechi Berry) are listed there too, as they are not games. The spin-offs keep their saves like the other games; the Pokédex counts only the main games.
 
-The Game Boy, Game Boy Advance, Super Game Boy and Pokémon mini games need no BIOS. Only the Game Boy Advance plugged into a GameCube game needs your own Game Boy Advance BIOS dump: put it in the ROMs folder (it is found by its hash, also inside a `.zip`) or choose it in **Settings → Game runtime & BIOS**. It is read in place and never copied anywhere but into the running game's own folder. Without it the GameCube games play, and their Game Boy Advance port says why it is off.
+The Game Boy, Game Boy Advance, Super Game Boy, Pokémon mini and Nintendo DS games need no BIOS (the DS games start on melonDS DS's own open BIOS and firmware). Only the Game Boy Advance plugged into a GameCube game needs your own Game Boy Advance BIOS dump: put it in the ROMs folder (it is found by its hash, also inside a `.zip`) or choose it in **Settings → Game runtime & BIOS**. It is read in place and never copied anywhere but into the running game's own folder. Without it the GameCube games play, and their Game Boy Advance port says why it is off.
 
 ## Playing
 
@@ -91,7 +92,7 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 ## Built on
 
 - [Dolphin](https://dolphin-emu.org/) 2609b (GPL-2.0-or-later), downloaded unmodified at setup
-- [RetroArch](https://www.retroarch.com/) (GPL-3.0) with the [Gambatte](https://github.com/libretro/gambatte-libretro), [mGBA](https://github.com/libretro/mgba) (MPL-2.0), [gpSP](https://github.com/libretro/gpsp) (GPL-2.0) and [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx) cores, downloaded unmodified at setup
+- [RetroArch](https://www.retroarch.com/) (GPL-3.0) with the [Gambatte](https://github.com/libretro/gambatte-libretro), [mGBA](https://github.com/libretro/mgba) (MPL-2.0), [gpSP](https://github.com/libretro/gpsp) (GPL-2.0) and [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), PokeMini and [melonDS DS](https://github.com/JesseTG/melonds-ds) (GPL-3.0) cores, downloaded unmodified at setup
 - [OpenSiv3D](https://siv3d.github.io/) (MIT) for the app window
 
 Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.

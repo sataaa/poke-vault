@@ -214,7 +214,7 @@ inline void test_disc_scan() {
         }
     }
     std::string text = platform::read_text(paths.library());
-    const size_t v = text.find("\"version\": 3");
+    const size_t v = text.find("\"version\": 4");
     CHECK(v != std::string::npos);
     if (v != std::string::npos) text.replace(v, 12, "\"version\": 1");
     write_file(paths.library(), text);

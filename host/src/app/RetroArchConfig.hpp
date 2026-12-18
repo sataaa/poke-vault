@@ -50,6 +50,7 @@ struct RetroArchSession {
     bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak
     bool super_game_boy = false;      // a Game Boy game on mGBA as a Super Game Boy (Red, Blue): no L and R
     bool sgb_border = true;           // as a Super Game Boy: its border (256x224), or the colours alone (160x144)
+    bool ds_side = false;             // Nintendo DS: the two screens side by side (512x192), else stacked (256x384)
     // Achievements on: exactly the four cheevos_ settings change, and no test pad is ever written.
     // Never on the link core (gpSP): its config gets neither achievements nor the account.
     std::optional<SessionAccount> account;
@@ -69,6 +70,11 @@ std::pair<int, int> gba_shoulder_keys(const std::array<int, 8>& keys);
 // A Nintendo 64 button's fixed key (W A S D the stick, Q and E L and R, I J K L the C buttons):
 // `vk`, or 0 when the player gave it to a Game Boy button.
 int n64_fixed_key(const std::array<int, 8>& keys, int vk);
+// A Nintendo DS game (melonDS DS).
+bool ds_session(const RetroArchSession& s);
+// The Nintendo DS's X, Y, L and R on the keyboard: S, A, Q and W (as melonDS has them), or the next
+// free key of S D 3, A F 4, Q E 1, W R 2 when the player gave one to another button.
+std::array<int, 4> ds_extra_keys(const std::array<int, 8>& keys);
 
 // The session folder's parts, created before the start.
 std::vector<std::string> session_subfolders();

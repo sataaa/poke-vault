@@ -35,6 +35,26 @@ bool HostApp::is_n64(int game) const { return game >= 0 && game < (int)m_games.s
 
 bool HostApp::game_is_gba(int game) const { return game >= 0 && game < (int)m_games.size() && m_games[game].game.gba(); }
 
+bool HostApp::runs_alone(int game) const { return game >= 0 && game < (int)m_games.size() && m_games[game].game.alone(); }
+
+HostApp::Handheld* HostApp::alone_game() const {
+    for (const auto& h : m_hh)
+        if (runs_alone(h->game)) return h.get();
+    return nullptr;
+}
+
+app::AloneWords HostApp::alone_words_for(int game) const {
+    std::vector<std::string> running;
+    for (const auto& h : m_hh)
+        if (h->off_t < 0) running.push_back(m_games[h->game].game.platform);
+    return app::alone_words(m_games[game].game.platform, running);
+}
+
+String HostApp::alone_note(int game) const {
+    const String name = u8(app::cart_label(m_games[game].game.title).name);
+    return format_str(tr(alone_words_for(game).game_boy_note ? Str::StadiumRunsAlone : Str::GameRunsAlone), {name});
+}
+
 HostApp::Handheld* HostApp::stadium() const {
     for (const auto& h : m_hh)
         if (is_n64(h->game)) return h.get();
@@ -353,7 +373,8 @@ void HostApp::draw_stadium_modal(double scale) {
     const int shown = app::find_game(m_games, m_confirm_start); // -1: it left the shelf (told at the answer)
     const bool known = shown >= 0;
     const RectF body = card_with_header(card, known ? u8(m_games[shown].game.title) : String(),
-                                        tr(Str::StadiumTitle), known ? game_color(m_games[shown].game.id) : t.accent);
+                                        known ? format_str(tr(Str::StadiumTitle), {u8(m_games[shown].game.title)}) : String(),
+                                        known ? game_color(m_games[shown].game.id) : t.accent);
     Array<String> names;
     for (const auto& h : m_hh)
         if (h->off_t < 0) names << copy_name(u8(app::cart_label(m_games[h->game].game.title).name), h->copy);
@@ -362,14 +383,20 @@ void HostApp::draw_stadium_modal(double scale) {
         m_confirm_start.clear();
         return;
     }
-    String lead = tr(Str::StadiumLeadAll), lose = tr(Str::StadiumLoseAll);
-    if (names.size() == 1) {
-        lead = tr(Str::StadiumLeadOne);
-        lose = tr(Str::StadiumLoseOne).replaced(U"{0}", names[0]);
-    } else if (names.size() == 2) {
-        lead = tr(Str::StadiumLeadTwo);
-        lose = tr(Str::StadiumLoseTwo).replaced(U"{0}", names[0]).replaced(U"{1}", names[1]);
+    // Stadium over Game Boys keeps its Game Boy lines; any other alone game names what turns off.
+    std::vector<std::string> joined;
+    for (const auto& n : names) joined.push_back(n.toUTF8());
+    String lead = format_str(tr(Str::AloneLeadNames),
+                             {u8(app::join_names(joined, tr(Str::NamesComma).toUTF8(), tr(Str::NamesAnd).toUTF8()))});
+    switch (known ? alone_words_for(shown).lead : app::AloneLead::Names) {
+    case app::AloneLead::OneGameBoy: lead = tr(Str::StadiumLeadOne); break;
+    case app::AloneLead::TwoGameBoys: lead = tr(Str::StadiumLeadTwo); break;
+    case app::AloneLead::AllGameBoys: lead = tr(Str::StadiumLeadAll); break;
+    case app::AloneLead::Names: break;
     }
+    String lose = tr(Str::StadiumLoseAll);
+    if (names.size() == 1) lose = tr(Str::StadiumLoseOne).replaced(U"{0}", names[0]);
+    else if (names.size() == 2) lose = tr(Str::StadiumLoseTwo).replaced(U"{0}", names[0]).replaced(U"{1}", names[1]);
     text_box(lead, 26, RectF{body.x + px(40), body.y + px(30), body.w - px(80), px(44)}, t.ink);
     text_box(lose, 22, RectF{body.x + px(40), body.y + px(78), body.w - px(80), px(72)}, t.ink_muted);
 

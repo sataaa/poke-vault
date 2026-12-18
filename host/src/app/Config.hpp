@@ -49,6 +49,7 @@ struct Config {
     ControlsShown show_controls = ControlsShown::Legend; // Settings' "Show controls on screen"
     bool light_buttons = true; // Settings' "Light buttons when pressed": a drawn button lights while its key or controller button is held
     bool fullscreen_whole = true; // a game shown alone: at a whole multiple of its picture (true) or as large as fits
+    std::string ds_layout = "auto"; // the Nintendo DS's two screens: "auto", "stacked" or "side" (games started from now on)
     bool sgb_border = true;       // Red and Blue as a Super Game Boy: with its border (true), or the colours alone at 160x144
     bool center_reminder_off = false; // "Don't show again" on the Pokémon Center reminder before a GameCube game with a Game Boy Advance
     std::string shelf = "all"; // the cartridge row's shelf: "all" or a console id of games.json ("gb", "gba", "gc", ...)

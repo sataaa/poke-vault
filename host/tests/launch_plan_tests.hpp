@@ -241,7 +241,7 @@ inline void test_catalogue_cables() {
     const std::vector<std::string> gb = {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver", "pokecrystal", "poketcg", "poketcg2"};
     const std::vector<std::string> gba = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
     auto in = [](const std::vector<std::string>& v, const std::string& id) { return std::find(v.begin(), v.end(), id) != v.end(); };
-    CHECK(games.size() == 35);
+    CHECK(games.size() == 55);
     for (const app::CatalogGame& g : games) {
         const app::LinkCable want = in(gb, g.id) ? app::LinkCable::GameBoy : in(gba, g.id) ? app::LinkCable::GameBoyAdvance : app::LinkCable::None;
         CHECK_MSG(g.cable == want, g.id);
@@ -324,7 +324,7 @@ inline void test_catalogue_cables() {
 inline void test_confirmation_and_start_agree() {
     g_test = "confirmation and start agree";
     const auto games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
-    CHECK(games.size() == 35);
+    CHECK(games.size() == 55);
     app::CableSide yellow; // a partner on Gambatte with its port
     yellow.game = 99, yellow.id = "pokeyellow", yellow.live = true, yellow.has_port = true;
     for (bool sgb_allowed : {false, true})

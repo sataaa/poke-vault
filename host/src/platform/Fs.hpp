@@ -23,6 +23,8 @@ ReadCount read_count();
 bool read_tail(const fs::path& p, uint64_t max, std::vector<uint8_t>* out);
 // The first `n` bytes of a file (fewer when it is smaller).
 bool read_head(const fs::path& p, size_t n, std::vector<uint8_t>* out);
+// `n` bytes from offset `at` (fewer at the end of the file). False when the file cannot be opened.
+bool read_range(const fs::path& p, uint64_t at, size_t n, std::vector<uint8_t>* out);
 
 // Writes `data` to `<target>.tmp`, flushes it to disk, then renames it over
 // `target` in one step, so readers see either the old or the new file.

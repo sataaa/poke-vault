@@ -118,7 +118,7 @@ static void test_games_json() {
     std::string err;
     auto games = app::parse_games_json(platform::read_text(games_json_path), &err);
     CHECK(err.empty());
-    CHECK(games.size() == 35);
+    CHECK(games.size() == 55);
     if (games.size() >= 16) {
         CHECK(games[0].id == "pokered");
         CHECK(games[0].title == "Pok\xC3\xA9mon Red Version");
@@ -534,6 +534,7 @@ static void test_shelves() {
         else if (g.n64()) CHECK(g.form == "n64");
         else if (g.gba()) CHECK(g.form == "gba");
         else if (g.mini()) CHECK(g.form == "mini");
+        else if (g.ds()) CHECK(g.form == "ds");
         else CHECK(g.form == "gb");
     }
     // Without "consoles" (an older games.json): this version's five.
@@ -5759,6 +5760,7 @@ static void test_n64_interrupted_store() {
 #include "more_games_tests.hpp"
 #include "national_dex_tests.hpp"
 #include "settings_saves_tests.hpp"
+#include "ds_tests.hpp"
 #include "game_copies_tests.hpp"
 #include "save_summaries_tests.hpp"
 #include "save_formats_tests.hpp"
@@ -5792,6 +5794,13 @@ int main(int argc, char** argv) {
         {"more_games_recognition", more_games_tests::test_recognition},
         {"not_recognised_groups", more_games_tests::test_not_recognised_groups},
         {"mini_rules", more_games_tests::test_mini_rules},
+        {"ds_catalogue", ds_tests::test_catalogue},
+        {"ds_recognition", ds_tests::test_recognition},
+        {"ds_layout", ds_tests::test_layout},
+        {"ds_session", ds_tests::test_session},
+        {"ds_caps", ds_tests::test_caps},
+        {"ds_alone_and_settings", ds_tests::test_alone_and_settings},
+        {"ds_zip_scan_reads_little", ds_tests::test_zip_scan_reads_little},
         {"more_games_save_guards", more_games_tests::test_save_guards},
         {"launch_table", launch_plan_tests::test_launch_table},
         {"catalogue_cables", launch_plan_tests::test_catalogue_cables},

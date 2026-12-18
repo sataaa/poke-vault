@@ -411,6 +411,12 @@ void Session::runtime_worker() {
                     fs::copy_file(log, out.game_log, fs::copy_options::overwrite_existing, ec);
                 }
             }
+            // The core options as RetroArch wrote them back at its end (a value the core does not
+            // offer comes back as its default), beside the log.
+            const fs::path options = session_core_options_file(session_dir);
+            if (fs::exists(options, ec))
+                fs::copy_file(options, m_library.paths().logs() / platform::path_from_utf8(instance + "-core-options.cfg"),
+                              fs::copy_options::overwrite_existing, ec);
             // The account leaves every config and log before the folder goes or is kept (RetroArch
             // has ended: a file that cannot be rewritten is removed).
             std::string scrub_err;
@@ -540,8 +546,10 @@ void Session::runtime_worker() {
     cfg.core = g.game.core;
     cfg.super_game_boy = m_settings.super_game_boy;
     cfg.sgb_border = m_settings.sgb_border;
-    PV_LOG("[%s] core %s%s", instance.c_str(), g.game.core.c_str(),
-           !cfg.super_game_boy ? "" : cfg.sgb_border ? " (Super Game Boy)" : " (Super Game Boy, border hidden)");
+    cfg.ds_side = m_settings.ds_side;
+    PV_LOG("[%s] core %s%s%s", instance.c_str(), g.game.core.c_str(),
+           !cfg.super_game_boy ? "" : cfg.sgb_border ? " (Super Game Boy)" : " (Super Game Boy, border hidden)",
+           !ds_session(cfg) ? "" : cfg.ds_side ? " (DS screens side by side)" : " (DS screens stacked)");
     cfg.transfer_pak = n64 && !m_settings.paks.empty();
     cfg.width = rt.width;
     cfg.height = rt.height;
@@ -641,6 +649,7 @@ void Session::runtime_worker() {
     launch.session_dir = session_dir;
     launch.owner = (HWND)rt.owner;
     launch.arguments = netplay_args;
+    launch.touch_cover = ds_session(cfg); // the first click on a DS game not in front only brings it there
     std::shared_ptr<platform::RetroArchCommands> commands;
     platform::RetroArchProcess* ra = nullptr;
     for (int attempt = 0;; ++attempt) {

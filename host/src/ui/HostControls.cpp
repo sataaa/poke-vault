@@ -60,6 +60,8 @@ String control_label(Control c) {
     case Control::C: return tr(Str::BtnC);
     case Control::Shake: return tr(Str::BtnShake);
     case Control::Power: return tr(Str::BtnPower);
+    case Control::Cursor: return tr(Str::BtnCursor);
+    case Control::Touch: return tr(Str::BtnTouch);
     case Control::Up:
     case Control::Down:
     case Control::Left:
@@ -473,8 +475,11 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
     const Theme& t = T();
     const bool gba = shape_of(h) == app::ScreenShape::GameBoyAdvance;
     const bool mini = shape_of(h) == app::ScreenShape::PokemonMini;
-    const std::vector<ControlCap> caps =
-        controls_of(h, gba ? app::ControlSet::GameBoyAdvance : mini ? app::ControlSet::PokemonMini : app::ControlSet::GameBoy);
+    const bool ds = app::is_ds_shape(shape_of(h));
+    const std::vector<ControlCap> caps = controls_of(h, ds     ? app::ControlSet::NintendoDs
+                                                        : gba  ? app::ControlSet::GameBoyAdvance
+                                                        : mini ? app::ControlSet::PokemonMini
+                                                               : app::ControlSet::GameBoy);
     const bool pad = m_controls_pad;
     const app::ShellGeometry geo = geometry_of(h);
     const double u = geo.unit, W = geo.w / u;
@@ -488,7 +493,27 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
         placed.push_back({cap_rect(text, at, ch), text, with_alpha(t.ink_muted, 0.45)});
     };
     const ControlCap dpad = dpad_of(caps);
-    if (mini) {
+    if (ds) {
+        // On the drawing of draw_ds_handheld. The touch cursor and touch are on the controller only.
+        const double W = geo.w / u, H = geo.h / u;
+        auto spot = [&](Control c) {
+            const Vec2 p = ds_control_spot(shape_of(h), c, W, H);
+            return Vec2{shell.x + p.x * u, shell.y + p.y * u};
+        };
+        if (pad) {
+            put(&dpad, spot(Control::Dpad));
+        } else {
+            const Vec2 d = spot(Control::Dpad);
+            put(find(caps, Control::Up), d + Vec2{0, -28 * u});
+            put(find(caps, Control::Down), d + Vec2{0, 28 * u});
+            put(find(caps, Control::Left), d + Vec2{-28 * u, 0});
+            put(find(caps, Control::Right), d + Vec2{28 * u, 0});
+        }
+        for (Control c : {Control::A, Control::B, Control::X, Control::Y, Control::L, Control::R, Control::Start, Control::Select})
+            put(find(caps, c), spot(c));
+        if (pad) // the controller's touch: the right stick's cursor over the right trigger's touch
+            for (Control c : {Control::Cursor, Control::Touch}) put(find(caps, c), spot(c));
+    } else if (mini) {
         // On the drawing of draw_mini_handheld: the D-pad, B, A and C, the power button on the top
         // edge and the shake on the left of the top edge (the console is shaken, it has no button).
         const double band = (geo.lens.y + geo.lens.h) / u;
@@ -559,8 +584,8 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
     } else if (hovered && !m_menu_open && !m_volume_serial && m_drag_cart < 0) {
         // Too small for legible caps: a card beside it, clear of every game picture and of the dock.
         std::vector<std::pair<String, String>> rows;
-        for (Control c : {Control::A, Control::B, Control::C, Control::L, Control::R, Control::Start, Control::Select, Control::Power,
-                          Control::Shake})
+        for (Control c : {Control::A, Control::B, Control::X, Control::Y, Control::C, Control::L, Control::R, Control::Start,
+                          Control::Select, Control::Power, Control::Shake, Control::Cursor, Control::Touch})
             if (const ControlCap* k = find(caps, c)) rows.push_back({control_label(c), cap_label(*k, pad)});
         rows.push_back({U"✚", cap_label(dpad, pad)});
         const Legend l = make_legend(rows, 2, 20);

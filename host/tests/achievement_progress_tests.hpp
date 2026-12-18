@@ -513,10 +513,12 @@ inline void test_progress_file() {
             with_md5 += a.rom_md5.size() == 32 ? 1 : 0;
             if (a.rom_md5.empty()) without.push_back(a.label);
         }
-        if (!gm.gamecube()) CHECK_MSG((with_md5 > 0) == (gm.id != "poketogepi"), gm.id); // discs: their own hash (disc tests)
+        // Explorers of Time (DS) has no set at RetroAchievements either.
+        if (!gm.gamecube()) CHECK_MSG((with_md5 > 0) == (gm.id != "poketogepi" && gm.id != "pokemdtime"), gm.id); // discs: their own hash (disc tests)
     }
     CHECK((without == std::vector<std::string>{"Pokemon Stadium (USA) (Rev A)", "Pokemon Stadium (USA) (Rev B)",
-                                                "Togepi no Daibouken (Japan) (En) (translation)"}));
+                                                "Togepi no Daibouken (Japan) (En) (translation)",
+                                                "Pokemon Mystery Dungeon - Explorers of Time (Europe) (En,Fr,De,Es,It)"}));
     if (!games.empty() && !games[0].accepted.empty()) CHECK(games[0].accepted[0].rom_md5 == "3d45c1ee9abd5738df46d2bdda8b57dc");
     // Read in lower case; a hash of another length is none.
     std::string text = platform::read_text(games_json_path);

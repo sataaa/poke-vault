@@ -32,7 +32,7 @@ bool candidate_name(const std::string& name) {
     const std::string ext = extension(name);
     if (ext == ".bin") return lower(name).find("bios") != std::string::npos;
     return ext == ".gb" || ext == ".gbc" || ext == ".gba" || ext == ".z64" || ext == ".n64" || ext == ".v64" ||
-           ext == ".min" || ext == ".zip" || disc_file(name);
+           ext == ".min" || ext == ".nds" || ext == ".zip" || disc_file(name);
 }
 
 std::string trim_line(const std::string& s) {
@@ -48,8 +48,9 @@ bool is_hex(const std::string& s) {
     return !s.empty();
 }
 
-// The tail of a file that is too big to read whole: enough for a .zip's central directory.
-constexpr uint64_t kZipTail = 1u << 20;
+// The first bytes of a file (or zip entry) of no known dump's size: enough for every header hint
+// (the Pokémon mini's code is at 0x21AC).
+constexpr size_t kHeadBytes = 0x4000;
 
 std::string revision(int v) {
     if (v <= 0 || v > 26) return v == 0 ? "" : "version " + std::to_string(v);
@@ -217,6 +218,31 @@ Resemblance resemble(const uint8_t* rom, size_t size, const std::vector<CatalogG
             r.not_game_label = n->label;
         }
     };
+    // Nintendo DS: the start of the Nintendo logo at 0xC0, the game code at 0x0C (three letters for
+    // the game, one for the region) and the version at 0x1E.
+    static constexpr uint8_t ds_logo[4] = {0x24, 0xFF, 0xAE, 0x51};
+    if (size >= 0x200 && std::equal(ds_logo, ds_logo + 4, rom + 0xC0)) {
+        std::string code;
+        for (size_t i = 0x0C; i < 0x10; i++) code += (char)std::toupper(rom[i]);
+        name("nds", code.substr(0, 3));
+        if (r.game_id.empty()) return r;
+        std::string region;
+        switch (code[3]) {
+        case 'E': region = "USA"; break;
+        case 'J': region = "Japan"; break;
+        case 'P': region = "Europe"; break;
+        case 'O': region = "USA, Europe"; break;
+        case 'T': region = "USA, Australia"; break;
+        case 'D': region = "Germany"; break;
+        case 'F': region = "France"; break;
+        case 'I': region = "Italy"; break;
+        case 'S': region = "Spain"; break;
+        case 'K': region = "Korea"; break;
+        default: break;
+        }
+        r.detail = join({region, rom[0x1E] > 0 ? "Rev " + std::to_string(rom[0x1E]) : std::string()});
+        return r;
+    }
     // Game Boy: the Nintendo logo at 0x104, the title at 0x134.
     static constexpr uint8_t logo[4] = {0xCE, 0xED, 0x66, 0x66};
     if (size >= 0x150 && std::equal(logo, logo + 4, rom + 0x104)) {
@@ -386,33 +412,45 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         e.like_detail = h.disc_id; // not one of ours: its game ID is all there is to say
         return e;
     }
-    const bool zip_file = lower(path_utf8(file.extension())) == ".zip";
-    if (e.size > kMaxRomFile) {
-        e.problem = "too big";
-        if (zip_file) {
-            // A disc inside a .zip: Dolphin cannot read it there.
-            std::vector<uint8_t> tail;
-            if (platform::read_tail(file, kZipTail, &tail))
-                for (const std::string& n : zip_names_from_tail(tail))
-                    if (disc_file(n)) e.problem = "zipped disc";
-        }
-        return e;
-    }
-    bool ok = false;
-    const std::vector<uint8_t> bytes = platform::read_bytes(file, &ok);
-    if (!ok || bytes.size() != e.size) {
-        e.problem = "unreadable";
-        return e;
-    }
-    if (cancel && cancel->load()) {
-        e.problem = "cancelled";
-        return e;
-    }
-    const bool zip = zip_file;
     auto is_bios = [&](const std::vector<uint8_t>& b) {
         return bios && bios->size != 0 && b.size() == bios->size && platform::sha1_hex(b.data(), b.size()) == bios->sha1;
     };
+    // Only a file (or a zip entry) of a size some known dump has is read whole and hashed; any
+    // other gets its first bytes looked at, for a hint of what it is.
+    auto known_size = [&](uint64_t size) {
+        if (bios && bios->size != 0 && size == bios->size) return true;
+        for (const CatalogGame& g : catalog)
+            for (const AcceptedRom& a : g.accepted)
+                if (a.rom_size == size) return true;
+        for (const NotGame& n : known)
+            if (!n.rom_sha1.empty() && (n.rom_size == 0 || n.rom_size == size)) return true;
+        return false;
+    };
+    const bool zip = lower(path_utf8(file.extension())) == ".zip";
     if (!zip) {
+        if (e.size > kMaxRomFile) {
+            e.problem = "too big";
+            return e;
+        }
+        if (!known_size(e.size)) {
+            std::vector<uint8_t> head;
+            if (!platform::read_head(file, kHeadBytes, &head)) {
+                e.problem = "unreadable";
+                return e;
+            }
+            take(e, resemble(head.data(), head.size(), catalog, known));
+            return e;
+        }
+        bool ok = false;
+        const std::vector<uint8_t> bytes = platform::read_bytes(file, &ok);
+        if (!ok || bytes.size() != e.size) {
+            e.problem = "unreadable";
+            return e;
+        }
+        if (cancel && cancel->load()) {
+            e.problem = "cancelled";
+            return e;
+        }
         if (is_bios(bytes)) {
             e.bios = true;
             return e;
@@ -428,37 +466,59 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         take(e, resemble(bytes.data(), bytes.size(), catalog, known));
         return e;
     }
+    // A .zip: its directory first (read from the end of the file), then only the entries that may
+    // be a dump; the zip itself is never read whole.
     std::vector<platform::ZipEntry> entries;
-    if (!platform::zip_entries(bytes, &entries, nullptr)) {
+    if (!platform::zip_entries_file(file, &entries, nullptr)) {
         e.problem = "damaged";
         return e;
     }
-    // The dump set's own .zip: known by its hash without unpacking it.
-    const std::string zip_sha = platform::sha256_hex(bytes.data(), bytes.size());
-    for (const CatalogGame& g : catalog)
-        for (const AcceptedRom& a : g.accepted) {
-            if (a.zip_sha256.empty() || a.zip_sha256 != zip_sha) continue;
-            for (const platform::ZipEntry& z : entries)
-                if (z.size == a.rom_size && candidate_name(z.name)) {
-                    e.game_id = g.id;
-                    e.inner = z.name;
-                    e.sha1 = a.rom_sha1;
-                    return e;
-                }
-        }
-    bool damaged = false;
     for (const platform::ZipEntry& z : entries)
         if (disc_file(z.name)) {
-            e.problem = "zipped disc";
+            e.problem = "zipped disc"; // Dolphin cannot read a disc inside a .zip
             return e;
         }
+    // The dump set's own .zip: known by its hash without unpacking it (hashed as it is read, only
+    // when it holds an entry of that dump's size).
+    std::string zip_sha;
+    for (const CatalogGame& g : catalog)
+        for (const AcceptedRom& a : g.accepted) {
+            if (a.zip_sha256.empty()) continue;
+            for (const platform::ZipEntry& z : entries) {
+                if (z.size != a.rom_size || !candidate_name(z.name)) continue;
+                if (zip_sha.empty()) zip_sha = platform::sha256_file(file);
+                if (zip_sha != a.zip_sha256) continue;
+                e.game_id = g.id;
+                e.inner = z.name;
+                e.sha1 = a.rom_sha1;
+                return e;
+            }
+        }
+    bool damaged = false, too_big = false;
     for (const platform::ZipEntry& z : entries) {
         const std::string ln = lower(z.name);
         const bool bios_sized = bios && bios->size != 0 && z.size == bios->size && extension(ln) == ".bin";
-        if (ln.empty() || ln.back() == '/' || (!candidate_name(ln) && !bios_sized) || (ln.size() >= 4 && ln.compare(ln.size() - 4, 4, ".zip") == 0)) continue;
-        if (z.size > kMaxRomFile) continue;
+        if (ln.empty() || ln.back() == '/' || (!candidate_name(ln) && !bios_sized) || extension(ln) == ".zip") continue;
+        if (cancel && cancel->load()) {
+            e.problem = "cancelled";
+            return e;
+        }
+        if (z.size > kMaxRomFile) {
+            too_big = true;
+            continue;
+        }
+        if (!known_size(z.size)) {
+            // No dump of that size: its header only, for a hint.
+            std::vector<uint8_t> head;
+            if (platform::zip_read_head(file, z, kHeadBytes, &head, nullptr)) {
+                if (e.like.empty() && e.not_game.empty()) take(e, resemble(head.data(), head.size(), catalog, known));
+            } else {
+                damaged = true;
+            }
+            continue;
+        }
         std::vector<uint8_t> rom;
-        if (!platform::zip_read(bytes, z, kMaxRomFile, &rom, nullptr, cancel)) {
+        if (!platform::zip_read_entry(file, z, kMaxRomFile, &rom, nullptr, cancel)) {
             if (cancel && cancel->load()) {
                 e.problem = "cancelled";
                 return e;
@@ -486,6 +546,7 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         if (e.like.empty() && e.not_game.empty()) take(e, resemble(rom.data(), rom.size(), catalog, known));
     }
     if (damaged && e.like.empty() && e.not_game.empty()) e.problem = "damaged";
+    else if (too_big && e.like.empty() && e.not_game.empty()) e.problem = "too big";
     return e;
 }
 

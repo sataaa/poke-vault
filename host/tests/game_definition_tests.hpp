@@ -108,6 +108,26 @@ inline void test_shipped_game_routes() {
         {"pokepichubros", "mini", "pokemini", "mini", F::Battery, ".sav", false},
         {"poketogepi", "mini", "pokemini", "mini", F::Battery, ".sav", false},
         {"pokesodateyasan", "mini", "pokemini", "mini", F::Battery, ".sav", false},
+        {"pokediamond", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokepearl", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokeplatinum", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokeheartgold", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokesoulsilver", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokeblack", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokewhite", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokeblack2", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokewhite2", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokeranger", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokerangersoa", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokerangergs", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokemdblue", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokemdtime", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokemddarkness", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokemdsky", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokedash", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"poketrozei", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokeconquest", "nds", "melondsds", "nds", F::Battery, ".sav", false},
+        {"pokeasobikata", "nds", "melondsds", "nds", F::Battery, ".sav", false},
     };
     std::string err;
     const auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
@@ -179,7 +199,7 @@ inline void test_game_definition_checks() {
     CHECK(app::layout_format("gen9") == app::SaveFormat::Unknown && !app::known_save_layout("gen9"));
     CHECK(app::layout_format("battery") == app::SaveFormat::Battery);
     // The runtimes: one row per system and its core.
-    CHECK(app::supported_runtimes().size() == 5);
+    CHECK(app::supported_runtimes().size() == 6);
     CHECK(app::supported_runtime("gb", "gambatte") && app::supported_runtime("gba", "mgba") &&
           app::supported_runtime("n64", "mupen64plus_next") && app::supported_runtime("gc", "dolphin") &&
           app::supported_runtime("mini", "pokemini"));

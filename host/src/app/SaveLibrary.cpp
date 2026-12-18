@@ -23,7 +23,7 @@ int64_t SaveLibrary::unix_now() const { return m_now ? m_now() : (int64_t)std::t
 
 namespace {
 // The ROM scan's layout in library.json: 2 tells GameCube discs and the Game Boy Advance BIOS apart.
-constexpr int kRomScanVersion = 3;
+constexpr int kRomScanVersion = 4;
 } // namespace
 
 std::vector<fs::path> SaveLibrary::load(std::string* err) {

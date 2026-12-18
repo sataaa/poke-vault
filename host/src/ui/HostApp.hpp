@@ -103,6 +103,9 @@ String pad_label(app::ControllerKind kind, int code);
 // What a key is called: "X", "Enter", "←".
 String key_label(int vk);
 
+// Where a Nintendo DS control is drawn on its shell, in the shell's units (a W x H units shell).
+Vec2 ds_control_spot(app::ScreenShape shape, app::Control c, double W, double H);
+
 class HostApp {
 public:
     explicit HostApp(StartupOptions opts);
@@ -166,6 +169,8 @@ private:
         bool sgb = false;
         bool from_sgb = false; // on Gambatte for a cable after starting as a Super Game Boy: an unplug offers the way back
         bool sgb_border = true; // as a Super Game Boy: its border shown (as Settings said when it started): else a Game Boy's picture
+        // A Nintendo DS game: its screens' arrangement, chosen when it started (DsStacked or DsSide).
+        app::ScreenShape ds_shape = app::ScreenShape::DsStacked;
         // ToLink: a Game Boy Advance game to the link core (gpSP); FromLink: back to mGBA.
         enum class Restart { None, ToGambatte, ToSgb, ToLink, FromLink };
         Restart restart = Restart::None; // turning off to start again on the other core
@@ -305,6 +310,7 @@ private:
     void draw_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_gba_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_mini_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
+    void draw_ds_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_handheld_screen(const Handheld& h, const RectF& scr, double hs, bool powered, double open);
     void draw_speaker_badge(const Circle& spk, double hs, bool audible);
     void draw_pad_badge(const Handheld& h, Vec2 at, double hs);
@@ -336,6 +342,13 @@ private:
     std::string m_bios_note_logged;                         // what host.log last said of the BIOS row's note (checks)
     // Pokémon Stadium (HostStadium.cpp)
     bool is_n64(int game) const;
+    // A game that runs alone on the stage: a TV game (is_n64) or a Nintendo DS game.
+    bool runs_alone(int game) const;
+    // The running game that runs alone (a TV game or a DS game), or null.
+    Handheld* alone_game() const;
+    // The words of an alone game's start, from the running games (those not turning off).
+    app::AloneWords alone_words_for(int game) const;
+    String alone_note(int game) const; // "… runs on its own: …"
     bool game_is_gba(int game) const;
     // The screen a cartridge's game shows on the stage: a Game Boy Advance's, a Pokémon mini's, else
     // a Game Boy's (a Super Game Boy's with its border when `super_game_boy`).

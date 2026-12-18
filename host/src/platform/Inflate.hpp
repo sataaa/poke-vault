@@ -16,6 +16,10 @@ namespace pv::platform {
 bool inflate_raw(const uint8_t* data, size_t size, size_t expected, std::vector<uint8_t>* out, std::string* err,
                  const std::atomic<bool>* cancel = nullptr);
 
+// The first `n` bytes (fewer when the data decodes to less) of raw DEFLATE data; the rest is not
+// decoded. `size` may be only the start of the data, enough for those bytes.
+bool inflate_head(const uint8_t* data, size_t size, size_t n, std::vector<uint8_t>* out, std::string* err);
+
 // CRC-32 as zip uses it (reflected, polynomial 0xEDB88320). `crc` carries a running value.
 uint32_t crc32(const void* data, size_t size, uint32_t crc = 0);
 

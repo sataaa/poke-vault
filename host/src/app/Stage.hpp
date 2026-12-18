@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "InputMap.hpp"
@@ -18,7 +19,12 @@ constexpr int kShortWindowHeight = 960; // below this every handheld is drawn at
 // The three handhelds the stage draws: the Game Boy (160x144), the same upright handheld showing a
 // Super Game Boy's 256x224 picture with its border, and the Game Boy Advance (240x160), wide.
 // The Pokémon mini's 96x64 screen stands in a small body of its own (see shell_geometry).
-enum class ScreenShape { GameBoy, GameBoyAdvance, SuperGameBoy, PokemonMini };
+// The Nintendo DS's two 256x192 screens are one picture: stacked (256x384) in a clamshell body, or side
+// by side (512x192) in a wide one; it runs alone on the stage.
+enum class ScreenShape { GameBoy, GameBoyAdvance, SuperGameBoy, PokemonMini, DsStacked, DsSide };
+inline bool is_ds_shape(ScreenShape s) { return s == ScreenShape::DsStacked || s == ScreenShape::DsSide; }
+
+
 // A Game Boy game's screen: the Super Game Boy's 256x224 only with its border shown (Settings can
 // hide it: the colours stay and the picture is the Game Boy's 160x144, by its rules everywhere).
 inline ScreenShape game_boy_shape(bool super_game_boy, bool border) {
@@ -27,6 +33,16 @@ inline ScreenShape game_boy_shape(bool super_game_boy, bool border) {
 struct ScreenRect {
     double x = 0, y = 0, w = 0, h = 0;
 };
+// How a Nintendo DS game's two screens are arranged (Settings, Display): Auto puts them side by side
+// whenever the stacked shell does not fit the stage at 2x (1x is too small to touch), stacked
+// otherwise. The arrangement is chosen when the game starts and kept until it ends (the core takes
+// it at its start); a resize changes only the multiple. `page_w`, `page_h` and `top` as for
+// stage_layout.
+enum class DsArrangement { Auto, Stacked, SideBySide };
+ScreenShape ds_shape(DsArrangement a, double page_w, double page_h, double top);
+const char* ds_arrangement_key(DsArrangement a); // "auto", "stacked", "side" (config.json)
+DsArrangement ds_arrangement_from(const std::string& key); // Auto for anything else
+
 // The picture of a handheld drawn at whole multiple `p` (a fraction while it slides to a new size).
 ScreenRect picture_size(ScreenShape shape, double p);
 // A handheld hugging its picture: a thin lens around it and compact controls, all sized by `unit`
@@ -153,6 +169,19 @@ struct RunningGames {
     bool leaving = false;       // a game of the other console is off and leaving the stage
 };
 StartAction start_action(bool is_n64, const RunningGames& r);
+
+// The words of an alone game's start (the confirm, the cart menu's line, a refused drop). Stadium
+// (the Nintendo 64) starting over Game Boy games keeps its Game Boy lines ("Your Game Boy will be
+// turned off."); any other alone game names the running games.
+enum class AloneLead { OneGameBoy, TwoGameBoys, AllGameBoys, Names };
+struct AloneWords {
+    AloneLead lead = AloneLead::Names;
+    bool game_boy_note = false; // "… runs on its own: the Game Boys are turned off first."
+};
+// `starting_platform` and `running_platforms` are catalogue platforms ("gb", "gba", "n64", "nds", ...).
+AloneWords alone_words(const std::string& starting_platform, const std::vector<std::string>& running_platforms);
+// "A", "A and B", "A, B and C": `comma` between the first ones, `last` before the last.
+std::string join_names(const std::vector<std::string>& names, const std::string& comma, const std::string& last);
 
 // Places a vertical volume control beside the shell or beneath its screen.
 // An empty rectangle means there is no room clear of every game picture.
@@ -304,7 +333,7 @@ ScreenRect fit_picture(double pic_w, double pic_h, double page_w, double page_h)
 ScreenRect whole_picture(double pic_w, double pic_h, double page_w, double page_h, int step = 1, int* multiple = nullptr);
 
 // What a game shown alone draws: its picture's own size and how it is scaled to the page.
-enum class SoloSystem { GameBoy, SuperGameBoy, GameBoyAdvance, Nintendo64, GameCube, PokemonMini };
+enum class SoloSystem { GameBoy, SuperGameBoy, GameBoyAdvance, Nintendo64, GameCube, PokemonMini, DsStacked, DsSide };
 struct SoloPicture {
     ScreenRect rect;
     double pic_w = 0, pic_h = 0; // the picture's own size

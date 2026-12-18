@@ -17,7 +17,9 @@ namespace pv::app {
 
 // The controls drawn: a Game Boy (also as a Super Game Boy), a Game Boy Advance, the Nintendo 64
 // controller, the GameCube controller, the Game Boy Advance in a GameCube's port 2 and the Pokémon mini.
-enum class ControlSet { GameBoy, GameBoyAdvance, N64, GameCube, GameCubeGba, PokemonMini };
+// The Nintendo DS: its buttons, and on a controller the right stick's cursor and the right trigger's
+// touch (the mouse touches the bottom screen).
+enum class ControlSet { GameBoy, GameBoyAdvance, N64, GameCube, GameCubeGba, PokemonMini, NintendoDs };
 
 enum class Control {
     A, B, X, Y, Z, L, R, Start, Select,
@@ -25,6 +27,7 @@ enum class Control {
     Dpad, Stick, CStick,        // one cap for four keys (up, left, down, right)
     CUp, CDown, CLeft, CRight,  // the Nintendo 64's C buttons
     C, Shake, Power,            // the Pokémon mini's C button, its shake (the console shaken) and power button
+    Cursor, Touch,              // the Nintendo DS's touch cursor (a controller's right stick) and touch (its right trigger)
 };
 
 // A part of an XInput controller, as the game runtime's profile and Dolphin read it.
