@@ -494,6 +494,11 @@ bool differs_from_library(SaveFormat format, std::vector<uint8_t> w, FileBytes l
 }
 
 ImportCheck import_size(SaveFormat format, uintmax_t size, std::string* err) {
+    if (format == SaveFormat::Battery) {
+        if (size >= 1 && size <= kMaxBatteryImport) return ImportCheck::Ok;
+        if (err) *err = std::to_string(size) + " bytes, a battery save has 1 to " + std::to_string(kMaxBatteryImport);
+        return ImportCheck::WrongSize;
+    }
     // The sizes of the game's own kind of save: a Game Boy one, or a Game Boy Advance one.
     const bool fits = is_gen3_format(format) ? size == gen3::kFlashSize || size == gen3::kFlashSize + gen3::kClockFooterSize
                                              : size == gen2::kSramSize || size == gen2::kSramSize + gen2::kShortClockBlockSize ||
@@ -505,6 +510,12 @@ ImportCheck import_size(SaveFormat format, uintmax_t size, std::string* err) {
 
 ImportCheck import_form(SaveFormat format, const std::string& game_id, const std::string& file_name,
                         std::vector<uint8_t>* data, std::string* err) {
+    // A battery save has no layout to check: its bytes are kept as they are. A DeSmuME .dsv keeps
+    // its footer too; RetroArch hands the core only the core's own save size from the front.
+    if (format == SaveFormat::Battery) {
+        if (import_size(format, data->size(), err) != ImportCheck::Ok) return ImportCheck::WrongSize;
+        return ImportCheck::Ok;
+    }
     const SaveFormat found = detect_format(*data);
     if (found == SaveFormat::Unknown) {
         if (err) *err = "checksum mismatch";
@@ -517,7 +528,10 @@ ImportCheck import_form(SaveFormat format, const std::string& game_id, const std
     std::vector<uint8_t> sram, block;
     if (is_gen3_format(format)) {
         // A Game Boy Advance save: the flash, and mGBA's clock footer only for a game with a clock.
-        if (!gen3::split(*data, &sram, &block)) return ImportCheck::WrongSize;
+        if (!gen3::split(*data, &sram, &block)) {
+            if (err) *err = std::to_string(data->size()) + " bytes, not a Game Boy Advance save";
+            return ImportCheck::WrongSize;
+        }
         // A clock that cannot be read is left out, as is any clock for a game without one.
         if (!block.empty() && gen3_clock_format(format) && !gen3::read_footer(block, nullptr)) {
             PV_LOG("import %s: the clock after the save cannot be read, imported without it", file_name.c_str());

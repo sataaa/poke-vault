@@ -80,6 +80,7 @@ struct LegendWords {
     CapWords caps;
     std::string start = "START", select = "SELECT", power = "POWER", shake = "Shake", stick = "Stick", dpad = "✚", c = "C";
     std::string arrows = "Arrows";
+    std::string touch = "Touch", mouse = "Mouse"; // the DS's touch screen, and what touches it without a controller
 };
 // The pairs of `set` in the order the legend reads them. `controller`: the controller's parts
 // (a control the controller does not work, as the GameCube's Game Boy Advance, keeps its key).

@@ -1143,7 +1143,7 @@ private:
         app::SaveLibrary library(paths);
         library.load(&err);
         library.set_installed({red});
-        require(library.import_save("pokered", o.save_a, &m_red, &err) == app::SaveEdit::Ok, "cannot import " + o.save_a.string() + ": " + err);
+        if (library.import_save("pokered", o.save_a, &m_red, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.save_a.string() + ": " + err); // the call first: the text reads its reason
         if (library.cartridge_save("pokered") != m_red) library.swap("pokered", m_red);
         require(library.cartridge_save("pokered") == m_red, "the imported save is not in Red's cartridge");
     }
@@ -1999,7 +1999,7 @@ private:
             library.load(&err);
             library.set_installed({em});
             std::string id;
-            require(library.import_save("pokeemerald", copy, &id, &err) == app::SaveEdit::Ok, "cannot import the Emerald save: " + err);
+            if (library.import_save("pokeemerald", copy, &id, &err) != app::SaveEdit::Ok) require(false, "cannot import the Emerald save: " + err);
             if (library.cartridge_save("pokeemerald") != id) library.swap("pokeemerald", id);
         }
         // The ROMs folder is scanned first (a fresh data folder hashes every ROM): the steps wait for it.
@@ -2066,7 +2066,7 @@ private:
             library.set_installed(installed);
             for (const auto& [game, file] : played) {
                 std::string id;
-                require(library.import_save(game, file, &id, &err) == app::SaveEdit::Ok, "cannot import " + file.string() + ": " + err);
+                if (library.import_save(game, file, &id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + file.string() + ": " + err);
                 if (library.cartridge_save(game) != id) library.swap(game, id);
                 require(library.cartridge_save(game) == id, "the imported save is not in the cartridge of " + game);
                 save_of[game] = id;
@@ -3826,7 +3826,7 @@ private:
                     app::SaveLibrary library(paths);
                     library.load(&err);
                     library.set_installed({ruby});
-                    require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok,
+                    if (library.import_save("pokeruby", o.save_b, &ruby_save, &err) != app::SaveEdit::Ok) require(false,
                             "cannot import " + o.save_b.string() + ": " + err);
                     if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
                 }
@@ -4370,7 +4370,7 @@ private:
                 app::SaveLibrary library(paths);
                 library.load(&err);
                 library.set_installed({ruby});
-                require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
+                if (library.import_save("pokeruby", o.save_b, &ruby_save, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.save_b.string() + ": " + err);
                 if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
             }
             // Full comes at 60 s, after the legend's pictures (the TV shows within about 15 s).
@@ -5931,7 +5931,7 @@ private:
             app::SaveLibrary library(paths);
             library.load(&err);
             library.set_installed(installed);
-            require(library.import_save("pokegold", o.gold, &gold_id, &err) == app::SaveEdit::Ok, "cannot import " + o.gold.string() + ": " + err);
+            if (library.import_save("pokegold", o.gold, &gold_id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.gold.string() + ": " + err);
             if (library.cartridge_save("pokegold") != gold_id) library.swap("pokegold", gold_id);
         }
         app::SaveLibrary reader(paths);
@@ -6306,7 +6306,7 @@ private:
             app::SaveLibrary library(paths);
             library.load(&err);
             library.set_installed({ruby_game});
-            require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
+            if (library.import_save("pokeruby", o.save_b, &ruby_save, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.save_b.string() + ": " + err);
             if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
         }
         const auto before = read_file(o.save_b);
@@ -8223,7 +8223,7 @@ private:
         std::set<std::string> ids;
         auto put = [&](const std::string& game, const fs::path& file, std::string* id) {
             const size_t before = library.saves_for_game(game).size();
-            require(library.import_save(game, file, id, &err) == app::SaveEdit::Ok, "cannot import " + file.string() + ": " + err);
+            if (library.import_save(game, file, id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + file.string() + ": " + err);
             require(!id->empty() && ids.insert(*id).second && library.saves_for_game(game).size() == before + 1,
                     "importing " + file.string() + " did not add one new save (" + *id + ")");
             if (library.cartridge_save(game) != *id) library.swap(game, *id);
@@ -8622,8 +8622,8 @@ private:
             app::SaveLibrary library(paths);
             library.load(&err);
             library.set_installed({fr, lg});
-            require(library.import_save("pokefirered", fr_file, &fr_id, &err) == app::SaveEdit::Ok, "cannot import " + fr_file.string() + ": " + err);
-            require(library.import_save("pokeleafgreen", lg_file, &lg_id, &err) == app::SaveEdit::Ok, "cannot import " + lg_file.string() + ": " + err);
+            if (library.import_save("pokefirered", fr_file, &fr_id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + fr_file.string() + ": " + err);
+            if (library.import_save("pokeleafgreen", lg_file, &lg_id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + lg_file.string() + ": " + err);
             if (library.cartridge_save("pokefirered") != fr_id) library.swap("pokefirered", fr_id);
             if (library.cartridge_save("pokeleafgreen") != lg_id) library.swap("pokeleafgreen", lg_id);
             require(!library.record(fr_id)->linked && !library.record(lg_id)->linked, "an imported save starts marked as linked");
@@ -8891,7 +8891,7 @@ private:
                 library.load(&err);
                 require(err.empty(), "library.json cannot be read: " + err);
                 for (int i = 0; i < 2; i++) {
-                    require(library.import_save(ids[i], files[i], &saves[i], &err) == app::SaveEdit::Ok,
+                    if (library.import_save(ids[i], files[i], &saves[i], &err) != app::SaveEdit::Ok) require(false,
                             "cannot import " + files[i].string() + ": " + err);
                     if (library.cartridge_save(ids[i]) != saves[i]) library.swap(ids[i], saves[i]);
                     require(library.cartridge_save(ids[i]) == saves[i], "the imported save is not in " + ids[i] + "'s cartridge");

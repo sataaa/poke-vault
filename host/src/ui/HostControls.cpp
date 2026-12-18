@@ -351,6 +351,8 @@ std::vector<app::LegendPair> HostApp::legend_of(const Handheld& h, app::ControlS
     w.stick = word(Str::LegendStick);
     w.c = word(Str::BtnC);
     w.arrows = word(Str::LegendArrows);
+    w.touch = word(Str::BtnTouch);
+    w.mouse = word(Str::LegendMouse);
     return app::legend_pairs(set, controls_of(h, set), m_controls_pad, w, [](int vk) { return key_label(vk).toUTF8(); });
 }
 

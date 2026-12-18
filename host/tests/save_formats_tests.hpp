@@ -402,7 +402,7 @@ inline void test_import_table() {
     std::string err;
     CHECK(lib.load(&err).empty());
     lib.set_installed({fake_game("pokered"), fake_game("pokegold"), fake_game("pokeruby"), fake_game("pokefirered"),
-                       fake_game("pokepinball"), fake_game("pokecolosseum")});
+                       fake_game("pokepinball"), fake_game("pokecolosseum"), fake_game("pokediamond")});
     const fs::path dir = paths.root / "in";
     struct Import {
         std::string game;
@@ -437,8 +437,15 @@ inline void test_import_table() {
         {"pokeruby", fire, app::SaveEdit::WrongGame, {}},
         {"pokeruby", red, app::SaveEdit::WrongSize, {}},
         {"pokefirered", join(fire, footer(kOld)), app::SaveEdit::Ok, fire},
-        {"pokepinball", pattern(0x8000, 1), app::SaveEdit::BadChecksum, {}},
-        {"pokepinball", pattern(0x2000, 1), app::SaveEdit::WrongSize, {}},
+        // A battery save, kept byte for byte at any size from 1 byte to 2 MiB.
+        {"pokepinball", pattern(0x8000, 1), app::SaveEdit::Ok, pattern(0x8000, 1)},
+        {"pokepinball", pattern(0x2000, 1), app::SaveEdit::Ok, pattern(0x2000, 1)},
+        {"pokediamond", pattern(512 * 1024, 7), app::SaveEdit::Ok, pattern(512 * 1024, 7)},
+        {"pokediamond", red, app::SaveEdit::Ok, red},
+        {"pokediamond", pattern(1, 2), app::SaveEdit::Ok, pattern(1, 2)},
+        {"pokediamond", {}, app::SaveEdit::WrongSize, {}},
+        {"pokediamond", pattern((size_t)app::kMaxBatteryImport, 3), app::SaveEdit::Ok, pattern((size_t)app::kMaxBatteryImport, 3)},
+        {"pokediamond", pattern((size_t)app::kMaxBatteryImport + 1, 3), app::SaveEdit::WrongSize, {}},
         {"pokecolosseum", red, app::SaveEdit::WrongGame, {}},
     };
     for (size_t i = 0; i < table.size(); i++) {
@@ -451,6 +458,20 @@ inline void test_import_table() {
         if (got == app::SaveEdit::Ok && im.want == app::SaveEdit::Ok)
             CHECK_MSG(platform::read_bytes(lib.canonical_path(id)) == im.stored, "import row " + std::to_string(i) + " bytes");
     }
+    // A DeSmuME .dsv: the save with its 122-byte footer, both kept.
+    const std::vector<uint8_t> dsv = join(pattern(512 * 1024, 9), pattern(122, 4));
+    write_bytes(dir / "diamond.dsv", dsv);
+    std::string dsv_id;
+    CHECK(lib.import_save("pokediamond", dir / "diamond.dsv", &dsv_id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(dsv_id)) == dsv);
+    // A refusal says why.
+    err.clear();
+    write_bytes(dir / "empty.sav", {});
+    CHECK(lib.import_save("pokediamond", dir / "empty.sav", &dsv_id, &err) == app::SaveEdit::WrongSize);
+    CHECK_MSG(!err.empty(), "an empty file's refusal has no reason");
+    err.clear();
+    CHECK(lib.import_save("pokered", dir / "diamond.dsv", &dsv_id, &err) == app::SaveEdit::WrongSize);
+    CHECK_MSG(!err.empty(), "a wrong size's refusal has no reason");
     // A memory card file: only a whole one of its disc.
     const std::vector<std::string> discs = {"GC6E01"};
     const std::vector<uint8_t> gci = dolphin_tests::fake_gci("GC6E", "01", "pokemon_colosseum", 2, 0x41);

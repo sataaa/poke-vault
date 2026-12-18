@@ -374,6 +374,14 @@ inline void test_legend_per_system() {
           "(A) A · (B) B · (X) X · (Y) Y · (Z) RB · (START) Menu · (L) LT · (R) RT · (Stick) L stick · (C) R stick · (✚) D-pad");
     CHECK(legend(ControlSet::GameCubeGba, false) == "(A) M · (B) N · (L) Y · (R) U · (START) P · (SELECT) O · (✚) Num 8 4 5 6");
     CHECK(legend(ControlSet::GameCubeGba, true) == legend(ControlSet::GameCubeGba, false));
+    // Nintendo DS: the four face buttons, the shoulders, and the touch screen (the mouse, or a
+    // controller's right stick and right trigger).
+    CHECK(app::handheld_controls(app::ScreenShape::DsStacked) == ControlSet::NintendoDs);
+    CHECK(app::handheld_controls(app::ScreenShape::DsSide) == ControlSet::NintendoDs);
+    CHECK(legend(ControlSet::NintendoDs, false) ==
+          "(A) X · (B) Z · (X) S · (Y) A · (L) Q · (R) W · (START) Enter · (SELECT) Bksp · (✚) Arrows · (Touch) Mouse");
+    CHECK(legend(ControlSet::NintendoDs, true) ==
+          "(A) B · (B) A · (X) Y · (Y) X · (L) LB · (R) RB · (START) Menu · (SELECT) View · (✚) D-pad · (Touch) R stick + RT");
     // A key remapped in Settings (A on K) is in the line; a key taken away reads "—"; arrows moved
     // off one direction read as the keys.
     app::Bindings remap = b;
@@ -399,7 +407,7 @@ inline void test_legend_per_system() {
     // Every pair of every system reads something, also with every key gone.
     std::array<int, 8> none{};
     for (ControlSet set : {ControlSet::GameBoy, ControlSet::GameBoyAdvance, ControlSet::PokemonMini, ControlSet::N64, ControlSet::GameCube,
-                           ControlSet::GameCubeGba})
+                           ControlSet::GameCubeGba, ControlSet::NintendoDs})
         for (bool pad : {false, true})
             for (const app::LegendPair& p : app::legend_pairs(set, app::control_caps(set, none), pad)) CHECK(!p.key.empty() && !p.button.empty());
 }

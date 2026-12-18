@@ -846,6 +846,7 @@ enum class Str : int {
     AloneLeadNames,
     NamesComma,
     NamesAnd,
+    LegendMouse,
     Count
 };
 

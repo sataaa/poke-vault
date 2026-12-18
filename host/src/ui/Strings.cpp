@@ -875,6 +875,7 @@ constexpr const char32_t* kEnglish[] = {
     U"{0} will be turned off.", // AloneLeadNames: the running games' names, joined
     U", ", // NamesComma: between names, "Red, Blue and Gold"
     U" and ", // NamesAnd: before the last name
+    U"Mouse", // LegendMouse: what touches the DS's bottom screen without a controller (the legend's key)
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
