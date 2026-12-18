@@ -125,6 +125,12 @@ inline void test_gen4_owned_flags() {
 
 inline void test_gen5_owned_flags() {
     g_test = "ds dex: gen5 owned flags";
+    // The sizes as real saves have them (their CRC-16 covers exactly this many bytes): Black 2 and
+    // White 2's Pokédex block is 8 bytes longer than Black and White's.
+    CHECK(gen45::geometry(gen45::Layout::BlackWhite).block == 0x4D4);
+    CHECK(gen45::geometry(gen45::Layout::Black2White2).block == 0x4DC);
+    CHECK(gen45::geometry(gen45::Layout::BlackWhite).dex == 0x21600);
+    CHECK(gen45::geometry(gen45::Layout::Black2White2).dex == 0x21400);
     for (gen45::Layout l : {gen45::Layout::BlackWhite, gen45::Layout::Black2White2}) {
         CHECK(!gen45::gen4(l));
         app::gen1::OwnedSet got;
