@@ -1028,13 +1028,14 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered,
     } else {
         led.draw(hex6(0xC9BFC4));
     }
-    RectF{Arg::center = at(72, 56), 92 * u, 30 * u}.rounded(7 * u).draw(t.dpad);
-    RectF{Arg::center = at(72, 56), 30 * u, 92 * u}.rounded(7 * u).draw(t.dpad);
+    RectF{Arg::center = at(72, 52), 92 * u, 30 * u}.rounded(7 * u).draw(t.dpad);
+    RectF{Arg::center = at(72, 52), 30 * u, 92 * u}.rounded(7 * u).draw(t.dpad);
     Circle{at(W - 46, 40), 25 * u}.draw(t.accent);
     Circle{at(W - 106, 66), 25 * u}.draw(t.accent);
+    // Start and Select with their words under them, all inside the band (104 units).
     for (double cx : {W / 2 - 26, W / 2 + 30}) {
-        const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 88))};
-        RectF{Arg::center = at(cx, 88), 46 * u, 12 * u}.rounded(6 * u).draw(t.start_select);
+        const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 76))};
+        RectF{Arg::center = at(cx, 76), 46 * u, 12 * u}.rounded(6 * u).draw(t.start_select);
     }
     {
         // The console's own markings: A and B on their buttons, SELECT and START under the pills.
@@ -1042,19 +1043,19 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered,
         text_center(U"A", 22 * u / g_ui.u, at(W - 46, 40), t.accent_ink);
         text_center(U"B", 22 * u / g_ui.u, at(W - 106, 66), t.accent_ink);
         for (const auto& [cx, word] : {std::pair{W / 2 - 26, Str::LegendSelect}, std::pair{W / 2 + 30, Str::LegendStart}}) {
-            const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 88))};
-            text_center(tr(word), 10 * u / g_ui.u, at(cx, 88 + 17), with_alpha(t.ink_muted, 0.85));
+            const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 76))};
+            text_center(tr(word), 10 * u / g_ui.u, at(cx, 76 + 17), with_alpha(t.ink_muted, 0.85));
         }
         // A key held lights the button it works.
         draw_control_light(at(W - 46, 40), 25 * u, control_lit(h, app::Control::A));
         draw_control_light(at(W - 106, 66), 25 * u, control_lit(h, app::Control::B));
-        draw_control_light(RectF{Arg::center = at(72, 56 - 31), 30 * u, 31 * u}, 7 * u, control_lit(h, app::Control::Up));
-        draw_control_light(RectF{Arg::center = at(72, 56 + 31), 30 * u, 31 * u}, 7 * u, control_lit(h, app::Control::Down));
-        draw_control_light(RectF{Arg::center = at(72 - 31, 56), 31 * u, 30 * u}, 7 * u, control_lit(h, app::Control::Left));
-        draw_control_light(RectF{Arg::center = at(72 + 31, 56), 31 * u, 30 * u}, 7 * u, control_lit(h, app::Control::Right));
+        draw_control_light(RectF{Arg::center = at(72, 52 - 31), 30 * u, 31 * u}, 7 * u, control_lit(h, app::Control::Up));
+        draw_control_light(RectF{Arg::center = at(72, 52 + 31), 30 * u, 31 * u}, 7 * u, control_lit(h, app::Control::Down));
+        draw_control_light(RectF{Arg::center = at(72 - 31, 52), 31 * u, 30 * u}, 7 * u, control_lit(h, app::Control::Left));
+        draw_control_light(RectF{Arg::center = at(72 + 31, 52), 31 * u, 30 * u}, 7 * u, control_lit(h, app::Control::Right));
         for (const auto& [cx, c] : {std::pair{W / 2 - 26, app::Control::Select}, std::pair{W / 2 + 30, app::Control::Start}}) {
-            const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 88))};
-            draw_control_light(RectF{Arg::center = at(cx, 88), 46 * u, 12 * u}, 6 * u, control_lit(h, c));
+            const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 76))};
+            draw_control_light(RectF{Arg::center = at(cx, 76), 46 * u, 12 * u}, 6 * u, control_lit(h, c));
         }
     }
 
