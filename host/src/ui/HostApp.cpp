@@ -3122,6 +3122,17 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const RectF view{0, top + px(band_top), W, px(view_h)};
     const double max_scroll = app::shelf::max_scroll(boards, rows, pitch);
     m_shelf_sc.update(view, max_scroll, Axis::Y, pitch, live);
+    // The card under the boards shows a game of the shown shelf: a selection left off it (picked
+    // while a dialog or a start held it, or by a check's select-) moves to the shelf's first cart
+    // once nothing holds it.
+    if (!m_on_shelf.empty() && m_selected >= 0 && m_selected < n &&
+        app::nav::snap_selection_to_shelf(true, on_shelf(m_selected), m_modal != Modal::None, running(),
+                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak_game.held()))) {
+        PV_LOG("selection: %s is not on the %s shelf; %s selected instead", m_games[m_selected].game.id.c_str(), m_shelf_shown.c_str(),
+               m_games[m_on_shelf.front()].game.id.c_str());
+        m_selected = m_on_shelf.front();
+        m_shelf_snap = true;
+    }
     const int sel_board = app::shelf::board_of(lay, m_selected);
     if (n > 0) {
         m_selected = std::clamp(m_selected, 0, n - 1);
