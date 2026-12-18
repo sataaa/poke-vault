@@ -46,6 +46,12 @@ std::atomic<bool> host_close_key{false};
 unsigned held_host_keys = 0; // only the hook thread uses it
 app::HostHeldKeys host_held_keys; // keys pressed over the app's window, until released: only the hook thread uses it
 std::array<std::atomic<uint64_t>, 4> host_held_seen{}; // a copy of them for the frame (the buttons they work stay unlit)
+
+// Nothing held from the app any more (the hook starts, or no game window is left to keep keys from).
+void clear_host_held() {
+    host_held_keys.clear();
+    for (auto& w : host_held_seen) w.store(0);
+}
 // The running GameCube game's windows and each pad's keys (one GameCube game runs at a time, alone).
 std::atomic<HWND> gc_tv_window{nullptr}, gc_gba_window{nullptr};
 std::array<std::atomic<uint64_t>, 4> gc_tv_keys{}, gc_gba_keys{};
@@ -77,6 +83,22 @@ bool any_game_window() {
 LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
     if (code == HC_ACTION) {
         const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+        // A key pressed over the app's own window (Enter answering a dialog, or starting a game) is
+        // kept from a game window that comes to the front while it is held. Every key the hook sees
+        // goes through it first, the releases the branches below swallow too; injected keys (the
+        // host's own) always go on.
+        // With no game window nothing stays held from before: only this event counts (a key held on
+        // keeps its bit by its repeats, so a game window that comes up meanwhile still gets none).
+        if (!any_game_window()) clear_host_held();
+        bool host_held = false;
+        if (!(key->flags & LLKHF_INJECTED)) {
+            const HWND foreground = GetForegroundWindow();
+            const int vk = (int)key->vkCode;
+            host_held = app::take_host_held_key(vk, message == WM_KEYDOWN || message == WM_SYSKEYDOWN, (GetAsyncKeyState(vk) & 0x8000) != 0,
+                                                foreground && foreground == host_window.load(), is_game_window(foreground), host_held_keys);
+            for (size_t i = 0; i < host_held_seen.size(); i++) host_held_seen[i].store(host_held_keys.bits[i]);
+        }
+        if (host_held) return 1;
         // A GameCube game's windows: each pad's keys kept from the other window, matched by the key
         // Dolphin reads (scan code and extended flag). Injected keys (the host's own Game Boy Advance
         // reset key among them) always go on.
@@ -84,16 +106,6 @@ LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
             take_gc_key(app::dinput_key_of_scan(key->scanCode, (key->flags & LLKHF_EXTENDED) != 0),
                         message == WM_KEYDOWN || message == WM_SYSKEYDOWN, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0, GetForegroundWindow()))
             return 1;
-        // A key pressed over the app's own window (Enter answering a dialog, or starting a game) is
-        // kept from a game window that comes to the front while it is held.
-        {
-            const HWND foreground = GetForegroundWindow();
-            const int vk = (int)key->vkCode;
-            const bool taken = app::take_host_held_key(vk, message == WM_KEYDOWN || message == WM_SYSKEYDOWN, (GetAsyncKeyState(vk) & 0x8000) != 0,
-                                                       foreground && foreground == host_window.load(), is_game_window(foreground), host_held_keys);
-            for (size_t i = 0; i < host_held_seen.size(); i++) host_held_seen[i].store(host_held_keys.bits[i]);
-            if (taken) return 1;
-        }
         // With no game window there is nothing to take keys from: every key goes on at once, and
         // nothing stays held for a later game window.
         if (!any_game_window()) {
@@ -197,6 +209,7 @@ void HostApp::start_key_hook() {
         PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE); // its queue exists before anyone posts to it
         m_key_thread_id = GetCurrentThreadId();
         held_host_keys = 0;
+        clear_host_held();
         const HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, host_keyboard_hook, GetModuleHandleW(nullptr), 0);
         ready.set_value(hook != nullptr);
         if (!hook) return;
@@ -2220,7 +2233,8 @@ void HostApp::update_control_lights(double dt) {
     const bool ours = foreground && (foreground == owner || is_game_window(foreground));
     const bool lights = m_cfg.light_buttons;
     const bool keys = lights && ours && game_has_keyboard();
-    // A key still held from a press over the app's window (Enter that answered a dialog) works nothing yet.
+    // A key pressed over the app's window (Enter that answered a dialog) keeps its light off for that
+    // whole press, even once a game window is in front; it lights from its next press.
     app::HostHeldKeys from_host;
     for (size_t i = 0; i < host_held_seen.size(); i++) from_host.bits[i] = host_held_seen[i].load();
     auto held = [&from_host](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0 && !from_host.has(vk); };

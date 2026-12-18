@@ -129,15 +129,19 @@ HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pre
 
 bool HostHeldKeys::has(int c) const { return c > 0 && c < 256 && (bits[(size_t)c / 64] >> (c % 64) & 1); }
 
-bool take_host_held_key(int c, bool down, bool was_down, bool host_in_front, bool game_in_front, HostHeldKeys& held) {
+bool take_host_held_key(int c, bool down, bool os_down, bool host_in_front, bool game_in_front, HostHeldKeys& held) {
     if (c <= 0 || c >= 256) return false;
     switch (c) {
     case 0x10: case 0x11: case 0x12: case 0x5B: case 0x5C: // Shift, Ctrl, Alt, the Win keys
     case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5: return false;
     default: break;
     }
-    uint64_t& word = held.bits[(size_t)c / 64];
+    const size_t w = (size_t)c / 64;
     const uint64_t bit = 1ull << (c % 64);
+    const bool was_down = (held.down[w] & bit) && os_down;
+    if (down) held.down[w] |= bit;
+    else held.down[w] &= ~bit;
+    uint64_t& word = held.bits[w];
     if (word & bit) {
         if (!down) {
             word &= ~bit;
