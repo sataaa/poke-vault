@@ -226,6 +226,7 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data, const std::string& layout
         if (gen45::read(data, &owned) == ds) {
             s.has_data = s.ds_dex = true;
             s.info.owned = owned;
+            s.valid = gen45::read_trainer(data, ds, &s.info);
             return s;
         }
         // A blank cartridge is no save; anything else is one that cannot be read.

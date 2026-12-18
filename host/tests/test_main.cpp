@@ -5908,6 +5908,8 @@ int main(int argc, char** argv) {
         {"ds_zip_scan_reads_little", ds_tests::test_zip_scan_reads_little},
         {"ds_dex_gen4_owned_flags", ds_dex_tests::test_gen4_owned_flags},
         {"ds_dex_gen5_owned_flags", ds_dex_tests::test_gen5_owned_flags},
+        {"ds_gen4_trainer", ds_dex_tests::test_gen4_trainer},
+        {"ds_gen5_trainer", ds_dex_tests::test_gen5_trainer},
         {"ds_dex_size_and_names", ds_dex_tests::test_size_and_names},
         {"ds_dex_inflate_stream", ds_dex_tests::test_inflate_stream},
         {"ds_dex_formats", ds_dex_tests::test_formats},

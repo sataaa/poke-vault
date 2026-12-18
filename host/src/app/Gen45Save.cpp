@@ -1,5 +1,7 @@
 #include "Gen45Save.hpp"
 
+#include <string>
+
 namespace pv::app::gen45 {
 
 namespace {
@@ -39,12 +41,20 @@ bool second_newer(const uint8_t* f1, const uint8_t* f2, size_t footer) {
     return false;
 }
 
-bool read_gen4(const std::vector<uint8_t>& s, Layout layout, gen1::OwnedSet* owned) {
+// The Gen 4 copy to read: the newest whole one. False when neither is whole.
+bool gen4_copy(const std::vector<uint8_t>& s, Layout layout, size_t* at) {
     const Geometry g = geometry(layout);
     const bool first = gen4_whole(s, 0, g), second = gen4_whole(s, kHalf, g);
     if (!first && !second) return false;
-    size_t at = first ? 0 : kHalf;
-    if (first && second && second_newer(&s[g.block - g.footer], &s[kHalf + g.block - g.footer], g.footer)) at = kHalf;
+    *at = first ? 0 : kHalf;
+    if (first && second && second_newer(&s[g.block - g.footer], &s[kHalf + g.block - g.footer], g.footer)) *at = kHalf;
+    return true;
+}
+
+bool read_gen4(const std::vector<uint8_t>& s, Layout layout, gen1::OwnedSet* owned) {
+    const Geometry g = geometry(layout);
+    size_t at = 0;
+    if (!gen4_copy(s, layout, &at)) return false;
     if (owned) *owned = gen1::read_owned(&s[at + g.dex + g.owned], (size_t)g.species);
     return true;
 }
@@ -59,6 +69,51 @@ bool read_gen5(const std::vector<uint8_t>& s, Layout layout, gen1::OwnedSet* own
         return true;
     }
     return false;
+}
+
+// Where the trainer is, from the start of a copy. Gen 4: in the general block, the name (eight
+// characters at most, then 0xFFFF), the badges (HeartGold and SoulSilver: Johto's, then Kanto's)
+// and the play time (hours, 16 bits, then minutes and seconds). Gen 5: the trainer block (the name
+// at 4, in UTF-16, the play time at 0x24) and the block whose fifth byte is the badges, each
+// followed by its CRC-16 two bytes after its end.
+struct TrainerPlace {
+    size_t name = 0, badges = 0, kanto_badges = 0, time = 0; // Gen 4, in the general block
+    size_t block = 0, block_size = 0, misc = 0, misc_size = 0; // Gen 5
+};
+TrainerPlace trainer_place(Layout layout) {
+    switch (layout) {
+    case Layout::DiamondPearl: return {0x64, 0x7E, 0, 0x86};
+    case Layout::Platinum: return {0x68, 0x82, 0, 0x8A};
+    case Layout::HeartGoldSoulSilver: return {0x64, 0x7E, 0x83, 0x86};
+    case Layout::BlackWhite: return {0, 0, 0, 0, 0x19400, 0x68, 0x21200, 0xEC};
+    case Layout::Black2White2: return {0, 0, 0, 0, 0x19400, 0xB0, 0x21100, 0xF0};
+    case Layout::None: break;
+    }
+    return {};
+}
+
+int bits(uint8_t b) {
+    int n = 0;
+    for (; b; b &= (uint8_t)(b - 1)) n++;
+    return n;
+}
+
+void put_utf8(std::string* out, uint32_t c) {
+    if (c < 0x80) {
+        out->push_back((char)c);
+    } else if (c < 0x800) {
+        out->push_back((char)(0xC0 | c >> 6));
+        out->push_back((char)(0x80 | (c & 0x3F)));
+    } else {
+        out->push_back((char)(0xE0 | c >> 12));
+        out->push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+        out->push_back((char)(0x80 | (c & 0x3F)));
+    }
+}
+
+// A whole Gen 5 block at `at` of `size` bytes.
+bool gen5_whole(const std::vector<uint8_t>& s, size_t at, size_t size) {
+    return at + size + 4 <= s.size() && crc16(&s[at], size) == u16(&s[at + size + 2]);
 }
 
 } // namespace
@@ -95,6 +150,58 @@ Layout read(const std::vector<uint8_t>& save, gen1::OwnedSet* owned) {
     for (Layout l : {Layout::Black2White2, Layout::BlackWhite})
         if (read_gen5(save, l, owned)) return l;
     return Layout::None;
+}
+
+std::string gen4_char(uint16_t c) {
+    if (c >= 0x121 && c <= 0x12A) return std::string(1, (char)('0' + (c - 0x121)));
+    if (c >= 0x12B && c <= 0x144) return std::string(1, (char)('A' + (c - 0x12B)));
+    if (c >= 0x145 && c <= 0x15E) return std::string(1, (char)('a' + (c - 0x145)));
+    return "?";
+}
+
+bool read_trainer(const std::vector<uint8_t>& save, Layout layout, gen1::Info* out) {
+    if (save.size() < kSaveSize || layout == Layout::None) return false;
+    const TrainerPlace p = trainer_place(layout);
+    gen1::Info info = *out;
+    info.name.clear();
+    if (gen4(layout)) {
+        size_t at = 0;
+        if (!gen4_copy(save, layout, &at)) return false;
+        const uint8_t* b = &save[at];
+        for (size_t i = 0; i < 8; i++) {
+            const uint16_t c = u16(b + p.name + 2 * i);
+            if (c == 0xFFFF) break;
+            info.name += gen4_char(c);
+        }
+        info.badges = bits(b[p.badges]) + (p.kanto_badges ? bits(b[p.kanto_badges]) : 0);
+        info.hours = u16(b + p.time);
+        info.minutes = b[p.time + 2];
+        info.seconds = b[p.time + 3];
+    } else {
+        const Geometry g = geometry(layout);
+        bool found = false;
+        for (size_t copy : {(size_t)0, g.backup}) {
+            const size_t t = p.block + copy, m = p.misc + copy;
+            if (!gen5_whole(save, t, p.block_size) || !gen5_whole(save, m, p.misc_size)) continue;
+            for (size_t i = 0; i < 8; i++) {
+                const uint16_t c = u16(&save[t + 4 + 2 * i]);
+                if (c == 0xFFFF) break;
+                // A lone half of a surrogate pair, or a control character, is shown as "?".
+                put_utf8(&info.name, (c < 0x20 || (c >= 0xD800 && c <= 0xDFFF)) ? '?' : c);
+            }
+            info.badges = bits(save[m + 4]);
+            info.hours = u16(&save[t + 0x24]);
+            info.minutes = save[t + 0x26];
+            info.seconds = save[t + 0x27];
+            found = true;
+            break;
+        }
+        if (!found) return false;
+    }
+    // A play time no game shows is no trainer read right.
+    if (info.minutes > 59 || info.seconds > 59) return false;
+    *out = std::move(info);
+    return true;
 }
 
 } // namespace pv::app::gen45

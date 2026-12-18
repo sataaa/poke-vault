@@ -60,11 +60,11 @@ bool gen3_has_clock(const std::string& game_id);
 // What a save says about itself.
 struct SaveSummary {
     bool has_data = false; // the file holds a save (not empty, blank or never saved)
-    bool valid = false;    // it is a Gen 1, Gen 2 or Gen 3 save with good checksums
+    bool valid = false;    // its name and play time were read: a Gen 1 to 5 save with good checksums
     bool gen1 = false;     // valid, and of Red, Blue or Yellow
     bool gen3 = false;     // valid, and of a Game Boy Advance game: its species are read, its badges not
-    // A DS game's save (Diamond to White 2) whose Pokédex is whole: only info.owned is read. Its name
-    // and play time are not, so it is not `valid`.
+    // A DS game's save (Diamond to White 2) whose Pokédex is whole: info.owned is read. It is `valid`
+    // too when its trainer (name, play time, badges) is read.
     bool ds_dex = false;
     gen1::Info info;
 };
