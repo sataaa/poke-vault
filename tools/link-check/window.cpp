@@ -2379,7 +2379,7 @@ private:
             saves = library.saves_for_game("pokered").size();
         }
         const std::vector<std::string> steps = {
-            "pad-1-rb", "pad-1-rb", "pad-1-down", "pad-1-right", "wait-5",                   // Settings, the theme
+            "pad-1-rb", "pad-1-rb", "pad-1-right", "pad-1-down", "pad-1-right", "wait-5",    // Settings, the theme
             "pad-1-menu", "pad-1-right", "pad-1-right", "pad-1-a", "wait-5",                  // the profile, the Pokédex
             "pad-1-b", "pad-1-b", "pad-1-lb", "pad-1-lb", "pad-1-x", "pad-1-down", "pad-1-left", "pad-1-a", "wait-4", // put in
             "pad-1-y",                                                                        // Undo
