@@ -23,7 +23,7 @@ Category step(Category c, int dir);
 enum class Setting {
     ProfileName, Theme, UiSounds, Animations, AppVolume, Licences,     // General
     ShowControls, FullscreenPicture, SgbBorder,                        // Display
-    Controller, ButtonMap, ResetButtons,                               // Controls
+    Controller, ButtonMap, ResetButtons, LightButtons,                 // Controls
     SavesFolder, RomsFolder,                                           // Folders
     GameRuntime, Cores, Firewall, GbaBios, RuntimeCredits,             // Game runtime & BIOS
     RaAccount, RaHardcore, RaTrainerCard, RaOnShelf,                   // RetroAchievements
@@ -42,6 +42,7 @@ enum class Row {
     Controller, Map0, Map1, Map2, Map3, Map4, Map5, Map6, Map7, ResetButtons,
     SavesFolder, RomsFolder,
     Licences, // General's last row (after the others so their numbers stay)
+    LightButtons, // Controls' "Light buttons when pressed", under the controller row
     Count
 };
 constexpr int kRows = (int)Row::Count;
@@ -76,6 +77,7 @@ constexpr double kTop = 30;             // the heading's top, from the content's
 constexpr double kRowsTop = 96;         // the first row's top (the category's title above it)
 constexpr double kCategoryH = 60, kCategoryGap = 10;
 constexpr double kRowH = 76, kRowGap = 12;
+constexpr double kSlimRowH = 56;        // a switch row where a category is tight (Controls' "Light buttons when pressed")
 constexpr double kNoteH = 24;           // a muted note line under a row
 constexpr double kMapHeadH = 52, kMapRowH = 52, kMapRowGap = 8, kResetH = 66;
 struct Columns {

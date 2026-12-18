@@ -41,7 +41,9 @@ inline void test_settings_categories() {
         for (st::Row r : st::rows((st::Category)c)) rows_seen[(size_t)r]++;
     for (int k : rows_seen) CHECK(k == 1);
     CHECK(st::rows(st::Category::Runtime).empty() && st::rows(st::Category::Achievements).empty());
-    CHECK(st::rows(st::Category::Controls).size() == 10); // controller, eight buttons, reset
+    CHECK(st::rows(st::Category::Controls).size() == 11); // controller, light buttons, eight buttons, reset
+    CHECK(st::rows(st::Category::Controls)[1] == st::Row::LightButtons && st::row_takes_sides(st::Row::LightButtons));
+    CHECK(st::category_of(st::Setting::LightButtons) == st::Category::Controls);
     CHECK(st::rows(st::Category::General).back() == st::Row::Licences && !st::row_takes_sides(st::Row::Licences));
     // LB/RB: the ends stay.
     CHECK(st::step(st::Category::General, -1) == st::Category::General);

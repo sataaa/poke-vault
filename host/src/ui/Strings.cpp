@@ -852,6 +852,17 @@ constexpr const char32_t* kEnglish[] = {
     U"Trainer Card", // SetTrainerCardRow
     U"Category", // HintCategory: LB/RB on the Settings page
     U"Your achievements unlock as you play, with your account.", // RaSignedInLine
+    U"START", // LegendStart: the Start button's name as printed on the consoles (the controls' legend and drawings)
+    U"SELECT", // LegendSelect
+    U"POWER", // LegendPower: the Pokémon mini's power button
+    U"Stick", // LegendStick: a controller's control stick in the legend
+    U"Arrows", // LegendArrows: the four arrow keys as one key in the legend
+    U"Legend", // ControlsLegend: Show controls on screen, one line pairing each button with its key
+    U"Off", // ControlsOff
+    U"Full", // ControlsFull: a key cap on every drawn button
+    U"Light buttons when pressed", // SetLightButtons: a drawn button lights while its key or controller button is held
+    U"Controls", // ControlsCardShow: a game's menu item, the legend in its card until closed
+    U"Hide controls", // ControlsCardHide
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

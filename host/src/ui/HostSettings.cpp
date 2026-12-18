@@ -664,11 +664,31 @@ double HostApp::draw_settings_rows(st::Category cat, double x, double y, double 
         break;
     }
     case st::Category::Display: {
-        { // Show controls on screen: the key caps on the running games' buttons
+        { // Show controls on screen: Legend (one line pairing each button with its key), Off, or Full (a cap on every button)
+            using app::ControlsShown;
             const RectF r = row(y, tr(Str::SetShowControls), Row::ShowControls);
-            if (onoff(r, m_cfg.show_controls, Row::ShowControls)) {
-                m_cfg.show_controls = !m_cfg.show_controls;
-                PV_LOG("show controls on screen: %s", m_cfg.show_controls ? "on" : "off");
+            const double ch = px(48);
+            const ControlsShown order[] = {ControlsShown::Legend, ControlsShown::Off, ControlsShown::Full};
+            const Str names[] = {Str::ControlsLegend, Str::ControlsOff, Str::ControlsFull};
+            double right = r.x + r.w - px(24);
+            RectF chips[3];
+            for (int i = 2; i >= 0; i--) {
+                const double cw = std::max(px(96), text_width(tr(names[i]), 20) + px(36));
+                chips[i] = RectF{right - cw, r.center().y - ch / 2, cw, ch};
+                right -= cw + px(12);
+            }
+            const ControlsShown now = m_cfg.show_controls;
+            int at = 0;
+            for (int i = 0; i < 3; i++)
+                if (order[i] == now) at = i;
+            int pick = -1;
+            for (int i = 0; i < 3; i++)
+                if (chip(chips[i], tr(names[i]), i == at, focus(Row::ShowControls) && i == at)) pick = i;
+            // Left and Right step along the chips as they stand; Enter or Space goes to the next one.
+            if (const int d = side(Row::ShowControls); d != 0) pick = std::clamp(at + d, 0, 2);
+            if (focus(Row::ShowControls) && act(Row::ShowControls)) pick = (at + 1) % 3;
+            if (pick >= 0 && order[pick] != now) {
+                set_controls_shown(order[pick], "Settings");
                 changed();
                 g_ui.play(Sfx::Tick);
             }
@@ -759,6 +779,22 @@ double HostApp::draw_settings_rows(st::Category cat, double x, double y, double 
             }
             y += row_h + gap;
             if (m_controllers.empty()) note(tr(Str::SetNoControllers));
+        }
+        { // Light buttons when pressed: a drawn button lights while its key or controller button is held
+            // A slim row: the Controls category is the tightest at 1280x720.
+            const RectF r{x, y, w, px(st::kSlimRowH)};
+            mark(Row::LightButtons, r);
+            named(Row::LightButtons, tr(Str::SetLightButtons));
+            r.rounded(px(18)).drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+            r.rounded(px(18)).draw(t.surface);
+            text_left_center(tr(Str::SetLightButtons), 22, Vec2{r.x + px(24), r.center().y}, t.ink);
+            if (onoff(r, m_cfg.light_buttons, Row::LightButtons)) {
+                m_cfg.light_buttons = !m_cfg.light_buttons;
+                PV_LOG("light buttons when pressed: %s (Settings)", m_cfg.light_buttons ? "on" : "off");
+                save_config();
+                g_ui.play(Sfx::Tick);
+            }
+            y += px(st::kSlimRowH) + gap;
         }
         { // The button table
             const double c1 = x + px(24), c2 = x + px(220), c3 = x + px(220 + 240), cell_w = px(220);

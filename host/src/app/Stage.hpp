@@ -120,6 +120,14 @@ struct StageSlot {
 std::vector<StageSlot> stage_layout(const std::vector<ScreenShape>& shapes, int focus, double window_w, double window_h,
                                     double top, StageRect keep_clear = {}, StageRect keep_clear_left = {});
 
+// The controls' legend band at the page's bottom (`band_h` high): kept free of handhelds only when
+// that costs no picture its multiple (the layout with the band against the one without it).
+bool legend_band_fits(const std::vector<ScreenShape>& shapes, int focus, double window_w, double window_h, double top, double band_h,
+                      StageRect keep_clear = {}, StageRect keep_clear_left = {});
+// Where a `w` x `h` legend line goes in `band`: centred on `anchor_x` (the focused game's middle)
+// when that is clear, else the nearest place along the band clear of every one of `avoid` (shells,
+// game pictures, the hint bar, the Pokédex dock), `gap` from each. Empty when none is.
+StageRect legend_spot(double w, double h, double anchor_x, const StageRect& band, const std::vector<StageRect>& avoid, double gap);
 // A dialog card `width` wide that wants `wanted` px of height, centred on a page_w x page_h page:
 // never taller than the page less `margin` above and below, nor shorter than `least` (its header and
 // buttons), so its buttons stay on the page.

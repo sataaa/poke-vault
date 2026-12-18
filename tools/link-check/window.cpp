@@ -125,11 +125,14 @@
 //                and a GameCube key is kept from it (pressed for real only with --real-desktop); Restart the Game Boy
 //                Advance; the save back unchanged. Then Box alone (the console's picture) and the Saves tab with a
 //                made-up memory card file of Box
-//   controls     the key caps on the running games' controls, each scene at 1280x720 and maximised with the games'
-//                windows put in: Gold (and its caps for a controller, and the setting off taking them away), FireRed,
-//                Yellow with A on K (from the config), Stadium with --save-a's Transfer Pak cart (the Nintendo 64
-//                controller left of the TV), Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
-//                controller and the Game Boy Advance's keys); host.log names every cap, clear of every game picture
+//   controls     the running games' controls on screen, each scene at 1280x720 (most also maximised) with the
+//                games' windows put in: Gold (the legend line for the keys, then for a controller, A lit,
+//                Full's caps, Off taking everything away), FireRed, Yellow with A on K (from the config), Red as a
+//                Super Game Boy, the Pokémon mini, two copies of the Trading Card Game (the legend naming the
+//                second), Stadium with --save-a's Transfer Pak cart (the Nintendo 64 controller left of the TV,
+//                its legend under it) and Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
+//                controller with its legend, the Game Boy Advance's under its shell, then Full's caps); host.log
+//                names every pair or cap, clear of every game picture
 //   shelves      every shelf tab (the Pokémon mini's too) with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
 //                in the top row (Red running), 1280x720 and maximised, both themes, the choice kept over a
 //                restart; then made-up shelves of 2, 12 and 60 games (--catalogue: a games.json of the real
@@ -409,7 +412,7 @@ private:
         // Every check but sgb and looks keeps Red and Blue on Gambatte, as they were tested before the Super Game
         // Boy colours (only a muted run with its own data folder takes the option).
         if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks" && o.what != "fullscreen" &&
-            o.what != "fixes")
+            o.what != "fixes" && o.what != "controls")
             cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!m_roms_override.empty()) cmd += L" --roms-dir " + quoted(m_roms_override.wstring());
@@ -4139,6 +4142,7 @@ private:
         m_own_appdata = true;
         int failures = 0;
         auto scene = [&](const std::string& what, const std::function<void()>& run) {
+            if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return; // --scenes a,b
             try {
                 run();
             } catch (const std::exception& e) {
@@ -4147,8 +4151,8 @@ private:
                 end_app();
             }
         };
-        // What host.log last said of an instance's caps: drawn (caps > 0), the words wanted in it, and
-        // clear of every game picture.
+        // What host.log last said of an instance's controls: the words wanted in it, clear of every
+        // game picture, and (Full) caps drawn.
         auto expect = [&](const std::string& page, const std::string& inst, const std::vector<std::string>& wanted) {
             std::string line;
             for (const auto until = Clock::now() + std::chrono::seconds(8);;) {
@@ -4160,10 +4164,10 @@ private:
             }
             say("  %s: %s", page.c_str(), line.c_str());
             bool ok = !line.empty() && line.find("caps 0 ") == std::string::npos && line.find("clear of every game picture") != std::string::npos &&
-                      line.find("OVER A GAME PICTURE") == std::string::npos;
+                      line.find("OVER A GAME PICTURE") == std::string::npos && line.find("in no place") == std::string::npos;
             for (const std::string& want : wanted) ok = ok && line.find(want) != std::string::npos;
             if (!ok) {
-                say("  FAIL %s: %s's caps are not as wanted", page.c_str(), inst.c_str());
+                say("  FAIL %s: %s's controls are not as wanted", page.c_str(), inst.c_str());
                 failures++;
             }
         };
@@ -4181,46 +4185,101 @@ private:
             PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
             Sleep(600);
         };
-        // A Game Boy (Gold): the keys at both sizes, then a controller's buttons, then the setting off and on.
+        auto differ = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+            size_t n = 0;
+            for (size_t i = 0; i + 3 < a.size() && i + 3 < b.size(); i += 4) n += memcmp(&a[i], &b[i], 3) != 0;
+            return n;
+        };
+        const std::string gb_keys = "(A) X \xC2\xB7 (B) Z \xC2\xB7 (START) Enter \xC2\xB7 (SELECT) Bksp \xC2\xB7 (\xE2\x9C\x9A) Arrows";
+        // A Game Boy (Gold): the legend for the keys at both sizes, then for a controller, a key's
+        // light, Full (the caps), Off, and the legend again.
         scene("gameboy", [&] {
             fresh_profile(true);
-            // After the two sizes: the caps of a controller, the keys again, the setting off, and on.
-            const HWND w = start(L" --play pokegold --mute --then-open wait-45,controls-pad,wait-4,controls-keys,wait-4,controls-off,wait-4,controls-on");
+            const HWND w = start(L" --play pokegold --mute --then-open wait-45,controls-pad,wait-4,controls-keys,controls-light,wait-4,controls-full,"
+                                 L"wait-4,controls-off,wait-4,controls-light,wait-3,lights-off,controls-light,wait-3,lights-on,controls-legend");
             wait_live_games(w, 1, 40);
             Sleep(1500);
-            both(w, "gameboy", "pokegold-1", {"keys, on the shell", "A=X B=Z Start=Enter Select=Backspace Up=↑"});
+            both(w, "gameboy", "pokegold-1", {"keys, legend in the band", gb_keys});
             resize_client(w, 1280, 720);
             wait_log("--then-open controls-pad", 60);
             Sleep(1200);
             picture_with_games(w, "gameboy-controller-1280x720");
-            expect("gameboy-controller-1280x720", "pokegold-1", {"controller, on the shell", "A=B B=A Start=Menu Select=View Up=D-pad"});
-            wait_log("--then-open controls-keys", 20);
-            Sleep(1200);
-            capture(w, "gameboy-keys-host");
-            const std::vector<uint8_t> with = m_last;
-            wait_log("show controls on screen: off", 20);
-            Sleep(1200);
-            capture(w, "gameboy-off-1280x720");
-            size_t differ = 0;
-            for (size_t i = 0; i + 3 < m_last.size() && i + 3 < with.size(); i += 4) differ += memcmp(&m_last[i], &with[i], 3) != 0;
-            say("  setting off: %zu pixels differ from the picture with the caps", differ);
-            if (differ < 200) {
-                say("  FAIL the setting off does not take the caps away");
+            {
+                // The controller's line comes and goes (the keys come back 4 s later): looked for since the start.
+                const std::string pad_line = last_line(log_since_start(), "pokegold-1: controls controller, legend");
+                say("  gameboy-controller-1280x720: %s", pad_line.c_str());
+                if (pad_line.find("(A) B \xC2\xB7 (B) A \xC2\xB7 (START) Menu") == std::string::npos ||
+                    pad_line.find("clear of every game picture") == std::string::npos) {
+                    say("  FAIL gameboy-controller-1280x720: no legend line for the controller");
+                    failures++;
+                }
+            }
+            wait_log("--then-open controls-light", 20);
+            Sleep(300);
+            picture_with_games(w, "gameboy-lit-1280x720");
+            capture(w, "gameboy-legend-host");
+            const std::vector<uint8_t> legend = m_last;
+            const std::string lit = last_line(log_since_start(), "controls lit: ");
+            say("  %s", lit.c_str());
+            if (lit.find("pokegold-1 A") == std::string::npos) {
+                say("  FAIL the A button is not lit");
                 failures++;
             }
-            wait_log("show controls on screen: on", 20);
+            wait_log("show controls on screen: full", 20);
+            Sleep(1200);
+            picture_with_games(w, "gameboy-full-1280x720");
+            capture(w, "gameboy-full-host");
+            const std::vector<uint8_t> full = m_last;
+            expect("gameboy-full-1280x720", "pokegold-1", {"keys, on the shell", "A=X B=Z Start=Enter Select=Backspace Up=\xE2\x86\x91"});
+            wait_log("show controls on screen: off", 20);
+            const size_t off_at = log_size();
+            Sleep(1200);
+            capture(w, "gameboy-off-1280x720");
+            const size_t off_full = differ(m_last, full), off_legend = differ(m_last, legend);
+            say("  Off: %zu pixels differ from Full, %zu from the legend", off_full, off_legend);
+            if (off_full < 200 || off_legend < 200) {
+                say("  FAIL Off does not take the caps or the legend away");
+                failures++;
+            }
+            // Off with the lights on: A lights with no keys shown anywhere; with the lights off it does not.
+            wait_log_after(off_at, "--then-open controls-light: the focused game's A lit for 2 s", 20);
+            Sleep(300);
+            picture_with_games(w, "gameboy-off-lit-1280x720");
+            wait_log("light buttons when pressed: off", 20);
+            wait_log("light buttons when pressed: on", 20);
+            {
+                const std::string log = log_since_start();
+                size_t lit_lines = 0;
+                for (size_t at = log.find("controls lit: pokegold-1 A"); at != std::string::npos; at = log.find("controls lit: pokegold-1 A", at + 1)) lit_lines++;
+                say("  lit: %zu time(s) (wanted 2: with the legend, and with Off; none with the lights off)", lit_lines);
+                if (lit_lines != 2) {
+                    say("  FAIL the lights do not follow their own setting");
+                    failures++;
+                }
+            }
+            wait_log("show controls on screen: legend", 20);
             close_normally(w, 40);
         });
-        // A Game Boy Advance (FireRed): L and R on its shoulders.
+        // A Game Boy Advance (FireRed): L and R on their keys.
         scene("gba", [&] {
             fresh_profile(true);
             const HWND w = start(L" --play pokefirered --mute");
             wait_live_games(w, 1, 40);
             Sleep(1500);
-            both(w, "gba", "pokefirered-1", {"keys, on the shell", "L=A R=S"});
+            // At 1280x720 FireRed fills the page's height: the band would cost it its 3x, so the
+            // legend waits for the pointer (a card beside it); maximised it has the band.
+            resize_client(w, 1280, 720);
+            Sleep(1500);
+            picture_with_games(w, "gba-1280x720");
+            expect("gba-1280x720", "pokefirered-1", {"keys, legend on hover only (no room in the band)", "(L) A \xC2\xB7 (R) S"});
+            PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+            Sleep(1500);
+            picture_with_games(w, "gba-maximised");
+            expect("gba-maximised", "pokefirered-1", {"keys, legend in the band", "(L) A \xC2\xB7 (R) S"});
             close_normally(w, 40);
         });
-        // A key remapped in Settings (A on K): Yellow's A cap names K.
+        // A key remapped in Settings (A on K): Yellow's legend names K.
         scene("remap", [&] {
             fresh_profile(true);
             {
@@ -4233,19 +4292,68 @@ private:
             resize_client(w, 1280, 720);
             Sleep(1500);
             picture_with_games(w, "remap-1280x720");
-            expect("remap-1280x720", "pokeyellow-1", {"keys, on the shell", "A=K B=Z"});
+            expect("remap-1280x720", "pokeyellow-1", {"keys, legend in the band", "(A) K \xC2\xB7 (B) Z"});
             close_normally(w, 40);
         });
-        // Pokémon Stadium: the Nintendo 64 controller left of the TV.
+        // Red as a Super Game Boy: the Game Boy's buttons.
+        scene("sgb", [&] {
+            fresh_profile(true);
+            const HWND w = start(L" --play pokered --mute");
+            wait_live_games(w, 1, 40);
+            resize_client(w, 1280, 720);
+            Sleep(2500);
+            picture_with_games(w, "sgb-1280x720");
+            expect("sgb-1280x720", "pokered-1", {"keys, legend", gb_keys});
+            say("  %s", last_line(log_since_start(), "pokered-1: screen ").c_str());
+            close_normally(w, 40);
+        });
+        // The Pokémon mini: A, B, C, the power button and the shake.
+        scene("mini", [&] {
+            fresh_profile(true);
+            const HWND w = start(L" --play pokepartymini --mute");
+            wait_log("game window shown", 40);
+            Sleep(6000); // past the boot screens
+            both(w, "mini", "pokepartymini-1", {"keys, legend", "(C) S \xC2\xB7 (\xE2\x9C\x9A) Arrows \xC2\xB7 (POWER) Bksp \xC2\xB7 (Shake) A"});
+            close_normally(w, 40);
+        });
+        // Two copies of the Trading Card Game: the legend follows the focus to the second copy and names it.
+        scene("copies", [&] {
+            const fs::path roms = o.out / "roms-tcg";
+            std::error_code ec;
+            fs::remove_all(roms, ec);
+            fs::create_directories(roms);
+            int copied = 0;
+            for (auto it = fs::recursive_directory_iterator(o.roms, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (!it->is_regular_file()) continue;
+                const std::string name = platform::path_utf8(it->path().filename());
+                if (name.rfind("Pokemon Trading Card Game (USA)", 0) != 0) continue;
+                require(CopyFileW(it->path().c_str(), (roms / it->path().filename()).c_str(), TRUE) != 0, "cannot copy " + name);
+                copied++;
+            }
+            require(copied == 1, "--roms needs the Trading Card Game (USA)");
+            m_roms_override = roms;
+            fresh_profile(true);
+            const HWND w = start(L" --play poketcg --mute --then-open wait-10,second-copy-1,wait-3,copy-pick-0,copy-start,wait-30");
+            resize_client(w, 1280, 720);
+            wait_log("Play: poketcg#2 (save ", 40);
+            wait_live_games(w, 2, 40);
+            Sleep(2500);
+            picture_with_games(w, "copies-1280x720");
+            expect("copies-1280x720", "poketcg-2", {"keys, legend", "Trading Card Game (2): (A) X"});
+            close_normally(w, 40);
+            m_roms_override.clear();
+        });
+        // Pokémon Stadium: the Nintendo 64 controller left of the TV, its legend under it.
         scene("n64", [&] {
             profile_with_save_a();
             const HWND w = start(L" --play pokestadium --pak " + wide(m_red) + L" --mute");
             wait_log("game window shown", 60);
             Sleep(2500);
-            both(w, "n64", "pokestadium-1", {"Nintendo 64 controller at", "keys", "Stick=W A S D", "C-up=I"});
+            both(w, "n64", "pokestadium-1", {"Nintendo 64 controller at", "keys, legend under it", "(Stick) W A S D \xC2\xB7 (C) I J K L"});
             close_normally(w, 60);
         });
-        // Colosseum with Ruby in port 2: the GameCube controller, and the Game Boy Advance's keys beside its screen.
+        // Colosseum with Ruby in port 2: the GameCube controller and its legend, the Game Boy Advance's
+        // keys under its shell; then Full (every cap on the controller, none over another).
         scene("gamecube", [&] {
             fresh_profile(true);
             std::string err, ruby_save;
@@ -4261,11 +4369,22 @@ private:
                 require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
                 if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
             }
-            const HWND w = start(L" --play pokecolosseum --pak " + wide(ruby_save) + L" --mute");
-            wait_log("Game Boy Advance screen shown", 120);
-            wait_log("TV picture shown", 60);
+            // Full comes at 60 s, after the legend's pictures (the TV shows within about 15 s).
+            const HWND w = start(L" --play pokecolosseum --pak " + wide(ruby_save) + L" --mute --then-open wait-60,controls-full");
+            wait_log("Game Boy Advance screen shown", 50);
+            wait_log("TV picture shown", 30);
             Sleep(2500);
-            both(w, "gamecube", "pokecolosseum-1", {"GameCube controller at", "keys", "C-stick=I J K L", "Game Boy Advance keys at"});
+            both(w, "gamecube", "pokecolosseum-1",
+                 {"GameCube controller at", "keys, legend under it", "(C) I J K L", "Game Boy Advance keys at", "(\xE2\x9C\x9A) Num 8 4 5 6"});
+            if (log_since_start().find("show controls on screen: full") != std::string::npos) {
+                say("  FAIL Full came before the legend's pictures");
+                failures++;
+            }
+            resize_client(w, 1280, 720);
+            wait_log("show controls on screen: full", 70);
+            Sleep(1500);
+            picture_with_games(w, "gamecube-full-1280x720");
+            expect("gamecube-full-1280x720", "pokecolosseum-1", {"GameCube controller at", "keys, caps 11 ", "Game Boy Advance keys at"});
             close_normally(w, 60);
         });
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");

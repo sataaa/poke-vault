@@ -155,6 +155,8 @@ private:
         RectF gba_screen;           // a GameCube game's Game Boy Advance screen this frame, empty when none
         RectF last_screen, last_gba_screen; // the same, as last drawn (the toasts are placed before this frame's drawing)
         bool keys_on_gba = false;   // its Game Boy Advance window had the keys last (they go back there)
+        // Each drawn button's light (app::Control order): a key that works it held lights it.
+        std::array<double, 32> lit{}, gba_lit{}; // gba_lit: a GameCube game's Game Boy Advance
         int gba_clicks_seen = 0;    // clicks on its Game Boy Advance screen already acted on
         bool screen_open = false;   // its power-on line has fully opened
         bool settled = false;       // it is at its place and size on the stage
@@ -196,7 +198,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy, ControlsCard };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -349,11 +351,25 @@ private:
     // controller drawn beside the TV, and the keys of a GameCube's Game Boy Advance beside its
     // screen. They follow the device used last (the keys, or a controller, for the host or a game),
     // never take input and never cover a game picture.
-    bool controls_shown() const;
+    // Settings' "Show controls on screen": Legend (one line for the focused game in a band at the
+    // page's bottom, the TV's controller drawn without caps), Off, or Full (a cap on every button).
+    app::ControlsShown controls_shown() const;
+    void set_controls_shown(app::ControlsShown v, const char* why);
     void update_controls_device();
+    // A key held lights the button it works on the game that has the keys (and only there).
+    void update_control_lights(double dt);
+    // The light of control `c` of `h` (0..1), drawn by the handheld and controller drawings.
+    double control_lit(const Handheld& h, app::Control c, bool gba = false) const;
+    void draw_control_light(const Vec2& center, double r, double level) const;
+    void draw_control_light(const RectF& r, double round, double level) const;
     std::vector<app::ControlCap> controls_of(const Handheld& h, app::ControlSet set) const;
+    std::vector<app::LegendPair> legend_of(const Handheld& h, app::ControlSet set) const;
     void draw_handheld_caps(const Handheld& h, const RectF& shell, bool hovered, const std::vector<RectF>& screens,
                             const std::vector<RectF>& shells);
+    // Legend: the focused handheld's line in the band at the page's bottom (or, without room there,
+    // a card beside a handheld while the pointer is over it).
+    void draw_stage_legend(const std::vector<RectF>& shells, const std::vector<RectF>& screens, int over);
+    double legend_band_h() const; // the band's height, 0 when the legend has none (Off, Full)
     void draw_tv_controls(const Handheld& h, const app::TvLayout& l, double offset_x, const RectF& gba_body);
     // The Transfer Pak picker (HostTransferPak.cpp)
     enum class PakPhase { Choose, Leaving, Loading };
@@ -983,8 +999,9 @@ private:
     struct StageLayoutCache {
         std::vector<app::ScreenShape> shapes;
         int focus = -2;
-        double w = 0, h = 0, top = 0, cx = 0, cy = 0, cw = 0, ch = 0;
+        double w = 0, h = 0, top = 0, cx = 0, cy = 0, cw = 0, ch = 0, band = 0;
         std::vector<app::StageSlot> slots;
+        bool legend_band = false; // the legend's band at the bottom is kept free of handhelds
         bool medal_only = false; // the achievements tab shrinks to its medal (the whole tab would cost a game a size step)
     } m_stage_cache[2]; // the drawn stage, a stage about to be
     RectF m_row_band;              // the top row as last drawn (a drag leaves it downward onto the stage)
@@ -1021,6 +1038,18 @@ private:
     bool m_controls_key_held = false;
     std::vector<std::pair<int, bool>> m_controls_pads; // each controller's input last frame (app::pad_pressed_now)
     std::map<uint64, std::string> m_controls_logged; // per handheld serial: what host.log last said (checks only)
+    RectF m_hint_drawn{0, 0, 0, 0};               // the hint bar as last drawn (empty when not drawn)
+    std::string m_legend_logged;                  // what host.log last said of the stage's legend (checks only)
+    bool m_legend_band = false;                   // the drawn stage keeps the legend's band free
+    // The legend in its card when the band has no room for it: shown for a while when a game takes
+    // the focus (kLegendCardSeconds), and kept by the game's menu item "Controls" until it is closed.
+    static constexpr double kLegendCardSeconds = 4.0;
+    uint64 m_legend_seen = 0;                     // the focused handheld the legend last showed for
+    double m_legend_card_t = 0;                   // seconds the card still shows by itself
+    uint64 m_legend_card_kept = 0;                // the handheld whose card the menu item keeps (0: none)
+    bool m_legend_hover_only = false;             // the focused handheld's legend had no room in the band last frame
+    double m_light_test = 0;                      // --then-open controls-light: the focused game's A lit for these seconds
+    std::string m_lit_logged;                     // the buttons host.log last named lit (checks only)
     bool m_save_config_later = false;             // the config changed while drawing: stored at the frame's end
 
     // toast

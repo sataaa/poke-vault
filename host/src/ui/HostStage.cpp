@@ -673,6 +673,7 @@ void HostApp::draw_stage() {
         for (int i : order)
             if (i != over) draw_handheld_caps(*m_hh[i], shells[i], false, screens, shells);
         if (over >= 0) draw_handheld_caps(*m_hh[over], shells[over], true, screens, shells);
+        draw_stage_legend(shells, screens, over);
     }
 
     m_shells = shells;
@@ -924,16 +925,23 @@ app::ScreenShape HostApp::target_shape(const Handheld& h) const {
 std::vector<app::StageSlot> HostApp::stage_slots(const std::vector<app::ScreenShape>& shapes, int focus, bool what_if) {
     const double w = page_w(), h = page_h(), top = px(124);
     const app::StageRect clear = stage_keep_clear();
+    const double band = legend_band_h();
     StageLayoutCache& c = m_stage_cache[what_if ? 1 : 0];
     if (c.shapes != shapes || c.focus != focus || c.w != w || c.h != h || c.top != top || c.cx != clear.x || c.cy != clear.y ||
-        c.cw != clear.w || c.ch != clear.h) {
+        c.cw != clear.w || c.ch != clear.h || c.band != band) {
         // The achievements tab on the left edge keeps its room only where no game loses a size step for it.
         const app::StageRect tab = bc_keep_clear();
         const bool whole = tab.w > 0 && app::badges::tab_fits_stage(shapes, focus, w, h, top, clear, tab);
-        c = {shapes, focus, w, h, top, clear.x, clear.y, clear.w, clear.h,
-             app::stage_layout(shapes, focus, w, h, top, clear, whole ? tab : app::StageRect{}), !whole};
+        const app::StageRect left = whole ? tab : app::StageRect{};
+        // The controls' legend band at the bottom likewise: only where no picture loses its multiple.
+        const bool keep_band = band > 0 && app::legend_band_fits(shapes, focus, w, h, top, band, clear, left);
+        c = {shapes, focus, w, h, top, clear.x, clear.y, clear.w, clear.h, band,
+             app::stage_layout(shapes, focus, w, keep_band ? h - band : h, top, clear, left), keep_band, !whole};
     }
-    if (!what_if) m_bc_medal_only = c.medal_only;
+    if (!what_if) {
+        m_bc_medal_only = c.medal_only;
+        m_legend_band = c.legend_band;
+    }
     return c.slots;
 }
 
@@ -1013,6 +1021,27 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered,
         const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 88))};
         RectF{Arg::center = at(cx, 88), 46 * u, 12 * u}.rounded(6 * u).draw(t.start_select);
     }
+    {
+        // The console's own markings: A and B on their buttons, SELECT and START under the pills.
+        const ArtText art_text;
+        text_center(U"A", 22 * u / g_ui.u, at(W - 46, 40), t.accent_ink);
+        text_center(U"B", 22 * u / g_ui.u, at(W - 106, 66), t.accent_ink);
+        for (const auto& [cx, word] : {std::pair{W / 2 - 26, Str::LegendSelect}, std::pair{W / 2 + 30, Str::LegendStart}}) {
+            const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 88))};
+            text_center(tr(word), 10 * u / g_ui.u, at(cx, 88 + 17), with_alpha(t.ink_muted, 0.85));
+        }
+        // A key held lights the button it works.
+        draw_control_light(at(W - 46, 40), 25 * u, control_lit(h, app::Control::A));
+        draw_control_light(at(W - 106, 66), 25 * u, control_lit(h, app::Control::B));
+        draw_control_light(RectF{Arg::center = at(72, 56 - 31), 30 * u, 31 * u}, 7 * u, control_lit(h, app::Control::Up));
+        draw_control_light(RectF{Arg::center = at(72, 56 + 31), 30 * u, 31 * u}, 7 * u, control_lit(h, app::Control::Down));
+        draw_control_light(RectF{Arg::center = at(72 - 31, 56), 31 * u, 30 * u}, 7 * u, control_lit(h, app::Control::Left));
+        draw_control_light(RectF{Arg::center = at(72 + 31, 56), 31 * u, 30 * u}, 7 * u, control_lit(h, app::Control::Right));
+        for (const auto& [cx, c] : {std::pair{W / 2 - 26, app::Control::Select}, std::pair{W / 2 + 30, app::Control::Start}}) {
+            const Transformer2D rot{Mat3x2::Rotate(-22_deg, at(cx, 88))};
+            draw_control_light(RectF{Arg::center = at(cx, 88), 46 * u, 12 * u}, 6 * u, control_lit(h, c));
+        }
+    }
 
     // Its own controller: a small badge in the band, between the D-pad and the buttons.
     if (h.pad) draw_pad_badge(h, at(W / 2 - 60, 10), u * 0.7);
@@ -1079,6 +1108,27 @@ void HostApp::draw_gba_handheld(const Handheld& h, const RectF& shell, bool powe
     // A and B on the right wing.
     Circle{at(W - 32, mid - 18), 20 * u}.draw(t.accent);
     Circle{at(W - 74, mid + 14), 20 * u}.draw(t.accent);
+    {
+        // The console's own markings: A and B on their buttons, L and R on the shoulders, SELECT
+        // (the upper pill) and START on theirs.
+        const ArtText art_text;
+        text_center(U"A", 18 * u / g_ui.u, at(W - 32, mid - 18), t.accent_ink);
+        text_center(U"B", 18 * u / g_ui.u, at(W - 74, mid + 14), t.accent_ink);
+        text_center(U"L", 11 * u / g_ui.u, at(76, -5), with_alpha(ColorF{1, 1, 1}, 0.8));
+        text_center(U"R", 11 * u / g_ui.u, at(W - 76, -5), with_alpha(ColorF{1, 1, 1}, 0.8));
+        text_center(tr(Str::LegendSelect), 7 * u / g_ui.u, at(50, mid + 62), with_alpha(ColorF{1, 1, 1}, 0.8));
+        text_center(tr(Str::LegendStart), 7 * u / g_ui.u, at(50, mid + 84), with_alpha(ColorF{1, 1, 1}, 0.8));
+        draw_control_light(at(W - 32, mid - 18), 20 * u, control_lit(h, app::Control::A));
+        draw_control_light(at(W - 74, mid + 14), 20 * u, control_lit(h, app::Control::B));
+        draw_control_light(rect(56, -12, 140, 16), 8 * u, control_lit(h, app::Control::L));
+        draw_control_light(rect(W - 56 - 140, -12, 140, 16), 8 * u, control_lit(h, app::Control::R));
+        draw_control_light(RectF{Arg::center = at(50, mid + 62), 40 * u, 12 * u}, 6 * u, control_lit(h, app::Control::Select));
+        draw_control_light(RectF{Arg::center = at(50, mid + 84), 40 * u, 12 * u}, 6 * u, control_lit(h, app::Control::Start));
+        draw_control_light(RectF{Arg::center = at(50, mid - 25), 26 * u, 25 * u}, 6 * u, control_lit(h, app::Control::Up));
+        draw_control_light(RectF{Arg::center = at(50, mid + 25), 26 * u, 25 * u}, 6 * u, control_lit(h, app::Control::Down));
+        draw_control_light(RectF{Arg::center = at(25, mid), 25 * u, 26 * u}, 6 * u, control_lit(h, app::Control::Left));
+        draw_control_light(RectF{Arg::center = at(75, mid), 25 * u, 26 * u}, 6 * u, control_lit(h, app::Control::Right));
+    }
     // Speaker holes under them.
     for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++) Circle{at(W - 70 + c * 16 + r * 6, mid + 62 + r * 16), 3.5 * u}.draw(hex(0x7F6E7866));
@@ -1144,6 +1194,24 @@ void HostApp::draw_mini_handheld(const Handheld& h, const RectF& shell, bool pow
     Circle{at(W - 120, 74), 19 * u}.draw(t.accent);
     Circle{at(W - 72, 50), 19 * u}.draw(t.accent);
     Circle{at(W - 34, 22), 13 * u}.draw(t.accent);
+    {
+        // The console's own markings: A, B and C on their buttons.
+        const ArtText art_text;
+        text_center(U"B", 17 * u / g_ui.u, at(W - 120, 74), t.accent_ink);
+        text_center(U"A", 17 * u / g_ui.u, at(W - 72, 50), t.accent_ink);
+        text_center(U"C", 12 * u / g_ui.u, at(W - 34, 22), t.accent_ink);
+        draw_control_light(at(W - 120, 74), 19 * u, control_lit(h, app::Control::B));
+        draw_control_light(at(W - 72, 50), 19 * u, control_lit(h, app::Control::A));
+        draw_control_light(at(W - 34, 22), 13 * u, control_lit(h, app::Control::C));
+        draw_control_light(RectF{Arg::center = top_at(W - 70, 0), 44 * u, 14 * u}, 5 * u, control_lit(h, app::Control::Power));
+        draw_control_light(RectF{Arg::center = at(72, 50 - 26), 26 * u, 26 * u}, 6 * u, control_lit(h, app::Control::Up));
+        draw_control_light(RectF{Arg::center = at(72, 50 + 26), 26 * u, 26 * u}, 6 * u, control_lit(h, app::Control::Down));
+        draw_control_light(RectF{Arg::center = at(72 - 26, 50), 26 * u, 26 * u}, 6 * u, control_lit(h, app::Control::Left));
+        draw_control_light(RectF{Arg::center = at(72 + 26, 50), 26 * u, 26 * u}, 6 * u, control_lit(h, app::Control::Right));
+        // The shake: the whole console lights faintly at its edge.
+        if (const double shake = control_lit(h, app::Control::Shake); shake > 0)
+            shell.rounded(r).drawFrame(std::max(2.0, 3 * u), times_alpha(t.focus, shake * 0.8));
+    }
 
     if (h.pad) draw_pad_badge(h, at(W / 2 - 40, 8), u * 0.6);
     draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
@@ -1505,6 +1573,11 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
     // With the first copy ended, the one left offers "another" (it would be the first again).
     if (second_copy_offered(h))
         out.push_back({MenuItem::SecondCopy, -1, 0, tr(next_copy_of(h.game) == 2 ? Str::CopyItem : Str::CopyItemAnother)});
+    // The legend in its card, when the band at the bottom has no room for it (keys and pad players
+    // have no pointer to hover with). Only with the legend chosen: Off shows no keys.
+    if (controls_shown() == app::ControlsShown::Legend && solo() != &h &&
+        (m_legend_card_kept == h.serial || (m_legend_hover_only && m_focus >= 0 && m_focus < (int)m_hh.size() && m_hh[m_focus].get() == &h)))
+        out.push_back({MenuItem::ControlsCard, -1, 0, tr(m_legend_card_kept == h.serial ? Str::ControlsCardHide : Str::ControlsCardShow)});
     out.push_back({MenuItem::Achievements, -1, 0, tr(Str::BcMenuItem)});
     out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
     return out;
@@ -1709,6 +1782,12 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         case MenuItem::SecondCopy:
             close_handheld_menu();
             open_second_copy(h, "its menu");
+            break;
+        case MenuItem::ControlsCard:
+            m_legend_card_kept = m_legend_card_kept == h.serial ? 0 : h.serial;
+            PV_LOG("controls card %s (its menu)", m_legend_card_kept ? "kept open" : "closed");
+            close_handheld_menu();
+            g_ui.play(Sfx::Tick);
             break;
         case MenuItem::Achievements:
             // The panel shows this game: it becomes the focused one (a fullscreen view goes back to the stage).
