@@ -7293,12 +7293,27 @@ private:
                 if (gba) game_picture(gba, "gamecube-gba-screen-before-restart");
                 Sleep(3000);
             }
-            const std::string l = wait_log_after(mark, "Game Boy Advance restart: its reset key sent", 15);
-            const size_t at = l.find("Game Boy Advance restart: its reset key sent");
+            // Dolphin takes its reset hotkey only from the window in front. This desktop nobody sees has no
+            // window in front, so there the app logs that it could not bring the Game Boy Advance forward and
+            // sends no key (as it must); the key itself is judged only with --real-desktop.
+            std::string l;
+            size_t at = std::string::npos;
+            for (const auto t2 = Clock::now(); at == std::string::npos;) {
+                require(seconds_since(t2) < 15, "host.log says nothing of the Game Boy Advance restart within 15 s");
+                Sleep(200);
+                l = text_of(paths.host_log());
+                at = l.find("Game Boy Advance restart: its reset key sent", mark);
+                if (at == std::string::npos) at = l.find("Game Boy Advance not restarted: ", mark);
+            }
             say("  %s", l.substr(at, l.find('\n', at) - at).c_str());
-            const bool sent = l.find("window in front: yes, keys sent: 2", at) != std::string::npos;
+            const bool sent = l.compare(at, 44, "Game Boy Advance restart: its reset key sent") == 0 &&
+                              l.find("window in front: yes, keys sent: 2", at) != std::string::npos;
             if (o.real_desktop) check(sent, "the reset key went to the Game Boy Advance window in front (press and release)");
-            else say("  NOT CHECKED: the reset key on the hidden desktop (%s)", sent ? "it says sent" : "not sent");
+            else {
+                check(sent || l.compare(at, 76, "Game Boy Advance not restarted: its window could not be brought to the front") == 0,
+                      "on the hidden desktop the restart was asked for and only the window in front was missing (host.log)");
+                say("  NOT CHECKED: the reset key on the hidden desktop (%s; --real-desktop presses it)", sent ? "it says sent" : "no window in front there");
+            }
             if (gba) {
                 Sleep(1500);
                 game_picture(gba, "gamecube-gba-screen-1s-after-restart");
