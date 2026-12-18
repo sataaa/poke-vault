@@ -74,6 +74,31 @@ std::string achievements_ini(const SessionConfig& c);
 // save folders. False with the reason.
 bool write_session(const SessionConfig& c, std::string* err);
 
+// The account in the session's RetroAchievements.ini while Dolphin runs. Dolphin reads its settings
+// once, as it starts, and signs in with the token it holds from then on: the file needs no token
+// once the game runs. Dolphin still writes the file back whenever it saves its settings (as it
+// closes, and seldom while it runs), each time with the token: every look after a change to the
+// file takes the account out again (the name and token lines, as scrub_config_text). A look at an
+// unchanged file reads nothing.
+class AccountWatch {
+public:
+    enum class Look {
+        Clean,     // the file holds no account (or is not there)
+        Scrubbed,  // it held the account and no longer does
+        Failed,    // it holds the account and could not be rewritten: tried again at the next look
+    };
+    explicit AccountWatch(fs::path user) : m_file(achievements_file(user)) {}
+    Look look(std::string* err = nullptr);
+    int scrubs() const { return m_scrubs; }
+
+private:
+    fs::path m_file;
+    bool m_seen = false; // m_time and m_size are the file as last seen without the account
+    fs::file_time_type m_time{};
+    uintmax_t m_size = 0;
+    int m_scrubs = 0;
+};
+
 // Qt's saved window geometry (QWidget::saveGeometry, version 3) for a window whose client area
 // is `client`, as a Qt.ini value ("@ByteArray(...)").
 std::string qt_geometry(const Rect& client, int caption, int screen_width);

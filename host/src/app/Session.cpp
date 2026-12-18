@@ -8,6 +8,7 @@
 #include <cassert>
 #include <chrono>
 #include <fstream>
+#include <optional>
 #include <set>
 
 #include "../platform/Fs.hpp"
@@ -906,8 +907,11 @@ void Session::runtime_worker() {
 // the player's BIOS; Dolphin started minimised with the disc read in place; its windows over the TV
 // and the Game Boy Advance screen once the game runs; at the end WM_CLOSE (Dolphin writes the memory
 // card and the Game Boy Advance save as it stops), then both saves are stored together, or set
-// aside. The account goes only into the session's RetroAchievements.ini and leaves it after Dolphin
-// has ended (Dolphin rewrites that file itself while it runs).
+// aside. The account goes only into the session's RetroAchievements.ini. Dolphin reads it once, as
+// it starts, so it leaves the file as soon as the game runs; Dolphin writes the file back with the
+// account whenever it saves its settings, so it is taken out again after each such write, and once
+// more after Dolphin has ended (with any log). A killed app takes Dolphin with it (its job), and the
+// next start scrubs what was left.
 void Session::dolphin_worker() {
     const InstalledGame& g = m_settings.game;
     const RuntimeGame& rt = *m_settings.runtime;
@@ -1160,10 +1164,26 @@ void Session::dolphin_worker() {
         ran = true;
         m_phase = SessionPhase::Running;
         PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
+        // Dolphin has read its settings: the account leaves them, and again after each write of them.
+        std::optional<dolphin::AccountWatch> account_watch;
+        if (!token.empty()) account_watch.emplace(cfg.user);
+        bool watch_failed = false;
+        auto watch_account = [&] {
+            if (!account_watch) return;
+            std::string watch_err;
+            const dolphin::AccountWatch::Look look = account_watch->look(&watch_err);
+            if (look == dolphin::AccountWatch::Look::Scrubbed)
+                PV_LOG("[%s] session config scrubbed%s", instance.c_str(), account_watch->scrubs() > 1 ? " again (Dolphin wrote it back)" : "");
+            if (look == dolphin::AccountWatch::Look::Failed && !watch_failed)
+                PV_LOG("[%s] session config not scrubbed yet (%s): tried again", instance.c_str(), watch_err.c_str());
+            watch_failed = look == dolphin::AccountWatch::Look::Failed;
+        };
+        watch_account();
         // 4. Running: Dolphin ending by itself is the player closing it (exit code 0) or a crash.
         for (;;) {
             HANDLE hs[2] = {m_impl->turn_off_event, dp->process()};
             const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 100);
+            watch_account();
             if (r == WAIT_OBJECT_0 || m_turn_off) break;
             if (r == WAIT_OBJECT_0 + 1 || dp->process_exited()) {
                 code = dp->exit_code();

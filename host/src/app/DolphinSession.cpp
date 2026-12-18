@@ -6,6 +6,7 @@
 #include <set>
 
 #include "../platform/Fs.hpp"
+#include "Achievements.hpp"
 #include "SaveLibrary.hpp"
 #include "../platform/Sha256.hpp"
 
@@ -302,6 +303,42 @@ bool write_session(const SessionConfig& c, std::string* err) {
     for (const auto& [name, text] : files)
         if (!platform::write_text_atomic(config_dir(c.user) / name, text, err)) return false;
     return true;
+}
+
+AccountWatch::Look AccountWatch::look(std::string* err) {
+    std::error_code ec;
+    const fs::file_time_type time = fs::last_write_time(m_file, ec);
+    if (ec) {
+        m_seen = false;
+        return Look::Clean; // not there (Dolphin may be between writing and renaming it): nothing in it
+    }
+    const uintmax_t size = fs::file_size(m_file, ec);
+    if (!ec && m_seen && time == m_time && size == m_size) return Look::Clean;
+    bool read = false;
+    const std::vector<uint8_t> bytes = platform::read_bytes(m_file, &read);
+    if (!read) {
+        m_seen = false;
+        if (err) *err = path_utf8(m_file) + ": cannot be read";
+        return Look::Failed;
+    }
+    std::string text(bytes.begin(), bytes.end());
+    Look out = Look::Clean;
+    if (cheevos::config_holds_account(text)) {
+        std::string werr;
+        if (!platform::write_text_atomic(m_file, cheevos::scrub_config_text(text), &werr)) {
+            cheevos::wipe(text);
+            m_seen = false;
+            if (err) *err = path_utf8(m_file) + ": " + werr;
+            return Look::Failed;
+        }
+        m_scrubs++;
+        out = Look::Scrubbed;
+    }
+    cheevos::wipe(text);
+    m_time = fs::last_write_time(m_file, ec);
+    m_size = ec ? 0 : fs::file_size(m_file, ec);
+    m_seen = !ec;
+    return out;
 }
 
 std::string gci_game_code(const std::vector<uint8_t>& gci) { return gci.size() < 64 ? std::string() : std::string((const char*)gci.data(), 4); }

@@ -520,6 +520,44 @@ inline void test_dolphin_account() {
     CHECK(!app::cheevos::config_holds_account(after));
 }
 
+// While Dolphin runs: the account leaves its RetroAchievements.ini at the first look, and again
+// after each write of the file (Dolphin saving its settings); an unchanged file is not rewritten.
+inline void test_dolphin_account_watch() {
+    g_test = "dolphin account watch";
+    using namespace app::dolphin;
+    SessionConfig c = sample_config(false);
+    c.account = app::SessionAccount{"Ash", "MadeUpToken77", false, false};
+    c.user = fresh_dir("dolphin-account-watch") / "User";
+    std::string err;
+    CHECK(write_session(c, &err));
+    const fs::path file = achievements_file(c.user);
+    AccountWatch watch(c.user);
+    CHECK(watch.look(&err) == AccountWatch::Look::Scrubbed && watch.scrubs() == 1);
+    std::string after = platform::read_text(file);
+    CHECK(after.find("MadeUpToken77") == std::string::npos && after.find("Ash") == std::string::npos);
+    CHECK(has_line(after, "Enabled = True") && has_line(after, "HardcoreEnabled = False"));
+    // Unchanged: nothing to do.
+    CHECK(watch.look(&err) == AccountWatch::Look::Clean && watch.scrubs() == 1);
+    // Dolphin saves its settings, the token in them again (its own spacing): out again.
+    CHECK(platform::write_text_atomic(file, "[Achievements]\nEnabled = True\nUsername = Ash\nApiToken = MadeUpToken77\nSpectatorEnabled = False\n", &err));
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(2)); // a coarse clock still sees the write
+    CHECK(watch.look(&err) == AccountWatch::Look::Scrubbed && watch.scrubs() == 2);
+    after = platform::read_text(file);
+    CHECK(after.find("MadeUpToken77") == std::string::npos && has_line(after, "SpectatorEnabled = False"));
+    // A write without the account (signed out, or a failed sign-in: Dolphin empties the token) is left as it is.
+    CHECK(platform::write_text_atomic(file, "[Achievements]\nEnabled = True\nApiToken = \n", &err));
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(4));
+    CHECK(watch.look(&err) == AccountWatch::Look::Clean && watch.scrubs() == 2);
+    CHECK(has_line(platform::read_text(file), "ApiToken = "));
+    // The file gone for a moment (Dolphin between its temporary file and the rename): nothing in it.
+    fs::remove(file);
+    CHECK(watch.look(&err) == AccountWatch::Look::Clean);
+    // Dolphin's temporary copy left by a killed run is a config too: the scrub after the run takes it.
+    CHECK(platform::write_text_atomic(fs::path(file).concat(".xxx"), "[Achievements]\nApiToken = MadeUpToken77\n", &err));
+    CHECK(app::cheevos::scrub_session_dir(c.user.parent_path(), "", false, &err));
+    CHECK(platform::read_text(fs::path(file).concat(".xxx")).find("MadeUpToken77") == std::string::npos);
+}
+
 inline void test_memory_card_files() {
     g_test = "memory card files";
     using namespace app::dolphin;
