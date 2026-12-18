@@ -343,7 +343,9 @@ void HostApp::focus_game_or_host() {
     st.focused_foreground = window && (window == foreground || (gba && gba == foreground));
     st.keyboard = keyboard;
     st.covered = game_windows_covered();
-    st.window_shown = window && h->session->window_shown();
+    // While the fullscreen view's picture moves, the game's window waits unseen where the view ends;
+    // it takes the keys at once all the same, so none goes astray meanwhile.
+    st.window_shown = window && (h->session->window_shown() || (solo_flying() && m_solo_mo.serial == h->serial && h->have_frame));
     st.pending = h && m_pending_game_focus == h->serial;
     if (st.focused_foreground && st.pending) m_pending_game_focus = 0, st.pending = false;
     // Not while a button is held over the host (a press or a drag of its own).
@@ -823,6 +825,7 @@ void HostApp::run_frame() {
     draw_badge_case();
     g_ui.mouse_consumed = modal || m_dex_open || m_dex_k > 0;
     draw_badge_case_tab();
+    draw_solo_fly(); // the fullscreen view's picture going back onto its handheld, over the stage and its tabs
     // The hint bar starts right of the achievements tab while it shows.
     g_ui.hint_left = bc_tab_shown() && m_bc_k <= 0 ? bc_tab_rect().x + bc_tab_rect().w + px(16) : -1;
 

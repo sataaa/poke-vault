@@ -350,6 +350,15 @@ private:
     void leave_solo(const char* why);         // back to the stage as it was
     void update_solo();                       // the view follows the focus, or ends (app::solo_after)
     void draw_solo(Handheld& h);
+    enum class SoloMotion { None, Enter, Leave, Switch }; // the fullscreen view's motion (m_solo_mo)
+    app::SoloSystem solo_system(const Handheld& h) const; // which picture the view shows (app::solo_picture)
+    RectF solo_rect(const Handheld& h) const;     // where the view puts the game's picture on this page
+    void begin_solo_motion(SoloMotion kind, const Handheld& h, uint64 old_serial = 0);
+    void end_solo_motion(const char* how);
+    static const char* solo_motion_name(SoloMotion kind);
+    void draw_solo_fly();                         // the picture shrinking back onto its handheld (after leaving)
+    bool solo_flying() const { return m_solo_mo.kind != SoloMotion::None; }
+    bool solo_hides_screen(const Handheld& h) const; // its handheld's screen is left empty while its picture flies onto it
     void set_fullscreen_whole(bool whole, const char* why); // Settings' Fullscreen picture: Whole-number or Fit
     void set_sgb_border(bool shown, const char* why);       // Settings' Super Game Boy border: Show or Hide
     std::string m_bios_note_logged;                         // what host.log last said of the BIOS row's note (checks)
@@ -993,6 +1002,21 @@ private:
     uint64 m_solo_serial = 0;    // the handheld shown alone, 0: none
     bool m_solo_made_full = false; // the view turned the window fullscreen (and turns it back)
     double m_solo_t = 0;         // seconds since the view opened (its hint fades)
+    // The view's motion (motion::solo_fly, solo_switch): its picture grows in from its handheld's
+    // screen, shrinks back onto it, or cross-fades to another game's; game windows wait meanwhile.
+    struct SoloMove {
+        SoloMotion kind = SoloMotion::None;
+        uint64 serial = 0;     // the game whose picture moves (on a switch: the new one)
+        uint64 old_serial = 0; // on a switch: the game shown before
+        double t = 0;          // seconds since it began
+        motion::Box from;      // where the picture starts, on a page of `from_page` (motion::box_on_page: a resize keeps it)
+        Vec2 from_page{0, 0};
+        motion::Box drawn;     // where it was last drawn, on a page of `drawn_page` (a motion that turns back starts there)
+        Vec2 drawn_page{0, 0};
+        bool have_drawn = false;
+        int frames = 0;        // frames drawn so far (the checks' log)
+    } m_solo_mo;
+    Vec2 m_last_page{0, 0}; // the page size the last frame was laid out for (with Handheld::last_screen)
     bool m_solo_press = false;   // a press on the black around the picture, menu closed
     bool m_solo_logged = false;  // host.log has the view's way-back hint
     bool m_solo_picture_logged = false; // host.log has where the picture is (again after the setting changes)

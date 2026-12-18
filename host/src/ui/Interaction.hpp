@@ -104,6 +104,55 @@ inline PageBlend page_blend(double t, int dir, bool animations) {
     return b;
 }
 
+// One game fullscreen: on enter its picture grows from its handheld's screen to the fullscreen
+// picture, on leave it shrinks back onto the screen (kSoloMove, eased in and out); a switch to
+// another game cross-fades the two pictures (kSoloSwitch). The game's own window shows only once it
+// is over. Cuts with Animations off, and when either end has no size (nowhere to grow from).
+inline constexpr double kSoloMove = kDevice;   // 0.200
+inline constexpr double kSoloSwitch = kStep;   // 0.180
+struct Box {
+    double x = 0, y = 0, w = 0, h = 0;
+};
+struct SoloFly {
+    bool active = false; // false: over, the picture at `to` (its window may show)
+    Box rect;            // where the picture is drawn now
+    double k = 1;        // eased progress, 0 at `from`, 1 at `to`
+};
+inline SoloFly solo_fly(const Box& from, const Box& to, double t, bool animations) {
+    SoloFly f;
+    f.rect = to;
+    const double d = move_time(kSoloMove, animations);
+    if (d <= 0 || t >= d || from.w <= 0 || from.h <= 0 || to.w <= 0 || to.h <= 0) return f;
+    f.active = true;
+    f.k = ease_in_out(t / d);
+    f.rect = Box{from.x + (to.x - from.x) * f.k, from.y + (to.y - from.y) * f.k, from.w + (to.w - from.w) * f.k,
+                 from.h + (to.h - from.h) * f.k};
+    return f;
+}
+// The switch: the new game's picture fades in over the old one's. Where both pictures take the same
+// place the old one stays whole beneath (no dip in brightness, as page_blend); else it fades out.
+struct SoloSwitch {
+    bool active = false; // false: only the new picture, its window may show
+    double new_alpha = 1, old_alpha = 0;
+};
+inline SoloSwitch solo_switch(double t, bool animations, bool same_place) {
+    SoloSwitch s;
+    const double d = move_time(kSoloSwitch, animations);
+    if (d <= 0 || t >= d) return s;
+    s.active = true;
+    s.new_alpha = ease_in_out(t / d);
+    s.old_alpha = same_place ? 1.0 : 1 - s.new_alpha;
+    return s;
+}
+// A picture's place on a page that changed size meanwhile (the window went fullscreen, or back): its
+// centre keeps its place in the page, its size grows or shrinks by one factor (its shape stays).
+inline Box box_on_page(const Box& b, double from_w, double from_h, double to_w, double to_h) {
+    if (from_w <= 0 || from_h <= 0) return {};
+    const double sx = to_w / from_w, sy = to_h / from_h, k = std::min(sx, sy);
+    const double cx = (b.x + b.w / 2) * sx, cy = (b.y + b.h / 2) * sy, w = b.w * k, h = b.h * k;
+    return Box{cx - w / 2, cy - h / 2, w, h};
+}
+
 } // namespace pv::ui::motion
 
 namespace pv::ui::ix {

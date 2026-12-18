@@ -892,8 +892,9 @@ void HostApp::place_game_windows() {
         Handheld& h = *hp;
         if (!h.session) continue;
         const RectF& r = h.screen;
+        // Not while the fullscreen view's picture moves: the still is drawn where the motion has it.
         const bool visible = !covered && r.w > 0 && h.screen_open && h.settled && h.off_t < 0 &&
-                             !h.session->turn_off_requested() && m_opts.ui_step <= 0;
+                             !h.session->turn_off_requested() && m_opts.ui_step <= 0 && !solo_flying();
         // Its screen drawn under the host's own layer (a menu, a dialog, the Pokédex): the still there
         // follows the game. Not while it saves to turn off or starts again (the game is not there), nor
         // in the checks' fixed-step pictures.
@@ -910,6 +911,15 @@ void HostApp::place_game_windows() {
         h.last_gba_screen = h.gba_screen;
         h.screen = RectF{0, 0, 0, 0};
         h.gba_screen = RectF{0, 0, 0, 0};
+    }
+    m_last_page = Vec2{page_w(), page_h()};
+    // The fullscreen view's motion goes on (it ends where it is drawn; at the latest here).
+    // A frame at most a 30th of a second on: the frame that turns the window fullscreen, or back,
+    // takes long, and the motion would skip half its way.
+    if (solo_flying()) {
+        m_solo_mo.t += std::min(g_ui.dt, 1.0 / 30);
+        m_solo_mo.frames++;
+        if (m_solo_mo.t > std::max(motion::kSoloMove, motion::kSoloSwitch) + 1.0) end_solo_motion("not drawn");
     }
 }
 
@@ -1373,7 +1383,7 @@ void HostApp::draw_handheld_screen(const Handheld& h, const RectF& scr, double h
     if (!powered || open <= 0) return;
     const double oh = std::max(scr.h * ease_out(open), 2.0 * hs);
     const RectF band{scr.x, scr.center().y - oh / 2, scr.w, oh};
-    if (h.have_frame) {
+    if (h.have_frame && !solo_hides_screen(h)) {
         const Rect old = Graphics2D::GetScissorRect();
         const ScopedRenderStates2D rs{SamplerState::ClampNearest, RasterizerState::SolidCullNoneScissor};
         Graphics2D::SetScissorRect(band.asRect());
@@ -1478,6 +1488,102 @@ int HostApp::solo_index() const {
     return -1;
 }
 
+namespace {
+motion::Box box_of(const RectF& r) { return {r.x, r.y, r.w, r.h}; }
+RectF rect_of(const motion::Box& b) { return RectF{b.x, b.y, b.w, b.h}; }
+// Where the motion's start is on this page (the window may change size between the two ends).
+motion::Box on_page(const motion::Box& b, const Vec2& was, const RectF& page) { return motion::box_on_page(b, was.x, was.y, page.w, page.h); }
+} // namespace
+
+app::SoloSystem HostApp::solo_system(const Handheld& h) const {
+    // The picture's own size (the Game Boy's 160x144, the Super Game Boy's 256x224 with its border,
+    // the Game Boy Advance's 240x160, the Nintendo 64's 320x240, the GameCube's 4:3), at a whole
+    // multiple or as large as fits (Settings' Fullscreen picture).
+    const bool n64 = is_n64(h.game), gba = game_is_gba(h.game);
+    const bool gc = h.game >= 0 && m_games[h.game].game.gamecube();
+    const bool mini = h.game >= 0 && m_games[h.game].game.mini();
+    const bool ds = h.game >= 0 && m_games[h.game].game.ds();
+    return ds     ? (h.ds_shape == app::ScreenShape::DsSide ? app::SoloSystem::DsSide : app::SoloSystem::DsStacked)
+           : gc   ? app::SoloSystem::GameCube
+           : n64  ? app::SoloSystem::Nintendo64
+           : gba  ? app::SoloSystem::GameBoyAdvance
+           : mini ? app::SoloSystem::PokemonMini
+           : h.sgb && h.sgb_border ? app::SoloSystem::SuperGameBoy
+                                   : app::SoloSystem::GameBoy;
+}
+
+RectF HostApp::solo_rect(const Handheld& h) const {
+    const RectF page = page_rect();
+    const app::ScreenRect f = app::solo_picture(solo_system(h), m_cfg.fullscreen_whole, page.w, page.h).rect;
+    return RectF{f.x, f.y, f.w, f.h};
+}
+
+// The view's motion begins: from where its picture is now (where a motion still under way last drew
+// it, else its screen as last laid out). Nothing with Animations off: the view cuts, as before.
+void HostApp::begin_solo_motion(SoloMotion kind, const Handheld& h, uint64 old_serial) {
+    if (!g_ui.animations || m_last_page.x <= 0 || m_last_page.y <= 0) {
+        end_solo_motion("cut");
+        return;
+    }
+    SoloMove m;
+    m.kind = kind;
+    m.serial = h.serial;
+    m.old_serial = old_serial;
+    const bool turns_back = m_solo_mo.kind != SoloMotion::None && m_solo_mo.have_drawn && m_solo_mo.serial == h.serial;
+    if (turns_back) m.from = m_solo_mo.drawn, m.from_page = m_solo_mo.drawn_page;
+    else m.from = box_of(h.last_screen), m.from_page = m_last_page;
+    if (m_solo_mo.kind != SoloMotion::None) end_solo_motion("replaced");
+    m_solo_mo = m;
+    if (m_opts.data_dir)
+        PV_LOG("game fullscreen motion: %s%s, from %.0f,%.0f,%.0fx%.0f on a %.0fx%.0f page", solo_motion_name(kind),
+               turns_back ? " (from where the motion before left it)" : kind == SoloMotion::Switch ? " (a cross-fade)" : "", m.from.x,
+               m.from.y, m.from.w, m.from.h, m.from_page.x, m.from_page.y);
+}
+
+const char* HostApp::solo_motion_name(SoloMotion kind) {
+    return kind == SoloMotion::Enter ? "enter" : kind == SoloMotion::Leave ? "leave" : kind == SoloMotion::Switch ? "switch" : "none";
+}
+
+// The motion ends: the game windows may show again (place_game_windows).
+void HostApp::end_solo_motion(const char* how) {
+    if (m_solo_mo.kind != SoloMotion::None && m_opts.data_dir)
+        PV_LOG("game fullscreen motion: %s %s after %d frame(s), %.0f ms", solo_motion_name(m_solo_mo.kind), how, m_solo_mo.frames,
+               m_solo_mo.t * 1000);
+    m_solo_mo = {};
+}
+
+bool HostApp::solo_hides_screen(const Handheld& h) const {
+    return m_solo_mo.kind == SoloMotion::Leave && m_solo_mo.serial == h.serial;
+}
+
+// Back on the stage: the game's picture shrinks from where the view had it onto its handheld's
+// screen while the black around it fades; over the stage, the top row and the dock.
+void HostApp::draw_solo_fly() {
+    if (m_solo_mo.kind != SoloMotion::Leave) return;
+    Handheld* h = handheld_by_serial(m_solo_mo.serial);
+    if (!h || solo() || m_tab != Tab::Library || !running() || !h->have_frame || h->screen.w <= 0) {
+        end_solo_motion("the stage is not shown");
+        return;
+    }
+    const RectF page = page_rect();
+    const motion::SoloFly f = motion::solo_fly(on_page(m_solo_mo.from, m_solo_mo.from_page, page), box_of(h->screen), m_solo_mo.t,
+                                               g_ui.animations);
+    const ScopedRenderStates2D rs{is_n64(h->game) ? SamplerState::ClampLinear : SamplerState::ClampNearest};
+    if (!f.active) {
+        // Its screen was left empty for it this frame: the picture lands there (its window shows
+        // from the next frames, or its screen draws it again).
+        h->tex.resized(h->screen.w, h->screen.h).draw(h->screen.pos);
+        end_solo_motion("done");
+        return;
+    }
+    page.draw(ColorF{0, 0, 0, 1 - f.k});
+    const RectF r = rect_of(f.rect);
+    h->tex.resized(r.w, r.h).draw(r.pos);
+    m_solo_mo.drawn = f.rect;
+    m_solo_mo.drawn_page = Vec2{page.w, page.h};
+    m_solo_mo.have_drawn = true;
+}
+
 // The window goes fullscreen as F11 makes it (unless it already is), the game keeps the keys and
 // the sound, and the page shows only its picture.
 void HostApp::enter_solo(Handheld& h) {
@@ -1490,6 +1596,7 @@ void HostApp::enter_solo(Handheld& h) {
                h.session ? h.session->instance_id().c_str() : "?");
         return;
     }
+    const uint64 before = m_solo_serial;
     if (!m_solo_serial) {
         m_solo_made_full = false;
         if (!Window::GetState().fullscreen) {
@@ -1502,6 +1609,8 @@ void HostApp::enter_solo(Handheld& h) {
         }
     }
     m_solo_serial = h.serial;
+    if (!before) begin_solo_motion(SoloMotion::Enter, h);
+    else if (before != h.serial) begin_solo_motion(SoloMotion::Switch, h, before);
     m_solo_t = 0;
     m_solo_press = false;
     m_solo_logged = false;
@@ -1520,6 +1629,9 @@ void HostApp::enter_solo(Handheld& h) {
 void HostApp::leave_solo(const char* why) {
     if (!m_solo_serial) return;
     Handheld* h = solo();
+    // Its picture shrinks back onto its handheld (only a game still there).
+    if (h && h->live()) begin_solo_motion(SoloMotion::Leave, *h);
+    else end_solo_motion("the game is not there");
     m_solo_serial = 0;
     m_solo_press = false;
     close_handheld_menu();
@@ -1548,6 +1660,7 @@ void HostApp::update_solo() {
         return;
     }
     if (m_hh[next]->serial != m_solo_serial) {
+        begin_solo_motion(SoloMotion::Switch, *m_hh[next], m_solo_serial);
         m_solo_serial = m_hh[next]->serial;
         m_solo_logged = false;
         m_solo_picture_logged = false;
@@ -1564,20 +1677,9 @@ void HostApp::update_solo() {
 void HostApp::draw_solo(Handheld& h) {
     const RectF page = page_rect();
     page.draw(ColorF{0, 0, 0});
-    // The picture's own size (the Game Boy's 160x144, the Super Game Boy's 256x224 with its border,
-    // the Game Boy Advance's 240x160, the Nintendo 64's 320x240, the GameCube's 4:3), at a whole
-    // multiple or as large as fits (Settings' Fullscreen picture).
-    const bool n64 = is_n64(h.game), gba = game_is_gba(h.game);
+    const bool n64 = is_n64(h.game);
     const bool gc = h.game >= 0 && m_games[h.game].game.gamecube();
-    const bool mini = h.game >= 0 && m_games[h.game].game.mini();
-    const bool ds = h.game >= 0 && m_games[h.game].game.ds();
-    const app::SoloSystem system = ds    ? (h.ds_shape == app::ScreenShape::DsSide ? app::SoloSystem::DsSide : app::SoloSystem::DsStacked)
-                                   : gc  ? app::SoloSystem::GameCube
-                                   : n64 ? app::SoloSystem::Nintendo64
-                                   : gba ? app::SoloSystem::GameBoyAdvance
-                                   : mini ? app::SoloSystem::PokemonMini
-                                   : h.sgb && h.sgb_border ? app::SoloSystem::SuperGameBoy
-                                           : app::SoloSystem::GameBoy;
+    const app::SoloSystem system = solo_system(h);
     const app::SoloPicture pic = app::solo_picture(system, m_cfg.fullscreen_whole, page.w, page.h);
     const app::ScreenRect f = pic.rect;
     const RectF scr{f.x, f.y, f.w, f.h};
@@ -1585,10 +1687,39 @@ void HostApp::draw_solo(Handheld& h) {
     h.screen = scr;
     h.screen_open = h.play_t >= g_ui.dur(kSeat) && (!g_ui.animations || h.play_t >= kSeat + kPowerOn);
     h.settled = true;
-    // Its last picture, for while something is drawn over it (its menu) or its window is not there yet.
+    // Its last picture, for while something is drawn over it (its menu) or its window is not there
+    // yet; while the view grows in from the handheld's screen, or fades in over the game shown
+    // before, the picture where the motion has it (the window waits, see place_game_windows).
+    RectF shown = scr;
+    double alpha = 1;
+    if (m_solo_mo.kind == SoloMotion::Enter && m_solo_mo.serial == h.serial) {
+        const motion::SoloFly f = motion::solo_fly(on_page(m_solo_mo.from, m_solo_mo.from_page, page), box_of(scr), m_solo_mo.t, g_ui.animations);
+        if (f.active) shown = rect_of(f.rect);
+        else end_solo_motion("done");
+    } else if (m_solo_mo.kind == SoloMotion::Switch && m_solo_mo.serial == h.serial) {
+        const Handheld* old = handheld_by_serial(m_solo_mo.old_serial);
+        const RectF o = old ? solo_rect(*old) : RectF{0, 0, 0, 0};
+        const motion::SoloSwitch sw = motion::solo_switch(m_solo_mo.t, g_ui.animations, o == scr);
+        if (sw.active) {
+            alpha = sw.new_alpha;
+            if (old && old->have_frame) {
+                const ScopedRenderStates2D rs{is_n64(old->game) ? SamplerState::ClampLinear : SamplerState::ClampNearest};
+                old->tex.resized(o.w, o.h).draw(o.pos, ColorF{1, sw.old_alpha});
+            }
+        } else {
+            end_solo_motion("done");
+        }
+    } else if (m_solo_mo.kind != SoloMotion::None) {
+        end_solo_motion("replaced"); // a motion of another game, or the leave of this one: it is shown here now
+    }
+    if (solo_flying()) {
+        m_solo_mo.drawn = box_of(shown);
+        m_solo_mo.drawn_page = Vec2{page.w, page.h};
+        m_solo_mo.have_drawn = true;
+    }
     if (h.have_frame) {
         const ScopedRenderStates2D rs{n64 ? SamplerState::ClampLinear : SamplerState::ClampNearest};
-        h.tex.resized(scr.w, scr.h).draw(scr.pos);
+        h.tex.resized(shown.w, shown.h).draw(shown.pos, ColorF{1, alpha});
     }
     // A GameCube game's Game Boy Advance in port 2: its screen in a corner of the page, where its
     // own window shows (above the TV's; a click on it gives it the keys).

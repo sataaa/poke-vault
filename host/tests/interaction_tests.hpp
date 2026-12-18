@@ -235,4 +235,70 @@ inline void test_page_blend() {
     CHECK(!m::page_blend(-1, 1, true).active); // no change running
 }
 
+// One game fullscreen: the picture grows from the handheld's screen to the fullscreen picture in
+// 200 ms (shrinking back is the same the other way), eased in and out, always between the two; a
+// switch cross-fades in 180 ms. Cuts with Animations off and when an end has no size.
+inline void test_solo_motion() {
+    const m::Box screen{100, 200, 160, 144}, full{320, 0, 1280, 1152};
+    CHECK(m::kSoloMove == 0.200 && m::kSoloSwitch == 0.180);
+    const m::SoloFly start = m::solo_fly(screen, full, 0, true);
+    CHECK(start.active && start.k == 0 && start.rect.x == 100 && start.rect.y == 200 && start.rect.w == 160 && start.rect.h == 144);
+    const m::SoloFly mid = m::solo_fly(screen, full, 0.1, true);
+    CHECK(mid.active && std::abs(mid.k - 0.5) < 1e-9);
+    CHECK(std::abs(mid.rect.x - 210) < 1e-9 && std::abs(mid.rect.y - 100) < 1e-9 && std::abs(mid.rect.w - 720) < 1e-9 &&
+          std::abs(mid.rect.h - 648) < 1e-9);
+    // Eased: slow at both ends, never past either end, every step further on.
+    CHECK(m::solo_fly(screen, full, 0.02, true).k < 0.1 && m::solo_fly(screen, full, 0.18, true).k > 0.9);
+    double last = -1;
+    for (double t = 0; t < 0.2; t += 0.01) {
+        const m::SoloFly f = m::solo_fly(screen, full, t, true);
+        CHECK(f.active && f.k >= last && f.k >= 0 && f.k <= 1);
+        CHECK(f.rect.w >= screen.w && f.rect.w <= full.w && f.rect.x >= screen.x && f.rect.x <= full.x);
+        last = f.k;
+    }
+    // Shrinking back: from the fullscreen picture onto the screen.
+    const m::SoloFly back = m::solo_fly(full, screen, 0.1, true);
+    CHECK(back.active && std::abs(back.rect.w - 720) < 1e-9);
+    // Over: at the end place, no longer active (the game's own window shows).
+    for (double t : {0.2, 0.25, 5.0}) {
+        const m::SoloFly f = m::solo_fly(screen, full, t, true);
+        CHECK(!f.active && f.k == 1 && f.rect.x == full.x && f.rect.y == full.y && f.rect.w == full.w && f.rect.h == full.h);
+    }
+    // Animations off: a cut at once, at the end place.
+    for (double t : {0.0, 0.05, 0.1, 0.19}) {
+        const m::SoloFly f = m::solo_fly(screen, full, t, false);
+        CHECK(!f.active && f.rect.x == full.x && f.rect.w == full.w);
+        for (bool same : {true, false})
+            CHECK(!m::solo_switch(t, false, same).active && m::solo_switch(t, false, same).new_alpha == 1 &&
+                  m::solo_switch(t, false, same).old_alpha == 0);
+    }
+    // Nowhere to grow from (the handheld was not drawn), or nowhere to go: a cut.
+    CHECK(!m::solo_fly(m::Box{}, full, 0.1, true).active);
+    CHECK(!m::solo_fly(m::Box{10, 10, 0, 144}, full, 0.1, true).active);
+    CHECK(!m::solo_fly(screen, m::Box{}, 0.1, true).active);
+    // The switch: the new picture fades in over the old one; the old one fades out unless it is in
+    // the same place (then it stays whole beneath: no dip in brightness).
+    const m::SoloSwitch s0 = m::solo_switch(0, true, false), s1 = m::solo_switch(0.09, true, false), s2 = m::solo_switch(0.18, true, false);
+    CHECK(s0.active && s0.new_alpha == 0 && s0.old_alpha == 1);
+    CHECK(s1.active && std::abs(s1.new_alpha - 0.5) < 1e-9 && std::abs(s1.new_alpha + s1.old_alpha - 1) < 1e-9);
+    CHECK(!s2.active && s2.new_alpha == 1 && s2.old_alpha == 0);
+    const m::SoloSwitch same = m::solo_switch(0.09, true, true);
+    CHECK(same.active && std::abs(same.new_alpha - 0.5) < 1e-9 && same.old_alpha == 1);
+    CHECK(!m::solo_switch(0.18, true, true).active && m::solo_switch(0.18, true, true).old_alpha == 0);
+    // A picture laid out on a 1280x720 page, shown on a 1920x1080 one: its centre at the same place
+    // in the page, its size by one factor.
+    const m::Box b{100, 200, 512, 448};
+    const m::Box big = m::box_on_page(b, 1280, 720, 1920, 1080);
+    CHECK(std::abs(big.w - 768) < 1e-9 && std::abs(big.h - 672) < 1e-9);
+    CHECK(std::abs(big.x + big.w / 2 - 356 * 1.5) < 1e-9 && std::abs(big.y + big.h / 2 - 424 * 1.5) < 1e-9);
+    // A page of another shape: the size by the smaller factor, so the picture keeps its shape.
+    const m::Box wide = m::box_on_page(b, 1280, 720, 1920, 720);
+    CHECK(std::abs(wide.w - 512) < 1e-9 && std::abs(wide.h - 448) < 1e-9 && std::abs(wide.w / wide.h - 512.0 / 448) < 1e-9);
+    CHECK(std::abs(wide.x + wide.w / 2 - 356 * 1.5) < 1e-9 && std::abs(wide.y + wide.h / 2 - 424) < 1e-9);
+    // The same page: the same place. No page: nothing.
+    const m::Box same_page = m::box_on_page(b, 1280, 720, 1280, 720);
+    CHECK(same_page.x == 100 && same_page.y == 200 && same_page.w == 512 && same_page.h == 448);
+    CHECK(m::box_on_page(b, 0, 720, 1920, 1080).w == 0);
+}
+
 } // namespace interaction_tests
