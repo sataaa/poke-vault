@@ -34,4 +34,16 @@ bool row_fits(const std::vector<double>& widths, double room, double gap);
 // narrower than the next widest), so a short chip keeps its whole label.
 std::vector<double> fit_widths(const std::vector<double>& wanted, double room, double gap);
 
+// A cart's name on its label, `width` wide at text `size`, in `room`: as it is when it fits; else its
+// letters narrower (squeeze, down to kLabelSqueeze); then, where even that is too wide, smaller,
+// down to `tight` (never larger than `size`); past that it ends in "…" (cut). The width is taken
+// to grow with the size.
+constexpr double kLabelSqueeze = 0.6;
+struct LabelFit {
+    double size = 0;
+    double squeeze = 1;
+    bool cut = false;
+};
+LabelFit fit_label(double width, double size, double room, double tight);
+
 } // namespace pv::app::page

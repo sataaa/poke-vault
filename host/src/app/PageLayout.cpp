@@ -30,6 +30,18 @@ bool row_fits(const std::vector<double>& widths, double room, double gap) {
     return sum <= room + 1e-6;
 }
 
+LabelFit fit_label(double width, double size, double room, double tight) {
+    LabelFit f{size, 1.0, false};
+    if (width <= room || width <= 0 || size <= 0) return f;
+    if (width * kLabelSqueeze > room) {
+        f.size = std::max(std::min(size, tight), size * room / (width * kLabelSqueeze));
+        width *= f.size / size;
+    }
+    f.squeeze = std::max(kLabelSqueeze, room / width);
+    f.cut = width * f.squeeze > room + 1e-6;
+    return f;
+}
+
 std::vector<double> fit_widths(const std::vector<double>& wanted, double room, double gap) {
     if (wanted.empty() || row_fits(wanted, room, gap)) return wanted;
     const double n = (double)wanted.size();
