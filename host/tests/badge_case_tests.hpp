@@ -7,6 +7,7 @@
 #include "app/BadgeCache.hpp"
 #include "app/BadgeCase.hpp"
 #include "app/PageLayout.hpp"
+#include "app/PlayedLine.hpp"
 
 namespace badge_case_tests {
 
@@ -697,6 +698,37 @@ inline void test_filters_and_sorts() {
     const auto grouped = bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today, &d);
     CHECK(bc::jump_to(grouped, g, "b", 0, true) == 5); // Bike Ride (headers skipped)
     CHECK(bc::jump_to(grouped, g, "b", 5, true) == 7); // then Boulder, with no time known
+}
+
+// A save's last play in the panel's day words, and its play time in hours and minutes.
+inline void test_played_line() {
+    namespace pl = pv::app::played;
+    const std::string today = "2026-12-18";
+    pl::When w = pl::when("2026-12-18 18:12", today);
+    CHECK(w.day == pl::Day::Today && w.text == "18:12");
+    w = pl::when("2026-12-17 09:02", today);
+    CHECK(w.day == pl::Day::Yesterday && w.text == "09:02");
+    w = pl::when("2026-12-16 23:59", today);
+    CHECK(w.day == pl::Day::Date && w.text == "16 Dec");
+    w = pl::when("2026-01-02 10:00", today); // this year
+    CHECK(w.day == pl::Day::Date && w.text == "2 Jan");
+    w = pl::when("2025-11-30 10:00", today); // over a year
+    CHECK(w.day == pl::Day::Date && w.text == "30 Nov 2025");
+    w = pl::when("2026-12-31 20:00", "2027-01-01"); // yesterday across the year
+    CHECK(w.day == pl::Day::Yesterday && w.text == "20:00");
+    w = pl::when("2026-12-30 20:00", "2027-01-01"); // last year, two days ago: its year
+    CHECK(w.day == pl::Day::Date && w.text == "30 Dec 2026");
+    w = pl::when("2026-12-18", today); // no time stored
+    CHECK(w.day == pl::Day::Today && w.text.empty());
+    CHECK(pl::when("", today).day == pl::Day::None && pl::when("yesterday", today).day == pl::Day::None);
+    const std::string hm = "{}h {}m", m = "{}m";
+    CHECK(pl::time(18, 12, hm, m) == "18h 12m");
+    CHECK(pl::time(0, 0, hm, m) == "0m");
+    CHECK(pl::time(0, 45, hm, m) == "45m");
+    CHECK(pl::time(12, 0, hm, m) == "12h 0m");
+    CHECK(pl::time(255, 59, hm, m) == "255h 59m"); // over 100 hours (a Game Boy save's most)
+    CHECK(pl::time(999, 5, hm, m) == "999h 5m");
+    CHECK(pl::time(1, 75, hm, m) == "2h 15m" && pl::time(-1, -3, hm, m) == "0m");
 }
 
 inline void test_layout() {

@@ -263,6 +263,13 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.volume = 0; // fades in as it takes focus
     s.muted = true;
     s.placeholder = m_opts.placeholder_games; // a check's pictures: no game starts, so no runtime is asked
+    // The player's keys, for the game's runtime or the placeholder's legend.
+    std::array<int, 8> keys{};
+    for (int b = 0; b < app::kGbButtonCount && b < (int)keys.size(); b++) {
+        const int key = m_cfg.bindings.key[b];
+        keys[b] = key == app::kNoBinding ? 0 : key;
+    }
+    if (s.placeholder) s.placeholder_keys = keys;
     if (m_runtime && !s.placeholder) {
         if (m_fw && m_fw->status().working) {
             show_toast(tr(Str::FwWaiting));
@@ -334,10 +341,7 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
             rt.width = (int)scr.w;
             rt.height = (int)scr.h;
         }
-        for (int b = 0; b < app::kGbButtonCount && b < (int)rt.keys.size(); b++) {
-            const int key = m_cfg.bindings.key[b];
-            rt.keys[b] = key == app::kNoBinding ? 0 : key;
-        }
+        rt.keys = keys;
         rt.controller_index = controller_index;
         rt.force_mute = m_opts.mute;
         rt.test_channel = m_opts.test_pads && m_opts.mute;
@@ -2404,9 +2408,8 @@ void HostApp::draw_cart_menu() {
         const app::SaveSummary& sum = summary(sid);
         text_fit(sum.has_data ? save_line(sum, true) : tr(Str::DetailNoSave), 20, 15, Vec2{menu.x + pad, y + px(17)},
                  menu.w - pad * 2, t.ink);
-        String last = tr(Str::DetailNeverPlayed);
-        if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
-            last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
+        const auto rec = m_library->record(sid);
+        const String last = last_played_line(rec ? rec->last_played : std::string());
         text_fit(last, 17, 14, Vec2{menu.x + pad, y + px(34 + 14)}, menu.w - pad * 2, t.ink_muted);
         y += px(34 + 28);
     }

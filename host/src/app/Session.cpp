@@ -88,6 +88,7 @@ Session::Session(SaveLibrary& library, SessionSettings settings)
     m_volume = m_settings.volume;
     m_muted = m_settings.muted;
     if (m_settings.runtime) m_keys = m_settings.runtime->keys;
+    else if (m_settings.placeholder) m_keys = m_settings.placeholder_keys;
     m_impl->turn_off_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     m_impl->kill_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     m_impl->wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);

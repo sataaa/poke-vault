@@ -52,8 +52,8 @@ To build it yourself instead, see [Building from source](docs/building.md#buildi
 
 1. **Start `PokeVault.exe`.** The first start asks for a profile name.
 2. **Get the game runtime.** The next step offers RetroArch with the six cores the games need (Gambatte, mGBA, gpSP, Mupen64Plus-Next, PokeMini and melonDS DS) and Dolphin 2609b for the GameCube games; press **Download** (about 450 MB, from `buildbot.libretro.com` and `dl.dolphin-emu.org`, every file checked against the hashes Poke Vault pins). It goes into `retroarch\` beside the app folder. If you already have the files, **I have the files in a folder** installs them without the network. More in [Game runtime](docs/guide.md#game-runtime).
-3. **Allow the firewall rule.** The last step asks Windows once for permission to add a rule that keeps other computers away from the games. You can skip it; see [Firewall rule](docs/guide.md#firewall-rule) for what that changes.
-4. **Choose your ROMs folder.** The Library shows **Choose your ROMs folder**; pick the folder with your dumps (see [ROMs](#roms)). You can change the folder later in Settings.
+3. **Choose your ROMs folder.** Pick the folder with your dumps (see [ROMs](#roms)). Poke Vault only reads it: nothing is copied, moved or changed. You can change the folder later in Settings.
+4. **Allow the firewall rule.** The last step asks Windows once for permission to add a rule that keeps other computers away from the games. You can skip it; see [Firewall rule](docs/guide.md#firewall-rule) for what that changes.
 5. **Play.** Pick a cartridge and press **Play**. The game boots inside a handheld.
 
 Your settings and saves are kept in `%LOCALAPPDATA%\PokeVault\` (see [Data folder](docs/guide.md#data-folder) for what is in it), so a new version of the app can simply replace the old folder. Data folders of earlier versions load as they are.

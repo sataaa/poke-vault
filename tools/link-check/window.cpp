@@ -5295,7 +5295,7 @@ private:
     // --roms and --save-a are not used. Each scene in both themes at 1600x900 (the page under the
     // strip). host.log must show no game started, no ROM read for pictures and each placeholder
     // running. --scenes a,b runs only those (library, saves, settings, pokedex, stage, cable, tv,
-    // gamecube, ds, fullscreen).
+    // gamecube, ds, fullscreen; card, dialog and badges only when named).
     void readme() {
         m_own_appdata = true;
         int failures = 0;
@@ -5429,6 +5429,14 @@ private:
         });
         scene("ds", [&](const std::string& n) { shoot(n, L" --play pokeplatinum", L"wait-8", 1); });
         scene("fullscreen", [&](const std::string& n) { shoot(n, L" --play pokefirered", L"wait-6,menu-1,pick-fullscreen,wait-4", 1); });
+        // Not README pictures: only when --scenes names them. The hint bar over a scrim, and the signed-out
+        // invitations: the Trainer Card, a dialog over the stage, the achievements panel.
+        auto named_scene = [&](const std::string& what, const std::function<void(const std::string&)>& run) {
+            if (("," + o.scenes + ",").find("," + what + ",") != std::string::npos) scene(what, run);
+        };
+        named_scene("card", [&](const std::string& n) { shoot(n, L"", L"wait-4,card-open,wait-3", 0); });
+        named_scene("dialog", [&](const std::string& n) { shoot(n, L" --play pokered", L"wait-8,confirm-pokestadium,wait-3", 1); });
+        named_scene("badges", [&](const std::string& n) { shoot(n, L"", L"wait-4,select-pokefirered,wait-2,badges-open,wait-3", 0); });
         if (failures) throw Failure(std::to_string(failures) + " scene(s) failed (see above)");
         say("PASS window readme");
     }

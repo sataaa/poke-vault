@@ -154,6 +154,9 @@ bool snap_selection_to_shelf(bool shelf_changed, bool selected_shown, bool modal
 // Whose names the bar shows: the keyboard's after a key press, a controller's after its press.
 enum class HintDevice { Keys, XInput, Generic };
 HintDevice hint_device(HintDevice before, bool key_pressed, bool pad_pressed, ControllerKind pad_kind);
+// The bar names each key once. On the keyboard Back and Menu are both Esc: the first of them stays
+// ("Esc Back", not "Esc Back · Esc Tabs"). A controller's buttons differ, so its list is kept.
+std::vector<HintItem> one_per_key(std::vector<HintItem> items, HintDevice device);
 
 // Whether a controller may move the host UI now.
 struct Gate {

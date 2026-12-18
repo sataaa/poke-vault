@@ -206,6 +206,21 @@ std::vector<HintItem> hint_items(const HintPage& p) {
     return h;
 }
 
+std::vector<HintItem> one_per_key(std::vector<HintItem> items, HintDevice device) {
+    if (device != HintDevice::Keys) return items;
+    auto esc = [](Button b) { return b == Button::Back || b == Button::Menu; };
+    bool seen = false;
+    std::vector<HintItem> out;
+    for (const HintItem& it : items) {
+        if (esc(it.button)) {
+            if (seen) continue;
+            seen = true;
+        }
+        out.push_back(it);
+    }
+    return out;
+}
+
 Button tab_arrow(TabAxis axis, bool shift) {
     switch (axis) {
     case TabAxis::Across: return shift ? Button::Left : Button::Right;

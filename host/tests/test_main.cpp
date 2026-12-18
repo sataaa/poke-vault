@@ -6149,6 +6149,7 @@ int main(int argc, char** argv) {
         {"badge_case_session_times", badge_case_tests::test_session_times},
         {"badge_case_session_times_plan", badge_case_tests::test_session_times_plan},
         {"badge_case_filters_and_sorts", badge_case_tests::test_filters_and_sorts},
+        {"played_line_days_and_time", badge_case_tests::test_played_line},
         {"badge_case_layout", badge_case_tests::test_layout},
         {"badge_case_stage_tab", badge_case_tests::test_stage_tab},
         {"badge_case_keys", badge_case_tests::test_keys},

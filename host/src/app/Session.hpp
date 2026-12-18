@@ -143,6 +143,9 @@ struct SessionSettings {
     // Checks only (--placeholder-games): no game starts. The session runs at once with the neutral
     // picture of app/Placeholder as its still and ends clean when turned off; no save is touched.
     bool placeholder = false;
+    // The player's keys (A, B, Select, Start, Right, Left, Up, Down; 0: none) a placeholder shows in
+    // its legend, as a real game would; a game with a runtime takes them from it.
+    std::array<int, 8> placeholder_keys{};
     // The plan's choices: the core, the Super Game Boy, the link port, the cable after a restart and
     // its part in a Game Boy Advance link (the caller adds the host's port for a client).
     void use_plan(const LaunchPlan& p) {

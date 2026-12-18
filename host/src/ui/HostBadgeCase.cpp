@@ -1037,9 +1037,12 @@ void HostApp::draw_badge_case() {
             Shape2D::Star(px(17), mc).draw(ColorF{0.42, 0.42, 0.46});
             const double tw = body.w - 2 * pad;
             text_box(tr(Str::BcSignedOut), 22, RectF{body.x + pad, mc.y + px(60), tw, px(120)}, t.ink);
+            // Why it is worth it, in one muted line: badges for every game, and the account is free.
+            const double why_y = mc.y + px(60) + text_box_height(tr(Str::BcSignedOut), 22, tw) + px(10);
+            text_box(tr(Str::BcSignedOutWhy), 18, RectF{body.x + pad, why_y, tw, px(120)}, t.ink_muted);
             const String open = tr(Str::BcOpenSettings);
             const double bw = std::min(tw, pill_width(open, 20, 28));
-            const RectF br{body.x + pad, mc.y + px(60) + text_box_height(tr(Str::BcSignedOut), 22, tw) + px(20), bw, px(56)};
+            const RectF br{body.x + pad, why_y + text_box_height(tr(Str::BcSignedOutWhy), 18, tw) + px(20), bw, px(56)};
             const bool focused = bc_panel_keys();
             if (pill_button(br, open, ButtonKind::Primary, focused, true, 20) ||
                 (focused && live && (nav_enter() || key_space()) && Scene::FrameCount() != m_keys_used_frame)) {

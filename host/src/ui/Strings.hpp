@@ -28,6 +28,8 @@ enum class Str : int {
     DetailNoSave,
     DetailLastPlayed,
     DetailNeverPlayed,
+    DetailPlayedToday,
+    DetailPlayedYesterday,
     ManageSave,
     Play,
     EmptyKicker,
@@ -218,6 +220,7 @@ enum class Str : int {
     SvUnreadable,
     SvStartsNew,
     SvPlayTime,
+    SvPlayTimeMinutes,
     SvBadgesOne,
     SvBadgesMany,
     SvFromFile,
@@ -363,6 +366,7 @@ enum class Str : int {
     RtCheckedOk,
     RtDamagedLine,
     RtUpdateLine,
+    RtUpdateLineSame,
     RtGamesRunning,
     RtWhere,
     RtCredit,
@@ -680,6 +684,7 @@ enum class Str : int {
     BcRarity,
     BcRarityHc,
     BcSignedOut,
+    BcSignedOutWhy,
     BcOpenSettings,
     BcNoSet,
     BcNoSetMuted,
@@ -856,5 +861,9 @@ const String& tr(Str id);
 // `pattern` with {0}, {1}... (or {} for the first) replaced in one pass: text put in is never read
 // again for placeholders.
 String format_str(const String& pattern, std::initializer_list<String> args);
+// A save's last play, "Last played today 18:12" / "yesterday 09:02" / "16 Dec" ("Not played here
+// yet" when `at` is empty), against today's date on this PC; its play time, "18h 12m" or "45m".
+String last_played_line(const std::string& at);
+String play_time(int hours, int minutes);
 
 } // namespace pv::ui

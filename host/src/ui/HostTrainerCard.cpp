@@ -479,9 +479,12 @@ void HostApp::draw_trainer_card(double scale) {
         const double tw = std::min(body.w - 2 * pad, px(720));
         const String line = tr(Str::BcSignedOut);
         text_box(line, 22, RectF{body.center().x - tw / 2, mc.y + px(70), tw, px(120)}, t.ink);
+        const String why = tr(Str::BcSignedOutWhy);
+        const double why_y = mc.y + px(70) + text_box_height(line, 22, tw) + px(10);
+        text_box(why, 18, RectF{body.center().x - tw / 2, why_y, tw, px(120)}, t.ink_muted);
         const String open = tr(Str::BcOpenSettings);
         const double bw = std::min(tw, pill_width(open, 20, 28));
-        const RectF br{body.center().x - bw / 2, mc.y + px(70) + text_box_height(line, 22, tw) + px(24), bw, px(56)};
+        const RectF br{body.center().x - bw / 2, why_y + text_box_height(why, 18, tw) + px(24), bw, px(56)};
         if (pill_button(br, open, ButtonKind::Primary, m_tc_ctl != 1, true, 20)) pressed = 2;
         if (live) {
             if (nav_left() || nav_up()) m_tc_ctl = m_tc_ctl == 1 ? -1 : 1;
@@ -917,7 +920,7 @@ void HostApp::draw_trainer_card(double scale) {
                 text_fit(gname, 19, 14, Vec2{x0, r.y + r.h * 0.34}, w0 - cw, t.ink);
                 text_left_center(cnt, 16, Vec2{r.x + r.w - px(14) - cw + px(8), r.y + r.h * 0.34}, t.ink);
                 const String when = it.group.empty() ? tr(Str::TcNotPlayedHere)
-                                                     : tr(Str::DetailLastPlayed).replaced(U"{}", u8(app::badges::short_date(it.group, true)));
+                                                     : last_played_line(it.group);
                 text_fit(when, 16, 12, Vec2{x0, r.y + r.h * 0.72}, w0, t.ink_muted);
                 if (focused) focus_ring(rr.rounded(px(14)));
                 break;
