@@ -289,7 +289,7 @@ private:
     void draw_empty_state();
     // --- shelves: the cartridge row by console (config.json "shelf")
     void refresh_shelves(bool rebuilt = false);   // the tabs and the carts on the shown shelf, every frame
-    void set_shelf(const app::Shelf& s, const char* how); // the player's choice: kept in config.json
+    void set_shelf(app::Shelf s, const char* how); // the player's choice: kept in config.json
     void step_shelf(int dir, const char* how);     // the next (+1) or previous (-1) tab, round
     bool on_shelf(int game) const;
     int shelf_pos(int game) const;                 // its place among the shown carts, -1: not shown
@@ -421,7 +421,7 @@ private:
     bool m_cart_test_connect = false;                                   // --then-open cart-connect: pressed on the next frame
     double stage_reveal() const;
     void draw_saves();
-    void set_saves_chip(const app::Shelf& chip, const char* how); // the Saves page's console chip
+    void set_saves_chip(app::Shelf chip, const char* how); // the Saves page's console chip
     void saves_type(char32 ch, const char* how);                  // type to jump on the Saves page
     void draw_backups_modal(double scale);
     void draw_delete_modal(double scale);

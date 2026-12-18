@@ -111,7 +111,8 @@ void HostApp::open_saves_on(int game_index) {
     switch_tab(Tab::Saves);
 }
 
-void HostApp::set_saves_chip(const app::Shelf& chip, const char* how) {
+void HostApp::set_saves_chip(app::Shelf chip, const char* how) {
+    // A copy: callers pass one of m_sv_chips, which is rebuilt below.
     const std::vector<int> listed = app::savespage::listed(m_games, m_consoles);
     m_sv_chips = app::savespage::chips(m_games, listed);
     const app::Shelf shown = app::savespage::shown_chip(chip, m_sv_chips);

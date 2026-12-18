@@ -2008,10 +2008,7 @@ void HostApp::handle_global_keys() {
     // On Saves with games of two consoles or more: its chips, as the library's shelves.
     if (tab_step && m_tab == Tab::Saves && m_zone == Zone::Content && m_sv_chips.size() > 1 && m_cart_menu < 0 && !m_menu_open &&
         m_cable_menu == 0) {
-        const auto at = std::find(m_sv_chips.begin(), m_sv_chips.end(), m_sv_chip);
-        const int k = at == m_sv_chips.end() ? 0 : (int)(at - m_sv_chips.begin());
-        const int n = (int)m_sv_chips.size();
-        set_saves_chip(m_sv_chips[(size_t)(((k + tab_step) % n + n) % n)], tab_step > 0 ? "RB" : "LB");
+        set_saves_chip(app::savespage::step_chip(m_sv_chip, m_sv_chips, tab_step), tab_step > 0 ? "RB" : "LB");
         m_keys_used_frame = Scene::FrameCount();
         return;
     }
@@ -2641,7 +2638,7 @@ int HostApp::shelf_pos(int game) const {
     return -1;
 }
 
-void HostApp::set_shelf(const app::Shelf& s, const char* how) {
+void HostApp::set_shelf(app::Shelf s, const char* how) { // a copy: callers may pass one of m_shelf_tabs
     if (m_drag_cart >= 0 || m_drag_back >= 0) return; // a cart in the hand keeps its row
     const bool changed = s != m_shelf_shown || m_cfg.shelf != s;
     if (changed) {
