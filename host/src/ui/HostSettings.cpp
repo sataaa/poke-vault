@@ -726,6 +726,37 @@ double HostApp::draw_settings_rows(st::Category cat, double x, double y, double 
             y += row_h + gap;
             note(tr(Str::SetSgbBorderNoteSwitch));
         }
+        { // DS screens: Auto (side by side on a short page), stacked, or side by side; DS games started from now on
+            y += gap;
+            const RectF r = row(y, tr(Str::SetDsLayout), Row::DsLayout);
+            const double ch = px(48);
+            const std::array<std::pair<const char*, Str>, 3> choices{
+                {{"auto", Str::DsLayoutAuto}, {"stacked", Str::DsLayoutStacked}, {"side", Str::DsLayoutSide}}};
+            int current = 0;
+            for (int i = 0; i < 3; i++)
+                if (m_cfg.ds_layout == choices[i].first) current = i;
+            double cx = r.x + r.w - px(24);
+            std::array<RectF, 3> at{};
+            for (int i = 2; i >= 0; i--) {
+                const double cw = std::max(px(96), text_width(tr(choices[i].second), 20) + px(36));
+                cx -= cw;
+                at[i] = RectF{cx, r.center().y - ch / 2, cw, ch};
+                cx -= px(12);
+            }
+            int pick = -1;
+            for (int i = 0; i < 3; i++)
+                if (chip(at[i], tr(choices[i].second), i == current, focus(Row::DsLayout) && i == current)) pick = i;
+            if (side(Row::DsLayout) != 0) pick = std::clamp(current + side(Row::DsLayout), 0, 2);
+            if (focus(Row::DsLayout) && act(Row::DsLayout)) pick = (current + 1) % 3;
+            if (pick >= 0 && pick != current) {
+                m_cfg.ds_layout = choices[pick].first;
+                PV_LOG("DS screens: %s", m_cfg.ds_layout.c_str());
+                changed();
+                g_ui.play(Sfx::Tick);
+            }
+            y += row_h + gap;
+            note(tr(Str::SetDsLayoutNote));
+        }
         break;
     }
     case st::Category::Controls: {

@@ -3318,6 +3318,9 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             open_detail_line("a click on the card's line");
         }
     }
+    // A DS game: no wireless trading or battles with another game yet; the card says so once, not at every start.
+    if (g.game.ds())
+        status_pill(Vec2{tx, card.y + card.h + px(30)}, false, Tone::Off, PillIcon::None, tr(Str::DsNoTrading), px(40), 18);
     if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
     const String blocked = cart_block_reason(m_selected);
     if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, blocked.isEmpty(), 32)) start_game(m_selected);

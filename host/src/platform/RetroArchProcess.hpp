@@ -47,6 +47,9 @@ struct RetroArchLaunch {
     std::vector<std::string> arguments; // more of RetroArch's options (ASCII), before the content
     GameVariables environment;
     HWND owner = NULL; // the host window
+    // A touch screen game (the Nintendo DS): while its window is not in front, a cover of ours lies
+    // over it, so the click that brings it to the front never reaches the game as a touch.
+    bool touch_cover = false;
 };
 
 // A picture of the game window, RGBA.
@@ -136,6 +139,8 @@ public:
     void kill();
     DWORD pid() const { return m_pi.dwProcessId; }
     HANDLE process() const { return m_pi.hProcess; }
+    // Left clicks the touch cover took (each only brought the game's window to the front).
+    int cover_clicks() const { return m_cover_clicks.load(); }
 
     // Stops the window thread and closes every handle; kills the game if alive.
     void close();
@@ -146,6 +151,8 @@ private:
     void take_window(HWND w);
     void tick();
     void apply(bool from_move);
+    void update_cover(); // the touch cover over the window while it is not in front
+    static LRESULT CALLBACK cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp);
     bool capture(GameStill* out, bool* first_frame);
     void store_still(GameStill& s); // the newest still for the UI (its old buffer kept for the next)
     void set_alpha(bool on);
@@ -158,6 +165,11 @@ private:
     HANDLE m_job = NULL, m_stop = NULL, m_hooked = NULL;
     std::thread m_thread;
     std::atomic<HWND> m_hwnd{NULL};
+    HWND m_cover = NULL; // the touch cover (window thread only)
+    RECT m_cover_at{0, 0, 0, 0};
+    bool m_cover_shown = false;
+    bool m_cover_paused = false; // bringing the game to the front failed: no cover until it is in front again
+    std::atomic<int> m_cover_clicks{0};
     std::atomic<bool> m_ready{false}, m_alpha_on{false}, m_close_requested{false}, m_closed_window{false};
     int64_t m_spawn_ms = 0, m_shown_ms = 0;
 

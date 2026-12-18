@@ -64,6 +64,20 @@ std::pair<int, int> gba_shoulder_keys(const std::array<int, 8>& keys) {
     return {out[0], out[1]};
 }
 
+bool ds_session(const RetroArchSession& s) { return s.core == "melondsds"; }
+
+std::array<int, 4> ds_extra_keys(const std::array<int, 8>& keys) {
+    std::vector<int> used(keys.begin(), keys.end());
+    std::array<int, 4> out{};
+    const char* lists[4] = {"SD3", "AF4", "QE1", "WR2"};
+    for (int i = 0; i < 4; i++) {
+        for (const char* k = lists[i]; *k && !out[i]; k++)
+            if (std::find(used.begin(), used.end(), (int)*k) == used.end()) out[i] = *k;
+        if (out[i]) used.push_back(out[i]);
+    }
+    return out;
+}
+
 int n64_fixed_key(const std::array<int, 8>& keys, int vk) {
     return std::find(keys.begin(), keys.end(), vk) != keys.end() ? 0 : vk;
 }
@@ -384,6 +398,25 @@ Settings retroarch_settings(const RetroArchSession& s) {
                 o.push_back({std::string("input_player1_") + name, vk ? retroarch_key_name(vk) : "nul"});
             }
         }
+        if (ds_session(s)) {
+            // The Nintendo DS's X, Y, L and R; touch is the mouse on the bottom screen.
+            const std::array<int, 4> extra = ds_extra_keys(s.keys);
+            const char* names[4] = {"x", "y", "l", "r"};
+            for (int i = 0; i < 4; i++) o.push_back({std::string("input_player1_") + names[i], extra[i] ? retroarch_key_name(extra[i]) : "nul"});
+            for (const char* b : {"l2", "r2", "l3", "r3"}) o.push_back({std::string("input_player1_") + b, "nul"});
+            // On a controller (melonDS DS reads R3 as a touch where its right-stick cursor is, R2 as the
+            // next screen layout, L3 as closing the lid and L2 as the microphone): the right trigger
+            // touches, as the right stick's press opens the game's menu in Poke Vault. A button number
+            // no XInput pad has, and an axis none has, keep the controller's own profile from binding
+            // the stick press, the left stick press, the triggers' other uses and the microphone.
+            o.push_back({"input_player1_r3_btn", "15"});
+            o.push_back({"input_player1_r3_axis", "+5"});
+            for (const char* b : {"r2", "l3", "l2"}) {
+                o.push_back({std::string("input_player1_") + b + "_btn", "15"});
+                o.push_back({std::string("input_player1_") + b + "_axis", "+9"});
+            }
+            return o;
+        }
         // The buttons a Game Boy does not have.
         for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) {
             if (shoulder_session(s) && (std::string(b) == "l" || std::string(b) == "r")) continue;
@@ -460,6 +493,39 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"mgba_sgb_borders", s.sgb_border ? "ON" : "OFF"},
             {"mgba_use_bios", "OFF"},
             {"mgba_skip_bios", "OFF"},
+        };
+    }
+    if (ds_session(s)) {
+        o = {
+            // A Nintendo DS (not a DSi: RetroAchievements accepts the DS mode only), started straight
+            // into the game with the core's own open BIOS and firmware; no Wi-Fi at all.
+            {"melonds_console_mode", "ds"},
+            {"melonds_sysfile_mode", "builtin"},
+            {"melonds_boot_mode", "direct"},
+            {"melonds_network_mode", "disabled"},
+            // Slot 2 has no "empty" value ("none" came back as the default): auto, the core's
+            // default, picks by the game.
+            {"melonds_slot2_device", "auto"},
+            // No virtual SD card images (homebrew and DSi): nothing a DS cartridge game uses.
+            {"melonds_homebrew_sdcard", "disabled"},
+            {"melonds_dsi_sdcard", "disabled"},
+            // One firmware identity for every session (each starts with an empty system folder):
+            // games that tie a save to the console's name or address find the same one each time.
+            {"melonds_firmware_username", "melonDS DS"},
+            {"melonds_mac_address_mode", "from-username"},
+            {"melonds_render_mode", "software"},
+            // The host picks the arrangement at the start; the core's own button cannot change it.
+            {"melonds_number_of_screen_layouts", "1"},
+            {"melonds_screen_layout1", s.ds_side ? "left-right" : "top-bottom"},
+            {"melonds_screen_gap", "0"},
+            {"melonds_touch_mode", "auto"},
+            {"melonds_show_cursor", "timeout"},
+            {"melonds_mic_input", "silence"},
+            {"melonds_show_bios_warnings", "disabled"},
+            {"melonds_show_current_layout", "disabled"},
+            {"melonds_show_unsupported_features", "disabled"},
+            {"melonds_show_lid_state", "disabled"},
+            {"melonds_show_mic_state", "disabled"},
         };
     }
     if (is_n64_core(s.core)) {

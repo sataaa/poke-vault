@@ -76,6 +76,8 @@ ControlSet handheld_controls(ScreenShape shape) {
     switch (shape) {
     case ScreenShape::GameBoyAdvance: return ControlSet::GameBoyAdvance;
     case ScreenShape::PokemonMini: return ControlSet::PokemonMini;
+    case ScreenShape::DsStacked:
+    case ScreenShape::DsSide: return ControlSet::NintendoDs;
     default: return ControlSet::GameBoy;
     }
 }
@@ -118,6 +120,29 @@ std::vector<ControlCap> control_caps(ControlSet set, const std::array<int, kGbBu
             one(Control::Down, k(GbButton::Down), PadPart::Dpad),
             one(Control::Left, k(GbButton::Left), PadPart::Dpad),
             one(Control::Right, k(GbButton::Right), PadPart::Dpad),
+        };
+    }
+    case ControlSet::NintendoDs: {
+        // melonDS DS on the RetroPad, as the game runtime's profile reads it: A the right face button,
+        // B the bottom one, X the top one, Y the left one, L and R the shoulders; X, Y, L and R on
+        // the keys ds_extra_keys gives them. The right stick moves the touch cursor and the right
+        // trigger touches (the stick's press opens the game's menu); the mouse has no key cap.
+        const std::array<int, 4> extra = ds_extra_keys(keys);
+        return {
+            one(Control::A, k(GbButton::A), PadPart::B),
+            one(Control::B, k(GbButton::B), PadPart::A),
+            one(Control::X, extra[0], PadPart::Y),
+            one(Control::Y, extra[1], PadPart::X),
+            one(Control::L, extra[2], PadPart::LB),
+            one(Control::R, extra[3], PadPart::RB),
+            one(Control::Start, k(GbButton::Start), PadPart::Menu),
+            one(Control::Select, k(GbButton::Select), PadPart::View),
+            one(Control::Up, k(GbButton::Up), PadPart::Dpad),
+            one(Control::Down, k(GbButton::Down), PadPart::Dpad),
+            one(Control::Left, k(GbButton::Left), PadPart::Dpad),
+            one(Control::Right, k(GbButton::Right), PadPart::Dpad),
+            one(Control::Cursor, 0, PadPart::RStick),
+            one(Control::Touch, 0, PadPart::RT),
         };
     }
     case ControlSet::N64: {
@@ -167,7 +192,7 @@ const char* pad_part_name(PadPart p) {
 const char* control_name(Control c) {
     static const char* names[] = {"A", "B", "X", "Y", "Z", "L", "R", "Start", "Select", "Up", "Down", "Left", "Right",
                                   "D-pad", "Stick", "C-stick", "C-up", "C-down", "C-left", "C-right", "C",
-                                  "Shake", "Power"};
+                                  "Shake", "Power", "Cursor", "Touch"};
     const int i = (int)c;
     return i >= 0 && i < (int)(sizeof names / sizeof names[0]) ? names[i] : "?";
 }
@@ -294,6 +319,15 @@ std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCa
                  {Control::Stick, w.stick, G::Grey, true},  {Control::CStick, w.c, G::Yellow, false},
                  {Control::Dpad, w.dpad, G::Dark, false}};
         break;
+    case ControlSet::NintendoDs:
+        // Touch is the mouse on the bottom screen, or a controller's right stick moving the cursor
+        // and its right trigger touching: one pair, the cursor in its key.
+        order = {{Control::A, "A", G::Face, false},           {Control::B, "B", G::Face, false},
+                 {Control::X, "X", G::Face, false},           {Control::Y, "Y", G::Face, false},
+                 {Control::L, "L", G::Dpad, false},           {Control::R, "R", G::Dpad, false},
+                 {Control::Start, w.start, G::Pill, true},    {Control::Select, w.select, G::Pill, true},
+                 {Control::Dpad, w.dpad, G::Dpad, false},     {Control::Touch, w.touch, G::Grey, true}};
+        break;
     }
     std::vector<LegendPair> out;
     for (const Want& want : order) {
@@ -309,7 +343,9 @@ std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCa
             for (const ControlCap& k : caps)
                 if (k.control == want.c) cap = k, found = true;
         }
-        if (found) out.push_back(pair_of(cap, want.name, want.tone, want.word, controller, w, other_key));
+        if (!found) continue;
+        out.push_back(pair_of(cap, want.name, want.tone, want.word, controller, w, other_key));
+        if (want.c == Control::Touch) out.back().key = controller ? w.caps.right_stick + " + " + w.caps.right_trigger : w.mouse;
     }
     return out;
 }

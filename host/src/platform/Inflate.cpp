@@ -1,5 +1,7 @@
 #include "Inflate.hpp"
 
+#include <algorithm>
+
 #include <array>
 #include <cstring>
 
@@ -52,9 +54,13 @@ constexpr uint8_t kLenExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 
 constexpr uint16_t kDistBase[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
 constexpr uint8_t kDistExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
+// A head-only decode stops with this once its buffer is full.
+const char* const kFull = "full";
+
 class Decoder {
 public:
-    Decoder(const uint8_t* in, size_t size, uint8_t* out, size_t out_size) : m_in(in), m_size(size), m_out(out), m_cap(out_size) {}
+    Decoder(const uint8_t* in, size_t size, uint8_t* out, size_t out_size, bool head = false)
+        : m_in(in), m_size(size), m_out(out), m_cap(out_size), m_head(head) {}
 
     // 0 ok, else the reason.
     const char* run(const std::atomic<bool>* cancel) {
@@ -78,6 +84,8 @@ private:
     size_t m_size, m_next = 0;
     uint8_t* m_out;
     size_t m_cap, m_pos = 0;
+    bool m_head; // only the first m_cap bytes are wanted: a full buffer ends the decode
+    const char* full() const { return m_head ? kFull : "more data than the file should have"; }
     uint64_t m_buf = 0;
     int m_have = 0;
 
@@ -128,11 +136,17 @@ private:
         if ((len ^ 0xFFFF) != nlen) return "a stored block with a bad length";
         // Bytes still in the bit buffer come first.
         while (len > 0 && m_have >= 8) {
-            if (m_pos >= m_cap) return "more data than the file should have";
+            if (m_pos >= m_cap) return full();
             m_out[m_pos++] = (uint8_t)m_buf;
             m_buf >>= 8;
             m_have -= 8;
             len--;
+        }
+        if (m_head && len > m_cap - m_pos) {
+            const size_t room = std::min<size_t>(m_cap - m_pos, m_size - m_next);
+            std::memcpy(m_out + m_pos, m_in + m_next, room);
+            m_pos += room;
+            return m_pos == m_cap ? kFull : "the data ends early";
         }
         if (len > m_size - m_next) return "the data ends early";
         if (len > m_cap - m_pos) return "more data than the file should have";
@@ -146,7 +160,7 @@ private:
             int sym = decode(lit);
             if (sym < 0) return "a bad code";
             if (sym < 256) {
-                if (m_pos >= m_cap) return "more data than the file should have";
+                if (m_pos >= m_cap) return full();
                 m_out[m_pos++] = (uint8_t)sym;
                 continue;
             }
@@ -155,19 +169,24 @@ private:
             if (sym >= 29) return "a bad length code";
             uint32_t extra;
             if (!bits(kLenExtra[sym], &extra)) return "the data ends early";
-            const size_t len = kLenBase[sym] + extra;
+            const size_t want = kLenBase[sym] + extra;
             const int ds = decode(dist);
             if (ds < 0 || ds >= 30) return "a bad distance code";
             if (!bits(kDistExtra[ds], &extra)) return "the data ends early";
             const size_t d = kDistBase[ds] + extra;
             if (d > m_pos) return "a distance before the start";
-            if (len > m_cap - m_pos) return "more data than the file should have";
+            size_t len = want;
+            if (len > m_cap - m_pos) {
+                if (!m_head) return "more data than the file should have";
+                len = m_cap - m_pos; // the part that fits; the decode ends below
+            }
             uint8_t* o = m_out + m_pos;
             const uint8_t* from = o - d;
             if (d >= len) std::memcpy(o, from, len);
             else
                 for (size_t i = 0; i < len; i++) o[i] = from[i];
             m_pos += len;
+            if (len < want) return kFull;
         }
     }
     const char* fixed() {
@@ -244,6 +263,20 @@ bool inflate_raw(const uint8_t* data, size_t size, size_t expected, std::vector<
         if (err) *err = why;
         return false;
     }
+    return true;
+}
+
+bool inflate_head(const uint8_t* data, size_t size, size_t n, std::vector<uint8_t>* out, std::string* err) {
+    out->assign(n, 0);
+    Decoder d(data, size, out->data(), n, true);
+    const char* why = d.run(nullptr);
+    if (why == kFull) why = nullptr;
+    if (why) {
+        out->clear();
+        if (err) *err = why;
+        return false;
+    }
+    out->resize(d.written());
     return true;
 }
 

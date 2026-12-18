@@ -53,8 +53,8 @@ constexpr const char32_t* kEnglish[] = {
     U"▶ Start on its own",
     U"Keep playing",
     U"▶ Start",
-    U"Stadium runs on its own: the Game Boys are turned off first.",
-    U"Turn off Stadium and start",
+    U"{0} runs on its own: the Game Boys are turned off first.",
+    U"Turn off {0} and start",
     U"Another game is about to start.",
     U"Up to 4 games at once. Turn one off first.",
     U"Controller {}",
@@ -76,7 +76,7 @@ constexpr const char32_t* kEnglish[] = {
     U"The game is still writing its save. If you turn it off now, the save in progress may be lost.",
     U"Keep waiting",
     U"Turn off anyway",
-    U"Start Pokémon Stadium?",
+    U"Start {0}?",
     U"Your Game Boy will be turned off.",
     U"Both Game Boys will be turned off.",
     U"All Game Boys will be turned off.",
@@ -863,6 +863,19 @@ constexpr const char32_t* kEnglish[] = {
     U"Light buttons when pressed", // SetLightButtons: a drawn button lights while its key or controller button is held
     U"Controls", // ControlsCardShow: a game's menu item, the legend in its card until closed
     U"Hide controls", // ControlsCardHide
+    U"DS screens", // SetDsLayout
+    U"Auto", // DsLayoutAuto
+    U"Stacked", // DsLayoutStacked
+    U"Side by side", // DsLayoutSide
+    U"For DS games started from now on. Auto puts them side by side in a short window.", // SetDsLayoutNote
+    U"Trading with other games is not available yet", // DsNoTrading
+    U"{0} runs on its own: the other games are turned off first.", // GameRunsAlone
+    U"Cursor", // BtnCursor: the DS's touch cursor (a controller's right stick)
+    U"Touch", // BtnTouch: the DS's touch (a controller's right trigger)
+    U"{0} will be turned off.", // AloneLeadNames: the running games' names, joined
+    U", ", // NamesComma: between names, "Red, Blue and Gold"
+    U" and ", // NamesAnd: before the last name
+    U"Mouse", // LegendMouse: what touches the DS's bottom screen without a controller (the legend's key)
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

@@ -277,7 +277,7 @@ std::unique_ptr<app::SaveLibrary> library(const fs::path& dir, const app::Catalo
     lib->set_installed({g});
     if (!file.empty()) {
         std::string id;
-        check(lib->import_save("pokegold", file, &id, &error) == app::SaveEdit::Ok, "import refused: " + error);
+        if (lib->import_save("pokegold", file, &id, &error) != app::SaveEdit::Ok) check(false, "import refused: " + error); // the call first: the text reads its reason
     }
     return lib;
 }

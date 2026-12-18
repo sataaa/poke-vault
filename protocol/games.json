@@ -865,6 +865,465 @@
         }
       ],
       "accepted": []
+    },
+    {
+      "id": "pokediamond",
+      "title": "Pokémon Diamond",
+      "short": "Diamond",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "ADA",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - Diamond Version (USA) (Rev 5)",
+          "zipName": "Pokemon - Diamond Version (USA) (Rev 5).zip",
+          "zipSha256": "944b5218277ff33642860e9e79ca740ee1eae468439713659a4f751e60cb4316",
+          "romSize": 67108864,
+          "romSha1": "a46233d8b79a69ea87aa295a0efad5237d02841e",
+          "romSha256": "e29bc6ebe431d7a6b238267b6b1521fec4a3bc14f2fa348798062f870c738454",
+          "romMd5": "7a07da9e059739c85da7f021e8949b8c"
+        }
+      ]
+    },
+    {
+      "id": "pokepearl",
+      "title": "Pokémon Pearl",
+      "short": "Pearl",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "APA",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - Pearl Version (USA) (Rev 5)",
+          "zipName": "Pokemon - Pearl Version (USA) (Rev 5).zip",
+          "zipSha256": "c5f7a4122dbb7d34a889073e40589833cbb5673aff34666306127337f2b6b3b8",
+          "romSize": 67108864,
+          "romSha1": "99083bf15ec7c6b81b4ba241ee10abd9e80999ac",
+          "romSha256": "2dcc471033d1757ee572415f5773a77af67b350ad59e2aeb3fc28c1402c3a84c",
+          "romMd5": "99569210410cb13f655fc2a18a2525b4"
+        }
+      ]
+    },
+    {
+      "id": "pokeplatinum",
+      "title": "Pokémon Platinum",
+      "short": "Platinum",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "CPU",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - Platinum Version (USA) (Rev 1)",
+          "zipName": "Pokemon - Platinum Version (USA) (Rev 1).zip",
+          "zipSha256": "a562715a16291d0cd5f0d9b30394d81e99ee658df37dba49908c1f167935a750",
+          "romSize": 134217728,
+          "romSha1": "0862ec35b24de5c7e2dcb88c9eea0873110d755c",
+          "romSha256": "fbce4c4def0c7797f8dd238a3d7a5e48b4a7e3abd86890ac65f6321cef781bdb",
+          "romMd5": "4432098e35a63d0f2ff7bdbc7a848e3c"
+        }
+      ]
+    },
+    {
+      "id": "pokeheartgold",
+      "title": "Pokémon HeartGold",
+      "short": "HG",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "IPK",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - HeartGold Version (USA)",
+          "zipName": "Pokemon - HeartGold Version (USA).zip",
+          "zipSha256": "7e75dab4385bbc388bd1cbe00122c3800051138e7bc9d9dd5dddb8e542dd63ee",
+          "romSize": 134217728,
+          "romSha1": "4fcded0e2713dc03929845de631d0932ea2b5a37",
+          "romSha256": "65f02a56842b75aa92d775d56d657a56fe3fa993550b04dc20704ab82d760105",
+          "romMd5": "7a78d767cbcfce6262434d25aacd39bf"
+        }
+      ]
+    },
+    {
+      "id": "pokesoulsilver",
+      "title": "Pokémon SoulSilver",
+      "short": "SS",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "IPG",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - SoulSilver Version (USA)",
+          "zipName": "Pokemon - SoulSilver Version (USA).zip",
+          "zipSha256": "9fd5855091b7d33a69528159f8a79e7b7a4066ddc0b7dffe936fec95af67d760",
+          "romSize": 134217728,
+          "romSha1": "f8dc38ea20c17541a43b58c5e6d18c1732c7e582",
+          "romSha256": "51d0f94a16af7d77c067b4cb7d821ba890a13203a2e2c76049623332c0582e20",
+          "romMd5": "dfce09d0d107abfd669156f6e867578f"
+        }
+      ]
+    },
+    {
+      "id": "pokeblack",
+      "title": "Pokémon Black",
+      "short": "Black",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "IRB",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - Black Version (USA, Europe) (NDSi Enhanced)",
+          "zipName": "Pokemon - Black Version (USA, Europe) (NDSi Enhanced).zip",
+          "zipSha256": "5d3b16d0582365066e1ce4e8744e759a9443d3946a539498bd281a7ca6f0ea58",
+          "romSize": 268435456,
+          "romSha1": "26ad0b9967aa279c4a266ee69f52b9b2332399a5",
+          "romSha256": "b9979189d299a0231d01c8885c0d054b706976ffc75427ca59d84e0ce1493034",
+          "romMd5": "bd562276c75b98cbd185231c1b1d016e"
+        }
+      ]
+    },
+    {
+      "id": "pokewhite",
+      "title": "Pokémon White",
+      "short": "White",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "IRA",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - White Version (USA, Europe) (NDSi Enhanced)",
+          "zipName": "Pokemon - White Version (USA, Europe) (NDSi Enhanced).zip",
+          "zipSha256": "46e06df1e736f92daf114942ff09d0196bbf32b465471a47fd9cad57657fe743",
+          "romSize": 268435456,
+          "romSha1": "bc696a0dfb448c7b3a8a206f0f8214411a039208",
+          "romSha256": "b288bb061fd646894f5059f55cd0a1efb13b4f0cfd3d9e06e9e42a5bd9431ac6",
+          "romMd5": "5f0f5a0d59f52da2ae03c50736a1dc5d"
+        }
+      ]
+    },
+    {
+      "id": "pokeblack2",
+      "title": "Pokémon Black 2",
+      "short": "Black 2",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "IRE",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - Black Version 2 (USA, Europe) (NDSi Enhanced)",
+          "zipName": "Pokemon - Black Version 2 (USA, Europe) (NDSi Enhanced).zip",
+          "zipSha256": "87070deea2c66494a598aa6370e2f48ecf7daa60a2dd9f043e18ccab168b3360",
+          "romSize": 536870912,
+          "romSha1": "e51e6dfb8678a3d19dcd2a10691b96a569ca0abb",
+          "romSha256": "2e6b2415354aa41471bc7617068dce059a59931bf5c4348a264f8043f297683a",
+          "romMd5": "a7825c7d4f9ae72532297323bfeba902"
+        }
+      ]
+    },
+    {
+      "id": "pokewhite2",
+      "title": "Pokémon White 2",
+      "short": "White 2",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "IRD",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon - White Version 2 (USA, Europe) (NDSi Enhanced)",
+          "zipName": "Pokemon - White Version 2 (USA, Europe) (NDSi Enhanced).zip",
+          "zipSha256": "10d28e470a6277048dd9c4777fffaf0653b8f968082f5dccfb52d911b944bd87",
+          "romSize": 536870912,
+          "romSha1": "b5d7490be7b415b8f1e672a53e978a9cc667e56a",
+          "romSha256": "3e50aec3db401332175a5d2b5fe2a68ac1a05ec63995dba9d1506b1b51837446",
+          "romMd5": "b24b5463d801b87fac81381238667315"
+        }
+      ]
+    },
+    {
+      "id": "pokeranger",
+      "title": "Pokémon Ranger",
+      "short": "Ranger",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "ARG",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Ranger (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Ranger (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "bae022fdd722571aafde4e2d6e75fddcee96b17147d81818cfc8c1d75b7a9db0",
+          "romSize": 33554432,
+          "romSha1": "d40e1e7bb451aaaf930b331eead5fca5e4a93050",
+          "romSha256": "a8ad1d0d68796febfcea1f2cf0123a1e355532a5b5e2b36c3c39f1c6853a77e1",
+          "romMd5": "a3d61a457ce077c4c5c16806349aae1b"
+        }
+      ]
+    },
+    {
+      "id": "pokerangersoa",
+      "title": "Pokémon Ranger: Shadows of Almia",
+      "short": "Almia",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "YP2",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Ranger - Shadows of Almia (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Ranger - Shadows of Almia (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "1253057cd17cb6c7349013f3b9c4460ec212fe7976af741bbf435bcc327bd930",
+          "romSize": 67108864,
+          "romSha1": "08c8dd4a5c9705369f981a4e152fd02b9304d367",
+          "romSha256": "e8af7fb6c9e464dc1de4626e14d95ce9138d5f517ebc4b3131d300244e7fa8c1",
+          "romMd5": "26ca96f719ec88e9ea90191e386df889"
+        }
+      ]
+    },
+    {
+      "id": "pokerangergs",
+      "title": "Pokémon Ranger: Guardian Signs",
+      "short": "G. Signs",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "B3R",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Ranger - Guardian Signs (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Ranger - Guardian Signs (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "5fc51506023d7d3ebcda45733c96da15c390ccb6a66e880a89033cab790b0ea0",
+          "romSize": 134217728,
+          "romSha1": "18cc346f32989e619b473d5d9de4a414cbf93b38",
+          "romSha256": "815e727b25c57f92197a592df8c1272c0f20d8190bd0a5adfc688b445c1c406f",
+          "romMd5": "a3a696ab8d189c3be6676e4776c2a3db"
+        }
+      ]
+    },
+    {
+      "id": "pokemdblue",
+      "title": "Pokémon Mystery Dungeon: Blue Rescue Team",
+      "short": "MD Blue",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "APH",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Mystery Dungeon - Blue Rescue Team (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Mystery Dungeon - Blue Rescue Team (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "a50cdf2cfecce5771391f8865a4354ea7e01f338764d33714b0da158e50839b7",
+          "romSize": 33554432,
+          "romSha1": "6f01887356268de39085df01490347bbcc3aa330",
+          "romSha256": "2540966e1e9cd722bf2ae401069df10b81875af03f0618d413b9d32511c14b05",
+          "romMd5": "89f431748ac9c1328106c676adc6d085"
+        }
+      ]
+    },
+    {
+      "id": "pokemdtime",
+      "title": "Pokémon Mystery Dungeon: Explorers of Time",
+      "short": "MD Time",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "YFT",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Mystery Dungeon - Explorers of Time (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Mystery Dungeon - Explorers of Time (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "fe96989699f270eda042c4d936f0538dcb13abb222c3267e434736677bf774b1",
+          "romSize": 134217728,
+          "romSha1": "b1917415190c8d5d9b65b17b75d350ac661959a2",
+          "romSha256": "ee9b917a0369ec83c076390bf8a1d3fcca98ad41cdc160a4b4f8eae0837e68de"
+        }
+      ]
+    },
+    {
+      "id": "pokemddarkness",
+      "title": "Pokémon Mystery Dungeon: Explorers of Darkness",
+      "short": "MD Dark",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "YFY",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Mystery Dungeon - Explorers of Darkness (USA)",
+          "zipName": "Pokemon Mystery Dungeon - Explorers of Darkness (USA).zip",
+          "zipSha256": "556ef620e49e56ac27062651d954622fe63cca60b5b996412512e4e68b7e7795",
+          "romSize": 67108864,
+          "romSha1": "ee69bb80ff278851fb5074a118039bd4a86f01e0",
+          "romSha256": "7991162c817befbfbea45838cbe485eab256e453c80d0ec697b7011b9f271a7d",
+          "romMd5": "242622d88770371ca8f87acf329d913d"
+        }
+      ]
+    },
+    {
+      "id": "pokemdsky",
+      "title": "Pokémon Mystery Dungeon: Explorers of Sky",
+      "short": "MD Sky",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "C2S",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Mystery Dungeon - Explorers of Sky (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Mystery Dungeon - Explorers of Sky (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "5c3fc8faed246009b1831784dcd929672eeaca15a6afab58c659f818d36524ec",
+          "romSize": 134217728,
+          "romSha1": "c838a5adf1ed32d2da8454976e5b1a1aa189c139",
+          "romSha256": "1fa39d35873b58e02f3623438414c334ad93b840651a8a9ac13ee3c789f170c1",
+          "romMd5": "55f8c2296cc23bf0aa4615bea1e1181e"
+        }
+      ]
+    },
+    {
+      "id": "pokedash",
+      "title": "Pokémon Dash",
+      "short": "Dash",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "APD",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Dash (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Dash (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "e0a1d2c4517c909a02922efc27b8ca5344e5ebc94c477770d5362229564320bc",
+          "romSize": 33554432,
+          "romSha1": "3ef06e5a2b3c6080b1901fc49bd69ef4aee2bcd1",
+          "romSha256": "04b98ab744694a00f074b1ca28ddf67912b51da7ee1e2d71e7f2e8133d9e0fa4",
+          "romMd5": "0a652fc7d9fe48cd32259bf8152a9229"
+        }
+      ]
+    },
+    {
+      "id": "poketrozei",
+      "title": "Pokémon Trozei!",
+      "short": "Trozei",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "APT",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Link! (Europe) (En,Fr,De,Es,It)",
+          "zipName": "Pokemon Link! (Europe) (En,Fr,De,Es,It).zip",
+          "zipSha256": "41e00737c6808576b4d380c7e21d754ac818a7ef8b2202beaf1b9ed3c8f33ed8",
+          "romSize": 16777216,
+          "romSha1": "6f1069f7c1656057a068f567ccf54538402efd04",
+          "romSha256": "0cce6f8619a6dbd7d61a60351f729e994f122889f9524dc39e389bac762940fc",
+          "romMd5": "e3895bf951551389593258203bc054b8"
+        }
+      ]
+    },
+    {
+      "id": "pokeconquest",
+      "title": "Pokémon Conquest",
+      "short": "Conquest",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "VPY",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Conquest (USA, Australia) (NDSi Enhanced)",
+          "zipName": "Pokemon Conquest (USA, Australia) (NDSi Enhanced).zip",
+          "zipSha256": "e2bfe93aa652c0a198e910d11b5fd2bfa2540af2afd94d1f6d594243f15f59e0",
+          "romSize": 268435456,
+          "romSha1": "cb52f4f8131d790d4d4e805f975e6bd47492ef6d",
+          "romSha256": "2f2f932dff012b551eb02634e1c29d3caf9c2f707d7c7a92a2c1987e0f1ce030",
+          "romMd5": "22d1e61f6bc137b752f8728e31fa3485"
+        }
+      ]
+    },
+    {
+      "id": "pokeasobikata",
+      "title": "Pokémon Card Game: How to Play DS",
+      "short": "Asobikata",
+      "system": "nds",
+      "core": "melondsds",
+      "save": "battery",
+      "header": "TBW",
+      "coreOptions": {},
+      "transferPakGames": [],
+      "platform": "nds",
+      "accepted": [
+        {
+          "label": "Pokemon Card Game - Asobikata DS (Japan)",
+          "zipName": "Pokemon Card Game - Asobikata DS (Japan).zip",
+          "zipSha256": "c15afdcf061c6bcc83de3919fd3a4626c066f48a05ea2915669983418af59441",
+          "romSize": 33554432,
+          "romSha1": "31f8ab6313447cab56c48c93dd4711df03f4400c",
+          "romSha256": "6dbf89d63de17be7be0d3bd3de317fe025cf0d8076f5372b4785e6bd6a5e76e2",
+          "romMd5": "0ecb4ac3a82fcd84a61329ee339b594c"
+        }
+      ]
     }
   ],
   "cableGroups": {
@@ -2066,7 +2525,7 @@
       "release": "2007-04-22",
       "series": "main",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#1C6AA8",
       "name": "Pokémon Diamond",
       "short": "Diamond",
       "console": "nds",
@@ -2113,7 +2572,7 @@
       "release": "2007-04-22",
       "series": "main",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#7A3E50",
       "name": "Pokémon Pearl",
       "short": "Pearl",
       "console": "nds",
@@ -2150,7 +2609,7 @@
       "release": "2009-03-22",
       "series": "main",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#C6C3C6",
       "name": "Pokémon Platinum",
       "short": "Platinum",
       "console": "nds",
@@ -2192,7 +2651,7 @@
       "release": "2010-03-14",
       "series": "main",
       "shell": "#1E1C1C",
-      "band": "",
+      "band": "#C8AA62",
       "name": "Pokémon HeartGold",
       "short": "HG",
       "console": "nds",
@@ -2229,7 +2688,7 @@
       "release": "2010-03-14",
       "series": "main",
       "shell": "#1E1C1C",
-      "band": "",
+      "band": "#5E6878",
       "name": "Pokémon SoulSilver",
       "short": "SS",
       "console": "nds",
@@ -2271,7 +2730,7 @@
       "release": "2011-03-06",
       "series": "main",
       "shell": "#1E1C1C",
-      "band": "",
+      "band": "#332D2A",
       "name": "Pokémon Black",
       "short": "Black",
       "console": "nds",
@@ -2308,7 +2767,7 @@
       "release": "2011-03-06",
       "series": "main",
       "shell": "#1E1C1C",
-      "band": "",
+      "band": "#E0C96A",
       "name": "Pokémon White",
       "short": "White",
       "console": "nds",
@@ -2345,7 +2804,7 @@
       "release": "2012-10-07",
       "series": "main",
       "shell": "#1E1C1C",
-      "band": "",
+      "band": "#354CAD",
       "name": "Pokémon Black 2",
       "short": "Black 2",
       "console": "nds",
@@ -2387,7 +2846,7 @@
       "release": "2012-10-07",
       "series": "main",
       "shell": "#1E1C1C",
-      "band": "",
+      "band": "#FFBCA8",
       "name": "Pokémon White 2",
       "short": "White 2",
       "console": "nds",
@@ -2429,7 +2888,7 @@
       "release": "2006-03-13",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#7593A1",
       "name": "Pokémon Dash",
       "short": "Dash",
       "console": "nds",
@@ -2476,7 +2935,7 @@
       "release": "2006-09-18",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#2A4BA0",
       "name": "Pokémon Mystery Dungeon: Blue Rescue Team",
       "short": "MD Blue",
       "console": "nds",
@@ -2513,7 +2972,7 @@
       "release": "2006-10-30",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#EFA860",
       "name": "Pokémon Ranger",
       "short": "Ranger",
       "console": "nds",
@@ -2560,7 +3019,7 @@
       "release": "2008-04-20",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#729BC8",
       "name": "Pokémon Mystery Dungeon: Explorers of Time",
       "short": "MD Time",
       "console": "nds",
@@ -2597,7 +3056,7 @@
       "release": "2008-04-20",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#C83020",
       "name": "Pokémon Mystery Dungeon: Explorers of Darkness",
       "short": "MD Dark",
       "console": "nds",
@@ -2634,7 +3093,7 @@
       "release": "2008-11-10",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#A0885A",
       "name": "Pokémon Ranger: Shadows of Almia",
       "short": "Almia",
       "console": "nds",
@@ -2681,7 +3140,7 @@
       "release": "2006-06-05",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#C1A852",
       "name": "Pokémon Trozei!",
       "short": "Trozei",
       "console": "nds",
@@ -2725,7 +3184,7 @@
       "release": "2009-10-12",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#58A845",
       "name": "Pokémon Mystery Dungeon: Explorers of Sky",
       "short": "MD Sky",
       "console": "nds",
@@ -2762,7 +3221,7 @@
       "release": "2010-10-04",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#F2D2AE",
       "name": "Pokémon Ranger: Guardian Signs",
       "short": "G. Signs",
       "console": "nds",
@@ -2799,7 +3258,7 @@
       "release": "2012-06-18",
       "series": "side",
       "shell": "#2E2E30",
-      "band": "",
+      "band": "#C8B23A",
       "name": "Pokémon Conquest",
       "short": "Conquest",
       "console": "nds",
@@ -3046,7 +3505,7 @@
     "pokeasobikata": {
       "release": "2011-08-11",
       "series": "side",
-      "band": "",
+      "band": "#E8D040",
       "name": "Pokémon Card Game: How to Play DS (Asobikata DS)",
       "short": "Asobikata",
       "console": "nds",

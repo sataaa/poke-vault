@@ -22,7 +22,7 @@ Category step(Category c, int dir);
 // Every setting, and the category it is found in.
 enum class Setting {
     ProfileName, Theme, UiSounds, Animations, AppVolume, Licences,     // General
-    ShowControls, FullscreenPicture, SgbBorder,                        // Display
+    ShowControls, FullscreenPicture, SgbBorder, DsLayout,              // Display
     Controller, ButtonMap, ResetButtons, LightButtons,                 // Controls
     SavesFolder, RomsFolder,                                           // Folders
     GameRuntime, Cores, Firewall, GbaBios, RuntimeCredits,             // Game runtime & BIOS
@@ -43,6 +43,7 @@ enum class Row {
     SavesFolder, RomsFolder,
     Licences, // General's last row (after the others so their numbers stay)
     LightButtons, // Controls' "Light buttons when pressed", under the controller row
+    DsLayout, // Display's last row: the Nintendo DS's two screens
     Count
 };
 constexpr int kRows = (int)Row::Count;

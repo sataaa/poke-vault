@@ -834,6 +834,19 @@ enum class Str : int {
     SetLightButtons,
     ControlsCardShow,
     ControlsCardHide,
+    SetDsLayout,
+    DsLayoutAuto,
+    DsLayoutStacked,
+    DsLayoutSide,
+    SetDsLayoutNote,
+    DsNoTrading,
+    GameRunsAlone,
+    BtnCursor,
+    BtnTouch,
+    AloneLeadNames,
+    NamesComma,
+    NamesAnd,
+    LegendMouse,
     Count
 };
 

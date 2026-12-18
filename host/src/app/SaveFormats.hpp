@@ -163,6 +163,8 @@ bool differs_from_library(SaveFormat format, std::vector<uint8_t> working, FileB
 
 // What a file to import is checked against: its size first (a wrong file may be huge), then its bytes.
 enum class ImportCheck { Ok, WrongSize, BadChecksum, WrongGame };
+// The largest battery save taken in (a DS cartridge's flash is at most 1 MiB, with room for a footer).
+constexpr uintmax_t kMaxBatteryImport = 2 * 1024 * 1024;
 ImportCheck import_size(SaveFormat format, uintmax_t size, std::string* err);
 // The file's bytes as the library keeps them (a 44-byte Gen 2 clock block becomes 48; a Game Boy
 // Advance clock footer only for a game with a clock, and only when it can be read).

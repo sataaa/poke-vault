@@ -126,6 +126,10 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->light_buttons = j["lightButtons"].as_bool(true); // missing (before the setting): on
     out->fullscreen_whole = j["fullscreenPicture"].as_string("whole") != "fit"; // missing or unknown: whole-number
     out->sgb_border = j["sgbBorder"].as_string("show") != "hide"; // missing or unknown: shown
+    {
+        const std::string ds = j["dsLayout"].as_string("auto");
+        out->ds_layout = ds == "stacked" || ds == "side" ? ds : "auto"; // missing or unknown: Auto
+    }
     out->center_reminder_off = j["centerReminderOff"].as_bool(false);
     out->shelf = clean_shelf_id(j["shelf"].as_string("all")); // any console id of the catalogue; not an id: All
     // A config without a valid profile name sends the player through onboarding again.
@@ -166,6 +170,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("lightButtons", c.light_buttons);
     j.set("fullscreenPicture", c.fullscreen_whole ? "whole" : "fit");
     j.set("sgbBorder", c.sgb_border ? "show" : "hide");
+    j.set("dsLayout", c.ds_layout);
     j.set("centerReminderOff", c.center_reminder_off);
     j.set("shelf", c.shelf);
     return platform::write_text_atomic(file, j.dump(), err);

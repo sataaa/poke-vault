@@ -24,7 +24,8 @@ std::string trim(const std::string& s) {
 
 const std::vector<Runtime>& supported_runtimes() {
     static const std::vector<Runtime> kRuntimes = {
-        {"gb", "gambatte"}, {"gba", "mgba"}, {"n64", "mupen64plus_next"}, {"gc", "dolphin"}, {"mini", "pokemini"}};
+        {"gb", "gambatte"}, {"gba", "mgba"}, {"n64", "mupen64plus_next"}, {"gc", "dolphin"}, {"mini", "pokemini"},
+        {"nds", "melondsds"}};
     return kRuntimes;
 }
 

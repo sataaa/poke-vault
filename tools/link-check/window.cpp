@@ -140,6 +140,9 @@
 //                maximised in both themes, and the sixty with the last game picked (its board scrolled in);
 //                --scenes a,b runs only those scenes (library-light, library-dark, top-row-light, top-row-dark,
 //                count-2, count-12, count-60)
+//   ds           a DS game (Trozei!, from --roms) on the game runtime's melonDS DS (--runtime-dir with it):
+//                alone on the stage in its own body, both screens one window at a whole multiple, Wi-Fi
+//                off, achievements off; a touch through the test pad changes the picture (ds-*.png)
 //   mini         a Pokémon mini game (Party mini, from --roms) on the game runtime's PokeMini (--runtime-dir with
 //                it): it boots in its own body on the stage (mini-running.png), C and the shake on S and A in its
 //                config, achievements off; its working copy is the core's own .eep file
@@ -291,6 +294,7 @@ public:
             else if (o.what == "embed") embed();
             else if (o.what == "gba") gba();
             else if (o.what == "mini") mini();
+            else if (o.what == "ds") ds();
             else if (o.what == "copies") copies();
             else if (o.what == "looks") looks();
             else if (o.what == "controls") controls();
@@ -1139,7 +1143,7 @@ private:
         app::SaveLibrary library(paths);
         library.load(&err);
         library.set_installed({red});
-        require(library.import_save("pokered", o.save_a, &m_red, &err) == app::SaveEdit::Ok, "cannot import " + o.save_a.string() + ": " + err);
+        if (library.import_save("pokered", o.save_a, &m_red, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.save_a.string() + ": " + err); // the call first: the text reads its reason
         if (library.cartridge_save("pokered") != m_red) library.swap("pokered", m_red);
         require(library.cartridge_save("pokered") == m_red, "the imported save is not in Red's cartridge");
     }
@@ -1995,7 +1999,7 @@ private:
             library.load(&err);
             library.set_installed({em});
             std::string id;
-            require(library.import_save("pokeemerald", copy, &id, &err) == app::SaveEdit::Ok, "cannot import the Emerald save: " + err);
+            if (library.import_save("pokeemerald", copy, &id, &err) != app::SaveEdit::Ok) require(false, "cannot import the Emerald save: " + err);
             if (library.cartridge_save("pokeemerald") != id) library.swap("pokeemerald", id);
         }
         // The ROMs folder is scanned first (a fresh data folder hashes every ROM): the steps wait for it.
@@ -2062,7 +2066,7 @@ private:
             library.set_installed(installed);
             for (const auto& [game, file] : played) {
                 std::string id;
-                require(library.import_save(game, file, &id, &err) == app::SaveEdit::Ok, "cannot import " + file.string() + ": " + err);
+                if (library.import_save(game, file, &id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + file.string() + ": " + err);
                 if (library.cartridge_save(game) != id) library.swap(game, id);
                 require(library.cartridge_save(game) == id, "the imported save is not in the cartridge of " + game);
                 save_of[game] = id;
@@ -3822,7 +3826,7 @@ private:
                     app::SaveLibrary library(paths);
                     library.load(&err);
                     library.set_installed({ruby});
-                    require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok,
+                    if (library.import_save("pokeruby", o.save_b, &ruby_save, &err) != app::SaveEdit::Ok) require(false,
                             "cannot import " + o.save_b.string() + ": " + err);
                     if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
                 }
@@ -4366,7 +4370,7 @@ private:
                 app::SaveLibrary library(paths);
                 library.load(&err);
                 library.set_installed({ruby});
-                require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
+                if (library.import_save("pokeruby", o.save_b, &ruby_save, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.save_b.string() + ": " + err);
                 if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
             }
             // Full comes at 60 s, after the legend's pictures (the TV shows within about 15 s).
@@ -5251,6 +5255,72 @@ private:
         say("PASS window mini");
     }
 
+    // A DS game (Trozei!, from --roms) on the game runtime's melonDS DS: it boots alone on the stage
+    // in its own body, both screens in one window; its core options keep the network off and the
+    // arrangement the host chose; a touch through the test pad's right-stick press (the hidden
+    // desktop gives RetroArch no mouse) changes the picture.
+    void ds() {
+        m_own_appdata = true;
+        fresh_profile(true);
+        const std::string roms_before = listing(o.roms), runtime_before = listing(o.runtime);
+        HWND w = start(L" --play poketrozei --mute --test-pads --turn-off-at 75");
+        std::string log = wait_log("game window shown", 60);
+        const fs::path session = paths.sessions() / "poketrozei-1";
+        const auto config = text_of(session / "retroarch.cfg");
+        const auto options = text_of(session / "config" / "core-options.cfg");
+        require(config.find("cheevos_enable = \"false\"") != std::string::npos, "achievements are not off in a muted run");
+        require(config.find("input_player1_r3_axis = \"+5\"") != std::string::npos, "the right trigger does not touch");
+        require(options.find("melonds_network_mode = \"disabled\"") != std::string::npos, "the DS's Wi-Fi is not off");
+        require(options.find("melonds_console_mode = \"ds\"") != std::string::npos, "not a DS");
+        const bool side = options.find("melonds_screen_layout1 = \"left-right\"") != std::string::npos;
+        say("  screens %s (the page decides with Auto)", side ? "side by side" : "stacked");
+        const HWND game = only_game_window(w, retroarch_pid(1));
+        require(game != NULL, "no game window");
+        const WinState gs = state_of(game);
+        const int gw = gs.r.right - gs.r.left, gh = gs.r.bottom - gs.r.top;
+        say("  game window %dx%d", gw, gh);
+        require(side ? gw * 192 == gh * 512 : gw * 384 == gh * 256, "the game window is not both screens' shape");
+        require(gw % (side ? 512 : 256) == 0, "the screens are not at a whole multiple");
+        Sleep(12000); // past the boot screens
+        require(capture(w, "ds-running"), "the picture is empty");
+        const std::string screens = last_line(text_of(paths.host_log()), "poketrozei-1: screen ");
+        say("  %s", screens.c_str());
+        require(screens.find("Nintendo DS") != std::string::npos, "the game does not stand in a DS");
+        // The test pad needs the game runtime's firewall rule (a runtime folder of its own has none):
+        // without it the touch is left to a check by hand.
+        const bool channel = text_of(paths.host_log()).find("[poketrozei-1] test channel:") != std::string::npos;
+        uint16_t cmd = 0, padp = 0;
+        platform::RetroArchCommands ch;
+        if (channel) {
+            test_ports("poketrozei-1", &cmd, &padp);
+            require(ch.attach(cmd, padp, session_cfg_file("poketrozei-1")), "cannot reach the test channel");
+        } else {
+            say("  no test channel (this runtime folder has no firewall rule): the touch is not driven");
+        }
+        // Touches (RetroPad R3 at the core's cursor, the middle of the touch screen) until the picture changes.
+        auto before = game_picture(game, "ds-before-tap");
+        bool changed = false;
+        for (int i = 0; i < 6 && channel && !changed; i++) {
+            for (int f = 0; f < 8; f++, Sleep(16)) ch.button(15, true);
+            for (int f = 0; f < 3; f++, Sleep(5)) ch.button(15, false);
+            for (int k = 0; k < 6 && !changed; k++) {
+                Sleep(500);
+                changed = differing(before, game_picture(game, "ds-after-tap"), 8) > before.size() / 4 / 10;
+            }
+        }
+        require(capture(w, "ds-tapped"), "the picture is empty");
+        if (channel) say("  a touch %s the picture (ds-before-tap.png, ds-after-tap.png)", changed ? "changed" : "did NOT change");
+        log = wait_log("session ended", 90);
+        require(log.find("committed=1") != std::string::npos, "the turn off did not end clean and stored");
+        close_normally(w, 40);
+        log = text_of(paths.host_log());
+        say("  %s", last_line(log, "[poketrozei-1] working copy ").c_str());
+        require(listing(o.roms) == roms_before, "something was written in the ROMs folder");
+        require(listing(o.runtime) == runtime_before, "something was written in the game runtime's folder");
+        require(changed || !channel, "a touch did not change the picture");
+        say("PASS window ds");
+    }
+
     void gba() {
         m_own_appdata = true;
         static const char* kGames[] = {"pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"};
@@ -5861,7 +5931,7 @@ private:
             app::SaveLibrary library(paths);
             library.load(&err);
             library.set_installed(installed);
-            require(library.import_save("pokegold", o.gold, &gold_id, &err) == app::SaveEdit::Ok, "cannot import " + o.gold.string() + ": " + err);
+            if (library.import_save("pokegold", o.gold, &gold_id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.gold.string() + ": " + err);
             if (library.cartridge_save("pokegold") != gold_id) library.swap("pokegold", gold_id);
         }
         app::SaveLibrary reader(paths);
@@ -6236,7 +6306,7 @@ private:
             app::SaveLibrary library(paths);
             library.load(&err);
             library.set_installed({ruby_game});
-            require(library.import_save("pokeruby", o.save_b, &ruby_save, &err) == app::SaveEdit::Ok, "cannot import " + o.save_b.string() + ": " + err);
+            if (library.import_save("pokeruby", o.save_b, &ruby_save, &err) != app::SaveEdit::Ok) require(false, "cannot import " + o.save_b.string() + ": " + err);
             if (library.cartridge_save("pokeruby") != ruby_save) library.swap("pokeruby", ruby_save);
         }
         const auto before = read_file(o.save_b);
@@ -8153,7 +8223,7 @@ private:
         std::set<std::string> ids;
         auto put = [&](const std::string& game, const fs::path& file, std::string* id) {
             const size_t before = library.saves_for_game(game).size();
-            require(library.import_save(game, file, id, &err) == app::SaveEdit::Ok, "cannot import " + file.string() + ": " + err);
+            if (library.import_save(game, file, id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + file.string() + ": " + err);
             require(!id->empty() && ids.insert(*id).second && library.saves_for_game(game).size() == before + 1,
                     "importing " + file.string() + " did not add one new save (" + *id + ")");
             if (library.cartridge_save(game) != *id) library.swap(game, *id);
@@ -8552,8 +8622,8 @@ private:
             app::SaveLibrary library(paths);
             library.load(&err);
             library.set_installed({fr, lg});
-            require(library.import_save("pokefirered", fr_file, &fr_id, &err) == app::SaveEdit::Ok, "cannot import " + fr_file.string() + ": " + err);
-            require(library.import_save("pokeleafgreen", lg_file, &lg_id, &err) == app::SaveEdit::Ok, "cannot import " + lg_file.string() + ": " + err);
+            if (library.import_save("pokefirered", fr_file, &fr_id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + fr_file.string() + ": " + err);
+            if (library.import_save("pokeleafgreen", lg_file, &lg_id, &err) != app::SaveEdit::Ok) require(false, "cannot import " + lg_file.string() + ": " + err);
             if (library.cartridge_save("pokefirered") != fr_id) library.swap("pokefirered", fr_id);
             if (library.cartridge_save("pokeleafgreen") != lg_id) library.swap("pokeleafgreen", lg_id);
             require(!library.record(fr_id)->linked && !library.record(lg_id)->linked, "an imported save starts marked as linked");
@@ -8821,7 +8891,7 @@ private:
                 library.load(&err);
                 require(err.empty(), "library.json cannot be read: " + err);
                 for (int i = 0; i < 2; i++) {
-                    require(library.import_save(ids[i], files[i], &saves[i], &err) == app::SaveEdit::Ok,
+                    if (library.import_save(ids[i], files[i], &saves[i], &err) != app::SaveEdit::Ok) require(false,
                             "cannot import " + files[i].string() + ": " + err);
                     if (library.cartridge_save(ids[i]) != saves[i]) library.swap(ids[i], saves[i]);
                     require(library.cartridge_save(ids[i]) == saves[i], "the imported save is not in " + ids[i] + "'s cartridge");
@@ -9077,7 +9147,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "settings" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
+        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

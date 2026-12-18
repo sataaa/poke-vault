@@ -292,6 +292,12 @@ inline void test_rom_scanner() {
     const fs::path base = fresh_dir("roms-scanner"), dir = base / "roms", other = base / "other";
     const auto red = fake_gb("POKEMON RED", 0, 1), blue = fake_gb("POKEMON BLUE", 0, 2), red_rev = fake_gb("POKEMON RED", 1, 3);
     std::vector<app::CatalogGame> catalog = {game_with("pokered", red), game_with("pokeblue", blue)};
+    // A dump size the big file below has, so the scan reads it whole (files of other sizes only get
+    // their header read).
+    app::AcceptedRom big_dump;
+    big_dump.rom_size = 100u << 20;
+    big_dump.rom_sha1 = std::string(40, '0');
+    catalog[0].accepted.push_back(big_dump);
     write_bytes(dir / "red.zip", make_zip({{"Red.gb", red, {}}}));
     write_bytes(dir / "red-rev-a.gb", red_rev);
     fs::create_directories(other);

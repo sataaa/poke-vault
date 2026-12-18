@@ -11,6 +11,8 @@ ScreenRect picture_size(ScreenShape shape, double p) {
     case ScreenShape::GameBoyAdvance: return {0, 0, std::round(240 * p), std::round(160 * p)};
     case ScreenShape::SuperGameBoy: return {0, 0, std::round(256 * p), std::round(224 * p)};
     case ScreenShape::PokemonMini: return {0, 0, std::round(96 * p), std::round(64 * p)};
+    case ScreenShape::DsStacked: return {0, 0, std::round(256 * p), std::round(384 * p)};
+    case ScreenShape::DsSide: return {0, 0, std::round(512 * p), std::round(192 * p)};
     default: return {0, 0, std::round(160 * p), std::round(144 * p)};
     }
 }
@@ -26,6 +28,21 @@ ShellGeometry shell_geometry(ScreenShape shape, double p) {
         top = std::round(24 * u);
         g.w = 2 * left + pic.w;
         g.h = std::round(pic.h + 48 * u);
+    } else if (shape == ScreenShape::DsStacked) {
+        // A clamshell, open: the lens round both screens, the D-pad and the buttons on wings beside
+        // the bottom screen (120 units each), 24 over and under them (1 unit at 2x).
+        const double u = g.unit = pic.h / 768;
+        left = std::round(120 * u);
+        top = std::round(24 * u);
+        g.w = 2 * left + pic.w;
+        g.h = std::round(pic.h + 48 * u);
+    } else if (shape == ScreenShape::DsSide) {
+        // Both screens side by side in a wide body, the D-pad and the buttons in a band under them.
+        const double u = g.unit = pic.h / 384;
+        left = std::round(24 * u);
+        top = std::round(24 * u);
+        g.w = 2 * left + pic.w;
+        g.h = std::round(pic.h + 136 * u);
     } else if (shape == ScreenShape::PokemonMini) {
         // A small body, wider than tall as the real one: 12 units of lens, 36 of body at the
         // sides, 28 over it (the power button on the top edge), the controls in 112 under it.
@@ -89,6 +106,8 @@ SoloPicture solo_picture(SoloSystem system, bool whole_number, double page_w, do
     case SoloSystem::Nintendo64: p.pic_w = 320, p.pic_h = 240, step = 2; break;
     case SoloSystem::GameCube: p.pic_w = 640, p.pic_h = 480, whole_number = false; break;
     case SoloSystem::PokemonMini: p.pic_w = 96, p.pic_h = 64; break;
+    case SoloSystem::DsStacked: p.pic_w = 256, p.pic_h = 384; break;
+    case SoloSystem::DsSide: p.pic_w = 512, p.pic_h = 192; break;
     }
     p.rect = whole_number ? whole_picture(p.pic_w, p.pic_h, page_w, page_h, step, &p.multiple)
                           : fit_picture(p.pic_w, p.pic_h, page_w, page_h);
@@ -103,8 +122,31 @@ const char* solo_system_name(SoloSystem system) {
     case SoloSystem::Nintendo64: return "Nintendo 64";
     case SoloSystem::GameCube: return "GameCube";
     case SoloSystem::PokemonMini: return "Pokémon mini";
+    case SoloSystem::DsStacked: return "Nintendo DS (stacked)";
+    case SoloSystem::DsSide: return "Nintendo DS (side by side)";
     }
     return "?";
+}
+
+ScreenShape ds_shape(DsArrangement a, double page_w, double page_h, double top) {
+    if (a == DsArrangement::Stacked) return ScreenShape::DsStacked;
+    if (a == DsArrangement::SideBySide) return ScreenShape::DsSide;
+    const std::vector<StageSlot> slots = stage_layout({ScreenShape::DsStacked}, 0, page_w, page_h, top);
+    return !slots.empty() && slots[0].picture >= 2 ? ScreenShape::DsStacked : ScreenShape::DsSide;
+}
+
+const char* ds_arrangement_key(DsArrangement a) {
+    switch (a) {
+    case DsArrangement::Stacked: return "stacked";
+    case DsArrangement::SideBySide: return "side";
+    default: return "auto";
+    }
+}
+
+DsArrangement ds_arrangement_from(const std::string& key) {
+    if (key == "stacked") return DsArrangement::Stacked;
+    if (key == "side") return DsArrangement::SideBySide;
+    return DsArrangement::Auto;
 }
 
 int mini_most_multiple(double window_h) { return std::max(4, (int)(6 * window_h / 1080)); }
@@ -789,6 +831,28 @@ CartDrop cart_drop(bool on_stage, int over_handheld, bool can_start, bool can_co
     if (!on_stage || !can_start) return CartDrop::FlyBack;
     if (over_handheld >= 0) return can_connect ? CartDrop::StartConnected : CartDrop::FlyBack;
     return CartDrop::StartAlone;
+}
+
+AloneWords alone_words(const std::string& starting_platform, const std::vector<std::string>& running_platforms) {
+    AloneWords w;
+    bool game_boys = true;
+    for (const auto& p : running_platforms) game_boys = game_boys && (p == "gb" || p == "gba");
+    if (starting_platform != "n64" || !game_boys) return w;
+    w.game_boy_note = true;
+    w.lead = running_platforms.size() == 1   ? AloneLead::OneGameBoy
+             : running_platforms.size() == 2 ? AloneLead::TwoGameBoys
+             : running_platforms.empty()     ? AloneLead::Names
+                                             : AloneLead::AllGameBoys;
+    return w;
+}
+
+std::string join_names(const std::vector<std::string>& names, const std::string& comma, const std::string& last) {
+    std::string out;
+    for (size_t i = 0; i < names.size(); i++) {
+        if (i > 0) out += i + 1 == names.size() ? last : comma;
+        out += names[i];
+    }
+    return out;
 }
 
 } // namespace pv::app

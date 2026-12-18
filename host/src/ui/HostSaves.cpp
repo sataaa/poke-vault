@@ -695,7 +695,9 @@ void HostApp::draw_saves() {
                                            fill_first(tr(Str::SvGciImportDialog), u8(game.game.title)));
         if (file) import_gci(m_sv_cart, to_path(*file));
     } else if (do_import) {
-        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvSavFilter), {U"sav"}}, FileFilter{tr(Str::SvAllFiles), {}}},
+        // A DS save may also be DeSmuME's .dsv (taken in whole, its footer too).
+        const Array<String> exts = game.game.ds() ? Array<String>{U"sav", U"dsv"} : Array<String>{U"sav"};
+        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvSavFilter), exts}, FileFilter{tr(Str::SvAllFiles), {}}},
                                            U"", fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
         if (file) {
             const std::filesystem::path p = to_path(*file);

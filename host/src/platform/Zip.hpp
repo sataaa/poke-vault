@@ -27,6 +27,19 @@ bool zip_entries(const std::vector<uint8_t>& zip, std::vector<ZipEntry>* out, st
 bool zip_read(const std::vector<uint8_t>& zip, const ZipEntry& e, uint64_t max_size, std::vector<uint8_t>* out, std::string* err,
               const std::atomic<bool>* cancel = nullptr);
 
+// The same, read from the zip file `path` without reading the rest of it: the end record, then
+// the directory.
+bool zip_entries_file(const std::filesystem::path& path, std::vector<ZipEntry>* out, std::string* err);
+
+// One entry of the zip file `path`, unpacked and checked against its CRC-32: only its own packed
+// bytes are read. At most `max_size` bytes.
+bool zip_read_entry(const std::filesystem::path& path, const ZipEntry& e, uint64_t max_size, std::vector<uint8_t>* out,
+                    std::string* err, const std::atomic<bool>* cancel = nullptr);
+
+// The first `n` bytes of one entry of the zip file `path` (a header to look at), unpacking no more
+// than that. Not checked against the CRC-32 (that needs the whole file).
+bool zip_read_head(const std::filesystem::path& path, const ZipEntry& e, size_t n, std::vector<uint8_t>* out, std::string* err);
+
 // The bytes of the entry called `name` in the zip file `path`.
 bool zip_read_file(const std::filesystem::path& path, const std::string& name, uint64_t max_size, std::vector<uint8_t>* out,
                    std::string* err);

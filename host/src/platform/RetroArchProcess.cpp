@@ -34,6 +34,7 @@ int64_t now_us() {
 std::wstring in_quotes(const std::wstring& s) { return L"\"" + s + L"\""; }
 
 thread_local RetroArchProcess* t_self = nullptr;
+constexpr wchar_t kTouchCoverClass[] = L"PokeVaultTouchCover";
 using Microsoft::WRL::ComPtr;
 
 bool is_top_level(HWND w) { return GetAncestor(w, GA_PARENT) == GetDesktopWindow(); }
@@ -118,6 +119,14 @@ void RetroArchProcess::window_main() {
                                       host_thread, WINEVENT_OUTOFCONTEXT)
                     : NULL;
     if (!game_hook) PV_LOG("[%s] window watch: SetWinEventHook failed (%s)", id(), win_error(GetLastError()).c_str());
+    if (m_launch.touch_cover) {
+        WNDCLASSEXW wc = {sizeof wc};
+        wc.lpfnWndProc = cover_proc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = kTouchCoverClass;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        RegisterClassExW(&wc); // fails harmlessly when another game registered it already
+    }
     SetEvent(m_hooked);
     {
         GameAudio audio;
@@ -133,6 +142,7 @@ void RetroArchProcess::window_main() {
             tick();
         }
     }
+    if (m_cover) DestroyWindow(m_cover), m_cover = NULL;
     if (game_hook) UnhookWinEvent(game_hook);
     if (host_hook) UnhookWinEvent(host_hook);
     if (SUCCEEDED(com)) CoUninitialize();
@@ -328,6 +338,76 @@ void RetroArchProcess::tick() {
         }
     }
     apply(false);
+    update_cover();
+}
+
+// A layer of ours, nearly invisible, over a touch screen game's window while that window is not in
+// front: the first click there only brings the game to the front (the click never reaches it, so
+// it is never a touch). Once the game is in front the cover goes and clicks are touches.
+void RetroArchProcess::update_cover() {
+    if (!m_launch.touch_cover) return;
+    const HWND w = m_hwnd.load();
+    const bool alive = w && IsWindow(w);
+    const bool in_front = alive && GetForegroundWindow() == w;
+    if (in_front) m_cover_paused = false;
+    const bool want = alive && m_alpha_on.load() && !m_close_requested.load() && !in_front && !m_cover_paused;
+    if (want && !m_cover) {
+        m_cover = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kTouchCoverClass, L"", WS_POPUP, 0, 0, 1, 1, w,
+                                  NULL, GetModuleHandleW(NULL), NULL);
+        if (!m_cover) {
+            PV_LOG("[%s] touch cover not made: %s", id(), win_error(GetLastError()).c_str());
+            m_launch.touch_cover = false;
+            return;
+        }
+        SetWindowLongPtrW(m_cover, GWLP_USERDATA, (LONG_PTR)this);
+        SetLayeredWindowAttributes(m_cover, 0, 1, LWA_ALPHA); // nearly invisible, still hit by the mouse
+        m_cover_at = RECT{0, 0, 0, 0};
+    }
+    if (!m_cover) return;
+    RECT r{};
+    if (want) GetWindowRect(w, &r);
+    if (want && (!m_cover_shown || !EqualRect(&r, &m_cover_at))) {
+        SetWindowPos(m_cover, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(m_cover, SW_SHOWNOACTIVATE);
+        if (!m_cover_shown) PV_LOG("[%s] touch cover on (the game is not in front)", id());
+        m_cover_at = r;
+        m_cover_shown = true;
+    } else if (!want && m_cover_shown) {
+        ShowWindow(m_cover, SW_HIDE);
+        PV_LOG("[%s] touch cover off (the game is in front)", id());
+        m_cover_shown = false;
+    }
+}
+
+LRESULT CALLBACK RetroArchProcess::cover_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    RetroArchProcess* self = (RetroArchProcess*)GetWindowLongPtrW(w, GWLP_USERDATA);
+    switch (msg) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        if (self) {
+            const HWND game = self->m_hwnd.load();
+            self->m_cover_clicks++;
+            // Windows may refuse the focus change: the cover then goes (it never keeps eating
+            // clicks) until the game has been in front once more.
+            if (game && IsWindow(game) && SetForegroundWindow(game) && GetForegroundWindow() == game) {
+                PV_LOG("[%s] click on the touch cover: the game comes to the front, no touch", self->id());
+            } else {
+                PV_LOG("[%s] click on the touch cover: the game could not come to the front; the cover steps aside", self->id());
+                self->m_cover_paused = true;
+                self->m_cover_shown = false;
+                ShowWindow(w, SW_HIDE);
+            }
+        }
+        return 0;
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_LBUTTONUP:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_CONTEXTMENU: return 0;
+    default: return DefWindowProcW(w, msg, wp, lp);
+    }
 }
 
 // Places the window over the drawn screen and shows or hides it, as the UI last asked.

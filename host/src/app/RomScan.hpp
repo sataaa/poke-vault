@@ -23,7 +23,7 @@ namespace pv::app {
 
 namespace fs = std::filesystem;
 
-constexpr uint64_t kMaxRomFile = 128ull << 20; // bigger files are not read: no supported game is that big
+constexpr uint64_t kMaxRomFile = 512ull << 20; // bigger files are not read: no supported game is that big (Black 2 and White 2)
 constexpr int kRomFolderDepth = 3;             // subfolders looked into below the ROMs folder
 
 // One file of the ROMs folder and what it is.

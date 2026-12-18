@@ -129,14 +129,18 @@ struct CatalogGame {
     bool self_link = false;
     GameLook look;    // games.json "looks", with the console's plastic where the game's is not known
     std::string form; // how it is drawn: its console's form ("gb", "gba", "n64", "disc", "ds", "mini")
-    // A handheld's game (Game Boy, Game Boy Advance or Pokémon mini): a cartridge with saves, drawn on the stage.
-    bool handheld() const { return platform == "gb" || platform == "gba" || platform == "mini"; }
+    // A handheld's game (Game Boy, Game Boy Advance, Pokémon mini or Nintendo DS): a cartridge with
+    // saves, drawn on the stage.
+    bool handheld() const { return platform == "gb" || platform == "gba" || platform == "mini" || platform == "nds"; }
     bool gba() const { return platform == "gba"; }
     bool mini() const { return platform == "mini"; }
+    bool ds() const { return platform == "nds"; }
     bool n64() const { return platform == "n64"; }
     bool gamecube() const { return platform == "gc"; }
     // A game on a TV (Nintendo 64 or GameCube): it runs alone on the stage.
     bool tv() const { return n64() || gamecube(); }
+    // A game that runs alone on the stage: a TV game, or a Nintendo DS game (its two screens take the stage).
+    bool alone() const { return tv() || ds(); }
 };
 
 // The genuine Game Boy Advance BIOS (the player's own dump; never shipped). Dolphin's built-in
@@ -165,7 +169,7 @@ struct Runtime {
     const char* core;
 };
 // The runtimes of this version: gb on Gambatte, gba on mGBA, n64 on Mupen64Plus-Next, gc on Dolphin,
-// mini (the Pokémon mini) on PokeMini.
+// mini (the Pokémon mini) on PokeMini, nds (the Nintendo DS) on melonDS DS.
 const std::vector<Runtime>& supported_runtimes();
 bool supported_runtime(const std::string& system, const std::string& core);
 // The save layouts of this version, by their games.json "save" key: "gen1" (Red, Blue, Yellow),
@@ -202,7 +206,7 @@ struct NotGame {
     NotGameReason reason = NotGameReason::EventCart;
     uint64_t rom_size = 0;
     std::string rom_sha1; // lower case; empty: known by its header
-    std::string system;   // with `header`: "gb", "gba", "n64" or "mini"
+    std::string system;   // with `header`: "gb", "gba", "n64", "mini" or "nds"
     std::string header;
 };
 // The reason as kept in the scan ("event", "voice") and back (EventCart for anything else).

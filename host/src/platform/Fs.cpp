@@ -73,6 +73,18 @@ bool read_head(const fs::path& p, size_t n, std::vector<uint8_t>* out) {
     return true;
 }
 
+bool read_range(const fs::path& p, uint64_t at, size_t n, std::vector<uint8_t>* out) {
+    out->clear();
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    f.seekg((std::streamoff)at);
+    if (!f) return true; // past the end: nothing
+    out->assign(n, 0);
+    f.read((char*)out->data(), (std::streamsize)n);
+    out->resize((size_t)f.gcount());
+    return true;
+}
+
 namespace {
 fs::path temporary_of(const fs::path& target) {
     fs::path tmp = target;
