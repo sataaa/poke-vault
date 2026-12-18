@@ -278,6 +278,7 @@ struct WindowOptions {
     std::string config_set;            // script: --config k=v,k=v: set in config.json before each start (v raw JSON or a word)
     std::string shots;                 // script: --shots a,b: picture only after these steps (default: every step but wait-*)
     std::string imports;               // script: --import id=FILE;id=FILE: each save imported into that game's cartridge
+    bool size_given = false;           // --size was given (script: the page's size)
     std::string exports;               // script: --export id=FILE;id=FILE: each cartridge's save exported into --out at the end
 };
 
@@ -514,24 +515,17 @@ private:
         return options.substr(0, first) + L"wait-scan," + options.substr(first);
     }
 
-    // Until host.log says the first look through the ROMs folder ended (a data folder that knows the
-    // folder's files from before shows its carts at once: nothing to wait for).
+    // Until host.log says the first look through the ROMs folder ended (the app logs it once per start:
+    // the files read, found as known from before, no folder chosen, or the folder not there).
     void wait_first_scan(int seconds) {
         const auto t0 = Clock::now();
         for (;;) {
             const std::string log = log_since_start();
-            const size_t at = log.find("ROMs folder: ");
+            const size_t at = log.find("ROMs folder: first look done");
             if (at != std::string::npos) {
-                const std::string line = log.substr(at, log.find('\n', at) - at);
-                if (line.find("none chosen") != std::string::npos || line.find("(0 file(s) known") == std::string::npos) return;
-                const size_t done = log.find(" game(s), ", at); // "ROMs folder X: N file(s), N game(s), N read in S s"
-                if (done != std::string::npos) {
-                    const size_t from = log.rfind('\n', done) + 1, eol = log.find('\n', done);
-                    say("  first look through the ROMs folder ended after %.1f s: %s", seconds_since(t0),
-                        log.substr(from, (eol == std::string::npos ? log.size() : eol) - from).c_str());
-                    return;
-                }
-                if (log.find(": scan not finished", at) != std::string::npos || log.find(": not there", at) != std::string::npos) return;
+                const size_t eol = log.find('\n', at);
+                say("  %s after %.1f s", log.substr(at, (eol == std::string::npos ? log.size() : eol) - at).c_str(), seconds_since(t0));
+                return;
             }
             require(WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT, "PokeVault.exe ended during the first look through the ROMs folder");
             require(seconds_since(t0) < seconds, "the first look through the ROMs folder did not end within " + std::to_string(seconds) + " s");
@@ -5772,7 +5766,9 @@ private:
         require(in.good(), "cannot read " + o.script.string());
         std::vector<ScriptImport> imports = script_option_imports();
         std::vector<std::pair<std::string, std::string>> config = script_pairs(o.config_set, ','), exports = script_pairs(o.exports, ';');
-        std::string size = o.width == 9999 ? "max" : "1280x720", options = o.app_args;
+        // --size gives the page's size (the file's own size line wins); 1280x720 without either.
+        std::string size = o.width == 9999 ? "max" : o.size_given ? std::to_string(o.width) + "x" + std::to_string(o.height) : "1280x720",
+                    options = o.app_args;
         int timeout = 300;
         bool ask_close = false;
         struct Watch {
@@ -9993,6 +9989,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--late-side") o.late_side = atoi(argv[++i]);
         else if (a == "--size") {
             const std::string v = argv[++i];
+            o.size_given = true;
             if (v == "max") o.width = o.height = 9999;
             else if (sscanf(v.c_str(), "%dx%d", &o.width, &o.height) != 2) return usage_window("--size is WxH or max");
         }
@@ -10048,6 +10045,10 @@ int window_main(int argc, char** argv) {
                             "--mode shelf,bios,cable-off,red-live,colosseum-live,cpu runs only those");
     if (o.what == "copies" && (o.runtime.empty() || o.roms.empty()))
         return usage_window("copies needs --runtime-dir (an installed game runtime with the firewall rule) and --roms (holding the Trading Card Game)");
+    if (o.what == "script" && !o.chain2.empty() && o.chain.empty())
+        return usage_window("script: --chain2 gives the steps of the later starts; it needs --chain for the first");
+    if (o.what == "script" && !o.script.empty() && (!o.chain2.empty() || o.runs != 1 || !o.shots.empty()))
+        return usage_window("script: --chain2, --runs and --shots belong to --chain; a --script FILE is one start pictured at its marks");
     if (o.what == "script" && (o.script.empty() == o.chain.empty() || o.runtime.empty()))
         return usage_window("script needs either --script FILE or --chain STEPS (not both), and --runtime-dir");
     if (o.what == "readme" && o.runtime.empty())
