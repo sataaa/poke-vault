@@ -537,17 +537,17 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
         const double band = (geo.lens.y + geo.lens.h) / u;
         auto at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + (band + y) * u}; };
         if (pad) {
-            put(&dpad, at(72, 56));
+            put(&dpad, at(72, 52));
         } else {
-            put(find(caps, Control::Up), at(72, 26));
-            put(find(caps, Control::Down), at(72, 86));
-            put(find(caps, Control::Left), at(42, 56));
-            put(find(caps, Control::Right), at(102, 56));
+            put(find(caps, Control::Up), at(72, 22));
+            put(find(caps, Control::Down), at(72, 82));
+            put(find(caps, Control::Left), at(42, 52));
+            put(find(caps, Control::Right), at(102, 52));
         }
         put(find(caps, Control::A), at(W - 46, 40));
         put(find(caps, Control::B), at(W - 106, 66));
-        put(find(caps, Control::Select), at(W / 2 - 26, 88));
-        put(find(caps, Control::Start), at(W / 2 + 30, 88));
+        put(find(caps, Control::Select), at(W / 2 - 26, 76));
+        put(find(caps, Control::Start), at(W / 2 + 30, 76));
     } else {
         const double H = geo.h / u, mid = H * 0.42;
         auto at = [&](double x, double y) { return Vec2{shell.x + x * u, shell.y + y * u}; };
@@ -683,7 +683,7 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
         const ColorF on_dark = with_alpha(ColorF{1, 1, 1}, 0.85);
         if (!gc) {
             // The Nintendo 64 controller: three grips, L and R on top, Z under the middle one.
-            for (const RectF& s : {rect(30, 26, 80, 22), rect(210, 26, 80, 22)}) s.rounded(10 * k, 10 * k, 0, 0).draw(dark);
+            for (const RectF& s : {rect(30, 18, 80, 24), rect(210, 18, 80, 24)}) s.rounded(10 * k, 10 * k, 0, 0).draw(dark);
             for (const RectF& g : {rect(30, 100, 80, 100), rect(125, 110, 70, 86), rect(210, 100, 80, 100)})
                 g.rounded(32 * k).draw(body);
             rect(16, 40, 288, 92).rounded(46 * k).draw(body);
@@ -696,32 +696,32 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             Circle{at(160, 140), 14 * k}.draw(hex6(0x9AA0A8));
             Circle{at(210, 92), 12 * k}.draw(hex6(0x1FA36B));
             Circle{at(242, 122), 13 * k}.draw(hex6(0x2952CC));
-            for (const Vec2 c : {Vec2{270, 55}, Vec2{270, 105}, Vec2{243, 80}, Vec2{297, 80}}) Circle{at(c.x, c.y), 9 * k}.draw(hex6(0xF2C230));
+            for (const Vec2 c : {Vec2{262, 56}, Vec2{262, 104}, Vec2{238, 80}, Vec2{286, 80}}) Circle{at(c.x, c.y), 9 * k}.draw(hex6(0xF2C230));
             // Its markings, as the controller has them.
-            mark(U"L", at(70, 37), 12, on_dark);
-            mark(U"R", at(250, 37), 12, on_dark);
+            mark(U"L", at(70, 29), 12, on_dark);
+            mark(U"R", at(250, 29), 12, on_dark);
             mark(U"Z", at(160, 188), 11, on_dark);
             mark(U"A", at(242, 122), 13, ColorF{1, 1, 1});
             mark(U"B", at(210, 92), 12, ColorF{1, 1, 1});
             mark(tr(Str::LegendStart), at(160, 94), 8, with_alpha(t.ink_muted, 0.9));
-            for (const auto& [c, glyph] : {std::pair{Vec2{270, 55}, U"▲"}, std::pair{Vec2{270, 105}, U"▼"}, std::pair{Vec2{243, 80}, U"◀"},
-                                           std::pair{Vec2{297, 80}, U"▶"}})
+            for (const auto& [c, glyph] : {std::pair{Vec2{262, 56}, U"▲"}, std::pair{Vec2{262, 104}, U"▼"}, std::pair{Vec2{238, 80}, U"◀"},
+                                           std::pair{Vec2{286, 80}, U"▶"}})
                 mark(glyph, at(c.x, c.y), 8, hex6(0x6B5310));
             // Lit while its key is held.
-            draw_control_light(rect(30, 26, 80, 22), 10 * k, lit(Control::L));
-            draw_control_light(rect(210, 26, 80, 22), 10 * k, lit(Control::R));
+            draw_control_light(rect(30, 18, 80, 24), 10 * k, lit(Control::L));
+            draw_control_light(rect(210, 18, 80, 24), 10 * k, lit(Control::R));
             draw_control_light(RectF{Arg::center = at(70, 85), 56 * k, 56 * k}, 6 * k, lit(Control::Dpad));
             draw_control_light(at(160, 75), 10 * k, lit(Control::Start));
             draw_control_light(at(160, 140), 22 * k, lit(Control::Stick));
             draw_control_light(rect(142, 180, 36, 16), 6 * k, lit(Control::Z));
             draw_control_light(at(210, 92), 12 * k, lit(Control::B));
             draw_control_light(at(242, 122), 13 * k, lit(Control::A));
-            draw_control_light(at(270, 55), 9 * k, lit(Control::CUp));
-            draw_control_light(at(270, 105), 9 * k, lit(Control::CDown));
-            draw_control_light(at(243, 80), 9 * k, lit(Control::CLeft));
-            draw_control_light(at(297, 80), 9 * k, lit(Control::CRight));
-            put(Control::L, at(70, 26), edge);
-            put(Control::R, at(250, 26), edge);
+            draw_control_light(at(262, 56), 9 * k, lit(Control::CUp));
+            draw_control_light(at(262, 104), 9 * k, lit(Control::CDown));
+            draw_control_light(at(238, 80), 9 * k, lit(Control::CLeft));
+            draw_control_light(at(286, 80), 9 * k, lit(Control::CRight));
+            put(Control::L, at(70, 18), edge);
+            put(Control::R, at(250, 18), edge);
             put(Control::Dpad, at(70, 85), edge);
             put(Control::Start, at(160, 75), hex6(0xD7263D));
             put(Control::Stick, at(160, 140), edge);
@@ -729,65 +729,65 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             put(Control::B, at(210, 92), hex6(0x1FA36B));
             put(Control::A, at(242, 122), hex6(0x2952CC));
             if (pad) {
-                put(Control::CUp, at(270, 80), hex6(0xC9A21E)); // the right stick: one cap
+                put(Control::CUp, at(262, 80), hex6(0xC9A21E)); // the right stick: one cap
             } else {
-                put(Control::CUp, at(270, 55), hex6(0xC9A21E));
-                put(Control::CDown, at(270, 105), hex6(0xC9A21E));
-                put(Control::CLeft, at(243, 80), hex6(0xC9A21E));
-                put(Control::CRight, at(297, 80), hex6(0xC9A21E));
+                put(Control::CUp, at(262, 56), hex6(0xC9A21E));
+                put(Control::CDown, at(262, 104), hex6(0xC9A21E));
+                put(Control::CLeft, at(238, 80), hex6(0xC9A21E));
+                put(Control::CRight, at(286, 80), hex6(0xC9A21E));
             }
         } else {
             // The GameCube controller: two grips, L and R triggers with Z under R, the stick over the
             // D-pad on the left, A with B, X and Y on the right, the C-stick under them.
             for (const RectF& s : {rect(40, 14, 80, 26), rect(200, 14, 80, 26)}) s.rounded(12 * k, 12 * k, 0, 0).draw(dark);
-            rect(206, 40, 68, 16).rounded(6 * k).draw(hex6(0x6A4FD8));
             for (const RectF& g : {rect(26, 96, 92, 104), rect(202, 96, 92, 104)}) g.rounded(40 * k).draw(body);
             rect(30, 44, 260, 96).rounded(44 * k).draw(body);
             rect(30, 44, 260, 96).rounded(44 * k).drawFrame(2 * k, 0, ColorF{0, 0.12});
+            rect(206, 40, 68, 16).rounded(6 * k).draw(hex6(0x6A4FD8)); // Z, on the body's top edge
             Circle{at(80, 85), 24 * k}.draw(dark);
             Circle{at(80, 85), 15 * k}.draw(hex6(0x9AA0A8));
-            RectF{Arg::center = at(110, 150), 40 * k, 13 * k}.rounded(3 * k).draw(dark);
-            RectF{Arg::center = at(110, 150), 13 * k, 40 * k}.rounded(3 * k).draw(dark);
+            RectF{Arg::center = at(96, 146), 40 * k, 13 * k}.rounded(3 * k).draw(dark);
+            RectF{Arg::center = at(96, 146), 13 * k, 40 * k}.rounded(3 * k).draw(dark);
             Circle{at(160, 90), 8 * k}.draw(dark);
-            Circle{at(240, 105), 18 * k}.draw(hex6(0x1FA36B));
+            Circle{at(236, 108), 18 * k}.draw(hex6(0x1FA36B));
             Circle{at(205, 125), 10 * k}.draw(hex6(0xD7263D));
-            Circle{at(278, 92), 11 * k}.draw(hex6(0xC9CED6));
-            Circle{at(232, 76), 11 * k}.draw(hex6(0xC9CED6));
-            Circle{at(215, 162), 18 * k}.draw(dark);
-            Circle{at(215, 162), 11 * k}.draw(hex6(0xF2C230));
+            Circle{at(266, 94), 11 * k}.draw(hex6(0xC9CED6));
+            Circle{at(230, 78), 11 * k}.draw(hex6(0xC9CED6));
+            Circle{at(222, 152), 18 * k}.draw(dark);
+            Circle{at(222, 152), 11 * k}.draw(hex6(0xF2C230));
             // Its markings.
             mark(U"L", at(80, 28), 12, on_dark);
             mark(U"R", at(240, 28), 12, on_dark);
             mark(U"Z", at(240, 48), 10, ColorF{1, 1, 1});
-            mark(U"A", at(240, 105), 15, ColorF{1, 1, 1});
+            mark(U"A", at(236, 108), 15, ColorF{1, 1, 1});
             mark(U"B", at(205, 125), 10, ColorF{1, 1, 1});
-            mark(U"X", at(278, 92), 10, hex6(0x3A3440));
-            mark(U"Y", at(232, 76), 10, hex6(0x3A3440));
-            mark(U"C", at(215, 162), 10, hex6(0x6B5310));
+            mark(U"X", at(266, 94), 10, hex6(0x3A3440));
+            mark(U"Y", at(230, 78), 10, hex6(0x3A3440));
+            mark(U"C", at(222, 152), 10, hex6(0x6B5310));
             mark(tr(Str::LegendStart), at(160, 106), 8, with_alpha(t.ink_muted, 0.9));
             draw_control_light(rect(40, 14, 80, 26), 12 * k, lit(Control::L));
             draw_control_light(rect(200, 14, 80, 26), 12 * k, lit(Control::R));
             draw_control_light(rect(206, 40, 68, 16), 6 * k, lit(Control::Z));
             draw_control_light(at(80, 85), 24 * k, lit(Control::Stick));
-            draw_control_light(RectF{Arg::center = at(110, 150), 40 * k, 40 * k}, 4 * k, lit(Control::Dpad));
+            draw_control_light(RectF{Arg::center = at(96, 146), 40 * k, 40 * k}, 4 * k, lit(Control::Dpad));
             draw_control_light(at(160, 90), 8 * k, lit(Control::Start));
-            draw_control_light(at(240, 105), 18 * k, lit(Control::A));
+            draw_control_light(at(236, 108), 18 * k, lit(Control::A));
             draw_control_light(at(205, 125), 10 * k, lit(Control::B));
-            draw_control_light(at(278, 92), 11 * k, lit(Control::X));
-            draw_control_light(at(232, 76), 11 * k, lit(Control::Y));
-            draw_control_light(at(215, 162), 18 * k, lit(Control::CStick));
+            draw_control_light(at(266, 94), 11 * k, lit(Control::X));
+            draw_control_light(at(230, 78), 11 * k, lit(Control::Y));
+            draw_control_light(at(222, 152), 18 * k, lit(Control::CStick));
             // Full: R's cap above its trigger and Y's left of its button, clear of Z's.
             put(Control::L, at(80, 14), edge);
             put(Control::R, at(240, 14), edge);
             put(Control::Z, at(240, 50), hex6(0x6A4FD8));
             put(Control::Stick, at(80, 85), edge);
-            put(Control::Dpad, at(110, 150), edge);
+            put(Control::Dpad, at(96, 146), edge);
             put(Control::Start, at(160, 90), edge);
-            put(Control::A, at(240, 105), hex6(0x1FA36B));
+            put(Control::A, at(236, 108), hex6(0x1FA36B));
             put(Control::B, at(205, 125), hex6(0xD7263D));
-            put(Control::X, at(278, 92), edge);
-            put(Control::Y, at(196, 76), edge);
-            put(Control::CStick, at(215, 162), hex6(0xC9A21E));
+            put(Control::X, at(266, 94), edge);
+            put(Control::Y, at(194, 78), edge);
+            put(Control::CStick, at(222, 152), hex6(0xC9A21E));
         }
         if (full) {
             // Its caption: whose names the caps show.

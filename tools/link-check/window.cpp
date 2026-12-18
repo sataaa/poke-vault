@@ -5427,7 +5427,9 @@ private:
         scene("gamecube", [&](const std::string& n) {
             shoot(n, L" --play pokecolosseum --pak " + wide(ruby_save), L"wait-8", 1);
         });
-        scene("ds", [&](const std::string& n) { shoot(n, L" --play pokeplatinum", L"wait-8", 1); });
+        // Started once the window has its 1600x900 page: Auto picks the DS's arrangement when it starts
+        // (side by side there), and a start while the window still opened maximised picked stacked.
+        scene("ds", [&](const std::string& n) { shoot(n, L"", L"wait-4,play-pokeplatinum,wait-8", 1); });
         scene("fullscreen", [&](const std::string& n) { shoot(n, L" --play pokefirered", L"wait-6,menu-1,pick-fullscreen,wait-4", 1); });
         // Not README pictures: only when --scenes names them. The hint bar over a scrim, and the signed-out
         // invitations: the Trainer Card, a dialog over the stage, the achievements panel.
