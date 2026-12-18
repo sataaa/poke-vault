@@ -92,3 +92,36 @@ footer a { color: var(--band-ink); }
   .band nav a[href="#download"] { display: inline-block; } /* the download stays in reach */
   h2 { font-size: 28px; }
 }
+
+/* The pictures open large over the page (viewer.js). */
+a.zoom { display: block; cursor: zoom-in; border-radius: 14px; }
+.hero .shot a.zoom { border-radius: 24px; }
+a.zoom:focus-visible { border-radius: 14px; }
+a.zoom img { transition: transform .15s ease-out; }
+a.zoom:hover img { transform: scale(1.015); }
+.card a.zoom { overflow: hidden; margin-bottom: 12px; }
+.card a.zoom img { margin-bottom: 0; }
+html:has(dialog.viewer[open]) { overflow: hidden; }
+dialog.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: transparent; color: #F3F1EA; overflow: hidden; }
+dialog.viewer::backdrop { background: rgba(10, 8, 12, .95); }
+dialog.viewer figure { margin: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 56px 80px 20px; }
+dialog.viewer img { max-width: 100%; max-height: calc(100dvh - 120px); width: auto; height: auto; border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .5); touch-action: pan-y; }
+dialog.viewer figcaption { display: flex; gap: 16px; align-items: baseline; font-size: 17px; }
+dialog.viewer .count { color: #A8A49A; font-size: 15px; }
+dialog.viewer button { position: absolute; border: 0; border-radius: 50%; width: 52px; height: 52px; cursor: pointer;
+  background: rgba(255, 255, 255, .12); color: #F3F1EA; font: 400 36px/52px var(--font); padding: 0; }
+dialog.viewer button:hover { background: rgba(255, 255, 255, .24); }
+dialog.viewer button:focus-visible { border-radius: 50%; }
+dialog.viewer .prev { left: 16px; top: 50%; transform: translateY(-50%); }
+dialog.viewer .next { right: 16px; top: 50%; transform: translateY(-50%); }
+dialog.viewer .close { right: 16px; top: 12px; width: 44px; height: 44px; font-size: 30px; line-height: 44px; }
+@media (max-width: 640px) {
+  dialog.viewer figure { padding: 56px 8px 84px; }
+  dialog.viewer .prev, dialog.viewer .next { top: auto; bottom: 16px; transform: none; }
+  dialog.viewer .prev { left: calc(50% - 64px); }
+  dialog.viewer .next { right: calc(50% - 64px); }
+}
+@media (prefers-reduced-motion: reduce) { a.zoom img { transition: none; } a.zoom:hover img { transform: none; } }
