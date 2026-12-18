@@ -32,7 +32,7 @@ inline void test_catalogue() {
     for (const auto& g : catalog) {
         if (!g.ds()) continue;
         ds++;
-        CHECK_MSG(g.platform == "nds" && g.core == "melondsds" && g.save_layout == "battery" && g.form == "ds", g.id);
+        CHECK_MSG(g.platform == "nds" && g.core == "melondsds" && app::layout_format(g.save_layout) == app::SaveFormat::Battery && g.form == "ds", g.id);
         CHECK_MSG(g.handheld() && g.alone() && !g.tv() && g.cable == app::LinkCable::None, g.id);
         CHECK_MSG(g.header.size() == 3, g.id);
         CHECK_MSG(g.accepted.size() == 1 && !g.accepted[0].zip_sha256.empty() && g.accepted[0].rom_size >= (16u << 20), g.id);

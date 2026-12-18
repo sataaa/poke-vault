@@ -4,6 +4,7 @@
 #include "Inflate.hpp"
 
 #include <algorithm>
+#include <fstream>
 
 namespace pv::platform {
 
@@ -154,6 +155,51 @@ bool zip_read_head(const std::filesystem::path& path, const ZipEntry& e, size_t 
         if (err) *err = "cannot unpack: " + why;
         return false;
     }
+    return true;
+}
+
+bool zip_stream_entry(const std::filesystem::path& path, const ZipEntry& e,
+                      const std::function<bool(const uint8_t* data, size_t n)>& sink, std::string* err) {
+    if (e.flags & 1) return fail(err, "an encrypted file");
+    if (e.method != 0 && e.method != 8) return fail(err, "packed in a way this reader does not know");
+    uint64_t at = 0;
+    if (!data_offset(path, e, &at, err)) return false;
+    std::ifstream f(path, std::ios::binary);
+    f.seekg((std::streamoff)at);
+    if (!f) return fail(err, "cannot read the file");
+    uint64_t left = e.packed;
+    const InflatePull pull = [&](uint8_t* buffer, size_t n) -> size_t {
+        const size_t want = (size_t)std::min<uint64_t>(left, n);
+        if (!want) return 0;
+        f.read((char*)buffer, (std::streamsize)want);
+        const size_t got = (size_t)f.gcount();
+        left -= got;
+        return got;
+    };
+    uint64_t seen = 0;
+    uint32_t crc = 0;
+    bool stopped = false;
+    const InflateSink checked = [&](const uint8_t* data, size_t n) {
+        seen += n;
+        crc = crc32(data, n, crc);
+        stopped = !sink(data, n);
+        return !stopped;
+    };
+    if (e.method == 0) {
+        std::vector<uint8_t> buffer(0x100000);
+        while (!stopped)
+            if (const size_t got = pull(buffer.data(), buffer.size())) checked(buffer.data(), got);
+            else break;
+    } else {
+        std::string why;
+        if (!inflate_stream(pull, (size_t)e.size, checked, &why)) {
+            if (err) *err = "cannot unpack: " + why;
+            return false;
+        }
+    }
+    if (stopped) return true;
+    if (seen != e.size) return fail(err, "the entry ends early");
+    if (crc != e.crc) return fail(err, "its CRC-32 does not match");
     return true;
 }
 

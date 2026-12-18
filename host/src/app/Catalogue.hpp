@@ -175,8 +175,9 @@ bool supported_runtime(const std::string& system, const std::string& core);
 // The save layouts of this version, by their games.json "save" key: "gen1" (Red, Blue, Yellow),
 // "goldsilver", "crystal", "stadium", "n64flash" (a Nintendo 64 cartridge's flash RAM, kept as
 // Stadium's is), "rubysapphire", "emerald", "fireredleafgreen", "gamecube",
-// "battery" (a cartridge's battery-backed save as the core writes it, any size, kept as it is) and
-// "none" (on the shelf, never played: no save).
+// "battery" (a cartridge's battery-backed save as the core writes it, any size, kept as it is),
+// "none" (on the shelf, never played: no save), and the DS games whose save holds a Pokédex:
+// "diamondpearl", "platinum", "heartgoldsoulsilver", "blackwhite", "black2white2" (kept as "battery" is).
 const std::vector<std::string>& save_layouts();
 bool known_save_layout(const std::string& key);
 

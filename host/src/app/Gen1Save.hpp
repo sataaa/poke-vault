@@ -34,9 +34,9 @@ enum class Check {
 };
 
 // Pokédex owned flags of any save, in National Pokédex order: bit n-1 = species n. As wide as the
-// National Pokédex of the newest generation the saves are read for (Ruby, Sapphire, Emerald,
-// FireRed and LeafGreen: 386).
-constexpr size_t kNationalSpecies = 386;
+// National Pokédex of the newest generation the saves are read for (Black, White, Black 2 and
+// White 2: 649).
+constexpr size_t kNationalSpecies = 649;
 using OwnedSet = std::bitset<kNationalSpecies>;
 // Reads the flags of species 1..count from packed bytes, lowest bit first.
 OwnedSet read_owned(const uint8_t* flags, size_t count);

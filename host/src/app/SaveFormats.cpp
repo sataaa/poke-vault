@@ -10,6 +10,7 @@
 #include "../platform/Log.hpp"
 #include "Gen2Save.hpp"
 #include "Gen3Save.hpp"
+#include "Gen45Save.hpp"
 #include "N64Stage.hpp"
 
 namespace pv::app {
@@ -70,7 +71,10 @@ SaveFormat layout_format(const std::string& layout) {
         {"crystal", SaveFormat::Crystal},   {"stadium", SaveFormat::Stadium}, {"n64flash", SaveFormat::Stadium},
         {"rubysapphire", SaveFormat::RubySapphire}, {"emerald", SaveFormat::Emerald},
         {"fireredleafgreen", SaveFormat::FireRedLeafGreen}, {"gamecube", SaveFormat::GameCube},
-        {"battery", SaveFormat::Battery},   {"none", SaveFormat::Unknown}};
+        {"battery", SaveFormat::Battery},   {"none", SaveFormat::Unknown},
+        // The DS games with a Pokédex: their save is kept as the core writes it; only its Pokédex is read.
+        {"diamondpearl", SaveFormat::Battery}, {"platinum", SaveFormat::Battery}, {"heartgoldsoulsilver", SaveFormat::Battery},
+        {"blackwhite", SaveFormat::Battery},   {"black2white2", SaveFormat::Battery}};
     for (const auto& [key, format] : kLayouts)
         if (layout == key) return format;
     return SaveFormat::Unknown;
@@ -142,6 +146,10 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data) {
         if (format == SaveFormat::Unknown && gen3::never_saved(flash)) return s;
         s.has_data = true;
         s.valid = s.gen3 = is_gen3_format(format) && gen3::parse(flash, &s.info);
+        return s;
+    }
+    if (data.size() >= gen45::kSaveSize && gen45::read(data, &s.info.owned) != gen45::Layout::None) {
+        s.has_data = s.ds_dex = true;
         return s;
     }
     std::vector<uint8_t> sram, block;

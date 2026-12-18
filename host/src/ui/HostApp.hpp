@@ -9,6 +9,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -762,7 +763,8 @@ private:
     void saves_edit_failed(app::SaveEdit r, const std::string& err);
     void switch_tab(Tab t);
     // Pokédex overlay
-    void load_dex_pictures();
+    void load_dex_pictures(); // starts a read on a worker (again once the running one ends)
+    void take_dex_pictures(); // a finished read's pictures become the atlas
     void refresh_dex(); // owned species: saves read again when the library changes, running games while open
     void read_live_dex();
     void pop_dex_tile(int number);
@@ -1306,6 +1308,11 @@ private:
         int picture_size = app::dex::kPictureSize;
         std::string source;   // the game the pictures come from
         app::dex::PictureSet last_read; // what the last read tried (its pictures are not kept here)
+        std::future<app::dex::PictureSet> reading; // the read on its worker
+        // Set once, at shutdown; never reset (a new read gets a new flag).
+        std::shared_ptr<std::atomic<bool>> cancel_read = std::make_shared<std::atomic<bool>>(false);
+        bool read_again = false; // the games changed while it ran
+        uint64 read_started = 0; // Time::GetMillisec()
         int columns = 13;     // of the grid, from its width
         double device_w = 1600, device_h = 910; // the device, from the page (design pixels)
         double view_w = 1460, view_h = 648;     // the grid

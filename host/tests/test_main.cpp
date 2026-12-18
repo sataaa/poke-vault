@@ -3337,7 +3337,8 @@ static void test_dex_names_and_size() {
     CHECK(name(233) == "Porygon2" && name(250) == "Ho-Oh" && name(251) == "Celebi");
     CHECK(name(252) == "Treecko" && name(300) == "Skitty" && name(351) == "Castform" && name(385) == "Jirachi");
     CHECK(name(386) == "Deoxys");
-    CHECK(name(0).empty() && name(387).empty() && name(-1).empty());
+    CHECK(name(387) == "Turtwig" && name(649) == "Genesect");
+    CHECK(name(0).empty() && name(650).empty() && name(-1).empty());
 
     // The size follows the newest generation installed; spin-offs and the TV games add nothing.
     CHECK(dex_size({}) == 151);
@@ -3353,18 +3354,21 @@ static void test_dex_names_and_size() {
 
     // The generations run on without a gap, each from its own save layouts.
     const auto& gens = generations();
-    CHECK(gens.size() == 3 && gens.front().first == 1 && gens.back().last == kNationalSize);
+    CHECK(gens.size() == 5 && gens.front().first == 1 && gens.back().last == kNationalSize);
     for (size_t i = 1; i < gens.size(); i++) CHECK(gens[i].first == gens[i - 1].last + 1 && gens[i].number == gens[i - 1].number + 1);
     CHECK(generation_at(151)->number == 1 && generation_at(152)->number == 2 && generation_at(251)->number == 2);
-    CHECK(generation_at(252)->number == 3 && generation_at(386)->number == 3 && !generation_at(387) && !generation_at(0));
+    CHECK(generation_at(252)->number == 3 && generation_at(386)->number == 3 && generation_at(387)->number == 4 &&
+          !generation_at(650) && !generation_at(0));
     CHECK(generation_of_game("pokeyellow")->number == 1 && generation_of_game("pokecrystal")->number == 2);
     CHECK(generation_of_game("pokeemerald")->number == 3 && generation_of_game("pokeleafgreen")->number == 3);
     CHECK(!generation_of_game("pokestadium") && !generation_of_game("pokemdred") && !generation_of_game("pokecolosseum"));
 
-    // The roster: the eleven main games of the catalogue, keyed by id, in catalogue order.
+    // The roster: the twenty main games of the catalogue, keyed by id, in catalogue order.
     CHECK(shipped_roster() == (std::vector<std::string>{"pokered", "pokeblue", "pokeyellow", "pokegold", "pokesilver",
                                                         "pokecrystal", "pokeruby", "pokesapphire", "pokeemerald",
-                                                        "pokefirered", "pokeleafgreen"}));
+                                                        "pokefirered", "pokeleafgreen", "pokediamond", "pokepearl",
+                                                        "pokeplatinum", "pokeheartgold", "pokesoulsilver", "pokeblack",
+                                                        "pokewhite", "pokeblack2", "pokewhite2"}));
 }
 
 static void test_dex_union() {
@@ -5761,6 +5765,7 @@ static void test_n64_interrupted_store() {
 #include "national_dex_tests.hpp"
 #include "settings_saves_tests.hpp"
 #include "ds_tests.hpp"
+#include "ds_dex_tests.hpp"
 #include "game_copies_tests.hpp"
 #include "save_summaries_tests.hpp"
 #include "save_formats_tests.hpp"
@@ -5801,6 +5806,13 @@ int main(int argc, char** argv) {
         {"ds_caps", ds_tests::test_caps},
         {"ds_alone_and_settings", ds_tests::test_alone_and_settings},
         {"ds_zip_scan_reads_little", ds_tests::test_zip_scan_reads_little},
+        {"ds_dex_gen4_owned_flags", ds_dex_tests::test_gen4_owned_flags},
+        {"ds_dex_gen5_owned_flags", ds_dex_tests::test_gen5_owned_flags},
+        {"ds_dex_size_and_names", ds_dex_tests::test_size_and_names},
+        {"ds_dex_inflate_stream", ds_dex_tests::test_inflate_stream},
+        {"ds_dex_formats", ds_dex_tests::test_formats},
+        {"ds_dex_file_system", ds_dex_tests::test_file_system},
+        {"ds_dex_pictures", ds_dex_tests::test_ds_pictures},
         {"more_games_save_guards", more_games_tests::test_save_guards},
         {"launch_table", launch_plan_tests::test_launch_table},
         {"catalogue_cables", launch_plan_tests::test_catalogue_cables},

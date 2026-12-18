@@ -137,6 +137,11 @@ std::vector<InstalledGame> carts_from(const fs::path& folder, const std::vector<
 // A cartridge's ROM bytes, read from the ROMs folder into memory (unpacked from its .zip) and
 // checked against its SHA-1.
 bool read_rom(const RomSource& source, std::vector<uint8_t>* out, std::string* err);
+// The same ROM handed to `sink` in order, in pieces, as it is read (and unpacked): never whole in
+// memory. The sink may stop it early. Not checked against the SHA-1 (that needs every byte): the
+// reader checks what it takes.
+bool stream_rom(const RomSource& source, const std::function<bool(const uint8_t* data, size_t n)>& sink,
+                std::string* err);
 
 // A file as the folder listing sees it.
 struct RomFileStamp {

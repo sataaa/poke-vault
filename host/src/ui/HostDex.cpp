@@ -56,6 +56,11 @@ String number_label(int n) { return fill_first(tr(Str::DexNumber), U"{:03d}"_fmt
 
 Str region_name(const dex::Generation& g) { return (Str)((int)Str::DexKanto + g.number - 1); }
 
+// Where a species' picture would come from (shown when the games read give none).
+Str picture_from(int number) {
+    return number > dex::kGen4Size ? Str::DexPictureFromUnova : number > dex::kGen3Size ? Str::DexPictureFromSinnoh : Str::DexPictureFrom;
+}
+
 // A ring instead of a mark: caught in a running game since its last save. A little larger than a
 // mark, with a hole that stays open at the smallest window; the tile or screen shows through it.
 void unsaved_ring(const Vec2& c, double r, const ColorF& color) {
@@ -84,12 +89,28 @@ void game_dot(const Vec2& c, double r, const std::string& game_id) {
 // ---------------------------------------------------------------------------
 
 void HostApp::load_dex_pictures() {
-    const Stopwatch took{StartImmediately::Yes};
-    dex::PictureSet set = dex::load_pictures(m_games);
+    if (m_dexv.reading.valid()) {
+        m_dexv.read_again = true;
+        return;
+    }
+    m_dexv.read_again = false;
+    m_dexv.read_started = Time::GetMillisec();
+    // A DS ROM streams through for a second or two: the read runs on a worker with its own copy of the games.
+    m_dexv.reading = std::async(std::launch::async, [games = m_games, cancel = m_dexv.cancel_read] {
+        return dex::load_pictures(games, cancel.get());
+    });
+}
+
+void HostApp::take_dex_pictures() {
+    if (!m_dexv.reading.valid() || m_dexv.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    dex::PictureSet set = m_dexv.reading.get();
+    const int took = (int)(Time::GetMillisec() - m_dexv.read_started);
     for (const std::string& p : set.problems) PV_LOG("Pokedex: no pictures from %s", p.c_str());
-    m_dexv.last_read = {set.game_id, {}, {}, set.tried};
+    m_dexv.last_read = {set.game_id, {}, {}, set.tried, set.rom_read};
+    if (m_dexv.read_again && dex::pictures_stale(m_games, m_dexv.last_read)) load_dex_pictures();
     if (set.pictures.empty()) return;
-    PV_LOG("Pokedex: %zu pictures from %s, read in %d ms", set.pictures.size(), set.game_id.c_str(), (int)took.ms());
+    PV_LOG("Pokedex: %zu pictures from %s, read in %d ms on a worker (%llu MiB of the ROM unpacked)", set.pictures.size(),
+           set.game_id.c_str(), took, (unsigned long long)(set.rom_read >> 20));
     m_dexv.source = set.game_id;
     m_dexv.backgrounds.clear();
     const int size = set.pictures.front().size, cell = size + 2 * kAtlasMargin;
@@ -142,6 +163,7 @@ void HostApp::read_live_dex() {
 }
 
 void HostApp::refresh_dex() {
+    take_dex_pictures();
     read_live_dex();
     std::vector<dex::Tracker::Running> running;
     for (const auto& hp : m_hh)
@@ -644,7 +666,7 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
         if (tile.owned && (focus || f.over)) {
             const size_t n = dex::saves_owning(tile.number, m_dex_data.saved(), m_dex_data.live()).size();
             String tip = n == 1 ? tr(Str::DexInOneSave) : fill_first(tr(Str::DexInSaves), Format(n));
-            if (!has_picture(tile.number) && tile.number > dex::kGen2Size) tip += U". " + tr(Str::DexPictureFrom);
+            if (!has_picture(tile.number) && tile.number > dex::kGen2Size) tip += U". " + tr(picture_from(tile.number));
             tooltip_offer(tipkey::kDexTile | (uint64)tile.number, tile.r, tip, focus);
         }
         if (!tile.owned) continue;
@@ -726,7 +748,7 @@ void HostApp::draw_dex_card(const RectF& device, bool live) {
     if (const dex::Generation* g = dex::generation_at(n))
         text_center(tr(region_name(*g)), 20, Vec2{wr.center().x, wr.y + box + px(30)}, t.ink_muted);
     if (owned && !picture && n > dex::kGen2Size)
-        text_box(tr(Str::DexPictureFrom), 15, RectF{wr.x - px(10), wr.y + box + px(52), box + px(20), px(80)}, t.ink_muted);
+        text_box(tr(picture_from(n)), 15, RectF{wr.x - px(10), wr.y + box + px(52), box + px(20), px(80)}, t.ink_muted);
 
     // The saves that own it.
     const double lx = wr.x + box + px(48), lw = inner.x + inner.w - px(40) - lx;
@@ -741,7 +763,8 @@ void HostApp::draw_dex_card(const RectF& device, bool live) {
         if (s.unsaved) unsaved_ring(Vec2{lx + px(22), y}, px(6.5), game_color(s.game_id));
         else game_dot(Vec2{lx + px(22), y}, px(7), s.game_id);
         const app::SaveSummary sum = summary(s.save_id);
-        String line = dex_game_name(s.game_id) + U" · " + save_name(sum);
+        // A DS save is read for its Pokédex only: its game names it (it has no name or play time read).
+        String line = sum.ds_dex ? dex_game_name(s.game_id) : dex_game_name(s.game_id) + U" · " + save_name(sum);
         if (sum.valid) line += U" · " + save_meta(sum, false);
         if (s.unsaved) line += U" · " + tr(Str::DexUnsaved);
         text_fit(line, 19, 14, Vec2{lx + px(42), y}, lw - px(54), t.ink);

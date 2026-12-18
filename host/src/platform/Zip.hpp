@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,12 @@ bool zip_read_entry(const std::filesystem::path& path, const ZipEntry& e, uint64
 // The first `n` bytes of one entry of the zip file `path` (a header to look at), unpacking no more
 // than that. Not checked against the CRC-32 (that needs the whole file).
 bool zip_read_head(const std::filesystem::path& path, const ZipEntry& e, size_t n, std::vector<uint8_t>* out, std::string* err);
+
+// One entry of the zip file `path`, handed to `sink` in order as it is unpacked (see inflate_stream):
+// only a read buffer and the decoder's window are in memory. The sink may stop it early; read to its
+// end, the entry is checked against its CRC-32.
+bool zip_stream_entry(const std::filesystem::path& path, const ZipEntry& e,
+                      const std::function<bool(const uint8_t* data, size_t n)>& sink, std::string* err);
 
 // The bytes of the entry called `name` in the zip file `path`.
 bool zip_read_file(const std::filesystem::path& path, const std::string& name, uint64_t max_size, std::vector<uint8_t>* out,

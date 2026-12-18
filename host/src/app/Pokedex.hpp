@@ -21,8 +21,9 @@
 
 namespace pv::app::dex {
 
-constexpr int kGen1Size = 151, kGen2Size = 251;
+constexpr int kGen1Size = 151, kGen2Size = 251, kGen3Size = 386, kGen4Size = 493, kGen5Size = 649;
 constexpr int kNationalSize = (int)gen1::kNationalSpecies; // the widest Pokédex a save is read for
+static_assert(kNationalSize == kGen5Size, "the owned flags cover the newest generation");
 
 // A generation of the main games: its species (in National order), its region, and the save layouts
 // (games.json "save") of its games. A newer generation is a new row here, not new code.
@@ -46,7 +47,7 @@ const char* species_name(int number);
 std::vector<std::string> roster(const std::vector<CatalogGame>& catalog);
 
 // The last species of the newest generation among the installed games that hold a Pokédex
-// (151, 251, 386); 151 when there is none.
+// (151, 251, 386, 493, 649); 151 when there is none.
 int dex_size(const std::vector<InstalledGame>& installed);
 
 // What the saves own, one set per game of the roster.

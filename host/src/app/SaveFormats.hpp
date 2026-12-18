@@ -63,6 +63,9 @@ struct SaveSummary {
     bool valid = false;    // it is a Gen 1, Gen 2 or Gen 3 save with good checksums
     bool gen1 = false;     // valid, and of Red, Blue or Yellow
     bool gen3 = false;     // valid, and of a Game Boy Advance game: its species are read, its badges not
+    // A DS game's save (Diamond to White 2) whose Pokédex is whole: only info.owned is read. Its name
+    // and play time are not, so it is not `valid`.
+    bool ds_dex = false;
     gen1::Info info;
 };
 

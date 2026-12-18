@@ -819,11 +819,15 @@ constexpr const char32_t* kEnglish[] = {
     U"Kanto", // DexKanto
     U"Johto", // DexJohto
     U"Hoenn", // DexHoenn
+    U"Sinnoh", // DexSinnoh
+    U"Unova", // DexUnova
     U"{0} {1}", // DexSectionChip: "Hoenn No.252"
     U"Jump to {0} {1}", // DexJumpTip: "Jump to No.252 Treecko"
     U"In 1 save", // DexInOneSave
     U"In {} saves", // DexInSaves
-    U"Its picture comes from Emerald, FireRed, LeafGreen, Ruby or Sapphire.", // DexPictureFrom
+    U"Its picture comes from Emerald, FireRed, LeafGreen, Ruby, Sapphire or a DS Pokémon game.", // DexPictureFrom
+    U"Its picture comes from Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 or White 2.", // DexPictureFromSinnoh
+    U"Its picture comes from Black, White, Black 2 or White 2.", // DexPictureFromUnova
     U"In your saves", // DexCardSaves
     U"Not in any save yet.", // DexCardNone
     U"and {} more", // DexCardMore

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <functional>
 
 namespace pv::platform {
 
@@ -56,11 +57,21 @@ constexpr uint8_t kDistExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
 
 // A head-only decode stops with this once its buffer is full.
 const char* const kFull = "full";
+// A streamed decode stops with this when its sink wants no more.
+const char* const kStopped = "stopped";
+// A streamed decode keeps the last 64 KiB in a ring (DEFLATE refers back at most 32 KiB) and hands
+// them on 32 KiB at a time.
+constexpr size_t kRing = 0x10000, kRingMask = kRing - 1, kChunk = 0x8000;
 
 class Decoder {
 public:
     Decoder(const uint8_t* in, size_t size, uint8_t* out, size_t out_size, bool head = false)
         : m_in(in), m_size(size), m_out(out), m_cap(out_size), m_head(head) {}
+    // Streamed: the packed bytes are pulled from `pull` as they are needed, and at most `out_size`
+    // unpacked bytes go to `sink` in order, through a ring of kRing bytes at `ring`.
+    Decoder(const InflatePull* pull, uint8_t* ring, size_t out_size, const InflateSink* sink)
+        : m_in(nullptr), m_size(0), m_out(ring), m_cap(out_size), m_head(false), m_pull(pull), m_sink(sink),
+          m_inbuf(0x10000) {}
 
     // 0 ok, else the reason.
     const char* run(const std::atomic<bool>* cancel) {
@@ -78,6 +89,8 @@ public:
         }
     }
     size_t written() const { return m_pos; }
+    // Streamed: hands on what is left in the ring. False when the sink wants no more.
+    bool finish() { return flush(m_pos - m_flushed); }
 
 private:
     const uint8_t* m_in;
@@ -88,12 +101,44 @@ private:
     const char* full() const { return m_head ? kFull : "more data than the file should have"; }
     uint64_t m_buf = 0;
     int m_have = 0;
+    const InflatePull* m_pull = nullptr;
+    const InflateSink* m_sink = nullptr; // set: streamed, m_out is the ring
+    std::vector<uint8_t> m_inbuf;
+    size_t m_flushed = 0; // streamed: bytes handed to the sink
 
     void refill() {
-        while (m_have <= 56 && m_next < m_size) {
+        while (m_have <= 56) {
+            if (m_next >= m_size && !pull()) break;
             m_buf |= (uint64_t)m_in[m_next++] << m_have;
             m_have += 8;
         }
+    }
+    bool pull() {
+        if (!m_pull) return false;
+        m_size = (*m_pull)(m_inbuf.data(), m_inbuf.size());
+        m_in = m_inbuf.data();
+        m_next = 0;
+        return m_size > 0;
+    }
+    // Streamed: hands `n` bytes of the ring on (in two pieces where they wrap).
+    bool flush(size_t n) {
+        while (n > 0) {
+            const size_t at = m_flushed & kRingMask, piece = std::min(n, kRing - at);
+            if (!(*m_sink)(m_out + at, piece)) return false;
+            m_flushed += piece;
+            n -= piece;
+        }
+        return true;
+    }
+    // Streamed: one byte, or `len` bytes from `d` back. 0 ok, else why the decode ends.
+    const char* put(uint8_t b) {
+        m_out[m_pos++ & kRingMask] = b;
+        return m_pos - m_flushed >= kChunk && !flush(kChunk) ? kStopped : nullptr;
+    }
+    const char* copy_back(size_t d, size_t len) {
+        if (d > kRing / 2) return "a distance before the start";
+        for (size_t i = 0; i < len; i++, m_pos++) m_out[m_pos & kRingMask] = m_out[(m_pos - d) & kRingMask];
+        return m_pos - m_flushed >= kChunk && !flush(kChunk) ? kStopped : nullptr;
     }
     bool bits(int n, uint32_t* v) {
         if (m_have < n) refill();
@@ -134,6 +179,15 @@ private:
         uint32_t len, nlen;
         if (!bits(16, &len) || !bits(16, &nlen)) return "the data ends early";
         if ((len ^ 0xFFFF) != nlen) return "a stored block with a bad length";
+        if (m_sink) { // byte by byte through the bit buffer, which pulls more as it runs dry
+            if (len > m_cap - m_pos) return "more data than the file should have";
+            for (; len > 0; len--) {
+                uint32_t b;
+                if (!bits(8, &b)) return "the data ends early";
+                if (const char* why = put((uint8_t)b)) return why;
+            }
+            return nullptr;
+        }
         // Bytes still in the bit buffer come first.
         while (len > 0 && m_have >= 8) {
             if (m_pos >= m_cap) return full();
@@ -161,7 +215,8 @@ private:
             if (sym < 0) return "a bad code";
             if (sym < 256) {
                 if (m_pos >= m_cap) return full();
-                m_out[m_pos++] = (uint8_t)sym;
+                if (!m_sink) m_out[m_pos++] = (uint8_t)sym;
+                else if (const char* why = put((uint8_t)sym)) return why;
                 continue;
             }
             if (sym == 256) return nullptr;
@@ -175,6 +230,11 @@ private:
             if (!bits(kDistExtra[ds], &extra)) return "the data ends early";
             const size_t d = kDistBase[ds] + extra;
             if (d > m_pos) return "a distance before the start";
+            if (m_sink) {
+                if (want > m_cap - m_pos) return "more data than the file should have";
+                if (const char* why = copy_back(d, want)) return why;
+                continue;
+            }
             size_t len = want;
             if (len > m_cap - m_pos) {
                 if (!m_head) return "more data than the file should have";
@@ -277,6 +337,18 @@ bool inflate_head(const uint8_t* data, size_t size, size_t n, std::vector<uint8_
         return false;
     }
     out->resize(d.written());
+    return true;
+}
+
+bool inflate_stream(const InflatePull& pull, size_t max_out, const InflateSink& sink, std::string* err) {
+    std::vector<uint8_t> ring(kRing);
+    Decoder d(&pull, ring.data(), max_out, &sink);
+    const char* why = d.run(nullptr);
+    if (!why && !d.finish()) why = kStopped;
+    if (why && why != kStopped) {
+        if (err) *err = why;
+        return false;
+    }
     return true;
 }
 

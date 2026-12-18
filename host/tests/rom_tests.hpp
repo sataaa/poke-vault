@@ -500,7 +500,7 @@ inline void test_real_roms_folder() {
     const auto set = app::dex::load_pictures(carts);
     printf("  Pokedex pictures from %s read in %lld ms\n", set.game_id.c_str(),
            (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - read_from).count());
-    CHECK(set.game_id == "pokeemerald" && set.pictures.size() == 386);
+    CHECK(set.game_id == "pokeblack" && set.pictures.size() == 649); // Black first: every species, its archive early in the ROM
     // Each main cartridge alone gives all its pictures, as many as the Pokédex it makes; any other
     // gives none.
     int decoded = 0;
@@ -525,7 +525,7 @@ inline void test_real_roms_folder() {
             CHECK(one.game_id.empty() && one.pictures.empty());
         }
     }
-    CHECK(decoded == 11);
+    CHECK(decoded == 20); // 11 Game Boy and Game Boy Advance games, 9 DS games
     CHECK(listing(dir) == before); // nothing written
 }
 
