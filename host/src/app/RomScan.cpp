@@ -717,6 +717,7 @@ void RomScanner::start(const std::string& folder, std::vector<RomEntry> cached, 
         // Discs known from before wait while there is no DolphinTool (they come back with it).
         m_view.files = entries_shown(cached, (bool)m_probe);
         m_known = scanned;
+        m_started = true;
         m_kick = true;
         changed();
     }
@@ -801,14 +802,14 @@ void RomScanner::run() {
             m_cancel = false;
             m_view.scanning = false;
             m_view.chosen = false;
-            m_view.looked = true;
             m_view.found.clear();
+            first_look_done();
             changed();
             continue;
         }
         const std::string folder = m_view.folder;
         if (folder.empty()) {
-            if (!m_view.looked) m_view.looked = true, changed();
+            if (m_started) first_look_done(); // no folder: nothing to look through (once start() said so)
             continue;
         }
         lock.unlock();
@@ -820,7 +821,7 @@ void RomScanner::run() {
             if (!m_view.missing || !m_view.looked) {
                 if (!m_view.missing) PV_LOG("ROMs folder %s: not found (its cartridges are greyed)", folder.c_str());
                 m_view.missing = true;
-                m_view.looked = true;
+                first_look_done();
                 changed();
             }
             continue;
@@ -831,7 +832,7 @@ void RomScanner::run() {
             PV_LOG("ROMs folder %s: back", folder.c_str());
         }
         if (files == m_listing && !m_retry) {
-            if (!m_view.looked) m_view.looked = true, changed();
+            first_look_done();
             continue;
         }
         m_cancel = false;
@@ -845,9 +846,17 @@ void RomScanner::run() {
         scan(folder, false, files);
         lock.lock();
         m_view.scanning = false;
-        m_view.looked = true;
+        first_look_done();
         changed();
     }
+}
+
+void RomScanner::first_look_done() {
+    if (m_view.looked) return;
+    m_view.looked = true;
+    PV_LOG("ROMs folder: first look done (%s, %zu file(s))", m_view.folder.empty() ? "none chosen" : m_view.missing ? "not there" : "read",
+           m_view.files.size());
+    changed();
 }
 
 bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<RomFileStamp>& files) {

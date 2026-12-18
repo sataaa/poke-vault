@@ -361,6 +361,20 @@ inline void test_rom_scanner() {
         CHECK(scanner.view().files.size() == 3);
         CHECK(listing(dir) == with_blue); // the scanner wrote nothing into the folder
     }
+    // A folder that is not there is looked at once and greyed; an empty one is looked through at once.
+    {
+        app::RomScanner scanner(catalog, nullptr, 0.05);
+        scanner.start(platform::path_utf8(base / "not-there"), {}, false);
+        CHECK(eventually([&] { return scanner.view().looked; }));
+        CHECK(scanner.view().missing && scanner.view().files.empty());
+    }
+    {
+        fs::create_directories(base / "empty");
+        app::RomScanner scanner(catalog, nullptr, 0.05);
+        scanner.start(platform::path_utf8(base / "empty"), {}, false);
+        CHECK(eventually([&] { return scanner.view().looked; }));
+        CHECK(!scanner.view().missing && scanner.view().files.empty() && !scanner.view().scanning);
+    }
     // The first look at a folder (none known from before) brings no "new cartridge".
     {
         app::RomScanner scanner(catalog, nullptr, 0.05);

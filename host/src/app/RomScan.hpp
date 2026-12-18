@@ -202,6 +202,7 @@ private:
     void run();
     bool scan(const std::string& folder, bool chosen, const std::vector<RomFileStamp>& files);
     void changed() { m_view.revision = ++m_revision; }
+    void first_look_done(); // with the lock held: `looked` set and logged, once
 
     const std::vector<CatalogGame> m_catalog;
     const Commit m_commit;
@@ -222,6 +223,7 @@ private:
     std::string m_pending;                   // a chosen folder waiting for the worker
     bool m_have_pending = false;
     bool m_kick = false; // look at the folder now
+    bool m_started = false; // start() has set the folder (the worker may wake before it)
     std::atomic<bool> m_cancel{false}, m_stop{false};
     std::thread m_thread;
 };
