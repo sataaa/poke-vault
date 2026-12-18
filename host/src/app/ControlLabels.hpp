@@ -138,6 +138,7 @@ bool pad_pressed_now(std::vector<std::pair<int, bool>>& held, const std::vector<
 struct CapBox {
     double x = 0, y = 0, w = 0, h = 0;
 };
-bool caps_fit(const std::vector<CapBox>& caps, const CapBox& area, const std::vector<CapBox>& keep_off);
+// `why` (optional) names the first box that does not fit and what it meets, by index.
+bool caps_fit(const std::vector<CapBox>& caps, const CapBox& area, const std::vector<CapBox>& keep_off, std::string* why = nullptr);
 
 } // namespace pv::app

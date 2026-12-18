@@ -442,17 +442,21 @@ bool pad_pressed_now(std::vector<std::pair<int, bool>>& held, const std::vector<
     return pressed;
 }
 
-bool caps_fit(const std::vector<CapBox>& caps, const CapBox& area, const std::vector<CapBox>& keep_off) {
+bool caps_fit(const std::vector<CapBox>& caps, const CapBox& area, const std::vector<CapBox>& keep_off, std::string* why) {
     auto meet = [](const CapBox& a, const CapBox& b) {
         return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     };
+    auto no = [&](size_t i, const std::string& what) {
+        if (why) *why = "cap " + std::to_string(i) + " " + what;
+        return false;
+    };
     for (size_t i = 0; i < caps.size(); i++) {
         const CapBox& c = caps[i];
-        if (c.x < area.x || c.y < area.y || c.x + c.w > area.x + area.w || c.y + c.h > area.y + area.h) return false;
-        for (const CapBox& k : keep_off)
-            if (meet(c, k)) return false;
+        if (c.x < area.x || c.y < area.y || c.x + c.w > area.x + area.w || c.y + c.h > area.y + area.h) return no(i, "is outside its area");
+        for (size_t k = 0; k < keep_off.size(); k++)
+            if (meet(c, keep_off[k])) return no(i, "meets keep-off box " + std::to_string(k));
         for (size_t j = i + 1; j < caps.size(); j++)
-            if (meet(c, caps[j])) return false;
+            if (meet(c, caps[j])) return no(i, "meets cap " + std::to_string(j));
     }
     return true;
 }

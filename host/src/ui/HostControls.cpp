@@ -786,7 +786,7 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             put(Control::A, at(236, 108), hex6(0x1FA36B));
             put(Control::B, at(205, 125), hex6(0xD7263D));
             put(Control::X, at(266, 94), edge);
-            put(Control::Y, at(194, 78), edge);
+            put(Control::Y, at(201, 78), edge); // clear of Start's cap on its left and Z's above
             put(Control::CStick, at(222, 152), hex6(0xC9A21E));
         }
         if (full) {
@@ -797,13 +797,15 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             for (const Placed& p : placed) boxes.push_back(box(p.r));
             std::vector<app::CapBox> keep_off{box(tv_rect)};
             if (gba_body.w > 0) keep_off.push_back(box(gba_body));
-            const bool fits = app::caps_fit(boxes, app::CapBox{place.x - ch, place.y, place.w + 2 * ch, place.h}, keep_off);
+            std::string why;
+            const bool fits = app::caps_fit(boxes, app::CapBox{place.x - ch, place.y, place.w + 2 * ch, place.h}, keep_off, &why);
             if (fits)
                 for (const Placed& p : placed) draw_cap(p.r, p.text, ch, p.edge);
             bool covers = false;
             for (const Placed& p : placed) covers = covers || (fits && meets_any(p.r, pictures));
             line = std::string(system) + " controller at " + rect_text(rect_of(place)) + ", " + (pad ? "controller" : "keys") + ", caps " +
-                   std::to_string(fits ? placed.size() : 0) + " of " + std::to_string((int)ch) + " px: " + describe(caps, pad) + "; " +
+                   std::to_string(fits ? placed.size() : 0) + " of " + std::to_string((int)ch) + " px" + (fits ? "" : " (" + why + ")") + ": " +
+                   describe(caps, pad) + "; " +
                    (covers ? "OVER A GAME PICTURE" : "clear of every game picture");
         } else if (off) {
             line = std::string(system) + " controller at " + rect_text(rect_of(place)) + ", no keys (Off)";
