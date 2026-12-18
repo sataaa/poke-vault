@@ -621,10 +621,14 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
             if (is_row(i)) r = i;
         m_bc_row = r < 0 ? 0 : r;
     }
-    auto follow = [&] {
-        // The focused row in view.
+    auto follow = [&](bool force) {
+        // The focused row in view, when it moved or a key asked: the wheel and a drag scroll freely
+        // past it, and only a new focus, a key, or the row changing place brings it back.
         if (!is_row(m_bc_row)) return;
         const double top = ys[(size_t)m_bc_row], bottom = ys[(size_t)m_bc_row + 1], off = px(m_bc_sc.offset());
+        const bool moved = m_bc_row != m_bc_follow_row || top != m_bc_follow_top || bottom != m_bc_follow_bottom;
+        m_bc_follow_row = m_bc_row, m_bc_follow_top = top, m_bc_follow_bottom = bottom;
+        if (!moved && !force) return;
         double want = off;
         if (top - px(40) < off) want = std::max(0.0, top - px(40));
         else if (bottom > off + view.h) want = bottom - view.h;
@@ -669,7 +673,7 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
     };
     if (jump_next) do_jump();
     if (!keys || m_bc_sort_open) {
-        follow();
+        follow(jump_next);
         return;
     }
     bool used = false;
@@ -785,7 +789,7 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
         }
     }
     if (used) m_keys_used_frame = Scene::FrameCount();
-    follow();
+    follow(used || jump_next);
 }
 
 void HostApp::draw_bc_sort_menu(const std::vector<bc::Sort>& sorts, bc::Sort sort, const app::dates::GameDates* d) {

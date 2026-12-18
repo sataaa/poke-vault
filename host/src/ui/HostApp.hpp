@@ -1264,6 +1264,8 @@ private:
     int m_bc_sort_focus = 0;
     RectF m_bc_sort_anchor, m_bc_rect;
     ScrollArea m_bc_sc;
+    int m_bc_follow_row = -1; // the focused row the list last kept in view, and where it was
+    double m_bc_follow_top = -1, m_bc_follow_bottom = -1;
     std::string m_bc_jump;                      // type to jump: the letters typed
     double m_bc_jump_t = 0;
     int m_bc_unseen = 0;                        // unlocks since the panel was last open (the tab's +n)
