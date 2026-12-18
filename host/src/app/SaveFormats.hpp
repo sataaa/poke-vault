@@ -69,9 +69,15 @@ struct SaveSummary {
     gen1::Info info;
 };
 
-// Reads any save file (a backup, a set-aside copy) and what it says.
+// Reads a save file of a game with the save layout `layout` (games.json's key: "gen1",
+// "diamondpearl", ...) and what it says. Only that layout's reader is used: a save of
+// another layout is never read as one of its own (a plain battery save may pass Gen 1's one-byte
+// checksum by chance), and a layout without a reader gives `has_data` alone.
+SaveSummary summarize_file(const fs::path& file, const std::string& layout);
+SaveSummary summarize_bytes(std::vector<uint8_t> data, const std::string& layout);
+// The same for a file whose game is not known at all: told from its bytes among the Game Boy, Game
+// Boy Advance and DS games' own layouts.
 SaveSummary summarize_file(const fs::path& file);
-// The same for bytes already read.
 SaveSummary summarize_bytes(std::vector<uint8_t> data);
 // The Trading Card Game's RAM as the game leaves it when it was started but never saved in: it
 // still offers only New Game (the summaries call it no save).

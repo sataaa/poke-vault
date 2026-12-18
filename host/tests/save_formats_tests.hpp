@@ -573,6 +573,79 @@ inline void test_quarantine_table() {
     }
 }
 
+// A save is read by its game's layout, never told from its bytes: a plain 32 KiB battery save that
+// passes Gen 1's checksum shows no trainer; a Gen 2 save is no Red save.
+inline void test_summary_by_layout() {
+    const std::vector<uint8_t> red = make_sram(kRed, 0x03, 4, 5, 6);
+    CHECK(app::summarize_bytes(red).valid); // told from its bytes, as for a game not known
+    const app::SaveSummary as_red = app::summarize_bytes(red, "gen1");
+    CHECK(as_red.valid && as_red.gen1 && as_red.info.name == "RED" && as_red.info.badges == 2);
+    for (const char* layout : {"battery", "stadium", "n64flash", "gamecube", "diamondpearl", "goldsilver", "crystal", "emerald"}) {
+        const app::SaveSummary s = app::summarize_bytes(red, layout);
+        CHECK_MSG(s.has_data && !s.valid && !s.gen1 && !s.gen3 && s.info.name.empty() && s.info.badges == 0, layout);
+    }
+    // Blank bytes are no save, whatever the layout.
+    for (const char* layout : {"battery", "gen1", "n64flash", "blackwhite"}) {
+        CHECK_MSG(!app::summarize_bytes(std::vector<uint8_t>(0x8000, 0xFF), layout).has_data, layout);
+        CHECK_MSG(!app::summarize_bytes(std::vector<uint8_t>(0x2000, 0x00), layout).has_data, layout);
+    }
+    CHECK(app::summarize_bytes(std::vector<uint8_t>{1, 2, 3}, "battery").has_data);
+    // The library reads a save by its game's layout.
+    const fs::path d = fresh_dir("summary_by_layout");
+    app::DataPaths paths(d);
+    app::SaveLibrary lib(paths);
+    std::string err;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokepinballrs"), fake_game("pokered")});
+    const fs::path file = d / "plain.sav";
+    write_bytes(file, red);
+    std::string pin, r;
+    CHECK(lib.import_save("pokepinballrs", file, &pin, &err) == app::SaveEdit::Ok);
+    CHECK(lib.import_save("pokered", file, &r, &err) == app::SaveEdit::Ok);
+    CHECK(lib.layout_of_save(pin) == "battery" && lib.layout_of_save(r) == "gen1");
+    CHECK(lib.summarize(pin).has_data && !lib.summarize(pin).valid);
+    CHECK(lib.summarize(r).valid && lib.summarize(r).info.name == "RED");
+    app::SaveSummaries cache;
+    CHECK(cache.save(lib, pin).has_data && !cache.save(lib, pin).valid);
+    CHECK(cache.save(lib, r).valid);
+    // A copy of the file: read by the layout asked for.
+    CHECK(!cache.file(lib, file, "battery").valid && cache.file(lib, file, "gen1").valid && cache.file(lib, file, "").valid);
+}
+
+// Battery saves are taken in at any size from one byte to the cap, byte for byte (a DS .dsv with its
+// footer too), and go out as they came.
+inline void test_battery_import_any_size() {
+    const fs::path d = fresh_dir("battery_import");
+    app::DataPaths paths(d);
+    app::SaveLibrary lib(paths);
+    std::string err;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokepinball"), fake_game("pokediamond"), fake_game("pokepartymini")});
+    struct Case {
+        const char* game;
+        size_t size;
+    };
+    for (const Case& c : {Case{"pokepinball", 0x2000}, Case{"pokepinball", 1}, Case{"pokepartymini", 0x2000},
+                          Case{"pokediamond", 0x80000}, Case{"pokediamond", 0x80000 + 122}, Case{"pokediamond", 0x7A},
+                          Case{"pokediamond", (size_t)app::kMaxBatteryImport}}) {
+        std::vector<uint8_t> bytes(c.size);
+        for (size_t i = 0; i < bytes.size(); i++) bytes[i] = (uint8_t)(i * 13 + 1);
+        const fs::path in = d / "in.sav", out = d / "out.sav";
+        write_bytes(in, bytes);
+        std::string id;
+        const std::string what = std::string(c.game) + " " + std::to_string(c.size);
+        CHECK_MSG(lib.import_save(c.game, in, &id, &err) == app::SaveEdit::Ok, what + ": " + err);
+        CHECK_MSG(platform::read_bytes(lib.canonical_path(id)) == bytes, what);
+        CHECK_MSG(lib.export_save(id, out, &err) == app::SaveEdit::Ok && platform::read_bytes(out) == bytes, what);
+    }
+    const fs::path empty = d / "empty.sav", huge = d / "huge.sav";
+    write_bytes(empty, {});
+    write_bytes(huge, std::vector<uint8_t>((size_t)app::kMaxBatteryImport + 1, 1));
+    std::string id;
+    CHECK(lib.import_save("pokepinball", empty, &id, &err) == app::SaveEdit::WrongSize);
+    CHECK(lib.import_save("pokediamond", huge, &id, &err) == app::SaveEdit::WrongSize);
+}
+
 // The Trading Card Game started but never saved in: its RAM formatted at the start (made-up bytes
 // here, its signature first) reads as no save, as before the run; its diary copy there is a save.
 inline void test_tcg_never_saved() {

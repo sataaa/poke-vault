@@ -849,7 +849,17 @@ std::string info_value(const std::string& text, const std::string& key) {
 
 SaveSummary SaveLibrary::summarize(const std::string& save_id) const {
     const fs::path p = canonical_path(save_id);
-    return p.empty() ? SaveSummary() : summarize_file(p);
+    if (p.empty()) return SaveSummary();
+    const std::string layout = layout_of_save(save_id);
+    return layout.empty() ? summarize_file(p) : summarize_file(p, layout);
+}
+
+std::string SaveLibrary::layout_of_save(const std::string& save_id) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_saves.find(save_id);
+    if (it == m_saves.end()) return std::string();
+    const std::string now = layout_of_game(it->second.game_id);
+    return now.empty() ? it->second.layout : now;
 }
 
 std::vector<SaveRecord> SaveLibrary::saves_for_game(const std::string& game_id) const {

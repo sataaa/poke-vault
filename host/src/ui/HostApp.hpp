@@ -759,7 +759,7 @@ private:
     void draw_tooltips();
     // What a save says about itself, read again only when the library changes.
     const app::SaveSummary& summary(const std::string& save_id) const;
-    const app::SaveSummary& file_summary(const std::filesystem::path& file);
+    const app::SaveSummary& file_summary(const std::filesystem::path& file, const std::string& game_id);
     String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
     String save_meta(const app::SaveSummary& s, bool badges) const;
     String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"

@@ -180,6 +180,64 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data) {
     return s;
 }
 
+SaveSummary summarize_file(const fs::path& p, const std::string& layout) {
+    SaveSummary s;
+    std::error_code ec;
+    if (p.empty() || !fs::is_regular_file(p, ec) || fs::file_size(p, ec) == 0) return s;
+    bool ok = false;
+    std::vector<uint8_t> data = platform::read_bytes(p, &ok);
+    if (!ok || data.empty()) return s;
+    return summarize_bytes(std::move(data), layout);
+}
+
+namespace {
+gen45::Layout ds_layout(const std::string& layout) {
+    if (layout == "diamondpearl") return gen45::Layout::DiamondPearl;
+    if (layout == "platinum") return gen45::Layout::Platinum;
+    if (layout == "heartgoldsoulsilver") return gen45::Layout::HeartGoldSoulSilver;
+    if (layout == "blackwhite") return gen45::Layout::BlackWhite;
+    if (layout == "black2white2") return gen45::Layout::Black2White2;
+    return gen45::Layout::None;
+}
+
+bool all_same(const std::vector<uint8_t>& d) {
+    return std::all_of(d.begin(), d.end(), [&](uint8_t b) { return b == d.front(); });
+}
+} // namespace
+
+SaveSummary summarize_bytes(std::vector<uint8_t> data, const std::string& layout) {
+    SaveSummary s;
+    if (data.empty()) return s;
+    const SaveFormat want = layout_format(layout);
+    // A Game Boy or Game Boy Advance game of Gen 1 to 3: its own reader, and only for a save of its
+    // own format (a Gen 2 save is no Red save).
+    if (want == SaveFormat::Gen1 || gen2_clock_format(want) || is_gen3_format(want)) {
+        const SaveFormat found = detect_format(data);
+        s = summarize_bytes(std::move(data));
+        if (found != want || s.ds_dex) {
+            const bool had = s.has_data;
+            s = SaveSummary{};
+            s.has_data = had;
+        }
+        return s;
+    }
+    if (const gen45::Layout ds = ds_layout(layout); ds != gen45::Layout::None) {
+        gen1::OwnedSet owned;
+        if (gen45::read(data, &owned) == ds) {
+            s.has_data = s.ds_dex = true;
+            s.info.owned = owned;
+            return s;
+        }
+        // A blank cartridge is no save; anything else is one that cannot be read.
+        s.has_data = !all_same(data);
+        return s;
+    }
+    // A layout with no reader: only whether anything was saved (the Trading Card Game's RAM formatted
+    // but never saved in is no save, as for any game told from its bytes).
+    s.has_data = !all_same(data) && !tcg_never_saved(data);
+    return s;
+}
+
 // ---------------------------------------------------------------------------
 // the steps a copy goes through
 // ---------------------------------------------------------------------------

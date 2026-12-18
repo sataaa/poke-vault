@@ -53,7 +53,10 @@ constexpr double kSaveRowH = 168, kSmallRowH = 112, kRowGap = 12, kHeadingH = 52
 // once per version of it, and the words are made from it each time in the language shown.
 const app::SaveSummary& HostApp::summary(const std::string& save_id) const { return m_saves_meta.save(*m_library, save_id); }
 
-const app::SaveSummary& HostApp::file_summary(const std::filesystem::path& file) { return m_saves_meta.file(*m_library, file); }
+// A copy of a save of `game_id` (a backup, a set-aside or deleted copy), read by its game's layout.
+const app::SaveSummary& HostApp::file_summary(const std::filesystem::path& file, const std::string& game_id) {
+    return m_saves_meta.file(*m_library, file, app::layout_of_game(game_id));
+}
 
 const app::dolphin::GciInfo* HostApp::gci_of(const std::string& save_id) const {
     const auto& g = m_saves_meta.gci(*m_library, save_id);
@@ -638,7 +641,7 @@ void HostApp::draw_saves() {
         }
         case RowKind::SetAside: {
             const app::QuarantinedCopy& q = c.set_aside[r.index];
-            const app::SaveSummary& s = file_summary(q.file);
+            const app::SaveSummary& s = file_summary(q.file, gid);
             rr.rounded(px(18)).draw(t.surface_alt);
             rr.rounded(px(18)).drawFrame(px(2), 0, with_alpha(t.warning, 0.5));
             const double tx = rr.x + px(28);
@@ -658,7 +661,7 @@ void HostApp::draw_saves() {
             const double tx = rr.x + px(28);
             auto newest = c.deleted_newest.find(rec.id);
             const String name =
-                newest != c.deleted_newest.end() ? save_line(file_summary(newest->second), true) : u8(rec.id);
+                newest != c.deleted_newest.end() ? save_line(file_summary(newest->second, gid), true) : u8(rec.id);
             text(name, 24, Vec2{tx, rr.y + px(18)}, t.ink_muted);
             const String bk = tr(Str::SvBackups);
             const double bw = pill_width(bk, 20, 24);
@@ -848,7 +851,7 @@ void HostApp::draw_backups_modal(double scale) {
         rr.rounded(px(18)).draw(t.surface_alt);
         text_left_center(u8(b.when), 20, Vec2{rr.x + px(20), rr.center().y}, t.ink);
         const RectF rb{rr.x + rr.w - px(6) - lw, rr.y + px(5), lw, row_h - px(10)};
-        text_fit(gci_game ? gci_file_line(b.path) : save_line(file_summary(b.path), true), 20, 14, Vec2{rr.x + px(250), rr.center().y},
+        text_fit(gci_game ? gci_file_line(b.path) : save_line(file_summary(b.path, rec ? rec->game_id : std::string()), true), 20, 14, Vec2{rr.x + px(250), rr.center().y},
                  rb.x - px(16) - (rr.x + px(250)), t.ink_muted);
         if (pill_button(rb, label, ButtonKind::Secondary, m_modal_focus == i, !locked, 20) && !locked) restore = i;
         if (enter && m_modal_focus == i && !locked) restore = i;

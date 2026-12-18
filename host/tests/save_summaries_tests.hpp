@@ -104,9 +104,9 @@ inline void test_backup_delete_and_move() {
     CHECK(!backups.empty());
     // The backup file as it is: read once, then kept.
     if (!backups.empty()) {
-        CHECK(cache.file(lib, backups.front().path).info.hours == 5);
+        CHECK(cache.file(lib, backups.front().path, "").info.hours == 5);
         const platform::ReadCount r0 = platform::read_count();
-        CHECK(cache.file(lib, backups.front().path).info.hours == 5);
+        CHECK(cache.file(lib, backups.front().path, "").info.hours == 5);
         CHECK(reads_since(r0) == 0);
         CHECK(lib.restore_backup(sid, backups.front().path, &err) == app::SaveEdit::Ok);
         CHECK(cache.save(lib, sid).info.hours == 5 && cache.save(lib, sid).info.name == "RED");
@@ -132,7 +132,7 @@ inline void test_backup_delete_and_move() {
     // A file that is not there: not readable, nothing read.
     const platform::ReadCount r0 = platform::read_count();
     CHECK(!cache.gci_file(lib, paths.root / "none.gci").read);
-    CHECK(!cache.file(lib, paths.root / "none.sav").has_data);
+    CHECK(!cache.file(lib, paths.root / "none.sav", "").has_data);
     CHECK(reads_since(r0) == 0);
 }
 

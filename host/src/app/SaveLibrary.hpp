@@ -151,6 +151,9 @@ public:
     bool has_save_data(const std::string& save_id) const;
     // Reads the canonical save and what it says (name, badges, play time).
     SaveSummary summarize(const std::string& save_id) const;
+    // The save layout a save is read by: its game's, or the one its record kept when the catalogue
+    // no longer has the game (empty: neither is known).
+    std::string layout_of_save(const std::string& save_id) const;
     // Changes every time a save file, a record or a cartridge changes, so the
     // UI knows when to read the saves again.
     uint64_t revision() const { return m_revision.load(); }
