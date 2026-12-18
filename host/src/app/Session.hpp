@@ -184,6 +184,9 @@ public:
     void start();
     // Save, commit, exit. `closing_app` uses shorter timeouts.
     void request_turn_off(bool closing_app = false);
+    // Windows is ending the session: a quitting game gets its usual time and not the extra time a
+    // slow but working quit may have (quit_wait), so it is never cut off mid-write by Windows.
+    void hurry();
     // Ends the game now, even mid-save. The working copy is set aside.
     void request_kill();
     void set_volume(int percent, bool muted);
@@ -267,7 +270,7 @@ public:
     MemoryRead last_read() const;
 
     // How long shutdown() should wait at most for this game to save and exit.
-    int closing_budget_ms() const;
+    int closing_budget_ms(bool hurry = false) const;
     // Turns the game off and waits for the worker, at most `budget_ms`.
     // Used when the app closes. Returns true if the worker finished.
     bool shutdown(int budget_ms);
@@ -285,7 +288,7 @@ private:
     std::unique_ptr<Impl> m_impl;
     std::thread m_thread;
     std::atomic<SessionPhase> m_phase{SessionPhase::Booting};
-    std::atomic<bool> m_turn_off{false}, m_closing{false}, m_kill{false}, m_has_frame{false};
+    std::atomic<bool> m_turn_off{false}, m_closing{false}, m_kill{false}, m_hurry{false}, m_has_frame{false};
     std::atomic<int> m_volume{80};
     std::atomic<bool> m_muted{false};
     std::atomic<bool> m_cable_possible{false};

@@ -47,7 +47,8 @@ struct OffTimes {
 OffTimes off_times(bool has_own_save, bool closing);
 // What closing the app allows for the whole turn off, with the time to store the saves: the
 // usual limit, the extra time a slow but working quit may take (quit_wait), and the store.
-int closing_budget_ms(bool has_own_save, int paks);
+// `hurry`: Windows is ending the session, so no extra time.
+int closing_budget_ms(bool has_own_save, int paks, bool hurry = false);
 
 // A game asked to quit that is slow but still working is waited for past the usual limit (its
 // flush and exit times), up to this much more. One that shows no work is given up at the usual
@@ -61,12 +62,13 @@ struct QuitSigns {
     int64_t since_work_ms = -1; // since its log or its save file last changed; -1: not since the turn off
     bool past_save = false;     // its log shows every save write finished and the game unloading
     bool kill_asked = false;    // the player (or the app's own budget) asked to end it now
+    bool hurry = false;         // Windows is ending the session: no extra time past the usual limit
 };
 enum class QuitWait { Wait, GiveUp };
 // Keep waiting for a quitting game, or give up on it (it is then killed and never committed).
 QuitWait quit_wait(const OffTimes& times, const QuitSigns& signs);
 // Whether RetroArch's log shows the game past its save while it quits: the game unloading, and the
-// last save write it began reported as done.
+// last save write it began reported as done. `log` is only what it logged since the turn off.
 bool quit_log_past_save(const std::string& log);
 
 // After the close, the game's final save is committed only if it exited by itself with code 0.

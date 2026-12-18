@@ -1,5 +1,6 @@
 #include "HostWindow.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -36,6 +37,10 @@ app::frame::ClickQueue g_clicks; // released over the button pressed, in order
 std::atomic<int> g_button_downs{0}, g_button_ups{0};
 std::atomic<int> g_menu_count{0}, g_menu_x{0}, g_menu_y{0};
 std::atomic<bool> g_menu_by_key{false};
+std::function<bool()> g_games_running;
+std::function<void()> g_end_session;
+std::wstring g_end_reason;
+bool g_blocked = false, g_ending = false; // the window's thread only
 
 constexpr DWORD kBorderColor = 34;          // DWMWA_BORDER_COLOR (Windows 11)
 constexpr COLORREF kColorNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
@@ -247,6 +252,23 @@ LRESULT CALLBACK host_proc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
         }
         break;
 
+    case WM_QUERYENDSESSION:
+        // Windows asks before it ends the session: with games running it is told why to wait.
+        if (!g_blocked && g_games_running && g_games_running() && !g_end_reason.empty())
+            g_blocked = ShutdownBlockReasonCreate(w, g_end_reason.c_str()) != FALSE;
+        break;
+
+    case WM_ENDSESSION:
+        if (wp && !g_ending && g_end_session) {
+            g_ending = true;
+            g_end_session(); // the saves are stored before this message returns
+        }
+        if (g_blocked) {
+            ShutdownBlockReasonDestroy(w);
+            g_blocked = false;
+        }
+        break;
+
     case WM_SETTINGCHANGE:
     case WM_DISPLAYCHANGE:
         g_autohide.clear(); // a taskbar may hide itself now, or a monitor have come or gone
@@ -388,6 +410,36 @@ unsigned long foreground_process(void** window) {
 unsigned long own_process() { return GetCurrentProcessId(); }
 
 unsigned long window_thread(void* window) { return GetWindowThreadProcessId(static_cast<HWND>(window), nullptr); }
+
+void on_end_session(std::function<bool()> games_running, std::function<void()> end, std::wstring reason) {
+    g_games_running = std::move(games_running);
+    g_end_session = std::move(end);
+    g_end_reason = std::move(reason);
+}
+
+void block_end_session(void* window) {
+    if (g_blocked || g_end_reason.empty()) return;
+    g_blocked = ShutdownBlockReasonCreate(static_cast<HWND>(window), g_end_reason.c_str()) != FALSE;
+}
+
+void unblock_end_session(void* window) {
+    if (!g_blocked) return;
+    ShutdownBlockReasonDestroy(static_cast<HWND>(window));
+    g_blocked = false;
+}
+
+void pump_messages(int ms) {
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)std::max(0, ms), QS_ALLINPUT);
+    MSG m;
+    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+        if (m.message == WM_QUIT) { // kept for the engine
+            PostQuitMessage((int)m.wParam);
+            break;
+        }
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}
 
 } // namespace frame
 

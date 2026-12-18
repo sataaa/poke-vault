@@ -42,16 +42,16 @@ OffTimes off_times(bool has_own_save, bool closing) {
     return has_own_save ? OffTimes{3000, 1500} : OffTimes{900, 900};
 }
 
-int closing_budget_ms(bool has_own_save, int paks) {
+int closing_budget_ms(bool has_own_save, int paks, bool hurry) {
     const OffTimes t = off_times(has_own_save, true);
-    return t.flush + t.exit + kSlowQuitExtraMs + 500 + (paks > 0 ? 500 : 0);
+    return t.flush + t.exit + (hurry ? 0 : kSlowQuitExtraMs) + 500 + (paks > 0 ? 500 : 0);
 }
 
 QuitWait quit_wait(const OffTimes& times, const QuitSigns& s) {
     if (s.kill_asked) return QuitWait::GiveUp;
     const int64_t limit = (int64_t)times.flush + times.exit;
     if (s.elapsed_ms < limit) return QuitWait::Wait;
-    if (s.elapsed_ms >= limit + kSlowQuitExtraMs) return QuitWait::GiveUp;
+    if (s.hurry || s.elapsed_ms >= limit + kSlowQuitExtraMs) return QuitWait::GiveUp;
     // Past the usual limit: still writing or logging, or already past its save and unloading.
     if (s.since_work_ms >= 0 && s.since_work_ms < kQuitQuietMs) return QuitWait::Wait;
     return s.past_save ? QuitWait::Wait : QuitWait::GiveUp;

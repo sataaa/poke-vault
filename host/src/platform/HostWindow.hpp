@@ -14,6 +14,9 @@
 // after; WM_NCACTIVATE goes on with lParam -1 (no frame of the system's to paint).
 #pragma once
 
+#include <functional>
+#include <string>
+
 #include "../app/WindowFrame.hpp"
 
 namespace pv::platform::frame {
@@ -66,5 +69,18 @@ unsigned long own_process();
 
 // Thread of the window procedure (for host.log).
 unsigned long window_thread(void* window);
+
+// Windows ending the session (log off, restart, shut down). On WM_QUERYENDSESSION, while
+// `games_running` says so, the window gives Windows `reason` (Windows then waits and shows it).
+// On WM_ENDSESSION, when the session really ends, `end` runs on the window's thread before the
+// message returns (after it the process may be ended at any time): it turns the games off and
+// stores their saves.
+void on_end_session(std::function<bool()> games_running, std::function<void()> end, std::wstring reason);
+// The reason Windows shows if it ends the session while the app stores the saves at its close.
+void block_end_session(void* window);
+void unblock_end_session(void* window);
+// Handles the window's messages for up to `ms` milliseconds (the app waiting at its close stays a
+// window that answers, and still sees Windows ending the session).
+void pump_messages(int ms);
 
 } // namespace pv::platform::frame
