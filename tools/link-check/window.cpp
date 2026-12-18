@@ -427,8 +427,10 @@ private:
     }
 
     // Starts PokeVault.exe on the hidden desktop and waits for its window.
-    HWND start(const std::wstring& options, const fs::path& app_dir = {}) {
+    HWND start(const std::wstring& given, const fs::path& app_dir = {}) {
         const fs::path app = app_dir.empty() ? o.app : app_dir;
+        const bool roms = !m_roms_override.empty() || (!o.roms.empty() && o.what != "roms" && o.what != "journey");
+        const std::wstring options = roms ? after_scan(given) : given;
         if (!m_desk)
             m_desk = o.real_desktop ? OpenDesktopW(L"Default", 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_ENUMERATE)
                                     : CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL);
@@ -488,9 +490,52 @@ private:
         say("started PokeVault.exe%s (pid %lu)", narrow.c_str(), m_pid);
         const auto at = Clock::now();
         for (;;) {
-            if (HWND w = window(); w && f_area(w) >= 320L * 240) return w;
+            if (HWND w = window(); w && f_area(w) >= 320L * 240) {
+                // --play starts nothing before the ROMs folder was looked through: the check's own waits for
+                // the games count from the end of that first look.
+                if (roms && options.find(L"--play ") != std::wstring::npos) wait_first_scan(180);
+                return w;
+            }
             require(WaitForSingleObject(m_process, 100) == WAIT_TIMEOUT, "PokeVault.exe ended before it showed a window");
             require(seconds_since(at) < 30, "no window after 30 s");
+        }
+    }
+
+    // A --then-open list that opens with a fixed wait or a play-<id> waits for the first look through the
+    // ROMs folder first (a full folder is hashed in 15 s and more on a fresh data folder): wait-scan put
+    // in front of it.
+    static std::wstring after_scan(const std::wstring& options) {
+        const std::wstring key = L"--then-open ";
+        const size_t at = options.find(key);
+        if (at == std::wstring::npos) return options;
+        const size_t first = at + key.size();
+        const bool fixed_wait = options.compare(first, 5, L"wait-") == 0 && first + 5 < options.size() && iswdigit(options[first + 5]);
+        if (!fixed_wait && options.compare(first, 5, L"play-") != 0) return options;
+        return options.substr(0, first) + L"wait-scan," + options.substr(first);
+    }
+
+    // Until host.log says the first look through the ROMs folder ended (a data folder that knows the
+    // folder's files from before shows its carts at once: nothing to wait for).
+    void wait_first_scan(int seconds) {
+        const auto t0 = Clock::now();
+        for (;;) {
+            const std::string log = log_since_start();
+            const size_t at = log.find("ROMs folder: ");
+            if (at != std::string::npos) {
+                const std::string line = log.substr(at, log.find('\n', at) - at);
+                if (line.find("none chosen") != std::string::npos || line.find("(0 file(s) known") == std::string::npos) return;
+                const size_t done = log.find(" game(s), ", at); // "ROMs folder X: N file(s), N game(s), N read in S s"
+                if (done != std::string::npos) {
+                    const size_t from = log.rfind('\n', done) + 1, eol = log.find('\n', done);
+                    say("  first look through the ROMs folder ended after %.1f s: %s", seconds_since(t0),
+                        log.substr(from, (eol == std::string::npos ? log.size() : eol) - from).c_str());
+                    return;
+                }
+                if (log.find(": scan not finished", at) != std::string::npos || log.find(": not there", at) != std::string::npos) return;
+            }
+            require(WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT, "PokeVault.exe ended during the first look through the ROMs folder");
+            require(seconds_since(t0) < seconds, "the first look through the ROMs folder did not end within " + std::to_string(seconds) + " s");
+            Sleep(200);
         }
     }
 
