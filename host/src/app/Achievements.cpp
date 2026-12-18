@@ -92,8 +92,9 @@ bool has_ext(const fs::path& p, std::initializer_list<const char*> exts) {
     return false;
 }
 
-// A file that may be a config or a copy of one, and one that may be a log.
-bool config_like(const fs::path& p) { return has_ext(p, {".cfg", ".cfg.tmp", ".cfg.bak", ".opt", ".bak", ".tmp", ".ini"}); }
+// A file that may be a config or a copy of one, and one that may be a log. Dolphin writes a settings
+// file through "<name>.ini.xxx": one a killed run left may hold the account.
+bool config_like(const fs::path& p) { return has_ext(p, {".cfg", ".cfg.tmp", ".cfg.bak", ".opt", ".bak", ".tmp", ".ini", ".ini.xxx"}); }
 bool log_like(const fs::path& p) { return has_ext(p, {".log", ".log.tmp", ".txt"}); }
 
 bool scrub_dir_locked(const fs::path& dir, const std::string& token, bool may_remove, std::string* err) {
