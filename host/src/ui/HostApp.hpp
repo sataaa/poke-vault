@@ -296,7 +296,14 @@ private:
     void draw_shelf_tabs(double y, double alpha, bool live); // the library page's tabs
     // One console chip, as the library's shelves and the Saves page draw them (the shown one in the
     // accent); `games` for its tooltip. True when it was clicked.
-    bool shelf_chip(const RectF& r, const app::Shelf& s, bool on, bool focused, bool live, int games);
+    bool shelf_chip(const RectF& r, const app::Shelf& s, const String& label, bool on, bool focused, bool live, int games);
+    // A row of console chips in `room`: the consoles' names, their short names when the names do not
+    // fit, narrowed (ending in "…") only when even those do not.
+    struct ChipRow {
+        std::vector<String> labels;
+        std::vector<double> widths;
+    };
+    ChipRow shelf_chip_row(const std::vector<app::Shelf>& shelves, double room) const;
     void draw_row_shelves(const RectF& area, bool live);      // the top row's shelf switcher
     String shelf_name(const app::Shelf& s, bool short_name) const; // "All", or the console's name from games.json
     void lay_out_shelf();                                     // the boards of the shown shelf (m_shelf_layout)

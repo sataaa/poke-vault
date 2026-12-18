@@ -377,12 +377,13 @@ void HostApp::draw_saves() {
     if (!m_sv_chips.empty()) {
         double cx = x0;
         const bool live_chips = m_modal == Modal::None && !m_dex_open;
+        const ChipRow chip_row = shelf_chip_row(m_sv_chips, px(1344));
         for (size_t k = 0; k < m_sv_chips.size(); k++) {
             const app::Shelf& chip = m_sv_chips[k];
-            const RectF r{cx, top, pill_width(shelf_name(chip, false), 20, 22), px(40)};
+            const RectF r{cx, top, chip_row.widths[k], px(40)};
             int count = 0;
             for (int i : listed) count += chip == app::kShelfAll || app::shelf_of(m_games[(size_t)i].game) == chip ? 1 : 0;
-            if (shelf_chip(r, chip, chip == m_sv_chip, keys && m_sv_chip_focus == (int)k, live_chips, count)) {
+            if (shelf_chip(r, chip, chip_row.labels[k], chip == m_sv_chip, keys && m_sv_chip_focus == (int)k, live_chips, count)) {
                 m_sv_chip_focus = -1;
                 set_saves_chip(chip, "click");
             }

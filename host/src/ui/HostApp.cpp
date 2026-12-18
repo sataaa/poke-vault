@@ -2678,10 +2678,12 @@ void HostApp::draw_shelf_tabs(double y, double alpha, bool live) {
     const bool consumed = g_ui.mouse_consumed;
     if (!live) g_ui.mouse_consumed = true; // sliding away under the top row
     double x = x0;
+    const ChipRow row = shelf_chip_row(m_shelf_tabs, px(shelf_width()));
     for (size_t k = 0; k < m_shelf_tabs.size(); k++) {
         const app::Shelf s = m_shelf_tabs[k];
-        const RectF r{x, y, pill_width(shelf_name(s, false), 20, 22), px(40)};
-        if (shelf_chip(r, s, s == m_shelf_shown, keys && m_shelf_focus == (int)k, live, (int)app::shelf_games(m_games, s, m_consoles).size())) {
+        const RectF r{x, y, row.widths[k], px(40)};
+        if (shelf_chip(r, s, row.labels[k], s == m_shelf_shown, keys && m_shelf_focus == (int)k, live,
+                       (int)app::shelf_games(m_games, s, m_consoles).size())) {
             m_shelf_focus = (int)k;
             set_shelf(s, "click");
         }
@@ -2692,9 +2694,25 @@ void HostApp::draw_shelf_tabs(double y, double alpha, bool live) {
     (void)t;
 }
 
-bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, bool on, bool focused, bool live, int games) {
+HostApp::ChipRow HostApp::shelf_chip_row(const std::vector<app::Shelf>& shelves, double room) const {
+    const double gap = px(10);
+    ChipRow row;
+    for (const bool short_name : {false, true}) {
+        row.labels.clear();
+        row.widths.clear();
+        for (const app::Shelf& s : shelves) {
+            row.labels.push_back(shelf_name(s, short_name));
+            row.widths.push_back(pill_width(row.labels.back(), 20, 22));
+        }
+        if (app::page::row_fits(row.widths, room, gap)) return row;
+    }
+    row.widths = app::page::fit_widths(row.widths, room, gap);
+    return row;
+}
+
+bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, const String& name, bool on, bool focused, bool live, int games) {
     const Theme& t = T();
-    const String label = shelf_name(s, false);
+    const String label = shelf_name(s, false); // the tip names the console in full
     // A chip; the shown shelf in the accent, as the page tab that is on in the Ultra Ball theme.
     const s3d::RoundRect rr = r.rounded(r.h / 2);
     const Feel f = feel(r);
@@ -2702,7 +2720,8 @@ bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, bool on, bool focu
         const Transformer2D squeeze{press_squeeze(f, r.center())};
         rr.draw(on ? t.accent : t.surface_alt);
         draw_feel(rr, f, on);
-        text_center(label, 20, r.center(), on ? t.accent_ink : t.ink);
+        if (text_width(name, 20) <= r.w - px(28)) text_center(name, 20, r.center(), on ? t.accent_ink : t.ink);
+        else text_fit(name, 20, 20, Vec2{r.x + px(14), r.center().y}, r.w - px(28), on ? t.accent_ink : t.ink);
         if (focused) focus_ring(rr);
     }
     if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
