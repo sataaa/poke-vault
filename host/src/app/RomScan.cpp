@@ -801,22 +801,27 @@ void RomScanner::run() {
             m_cancel = false;
             m_view.scanning = false;
             m_view.chosen = false;
+            m_view.looked = true;
             m_view.found.clear();
             changed();
             continue;
         }
         const std::string folder = m_view.folder;
-        if (folder.empty()) continue;
+        if (folder.empty()) {
+            if (!m_view.looked) m_view.looked = true, changed();
+            continue;
+        }
         lock.unlock();
         std::vector<RomFileStamp> files;
         const bool there = list_rom_files(path_from_utf8(folder), &files, &m_stop);
         lock.lock();
         if (m_stop || m_have_pending || folder != m_view.folder) continue;
         if (!there) {
-            if (!m_view.missing) {
+            if (!m_view.missing || !m_view.looked) {
+                if (!m_view.missing) PV_LOG("ROMs folder %s: not found (its cartridges are greyed)", folder.c_str());
                 m_view.missing = true;
+                m_view.looked = true;
                 changed();
-                PV_LOG("ROMs folder %s: not found (its cartridges are greyed)", folder.c_str());
             }
             continue;
         }
@@ -825,7 +830,10 @@ void RomScanner::run() {
             changed();
             PV_LOG("ROMs folder %s: back", folder.c_str());
         }
-        if (files == m_listing && !m_retry) continue;
+        if (files == m_listing && !m_retry) {
+            if (!m_view.looked) m_view.looked = true, changed();
+            continue;
+        }
         m_cancel = false;
         m_view.scanning = true;
         m_view.chosen = false;
@@ -837,6 +845,7 @@ void RomScanner::run() {
         scan(folder, false, files);
         lock.lock();
         m_view.scanning = false;
+        m_view.looked = true;
         changed();
     }
 }

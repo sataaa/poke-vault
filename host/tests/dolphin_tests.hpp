@@ -258,7 +258,7 @@ inline void test_disc_probe_race() {
             if (e.problem == "pending" && !once.exchange(true)) scanner.set_disc_probe(probe);
         });
         scanner.start(platform::path_utf8(dir), {}, false);
-        CHECK(rom_tests::eventually([&] { return find(scanner).recognised(); }, 5));
+        CHECK(rom_tests::eventually([&] { return find(scanner).recognised(); }));
         CHECK(once.load() && asked.load() >= 1);
     }
     {
@@ -278,10 +278,10 @@ inline void test_disc_probe_race() {
         app::RomScanner scanner(catalog, nullptr, 0.05);
         scanner.set_disc_probe(probe);
         scanner.start(platform::path_utf8(dir), cached, true);
-        CHECK(rom_tests::eventually([&] { return asked.load() >= 1 && !scanner.view().scanning; }, 5));
+        CHECK(rom_tests::eventually([&] { return asked.load() >= 1 && !scanner.view().scanning; }));
         hashed = true;
         scanner.set_disc_probe(probe); // a later look (the next start) computes it
-        CHECK(rom_tests::eventually([&] { return find(scanner).ra_hash.size() == 32; }, 5));
+        CHECK(rom_tests::eventually([&] { return find(scanner).ra_hash.size() == 32; }));
     }
 }
 
@@ -358,7 +358,7 @@ inline void test_discs_without_dolphin() {
         CHECK(find(scanner, colo_path).problem == "pending");
         // DolphinTool back: the disc returns from the scan's memory, not read again.
         scanner.set_disc_probe(probe);
-        CHECK(rom_tests::eventually([&] { return find(scanner, colo_path).recognised(); }, 5));
+        CHECK(rom_tests::eventually([&] { return find(scanner, colo_path).recognised(); }));
         CHECK(asked.load() == 0);
         carts = app::carts_from(dir, scanner.view().files, catalog, false);
         CHECK(carts.size() == 2);
@@ -374,7 +374,7 @@ inline void test_discs_without_dolphin() {
             0.05);
         scanner.start(platform::path_utf8(dir), cached, false);
         write_bytes(dir / "blue.gb", rom_tests::fake_gb("POKEMON BLUE", 0, 2)); // the listing changes: a scan runs
-        CHECK(rom_tests::eventually([&] { return find(scanner, "blue.gb").size > 0 && !scanner.view().scanning; }, 5));
+        CHECK(rom_tests::eventually([&] { return find(scanner, "blue.gb").size > 0 && !scanner.view().scanning; }));
         CHECK(find(scanner, colo_path).problem == "pending");
         std::lock_guard<std::mutex> lock(mutex);
         bool kept = false;
