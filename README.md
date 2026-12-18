@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/sataaa/poke-vault/actions/workflows/build.yml"><img alt="Nightly build" src="https://img.shields.io/github/actions/workflow/status/sataaa/poke-vault/build.yml?branch=main&amp;event=schedule&amp;label=nightly%20build"></a>
+<a href="https://github.com/sataaa/poke-vault/actions/workflows/build.yml"><img alt="Nightly build" src="https://img.shields.io/github/actions/workflow/status/sataaa/poke-vault/build.yml?branch=main&amp;label=nightly%20build"></a>
 <a href="https://github.com/sataaa/poke-vault/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/sataaa/poke-vault?include_prereleases&amp;label=download"></a>
 <img alt="Platform: Windows 10 and 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6">
 <a href="https://sataaa.github.io/poke-vault/coverage/"><img alt="Unit test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fsataaa.github.io%2Fpoke-vault%2Fcoverage%2Fcoverage.json"></a>
