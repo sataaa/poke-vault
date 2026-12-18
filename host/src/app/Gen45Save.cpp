@@ -69,7 +69,7 @@ Geometry geometry(Layout layout) {
     case Layout::Platinum: return {0xCF2C, 0x14, 0x1328, kHalf, 4, 493};
     case Layout::HeartGoldSoulSilver: return {0xF628, 0x10, 0x12B8, kHalf, 4, 493};
     case Layout::BlackWhite: return {0x4D4, 0, 0x21600, 0x24000, 8, 649};
-    case Layout::Black2White2: return {0x4D4, 0, 0x21400, 0x26000, 8, 649};
+    case Layout::Black2White2: return {0x4DC, 0, 0x21400, 0x26000, 8, 649};
     case Layout::None: break;
     }
     return {};
