@@ -705,6 +705,62 @@ ImportCheck import_form(SaveFormat format, const std::string& game_id, const std
     return ImportCheck::Ok;
 }
 
+namespace {
+std::string lower_extension(const std::string& file_name) {
+    std::string ext = path_utf8(fs::path(platform::path_from_utf8(file_name)).extension());
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    return ext;
+}
+} // namespace
+
+ImportCheck n64_import_size(const std::string& file_name, uintmax_t size, std::string* err) {
+    const std::string ext = lower_extension(file_name);
+    if (ext == ".eep" || ext == ".sra" || ext == ".mpk") {
+        if (err) *err = file_name + ": the game keeps its save in its FlashRAM, and a " + ext + " file holds none of it";
+        return ImportCheck::WrongGame;
+    }
+    if (ext == ".srm") {
+        if (size == n64::kSrmSize) return ImportCheck::Ok;
+        if (err) *err = std::to_string(size) + " bytes, the core's .srm has " + std::to_string(n64::kSrmSize);
+        return ImportCheck::WrongSize;
+    }
+    // A FlashRAM file alone (an emulator's .fla, 128 KiB): emulators write it in different byte orders,
+    // and nothing in it tells which, so it is refused rather than read in the wrong one.
+    if (ext == ".fla" || size == n64::kFlashSize) {
+        if (err) *err = file_name + ": a FlashRAM file alone, whose byte order differs between emulators and cannot be told";
+        return ImportCheck::BadChecksum;
+    }
+    if (size == n64::kSrmSize) return ImportCheck::Ok; // the core's save under another name
+    if (err) *err = std::to_string(size) + " bytes, the core's .srm has " + std::to_string(n64::kSrmSize);
+    return ImportCheck::WrongSize;
+}
+
+ImportCheck n64_import_form(const std::string& file_name, std::vector<uint8_t>* data, std::string* err) {
+    if (const ImportCheck c = n64_import_size(file_name, data->size(), err); c != ImportCheck::Ok) return c;
+    std::vector<uint8_t> srm = std::move(*data);
+    const bool erased = std::all_of(srm.begin() + n64::kFlashOffset, srm.end(), [](uint8_t b) { return b == 0xFF; });
+    if (erased) {
+        if (err)
+            *err = file_name + (n64::saved_outside_flash(srm) ? ": saved outside the FlashRAM (EEPROM, SRAM or Controller Pak), which the game does not use"
+                                                              : ": its FlashRAM is still erased, so it holds no save");
+        return ImportCheck::WrongGame;
+    }
+    // Only the FlashRAM is kept: the game writes nothing else.
+    if (!std::equal(srm.begin(), srm.begin() + n64::kFlashOffset, n64::srm_from_flash({}).begin()))
+        PV_LOG("import %s: its EEPROM, SRAM or Controller Paks hold data, which the game does not use: only its FlashRAM is kept",
+               file_name.c_str());
+    return n64::flash_from_srm(srm, data) ? ImportCheck::Ok : ImportCheck::WrongSize;
+}
+
+bool n64_export_form(const fs::path& file, std::vector<uint8_t>* data, std::string* err) {
+    if (data->size() != n64::kFlashSize) {
+        if (err) *err = path_utf8(file) + " has " + std::to_string(data->size()) + " bytes, not a FlashRAM";
+        return false;
+    }
+    *data = n64::srm_from_flash(*data);
+    return true;
+}
+
 ImportCheck gci_import_check(const std::vector<uint8_t>& gci, const std::vector<std::string>& disc_ids, std::string* err) {
     if (!gci_blocks_ok(gci)) {
         if (err) *err = "its block count does not match its length";
@@ -744,7 +800,9 @@ void keep_current_clock(SaveFormat format, const std::vector<uint8_t>& current, 
 }
 
 bool export_form(SaveFormat format, const fs::path& file, std::vector<uint8_t>* data, std::string* err) {
-    // A Game Boy Advance save goes out as the plain flash, which every emulator and save tool reads.
+    // A Nintendo 64 game's own save goes out as the core's .srm; a Game Boy Advance save as the plain
+    // flash, which every emulator and save tool reads.
+    if (format == SaveFormat::Stadium) return n64_export_form(file, data, err);
     if (!is_gen3_format(format)) return true;
     std::vector<uint8_t> flash, footer;
     if (!gen3::split(*data, &flash, &footer)) {

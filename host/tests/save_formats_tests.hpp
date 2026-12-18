@@ -487,6 +487,90 @@ inline void test_import_table() {
     CHECK(lib.import_own_save("pokered", dir / "card.gci", discs, &err) == app::SaveEdit::WrongGame);
 }
 
+// A Nintendo 64 game's own save from a file: the core's .srm replaces it (the one before kept in
+// Backups) and goes out as the .srm again; a file with no FlashRAM in it, a FlashRAM file alone (its
+// byte order differs between emulators), or one of another size is refused with nothing changed.
+inline void test_n64_import() {
+    const app::DataPaths paths{fresh_dir("formats-n64-import")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokestadium"), fake_game("pokesnap"), fake_game("pokered")});
+    const fs::path dir = paths.root / "in";
+    fs::create_directories(dir);
+    const std::vector<uint8_t> flash = pattern(n64::kFlashSize, 9); // the library's form
+    const std::vector<uint8_t> srm = n64::srm_from_flash(flash);
+    const std::vector<uint8_t> cart(srm.begin() + n64::kFlashOffset, srm.end()); // the FlashRAM as the cartridge holds it
+    const std::string own = lib.cartridge_save("pokestadium");
+    CHECK(!own.empty());
+
+    write_bytes(dir / "Pokemon Stadium (USA).srm", srm);
+    CHECK(lib.import_save("pokestadium", dir / "Pokemon Stadium (USA).srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(id == own && platform::read_bytes(lib.canonical_path(own)) == flash);
+    CHECK(lib.record(own)->imported_from == "Pokemon Stadium (USA).srm");
+    // Out as the .srm, which goes back in unchanged.
+    CHECK(lib.export_save(own, dir / "out.srm", &err) == app::SaveEdit::Ok && platform::read_bytes(dir / "out.srm") == srm);
+    CHECK(lib.import_save("pokestadium", dir / "out.srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash);
+
+    // Another game, in any case of the name; the one before is a backup.
+    const std::vector<uint8_t> flash2 = pattern(n64::kFlashSize, 4);
+    const std::vector<uint8_t> srm2 = n64::srm_from_flash(flash2);
+    write_bytes(dir / "snap.SRM", srm2);
+    fs::path backup;
+    CHECK(lib.import_own_save("pokesnap", dir / "snap.SRM", {}, &err, &backup) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(lib.cartridge_save("pokesnap"))) == flash2 && backup.empty());
+    write_bytes(dir / "snap2.srm", srm);
+    CHECK(lib.import_own_save("pokesnap", dir / "snap2.srm", {}, &err, &backup) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(lib.cartridge_save("pokesnap"))) == flash);
+    CHECK(!backup.empty() && platform::read_bytes(backup) == flash2);
+    // Data beside the FlashRAM in an .srm, which the game never writes: only the FlashRAM is kept.
+    std::vector<uint8_t> busy = srm2;
+    busy[0x10] = 0x12;
+    write_bytes(dir / "busy.srm", busy);
+    CHECK(lib.import_save("pokesnap", dir / "busy.srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(lib.cartridge_save("pokesnap"))) == flash2);
+
+    // Refused, the save as it was.
+    struct Refused {
+        std::string name;
+        std::vector<uint8_t> bytes;
+        app::SaveEdit want;
+    };
+    std::vector<uint8_t> outside = n64::srm_from_flash({});
+    outside[0x20] = 0x42; // saved in EEPROM only
+    const std::vector<Refused> refused = {
+        {"game.eep", std::vector<uint8_t>(0x800, 0x11), app::SaveEdit::WrongGame},
+        {"game.sra", std::vector<uint8_t>(0x8000, 0x11), app::SaveEdit::WrongGame},
+        {"game.mpk", std::vector<uint8_t>(0x8000, 0x11), app::SaveEdit::WrongGame},
+        {"erased.srm", n64::srm_from_flash({}), app::SaveEdit::WrongGame},
+        {"outside.srm", outside, app::SaveEdit::WrongGame},
+        {"cart.fla", cart, app::SaveEdit::BadChecksum},
+        {"CART.FLA", cart, app::SaveEdit::BadChecksum},
+        {"short.fla", std::vector<uint8_t>(0x10000, 1), app::SaveEdit::BadChecksum},
+        {"flash.sav", flash2, app::SaveEdit::BadChecksum},
+        {"flash.bin", cart, app::SaveEdit::BadChecksum},
+        {"short.srm", std::vector<uint8_t>(srm.begin(), srm.end() - 4), app::SaveEdit::WrongSize},
+        {"odd.sav", std::vector<uint8_t>(0x8000, 1), app::SaveEdit::WrongSize},
+    };
+    for (const Refused& r : refused) {
+        write_bytes(dir / r.name, r.bytes);
+        CHECK_MSG(lib.import_save("pokestadium", dir / r.name, &id, &err) == r.want, r.name + ": " + err);
+        CHECK_MSG(!err.empty(), r.name);
+        CHECK_MSG(platform::read_bytes(lib.canonical_path(own)) == flash, r.name);
+    }
+    // Another name for the core's save is the core's save.
+    write_bytes(dir / "copy.sav", srm2);
+    CHECK(lib.import_save("pokestadium", dir / "copy.sav", &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash2);
+    // While the game runs, nothing changes.
+    CHECK(lib.acquire(own, "s-1", paths.root / "w.srm"));
+    CHECK(lib.import_save("pokestadium", dir / "Pokemon Stadium (USA).srm", &id, &err) == app::SaveEdit::Locked);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash2);
+    // A Game Boy game takes no .srm of a Nintendo 64 game.
+    CHECK(lib.import_save("pokered", dir / "Pokemon Stadium (USA).srm", &id, &err) == app::SaveEdit::WrongSize);
+}
+
 // A set-aside copy kept as a new save: a Game Boy Advance one only whole, with the clock of now;
 // any other with the clock set aside beside it.
 inline void test_set_aside_table() {

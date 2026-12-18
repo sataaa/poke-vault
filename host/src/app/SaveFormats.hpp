@@ -190,6 +190,20 @@ ImportCheck import_size(SaveFormat format, uintmax_t size, std::string* err);
 // Advance clock footer only for a game with a clock, and only when it can be read).
 ImportCheck import_form(SaveFormat format, const std::string& game_id, const std::string& file_name,
                         std::vector<uint8_t>* data, std::string* err);
+// A file imported into a Nintendo 64 game's own save (Stadium, Stadium 2, Snap, Puzzle League: each
+// keeps it in the cartridge's 128 KiB FlashRAM), told by its name and size, as the library keeps
+// it (the FlashRAM in its own byte order):
+//   - the core's .srm (kSrmSize: EEPROM, four Controller Paks, SRAM, FlashRAM), under any name: its FlashRAM.
+// Refused: WrongGame for a file with no FlashRAM in it (.eep, .sra, .mpk) or an .srm whose FlashRAM is
+// still erased; BadChecksum for a FlashRAM file alone (.fla, or any 128 KiB file), which emulators
+// write in different byte orders with nothing in it to tell which; WrongSize for any other size.
+ImportCheck n64_import_form(const std::string& file_name, std::vector<uint8_t>* data, std::string* err);
+// The same check from the name and size alone, before the file is read (Ok: read it).
+ImportCheck n64_import_size(const std::string& file_name, uintmax_t size, std::string* err);
+// A Nintendo 64 game's own save as it is exported: the core's .srm, which the game runtime and
+// other Mupen64Plus builds load as it is.
+bool n64_export_form(const fs::path& file, std::vector<uint8_t>* data, std::string* err);
+
 // A memory card file of one of `disc_ids` ("GC6E01"), checked whole.
 ImportCheck gci_import_check(const std::vector<uint8_t>& gci, const std::vector<std::string>& disc_ids, std::string* err);
 
@@ -198,7 +212,8 @@ ImportCheck gci_import_check(const std::vector<uint8_t>& gci, const std::vector<
 ImportCheck restore_check(SaveFormat format, const fs::path& backup, std::vector<uint8_t>* data, std::string* err);
 // A backup from before the clock was part of the save: the cartridge keeps the clock of `current`.
 void keep_current_clock(SaveFormat format, const std::vector<uint8_t>& current, std::vector<uint8_t>* data);
-// The library's save as it is exported: a Game Boy Advance save as the plain flash.
+// The library's save as it is exported: a Game Boy Advance save as the plain flash, a Nintendo 64
+// game's own save as the core's .srm (n64_export_form).
 bool export_form(SaveFormat format, const fs::path& file, std::vector<uint8_t>* data, std::string* err);
 // Two versions of one save that differ in their clock alone (Gen 2 block or Gen 3 footer).
 // `newer_has_clock` tells whether `newer` carries a clock at all.

@@ -1006,6 +1006,11 @@ SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& fi
     }
     // Checked before reading: a wrong file may be huge.
     const SaveFormat format = format_for_game(game_id);
+    if (format == SaveFormat::Stadium) {
+        const SaveEdit r = import_own_save(game_id, file, {}, err);
+        if (r == SaveEdit::Ok && new_id) *new_id = cartridge_save(game_id);
+        return r;
+    }
     if (import_size(format, size, err) != ImportCheck::Ok) return SaveEdit::WrongSize;
     bool ok = false;
     std::vector<uint8_t> data = platform::read_bytes(file, &ok);
@@ -1027,8 +1032,9 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
                                       std::string* err, fs::path* backup) {
     if (backup) backup->clear();
     if (refuse_missing_game(game_id, err)) return SaveEdit::WrongGame;
-    if (format_for_game(game_id) != SaveFormat::GameCube) {
-        if (err) *err = game_id + " has no memory card file";
+    const SaveFormat format = format_for_game(game_id);
+    if (format != SaveFormat::GameCube && format != SaveFormat::Stadium) {
+        if (err) *err = game_id + " has no save of its own";
         return SaveEdit::WrongGame;
     }
     std::error_code ec;
@@ -1041,19 +1047,33 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
+    const std::string name = path_utf8(file.filename());
+    auto edit = [](ImportCheck c) {
+        return c == ImportCheck::WrongGame ? SaveEdit::WrongGame : c == ImportCheck::BadChecksum ? SaveEdit::BadChecksum : SaveEdit::WrongSize;
+    };
     // Checked before reading: a wrong file may be huge.
-    if (!gci_size_ok((size_t)size)) {
+    if (format == SaveFormat::GameCube && !gci_size_ok((size_t)size)) {
         if (err) *err = std::to_string(size) + " bytes: no GameCube memory card file";
         return SaveEdit::WrongSize;
     }
+    if (format == SaveFormat::Stadium) {
+        if (const ImportCheck c = n64_import_size(name, size, err); c != ImportCheck::Ok) return edit(c);
+    }
     bool ok = false;
-    const std::vector<uint8_t> data = platform::read_bytes(file, &ok);
+    std::vector<uint8_t> data = platform::read_bytes(file, &ok);
     if (!ok) {
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
-    if (const ImportCheck c = gci_import_check(data, disc_ids, err); c != ImportCheck::Ok)
-        return c == ImportCheck::WrongGame ? SaveEdit::WrongGame : SaveEdit::WrongSize;
+    const ImportCheck c = format == SaveFormat::GameCube ? gci_import_check(data, disc_ids, err) : n64_import_form(name, &data, err);
+    if (c != ImportCheck::Ok) return edit(c);
+    return replace_own_save(game_id, data, file, err, backup);
+}
+
+SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::vector<uint8_t>& data, const fs::path& file,
+                                       std::string* err, fs::path* backup) {
+    std::error_code ec;
+    bool ok = false;
     std::lock_guard<std::mutex> lock(m_mutex);
     auto cart = m_cartridges.find(game_id);
     if (cart == m_cartridges.end()) {
@@ -1092,13 +1112,13 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
         if (had) platform::write_file_atomic(p, old.data(), old.size(), &undo);
         else fs::remove(p, ec);
         if (!made_backup.empty()) fs::remove(made_backup, ec);
-        PV_LOG("import of a memory card file into %s undone: the library could not be written (%s)", game_id.c_str(),
+        PV_LOG("import of a save into %s undone: the library could not be written (%s)", game_id.c_str(),
                err ? err->c_str() : "");
         return SaveEdit::WriteFailed;
     }
     if (backup) *backup = made_backup;
     touch();
-    PV_LOG("memory card file of %s imported from %s (%zu bytes)", game_id.c_str(), path_utf8(file).c_str(), data.size());
+    PV_LOG("own save of %s imported from %s (%zu bytes kept)", game_id.c_str(), path_utf8(file).c_str(), data.size());
     return SaveEdit::Ok;
 }
 
