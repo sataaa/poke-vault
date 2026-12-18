@@ -5851,6 +5851,8 @@ private:
                 while (!mark.empty() && (mark.back() == '\r' || mark.back() == ' ')) mark.pop_back();
                 seen = eol;
                 say("  mark %s at %.1f s", mark.c_str(), seconds_since(t0));
+                // keep-saves-TAG and keep-sessions-TAG: the tag without its dash
+                auto tag_of = [&](size_t from) { return mark.substr(from + (mark.size() > from && mark[from] == '-')); };
                 if (mark.rfind("shot-", 0) == 0) script_picture(w, mark.substr(5));
                 else if (mark.rfind("burst-", 0) == 0) { // burst-<count>-<ms>-<name>: pictures in a row
                     int count = 0, ms = 0;
@@ -5864,12 +5866,12 @@ private:
                         }
                 } else if (mark.rfind("keep-sessions", 0) == 0) {
                     std::error_code ec;
-                    fs::copy(paths.sessions(), o.out / ("sessions-" + mark.substr(13)), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+                    fs::copy(paths.sessions(), o.out / ("sessions-" + tag_of(13)), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
                     say("  sessions copied%s", ec ? (" with an error: " + ec.message()).c_str() : "");
                 } else if (mark.rfind("keep-saves", 0) == 0) {
                     std::error_code ec;
-                    fs::copy(paths.saves(), o.out / ("saves-" + mark.substr(10)), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
-                    fs::copy_file(paths.library(), o.out / ("library-" + mark.substr(10) + ".json"), fs::copy_options::overwrite_existing, ec);
+                    fs::copy(paths.saves(), o.out / ("saves-" + tag_of(10)), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+                    fs::copy_file(paths.library(), o.out / ("library-" + tag_of(10) + ".json"), fs::copy_options::overwrite_existing, ec);
                 } else if (mark.rfind("press-", 0) == 0) { // press-<instance>-<button>[+<button>]-<ms>
                     const size_t last = mark.rfind('-'), mid = last == std::string::npos || last < 7 ? std::string::npos : mark.rfind('-', last - 1);
                     if (mid == std::string::npos || mid < 6) {
