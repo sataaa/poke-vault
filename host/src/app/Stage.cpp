@@ -670,7 +670,28 @@ StageShell stage_shell(double x, double y, const ShellGeometry& g) {
     return {x, y, g.w, g.h, g.above, g.port_y};
 }
 
-CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, double window_w) {
+namespace {
+// The path's corners rounded (a short curve from a little before each corner to a little after it).
+std::vector<StagePoint> rounded_path(const std::vector<StagePoint>& line) {
+    std::vector<StagePoint> path;
+    path.push_back(line.front());
+    for (size_t i = 1; i + 1 < line.size(); i++) {
+        const StagePoint p = line[i - 1], c = line[i], q = line[i + 1];
+        const double lp = std::hypot(c.x - p.x, c.y - p.y), lq = std::hypot(q.x - c.x, q.y - c.y);
+        const double rad = std::min({12.0, lp / 2, lq / 2});
+        const StagePoint from{c.x + (p.x - c.x) * (lp > 0 ? rad / lp : 0), c.y + (p.y - c.y) * (lp > 0 ? rad / lp : 0)};
+        const StagePoint to{c.x + (q.x - c.x) * (lq > 0 ? rad / lq : 0), c.y + (q.y - c.y) * (lq > 0 ? rad / lq : 0)};
+        for (int k = 0; k <= 6; k++) {
+            const double t = k / 6.0, s1 = 1 - t;
+            path.push_back({s1 * s1 * from.x + 2 * s1 * t * c.x + t * t * to.x, s1 * s1 * from.y + 2 * s1 * t * c.y + t * t * to.y});
+        }
+    }
+    path.push_back(line.back());
+    return path;
+}
+} // namespace
+
+CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, double window_w, double window_h, double top) {
     CableRoute r;
     if (a < 0 || b < 0 || a >= (int)shells.size() || b >= (int)shells.size() || a == b) return r;
     const StageShell &A = shells[a], &B = shells[b];
@@ -681,6 +702,31 @@ CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, doub
         r.b_right = !r.a_right;
         r.a = port(A, r.a_right);
         r.b = port(B, r.b_right);
+        // Handhelds between the two: round them, out into the gap beside each end, under them all
+        // (over them when the window has no room below), never behind them.
+        const StageShell &L = r.a_right ? A : B, &R = r.a_right ? B : A;
+        double below = -1e9, over = 1e9, first = R.x, last = L.x + L.w;
+        bool between = false;
+        for (int j = 0; j < (int)shells.size(); j++) {
+            const StageShell& s = shells[j];
+            if (j == a || j == b || !same_row(s, L) || s.x + s.w <= L.x + L.w || s.x >= R.x) continue;
+            between = true;
+            below = std::max(below, s.y + s.h);
+            over = std::min(over, s.y - s.above);
+            first = std::min(first, s.x);
+            last = std::max(last, s.x + s.w);
+        }
+        if (!between) return r;
+        const double lane_l = (L.x + L.w + std::max(L.x + L.w, first)) / 2, lane_r = (std::min(R.x, last) + R.x) / 2;
+        const double margin = 12;
+        double y = below + margin;
+        if (window_h > 0 && y > window_h - 2) {
+            y = over - margin;
+            if (y < top + 2) return r; // no room either way: it hangs as before
+        }
+        r.hangs = false;
+        const double la = r.a_right ? lane_l : lane_r, lb = r.a_right ? lane_r : lane_l;
+        r.path = rounded_path({r.a, {la, r.a.y}, {la, y}, {lb, y}, {lb, r.b.y}, r.b});
         return r;
     }
     // In two rows: out of their outer sides (no handheld further out in their row) and down a lane
@@ -723,20 +769,7 @@ CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, doub
         const double la = r.a_right ? lane_right : lane_left, lb = r.b_right ? lane_right : lane_left;
         line = {r.a, {la, r.a.y}, {la, gap}, {lb, gap}, {lb, r.b.y}, r.b};
     }
-    // Round the corners (a short curve from a little before each corner to a little after it).
-    r.path.push_back(line.front());
-    for (size_t i = 1; i + 1 < line.size(); i++) {
-        const StagePoint p = line[i - 1], c = line[i], q = line[i + 1];
-        const double lp = std::hypot(c.x - p.x, c.y - p.y), lq = std::hypot(q.x - c.x, q.y - c.y);
-        const double rad = std::min({12.0, lp / 2, lq / 2});
-        const StagePoint from{c.x + (p.x - c.x) * (lp > 0 ? rad / lp : 0), c.y + (p.y - c.y) * (lp > 0 ? rad / lp : 0)};
-        const StagePoint to{c.x + (q.x - c.x) * (lq > 0 ? rad / lq : 0), c.y + (q.y - c.y) * (lq > 0 ? rad / lq : 0)};
-        for (int k = 0; k <= 6; k++) {
-            const double t = k / 6.0, s1 = 1 - t;
-            r.path.push_back({s1 * s1 * from.x + 2 * s1 * t * c.x + t * t * to.x, s1 * s1 * from.y + 2 * s1 * t * c.y + t * t * to.y});
-        }
-    }
-    r.path.push_back(line.back());
+    r.path = rounded_path(line);
     return r;
 }
 

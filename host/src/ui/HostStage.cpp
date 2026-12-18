@@ -2211,7 +2211,8 @@ void HostApp::layout_cables(const std::vector<RectF>& shells) {
             std::vector<app::StageShell> all;
             for (int i = 0; i < (int)m_hh.size() && i < (int)shells.size(); i++)
                 all.push_back(app::stage_shell(shells[i].x, shells[i].y, geometry_of(*m_hh[i])));
-            c.route = app::cable_route(all, ia, ib, page_w());
+            // Round handhelds between the two: under them, above the controls' band where it is kept.
+            c.route = app::cable_route(all, ia, ib, page_w(), page_h() - (m_legend_band ? legend_band_h() : 0.0), px(124));
             c.from = Vec2{c.route.a.x, c.route.a.y};
             c.to = Vec2{c.route.b.x, c.route.b.y};
             c.scale = std::min(geometry_of(*m_hh[ia]).unit, geometry_of(*m_hh[ib]).unit);

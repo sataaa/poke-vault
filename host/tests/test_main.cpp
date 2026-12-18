@@ -2966,7 +2966,7 @@ static void test_handheld_shapes() {
     {
         const S kinds[3] = {S::GameBoy, S::SuperGameBoy, S::GameBoyAdvance};
         std::vector<std::string> patterns;
-        int cables = 0;
+        int cables = 0, rounded = 0;
         for (auto [w, h] : {std::pair{1280.0, 720.0}, std::pair{1920.0, 1000.0}, std::pair{1920.0, 1080.0}})
             for (int n = 2; n <= 4; n++) {
                 int combos = 1;
@@ -2987,9 +2987,19 @@ static void test_handheld_shapes() {
                         for (int a = 0; a < n; a++)
                             for (int b = 0; b < n; b++) {
                                 if (a == b) continue;
-                                // In one row only neighbours: a cable to one further on passes behind those between.
-                                if (slots[a].row == slots[b].row && std::abs(a - b) > 1 && pattern.find('1') == std::string::npos) continue;
-                                const CableRoute r = cable_route(shells, a, b, w);
+                                // In one row a cable to one further on goes round those between, under or over them.
+                                const CableRoute r = cable_route(shells, a, b, w, h, top);
+                                if (slots[a].row == slots[b].row && std::abs(a - b) > 1 && pattern.find('1') == std::string::npos) {
+                                    // Only where the one between fills the stage's height does it still hang behind it.
+                                    double under = -1e9, over = 1e9;
+                                    for (int j = std::min(a, b) + 1; j < std::max(a, b); j++)
+                                        under = std::max(under, shells[j].y + shells[j].h), over = std::min(over, shells[j].y - shells[j].above);
+                                    const bool room = under + 12 <= h - 2 || over - 12 >= top + 2;
+                                    CHECK_MSG(r.hangs == !room, pattern + " " + std::to_string(a) + "-" + std::to_string(b) + " at " +
+                                                                    std::to_string((int)w) + "x" + std::to_string((int)h));
+                                    if (r.hangs) continue;
+                                    rounded++;
+                                }
                                 const double unit_ = std::min(shell_geometry(shapes[a], slots[a].picture).unit,
                                                               shell_geometry(shapes[b], slots[b].picture).unit);
                                 const double sag = std::clamp(std::hypot(r.b.x - r.a.x, r.b.y - r.a.y) * 0.24, 46 * unit_, 190 * unit_);
@@ -3016,7 +3026,7 @@ static void test_handheld_shapes() {
             }
         for (const char* p : {"001", "011", "0011", "0101"})
             CHECK(std::find(patterns.begin(), patterns.end(), std::string(p)) != patterns.end());
-        CHECK(cables > 1000);
+        CHECK(cables > 1000 && rounded > 50);
         // Plugging in: the part drawn grows from `a`.
         const std::vector<StageShell> stacked{stage_shell(100, 100, gb3), stage_shell(700, 100, gb3), stage_shell(400, 800, gb3)};
         const CableRoute r = cable_route(stacked, 0, 2, 1920);
@@ -3032,6 +3042,24 @@ static void test_handheld_shapes() {
         for (const auto& p : cable_points(x, 0, 1, 64))
             if (p.x > 100 + gb3.w && p.x < 700) lowest = std::max(lowest, p.y); // between the columns: in the gap
         CHECK(lowest > 100 + gb3.h && lowest < 800 - gb3.above);
+    }
+    // One row of four at 1280x720: 1 to 4 runs out into the gaps beside them and under 2 and 3, as
+    // high as it must; with no room under them, over them; with no room either way it hangs.
+    {
+        const ShellGeometry g = shell_geometry(S::GameBoy, 1);
+        const std::vector<StageShell> row{stage_shell(20, 200, g), stage_shell(330, 200, g), stage_shell(640, 200, g), stage_shell(950, 200, g)};
+        const CableRoute r = cable_route(row, 0, 3, 1280, 720, 124);
+        CHECK(!r.hangs && r.a_right && !r.b_right && r.a.x == 20 + g.w && r.b.x == 950);
+        double low = 0;
+        for (const auto& p : cable_points(r, 0, 1, 64)) low = std::max(low, p.y);
+        CHECK(low > 200 + g.h && low < 200 + g.h + 20);
+        const CableRoute nb = cable_route(row, 1, 2, 1280, 720, 124); // neighbours: it hangs
+        CHECK(nb.hangs);
+        const CableRoute up = cable_route(row, 3, 0, 1280, 200 + g.h + 4, 124);
+        double high = 1e9;
+        for (const auto& p : cable_points(up, 0, 1, 64)) high = std::min(high, p.y);
+        CHECK(!up.hangs && !up.a_right && up.b_right && high < 200 - g.above && high > 124);
+        CHECK(cable_route(row, 0, 2, 1280, 200 + g.h + 4, 200 - g.above).hangs);
     }
 
     // The layout: whole multiples; no shell (nor the room over it) touches another's; all inside the stage.
