@@ -133,9 +133,9 @@ inline void run_commit(const Row& row, int n) {
     lib.set_unix_clock([] { return kNow; });
     const fs::path working = working_path(paths.sessions() / "s-1", row);
     put_copy(working, row);
-    // The pages' summaries, read before the session: after it they show the save as stored.
+    // The pages' summaries, read before the session: after it they show the save as stored. The
+    // real clock: the copy may be stored within the same tick as the save written above, at the same size.
     app::SaveSummaries cache;
-    cache.set_clock(save_summaries_tests::settled);
     (void)cache.save(lib, id);
     app::CommitResult r;
     {
