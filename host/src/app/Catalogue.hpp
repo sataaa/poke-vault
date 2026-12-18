@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -143,13 +144,23 @@ struct CatalogGame {
     bool alone() const { return tv() || ds(); }
 };
 
-// The genuine Game Boy Advance BIOS (the player's own dump; never shipped). Dolphin's built-in
-// Game Boy Advance needs it to answer a GameCube game's link.
-struct GbaBios {
+// A BIOS dump known by its size and hash (the player's own; never shipped).
+struct BiosDump {
     uint64_t size = 0;
     std::string sha1; // lower case
+    bool known() const { return size != 0 && sha1.size() == 40; }
 };
+// The genuine Game Boy Advance BIOS. Dolphin's built-in Game Boy Advance needs it to answer a
+// GameCube game's link.
+using GbaBios = BiosDump;
 GbaBios parse_gba_bios(const std::string& games_json);
+// The genuine Nintendo DS BIOS, its two halves (ARM7 and ARM9): with both, melonDS DS starts DS
+// games on the player's own BIOS instead of its built-in one.
+struct DsBios {
+    BiosDump arm7, arm9;
+    bool known() const { return arm7.known() && arm9.known(); }
+};
+DsBios parse_ds_bios(const std::string& games_json);
 
 // The game whose disc has this game ID in its header (the entry with the same revision when
 // there is one), or null.
@@ -249,6 +260,16 @@ struct RomSource {
     fs::path file;     // in the ROMs folder
     std::string inner; // the file inside the .zip, empty for a loose ROM
     std::string sha1;  // of the ROM itself
+};
+
+// The player's own Nintendo DS files found in the ROMs folder, for melonDS DS: both BIOS halves
+// (bios7.bin, bios9.bin) and a firmware dump (firmware.bin). They are used only all three together:
+// melonDS DS 1.2.0 given the BIOS without a firmware falls back to its built-in BIOS anyway (its log:
+// "Falling back to built-in firmware", then "Falling back to FreeBIOS").
+struct DsSystemFiles {
+    std::optional<RomSource> bios7, bios9, firmware;
+    std::string bios7_path, bios9_path, firmware_path; // relative to the ROMs folder, for host.log
+    bool native() const { return bios7 && bios9 && firmware; }
 };
 
 // A cartridge on the shelf.

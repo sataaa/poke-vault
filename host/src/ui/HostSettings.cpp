@@ -197,9 +197,9 @@ void HostApp::set_settings_category(st::Category c, const char* how) {
     PV_LOG("settings: %s shown (%s)", st::category_id(c), how);
 }
 
-// The Game Boy Advance BIOS row: the player's own, for a GameCube game's Game Boy Advance; found in
-// the ROMs folder, or chosen here once. The state on its own line under the name, wrapped so that
-// all of it shows (a long path too).
+// The BIOS row: the player's own Game Boy Advance BIOS, for a GameCube game's Game Boy Advance; found
+// in the ROMs folder, or chosen here once. The state on its own line under the name, wrapped so that
+// all of it shows (a long path too). Under it, the Nintendo DS's (found in the ROMs folder only).
 double HostApp::draw_bios_row(double x, double y, double w, std::vector<UiButton>& buttons) {
     const Theme& t = T();
     using S = BiosLook::State;
@@ -213,11 +213,28 @@ double HostApp::draw_bios_row(double x, double y, double w, std::vector<UiButton
     case S::Found: note = fill_first(tr(Str::SetGbaBiosFound), u8(look.found_path)); break;
     case S::None: note = tr(Str::SetGbaBiosNone), ink = t.ink_muted; break;
     }
+    // The Nintendo DS's line under it: the player's own BIOS and firmware (all three from the ROMs
+    // folder) or the built-in ones, and what is missing for their own.
+    const app::DsSystemFiles ds = ds_system_files();
+    String ds_note;
+    if (ds.native()) {
+        ds_note = tr(Str::SetDsBiosOwn);
+    } else {
+        std::vector<String> missing;
+        if (!ds.bios7 && !ds.bios9 && !ds.firmware) missing.push_back(tr(Str::SetDsBiosPartAll));
+        if (ds.bios9 && !ds.bios7) missing.push_back(tr(Str::SetDsBiosPartArm7));
+        if (ds.bios7 && !ds.bios9) missing.push_back(tr(Str::SetDsBiosPartArm9));
+        if (!ds.bios7 && !ds.bios9 && ds.firmware) missing.push_back(tr(Str::SetDsBiosPartBios));
+        if ((ds.bios7 || ds.bios9) && !ds.firmware) missing.push_back(tr(Str::SetDsBiosPartFirmware));
+        String list;
+        for (size_t i = 0; i < missing.size(); i++) list += (i == 0 ? U"" : tr(Str::NamesAnd)) + missing[i];
+        ds_note = fill_first(tr(Str::SetDsBiosBuiltin), list);
+    }
     const String choose = tr(Str::SetGbaBiosChoose);
     const double bw = pill_width(choose, 20, 26);
     const double nx = x + px(24), nw = w - px(24) - bw - px(24 + 16);
-    const double note_h = text_box_height(note, 18, nw);
-    const double h = std::max(px(st::kRowH), px(20) + px(32) + px(6) + note_h + px(18));
+    const double note_h = text_box_height(note, 18, nw), ds_h = text_box_height(ds_note, 18, nw);
+    const double h = std::max(px(st::kRowH), px(20) + px(32) + px(6) + note_h + px(4) + ds_h + px(18));
     const RectF r{x, y, w, h};
     RoundRect rr = r.rounded(px(18));
     rr.drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
@@ -225,11 +242,14 @@ double HostApp::draw_bios_row(double x, double y, double w, std::vector<UiButton
     text_left_center(tr(Str::SetGbaBios), 24, Vec2{nx, r.y + px(20 + 16)}, t.ink);
     const RectF nb{nx, r.y + px(20 + 32 + 6), nw, note_h + px(2)};
     text_box(note, 18, nb, ink);
+    text_box(ds_note, 18, RectF{nx, nb.y + note_h + px(4), nw, ds_h + px(2)}, ds.native() ? t.ink : t.ink_muted);
     if (m_opts.data_dir) { // for the checks: the whole note, and in how many lines
         const int lines = (int)std::lround(note_h / line_height(18));
         const std::string said = "settings: Game Boy Advance BIOS note '" + note.toUTF8() + "' in " + std::to_string(lines) +
                                  (lines == 1 ? " line" : " lines") + " under its name, " + std::to_string((int)nb.w) + " px wide";
         if (said != m_bios_note_logged) PV_LOG("%s", (m_bios_note_logged = said).c_str());
+        const std::string ds_said = "settings: Nintendo DS BIOS note '" + ds_note.toUTF8() + "'";
+        if (ds_said != m_ds_bios_note_logged) PV_LOG("%s", (m_ds_bios_note_logged = ds_said).c_str());
     }
     buttons.push_back({RectF{r.x + r.w - px(24) - bw, r.center().y - px(26), bw, px(52)}, choose, ButtonKind::Secondary, true, kBiosChoose, 20});
     return y + h + px(st::kRowGap);

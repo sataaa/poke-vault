@@ -1340,6 +1340,19 @@
     "sha1": "300c20df6731a33952ded8c436f7f186d25d3492",
     "md5": "a860e8c0b6d573d191e4ec7db1b1e4f6"
   },
+  "dsBios": {
+    "label": "Nintendo DS BIOS",
+    "arm7": {
+      "size": 16384,
+      "sha1": "24f67bdea115a2c847c8813a262502ee1607b7df",
+      "md5": "df692a80a5b1bc90728bc3dfc76cd948"
+    },
+    "arm9": {
+      "size": 4096,
+      "sha1": "bfaac75f101c135e32e2aaf541de6b1be4c8c62d",
+      "md5": "a392174eb3e572fed6447e956bde4b25"
+    }
+  },
   "consoles": [
     {
       "id": "gb",

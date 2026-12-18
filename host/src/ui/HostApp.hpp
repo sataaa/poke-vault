@@ -237,6 +237,8 @@ private:
         std::string key;
     };
     const BiosLook& gba_bios_look() const;
+    // The player's Nintendo DS BIOS and firmware the ROMs folder scan found (Settings, a DS game's start).
+    app::DsSystemFiles ds_system_files() const;
     mutable BiosLook m_bios_look;
     void choose_gba_bios();
     void rebuild_games();
@@ -467,6 +469,7 @@ private:
     void runtime_pane_press(int id);
     static constexpr int kBiosChoose = 950; // the Game Boy Advance BIOS row's Choose… button
     double draw_bios_row(double x, double y, double w, std::vector<UiButton>& buttons);
+    std::string m_ds_bios_note_logged; // what the checks were last told of the DS BIOS row
     double draw_runtime_top_pill(double right);
     // The firewall rule (HostFirewall.cpp)
     void init_firewall();
@@ -902,6 +905,7 @@ private:
     std::vector<String> m_box_lines;
     void clear_box_warning();
     app::GbaBios m_gba_bios;       // games.json: the Game Boy Advance BIOS by its size and hash
+    app::DsBios m_ds_bios;         // games.json: the Nintendo DS BIOS halves by their sizes and hashes
     std::vector<app::NotGame> m_not_games; // games.json: known dumps that are not games
     bool m_disc_probe_set = false; // DolphinTool looks at the discs
     std::string m_disc_probe_state; // the runtime's state when the tool was last looked for

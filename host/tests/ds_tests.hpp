@@ -286,4 +286,181 @@ inline void test_zip_scan_reads_little() {
           std::string(head.begin(), head.end()) == text);
 }
 
+// The player's own DS BIOS and firmware: told by the scan (the BIOS halves by size and hash, a
+// firmware by its size and header), chosen (the first of each by path; used only all three
+// together), copied into the session's system folder, and the core option that follows.
+inline void test_own_bios() {
+    std::string err;
+    const auto catalog = app::parse_games_json(platform::read_text(games_json_path), &err);
+    // The catalogue names both halves by size and hash.
+    const app::DsBios known = app::parse_ds_bios(platform::read_text(games_json_path));
+    CHECK(known.known() && known.arm7.size == app::kDsBios7Size && known.arm9.size == app::kDsBios9Size);
+    CHECK(app::parse_ds_bios("{}").arm7.size == 0 && !app::parse_ds_bios("not json").known());
+    CHECK(!app::parse_ds_bios(R"({"dsBios":{"arm7":{"size":16384,"sha1":"12"},"arm9":{"size":4096,"sha1":"34"}}})").known());
+
+    // Made-up halves (never the real BIOS), known by their own hashes here.
+    auto pattern = [](size_t n, int seed) {
+        std::vector<uint8_t> b(n);
+        for (size_t i = 0; i < n; i++) b[i] = (uint8_t)(i * (seed * 2 + 1) + seed);
+        return b;
+    };
+    const std::vector<uint8_t> arm7 = pattern(app::kDsBios7Size, 3), arm9 = pattern(app::kDsBios9Size, 5);
+    const std::vector<uint8_t> gba_bytes = pattern(16384, 9); // the Game Boy Advance BIOS has the ARM7's size
+    app::DsBios ds;
+    ds.arm7 = {arm7.size(), platform::sha1_hex(arm7.data(), arm7.size())};
+    ds.arm9 = {arm9.size(), platform::sha1_hex(arm9.data(), arm9.size())};
+    const app::GbaBios gba{gba_bytes.size(), platform::sha1_hex(gba_bytes.data(), gba_bytes.size())};
+
+    // A firmware: 256 KB, "MAC" at 0x08, a DS Lite at 0x1D, FF FF at 0x1E.
+    auto firmware = [&](uint8_t console, char id0, uint8_t unused) {
+        std::vector<uint8_t> f = pattern(256u << 10, 11);
+        f[0x08] = (uint8_t)id0, f[0x09] = 'A', f[0x0A] = 'C', f[0x0B] = 'P';
+        f[0x1D] = console;
+        f[0x1E] = unused, f[0x1F] = 0xFF;
+        return f;
+    };
+    const std::vector<uint8_t> fw = firmware(0x20, 'M', 0xFF);
+    CHECK(app::ds_firmware_size(128u << 10) && app::ds_firmware_size(256u << 10) && app::ds_firmware_size(512u << 10));
+    CHECK(!app::ds_firmware_size(200000) && !app::ds_firmware_size(1u << 20));
+    CHECK(app::ds_firmware_header(fw.data(), fw.size()));
+    for (uint8_t console : {0xFF, 0x43, 0x63}) CHECK(app::ds_firmware_header(firmware(console, 'M', 0xFF).data(), 0x20));
+    CHECK(!app::ds_firmware_header(firmware(0x57, 'M', 0xFF).data(), fw.size())); // a DSi's
+    CHECK(!app::ds_firmware_header(firmware(0x20, 'X', 0xFF).data(), fw.size()));
+    CHECK(!app::ds_firmware_header(firmware(0x20, 'M', 0x00).data(), fw.size()));
+    CHECK(!app::ds_firmware_header(fw.data(), 0x1F) && !app::ds_firmware_header(nullptr, 0));
+
+    // What the folder's walk looks into: a .bin of a half's or a firmware's size, whatever its name.
+    CHECK(app::rom_candidate("arm9.bin", app::kDsBios9Size) && app::rom_candidate("fw.bin", 256u << 10));
+    CHECK(app::rom_candidate("[BIOS] Nintendo DS ARM7TDMI (World).nds", 16384));
+    CHECK(!app::rom_candidate("movie.bin", 300000) && !app::rom_candidate("fw.dat", 256u << 10));
+
+    const fs::path dir = fresh_dir("ds-own-bios");
+    auto look = [&](const std::string& name, const app::DsBios* with = nullptr) {
+        return app::identify_rom(dir / name, name, catalog, nullptr, nullptr, &gba, nullptr, with ? with : &ds);
+    };
+    // Loose, under any name.
+    write_bytes(dir / "bios7.bin", arm7);
+    write_bytes(dir / "arm9.bin", arm9);
+    app::RomEntry e = look("bios7.bin");
+    CHECK(e.ds_file == "bios7" && !e.bios && !e.recognised() && !e.not_recognised() && e.inner.empty());
+    CHECK(look("arm9.bin").ds_file == "bios9");
+    // Inside the dump set's .zip, as .nds.
+    write_bytes(dir / "arm7.zip", rom_tests::make_zip({{"[BIOS] Nintendo DS ARM7TDMI (World).nds", arm7, {}}}));
+    write_bytes(dir / "arm9.zip", rom_tests::make_zip({{"readme.txt", rom_tests::bytes_of("x"), {}}, {"bios9.bin", arm9, {}}}));
+    e = look("arm7.zip");
+    CHECK(e.ds_file == "bios7" && e.inner == "[BIOS] Nintendo DS ARM7TDMI (World).nds" && !e.not_recognised());
+    e = look("arm9.zip");
+    CHECK(e.ds_file == "bios9" && e.inner == "bios9.bin");
+    // The Game Boy Advance BIOS of the same size stays that one.
+    write_bytes(dir / "gba_bios.bin", gba_bytes);
+    e = look("gba_bios.bin");
+    CHECK(e.bios && e.ds_file.empty());
+    // Without the DS halves to look for, a half is just a file.
+    CHECK(app::identify_rom(dir / "bios7.bin", "bios7.bin", catalog, nullptr, nullptr, &gba).ds_file.empty());
+    // Another file of a half's size is not one.
+    std::vector<uint8_t> other = arm9;
+    other[100] ^= 1;
+    write_bytes(dir / "other9.bin", other);
+    CHECK(look("other9.bin").ds_file.empty() && look("other9.bin").not_recognised());
+
+    // A firmware: by its size and header (each console's differs), loose or zipped, with its own hash.
+    write_bytes(dir / "firmware.bin", fw);
+    e = look("firmware.bin");
+    CHECK(e.ds_file == "firmware" && e.sha1 == platform::sha1_hex(fw.data(), fw.size()) && !e.not_recognised());
+    write_bytes(dir / "fw.zip", rom_tests::make_zip({{"My DS Lite.bin", fw, {}}}));
+    e = look("fw.zip");
+    CHECK(e.ds_file == "firmware" && e.inner == "My DS Lite.bin");
+    write_bytes(dir / "dsi.bin", firmware(0x57, 'M', 0xFF));
+    CHECK(look("dsi.bin").ds_file.empty());
+    write_bytes(dir / "Game.gb", fw); // a Game Boy ROM of that size is never taken for one
+    CHECK(look("Game.gb").ds_file.empty());
+    write_bytes(dir / "big.bin", std::vector<uint8_t>(fw.begin(), fw.begin() + (128u << 10)));
+    CHECK(look("big.bin").ds_file == "firmware");
+
+    // The choice: the first of each kind by path; the player's own only with all three.
+    auto entry = [](const std::string& path, const std::string& kind, const std::string& inner = {}, const std::string& sha1 = {}) {
+        app::RomEntry r;
+        r.path = path, r.ds_file = kind, r.inner = inner, r.sha1 = sha1;
+        return r;
+    };
+    const std::string fw_sha = platform::sha1_hex(fw.data(), fw.size());
+    std::vector<app::RomEntry> files{entry("z/bios7.bin", "bios7"), entry("arm7.zip", "bios7", "[BIOS] Nintendo DS ARM7TDMI (World).nds"),
+                                     entry("Game.nds", "")};
+    app::DsSystemFiles chosen = app::ds_system_files(dir, files, ds, false);
+    CHECK(!chosen.native() && chosen.bios7 && !chosen.bios9 && chosen.bios7_path == "arm7.zip");
+    CHECK(chosen.bios7 && chosen.bios7->inner == "[BIOS] Nintendo DS ARM7TDMI (World).nds" && chosen.bios7->sha1 == ds.arm7.sha1);
+    files.push_back(entry("arm9.bin", "bios9"));
+    chosen = app::ds_system_files(dir, files, ds, false);
+    CHECK(!chosen.native() && chosen.bios7 && chosen.bios9 && !chosen.firmware); // no firmware: built-in
+    CHECK(!app::place_ds_files(chosen, dir / "session0" / "system").placed && !fs::exists(dir / "session0" / "system" / app::kDsBios7File));
+    files.push_back(entry("firmware.bin", "firmware", "", fw_sha));
+    chosen = app::ds_system_files(dir, files, ds, false);
+    CHECK(chosen.native() && chosen.bios9_path == "arm9.bin" && chosen.firmware && chosen.firmware->sha1 == fw_sha);
+    CHECK(!app::ds_system_files(dir, files, ds, true).native());          // the folder is gone
+    CHECK(!app::ds_system_files(dir, files, app::DsBios{}, false).bios7); // no halves to look for
+    CHECK(!app::ds_system_files(dir, {entry("fw.bin", "firmware")}, ds, false).firmware); // no hash: not one
+
+    // Into the session's system folder, under melonDS DS's names, checked by hash again.
+    const fs::path system = dir / "session" / "system";
+    app::DsPlaced placed = app::place_ds_files(chosen, system);
+    CHECK_MSG(placed.placed && placed.why.empty(), placed.why);
+    bool ok = false;
+    CHECK(platform::read_bytes(system / app::kDsBios7File, &ok) == arm7 && ok);
+    CHECK(platform::read_bytes(system / app::kDsBios9File, &ok) == arm9 && ok);
+    CHECK(platform::read_bytes(system / app::kDsFirmwareFile, &ok) == fw && ok);
+    CHECK(std::string(app::kDsBios7File) == "bios7.bin" && std::string(app::kDsBios9File) == "bios9.bin" &&
+          std::string(app::kDsFirmwareFile) == "firmware.bin");
+    // Any file that changed since the scan: nothing at all is left (the built-in ones start the game).
+    for (int which = 0; which < 3; which++) {
+        const fs::path sys = dir / ("changed" + std::to_string(which)) / "system";
+        app::DsSystemFiles changed = chosen;
+        (which == 0 ? changed.bios7 : which == 1 ? changed.bios9 : changed.firmware)->sha1 = std::string(40, '0');
+        placed = app::place_ds_files(changed, sys);
+        CHECK(!placed.placed && !placed.why.empty());
+        CHECK(!fs::exists(sys / app::kDsBios7File) && !fs::exists(sys / app::kDsBios9File) && !fs::exists(sys / app::kDsFirmwareFile));
+    }
+    // One half only: nothing is placed.
+    app::DsSystemFiles half = chosen;
+    half.bios9.reset();
+    CHECK(!app::place_ds_files(half, dir / "session4" / "system").placed && !fs::exists(dir / "session4" / "system" / app::kDsBios7File));
+
+    // The core option: native with the player's BIOS, the firmware by its name in the system folder.
+    app::RetroArchSession s;
+    s.runtime = "R", s.dir = "S", s.core = "melondsds";
+    auto value = [](const app::Settings& o, const std::string& k) {
+        std::string v = "?";
+        for (const auto& [a, b] : o)
+            if (a == k) v = b;
+        return v;
+    };
+    CHECK(value(app::core_option_settings(s), "melonds_sysfile_mode") == "builtin");
+    CHECK(value(app::core_option_settings(s), "melonds_firmware_nds_path") == "?");
+    s.ds_own_system = true;
+    CHECK(value(app::core_option_settings(s), "melonds_sysfile_mode") == "native");
+    CHECK(value(app::core_option_settings(s), "melonds_firmware_nds_path") == "firmware.bin");
+    CHECK(value(app::core_option_settings(s), "melonds_boot_mode") == "direct");
+    CHECK(value(app::core_option_settings(s), "melonds_firmware_username") == "melonDS DS"); // the same identity as before
+    CHECK(value(app::retroarch_settings(s), "system_directory") == (fs::path("S") / "system").string());
+
+    // The scan remembers what it found.
+    app::DataPaths paths{fresh_dir("ds-own-bios-lib")};
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        app::RomEntry a = look("arm7.zip"), f = look("firmware.bin");
+        a.mtime = "1", f.mtime = "2";
+        lib.set_rom_scan(dir.string(), {a, f});
+    }
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        std::string folder;
+        const auto kept = lib.rom_scan(&folder);
+        CHECK(kept.size() == 2);
+        if (kept.size() == 2)
+            CHECK(kept[0].ds_file == "bios7" && kept[0].inner == "[BIOS] Nintendo DS ARM7TDMI (World).nds" && kept[1].ds_file == "firmware" &&
+                  kept[1].sha1 == fw_sha);
+    }
+}
+
 } // namespace ds_tests

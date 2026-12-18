@@ -489,6 +489,7 @@ void HostApp::load_catalogue() {
         set_game_colours(bands);
     }
     m_gba_bios = app::parse_gba_bios(catalog_text);
+    m_ds_bios = app::parse_ds_bios(catalog_text);
     m_not_games = app::parse_not_games(catalog_text);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
 }

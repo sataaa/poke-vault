@@ -854,6 +854,13 @@ enum class Str : int {
     NamesComma,
     NamesAnd,
     LegendMouse,
+    SetDsBiosOwn,
+    SetDsBiosBuiltin,
+    SetDsBiosPartAll,
+    SetDsBiosPartBios,
+    SetDsBiosPartArm7,
+    SetDsBiosPartArm9,
+    SetDsBiosPartFirmware,
     Count
 };
 
