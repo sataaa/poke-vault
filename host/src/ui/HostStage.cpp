@@ -262,7 +262,8 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.paks = std::move(paks);
     s.volume = 0; // fades in as it takes focus
     s.muted = true;
-    if (m_runtime) {
+    s.placeholder = m_opts.placeholder_games; // a check's pictures: no game starts, so no runtime is asked
+    if (m_runtime && !s.placeholder) {
         if (m_fw && m_fw->status().working) {
             show_toast(tr(Str::FwWaiting));
             return nullptr;

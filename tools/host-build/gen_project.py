@@ -6,7 +6,7 @@
 <proj_dir> must already hold src/ (the host sources). Writes:
   PokeVault.vcxproj   template project, our sources, /utf-8, include paths
   App/Resource.rc     the engine resources the host needs (rc paths are relative to App/)
-  App/icon.ico        an original Poké Ball-style icon
+  App/icon.ico        the app's icon: the logo's cartridge with a vault dial (tools/logo/logo.py)
   pvcore.vcxproj      src/app and src/platform as one static library, compiled once for
                       the tests and the tools
   host_tests.vcxproj, pv-firewall.vcxproj, firewall-check.vcxproj, link-check.vcxproj
@@ -15,7 +15,6 @@
 
 A file is only written when its content changes, so MSBuild's up-to-date checks hold.
 """
-import math
 import pathlib
 import re
 import struct
@@ -204,56 +203,19 @@ def gen_rc(template_rc: pathlib.Path) -> str:
     return "\n".join(out) + "\n"
 
 
-def ball_pixels(size: int):
-    """RGBA rows (top to bottom) of a stylised ball: red top, white bottom, dark band."""
-    red, white, ink = (227, 16, 30), (255, 255, 255), (43, 31, 38)
-    ss = 4
-    rows = []
-    c = size / 2.0
-    r = size / 2.0 - max(0.5, size / 32.0)
-    outline = max(1.0, size / 16.0)
-    band = max(1.0, size / 14.0)
-    button = r * 0.34
-    for y in range(size):
-        row = []
-        for x in range(size):
-            acc = [0.0, 0.0, 0.0, 0.0]
-            for sy in range(ss):
-                for sx in range(ss):
-                    px_ = x + (sx + 0.5) / ss
-                    py_ = y + (sy + 0.5) / ss
-                    dx, dy = px_ - c, py_ - c
-                    d = math.hypot(dx, dy)
-                    if d > r:
-                        continue
-                    if d > r - outline or abs(dy) < band / 2 and d > button:
-                        col = ink
-                    elif d < button - outline:
-                        col = white
-                    elif d <= button:
-                        col = ink
-                    else:
-                        col = red if dy < 0 else white
-                    acc[0] += col[0]
-                    acc[1] += col[1]
-                    acc[2] += col[2]
-                    acc[3] += 255
-            n = ss * ss
-            a = acc[3] / n
-            if a == 0:
-                row.append((0, 0, 0, 0))
-            else:
-                k = acc[3] / 255.0
-                row.append((int(acc[0] / k), int(acc[1] / k), int(acc[2] / k), int(a)))
-        rows.append(row)
-    return rows
+def icon_pixels(size: int):
+    """RGBA rows (top to bottom) of the app's icon, from the logo's own shapes."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "logo"))
+    import logo  # tools/logo/logo.py
+
+    return logo.icon_rows(size)
 
 
 def gen_ico() -> bytes:
     sizes = [16, 24, 32, 48, 64, 256]
     images = []
     for s in sizes:
-        rows = ball_pixels(s)
+        rows = icon_pixels(s)
         pixels = b"".join(bytes((b, g, r, a)) for row in reversed(rows) for (r, g, b, a) in row)
         mask_row = ((s + 31) // 32) * 4
         header = struct.pack("<IiiHHIIiiII", 40, s, s * 2, 1, 32, 0, len(pixels), 0, 0, 0, 0)

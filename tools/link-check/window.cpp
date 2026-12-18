@@ -156,6 +156,12 @@
 //                the close confirmation); the
 //                open cart in the Saves list's view, the hint bar in its band, the menu's order and the
 //                confirmation opening on Cancel come from host.log
+//   readme       the pictures of the README and the home page with no game anywhere: every real game's
+//                definition with small made-up dumps (under --out), new saves made here, and
+//                --placeholder-games (Play starts nothing, each screen shows a neutral pattern): the
+//                library, Saves, Settings, the Pokédex, four handhelds, two joined by the cable, Stadium's
+//                TV, Colosseum with the Game Boy Advance beside the TV, a DS game and fullscreen, in both
+//                themes at 1600x900; --roms and --save-a are not used (--scenes a,b runs only those)
 //   (motion --games reads the games from --roms)
 //
 // link-check journey (the same program, below): one library from a fresh install through every leg,
@@ -256,7 +262,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -307,6 +313,7 @@ public:
             else if (o.what == "controls") controls();
             else if (o.what == "shelves") shelves();
             else if (o.what == "roundup") roundup();
+            else if (o.what == "readme") readme();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "sgb") sgb();
@@ -2045,6 +2052,30 @@ private:
             le(g.dex + g.block + 2, app::gen45::crc16(&s[g.dex], g.block), 2);
         }
         return s;
+    }
+
+    // A Game Boy Advance save as the games write it, with nothing in it but a trainer's name (A-Z) and a play
+    // time: one whole copy of fourteen signed sectors with their checksums, the rest erased.
+    static std::vector<uint8_t> made_gen3_save(app::gen3::Layout layout, const std::string& name, int hours) {
+        std::vector<uint8_t> f(app::gen3::kFlashSize, 0xFF);
+        auto le = [&](size_t at, uint32_t v, int n) {
+            for (int i = 0; i < n; i++) f[at + i] = (uint8_t)(v >> (8 * i));
+        };
+        for (int id = 0; id < 14; id++) {
+            const size_t at = (size_t)id * app::gen3::kSectorSize;
+            std::fill(f.begin() + at, f.begin() + at + app::gen3::kSectorSize, (uint8_t)0);
+            if (id == 0) {
+                for (size_t i = 0; i < 8; i++) f[at + i] = i < name.size() ? (uint8_t)(0xBB + name[i] - 'A') : 0xFF;
+                le(at + 0x0E, (uint32_t)hours, 2);
+                f[at + 0x10] = 12;
+                le(at + 0xAC, layout == app::gen3::Layout::FireRedLeafGreen ? 1u : layout == app::gen3::Layout::Emerald ? 0x5A3C9E17u : 0u, 4);
+            }
+            le(at + 0xFF4, (uint32_t)id, 2);
+            le(at + 0xFF8, app::gen3::kSectorSignature, 4);
+            le(at + 0xFFC, 1, 4);
+            le(at + 0xFF6, app::gen3::sector_checksum(&f[at], app::gen3::sector_size(layout, id)), 2);
+        }
+        return f;
     }
 
     // The National Pokédex with no game running: Emerald's save owning No.252 and No.386 (set in a copy,
@@ -5255,6 +5286,151 @@ private:
         no_locks_left();
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window roundup");
+    }
+
+    // The pictures of the project's README and home page, with no game anywhere: a catalogue of every
+    // real game (ids, names, consoles, looks) whose dumps are small files of made-up bytes written
+    // under --out, new saves made here (two made-up DS saves give the Pokédex a few owned species),
+    // and --placeholder-games, so Play starts nothing and every screen shows the neutral pattern.
+    // --roms and --save-a are not used. Each scene in both themes at 1600x900 (the page under the
+    // strip). host.log must show no game started, no ROM read for pictures and each placeholder
+    // running. --scenes a,b runs only those (library, saves, settings, pokedex, stage, cable, tv,
+    // gamecube, ds, fullscreen).
+    void readme() {
+        m_own_appdata = true;
+        int failures = 0;
+        const fs::path dir = o.out / "readme-data";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir / "roms");
+        const fs::path roms = dir / "roms", catalogue = dir / "games.json";
+        // Every real game, its definition kept whole but for the dumps it accepts.
+        std::string err;
+        const app::Json real = app::Json::parse(text_of(o.app / "games.json"), &err);
+        require(err.empty(), "games.json: " + err);
+        app::Json games = app::Json::array();
+        int k = 0;
+        for (const app::Json& g : real["games"].items()) {
+            const std::string id = g["id"].as_string();
+            std::string bytes = "made-up dump of " + id + " ";
+            while (bytes.size() < 4096) bytes += bytes;
+            bytes.resize(4096 + k++);
+            std::ofstream((roms / (id + ".gb")), std::ios::binary) << bytes;
+            app::Json acc = app::Json::object();
+            acc.set("label", g["title"].as_string());
+            acc.set("romSize", (double)bytes.size());
+            acc.set("romSha1", platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()));
+            acc.set("romMd5", platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()).substr(0, 32));
+            app::Json accepted = app::Json::array();
+            accepted.push_back(acc);
+            app::Json copy = g;
+            copy.set("accepted", accepted);
+            games.push_back(copy);
+        }
+        app::Json cat = real;
+        cat.set("games", games);
+        std::ofstream(catalogue, std::ios::binary) << cat.dump();
+        const std::vector<app::CatalogGame> parsed = app::parse_games_json(text_of(catalogue), &err);
+        require(!parsed.empty(), "the made-up catalogue does not read: " + err);
+        std::string ruby_save;
+        // A profile with new saves in a few carts and the theme; the library is made once per theme.
+        auto profile = [&](const char* theme) {
+            std::error_code e;
+            fs::remove_all(paths.root, e);
+            fs::create_directories(paths.root);
+            std::ofstream(paths.config(), std::ios::binary)
+                << "{\"version\":1,\"profileName\":\"Player\",\"setupDone\":true,\"uiSounds\":false,\"uiVolume\":0,"
+                   "\"gameVolume\":0,\"stadiumVolume\":0,\"animations\":true,\"theme\":\"" << theme << "\"}";
+            app::SaveLibrary library(paths);
+            std::string lerr, werr;
+            library.load(&lerr);
+            std::vector<app::InstalledGame> installed;
+            for (const app::CatalogGame& g : parsed) installed.push_back(app::InstalledGame{.game = g});
+            library.set_installed(installed);
+            for (const char* id : {"pokered", "pokeblue", "pokeyellow", "pokegold", "pokecrystal", "pokeleafgreen"}) {
+                std::string sid;
+                require(library.create_save(id, &sid, &lerr) == app::SaveEdit::Ok, std::string("cannot make a save for ") + id + ": " + lerr);
+            }
+            // Made-up Game Boy Advance saves with a trainer's name and play time (Ruby's goes into port 2).
+            for (const auto& [id, layout, hours] : std::vector<std::tuple<std::string, app::gen3::Layout, int>>{
+                     {"pokeruby", app::gen3::Layout::RubySapphire, 31}, {"pokeemerald", app::gen3::Layout::Emerald, 54},
+                     {"pokefirered", app::gen3::Layout::FireRedLeafGreen, 18}}) {
+                const std::vector<uint8_t> flash = made_gen3_save(layout, "PLAYER", hours);
+                const fs::path file = dir / (id + ".sav");
+                require(platform::write_file_atomic(file, flash.data(), flash.size(), &werr), "cannot write " + file.string());
+                std::string sid;
+                if (library.import_save(id, file, &sid, &lerr) != app::SaveEdit::Ok) require(false, "cannot import the made-up " + id + " save: " + lerr);
+                if (library.cartridge_save(id) != sid) library.swap(id, sid);
+                if (id == "pokeruby") ruby_save = sid;
+            }
+            std::vector<int> sinnoh, unova;
+            for (int n = 387; n <= 493; n += 3) sinnoh.push_back(n);
+            for (int n = 494; n <= 649; n += 4) unova.push_back(n);
+            for (const auto& [id, layout, species] : std::vector<std::tuple<std::string, app::gen45::Layout, std::vector<int>>>{
+                     {"pokeplatinum", app::gen45::Layout::Platinum, sinnoh}, {"pokeblack", app::gen45::Layout::BlackWhite, unova}}) {
+                const std::vector<uint8_t> save = made_ds_save(layout, species);
+                std::string sid;
+                require(library.create_save(id, &sid, &lerr) == app::SaveEdit::Ok, "cannot make a save for " + id + ": " + lerr);
+                require(platform::write_file_atomic(library.canonical_path(sid), save.data(), save.size(), &werr), "cannot write " + id + "'s save");
+            }
+        };
+        auto scene = [&](const std::string& what, const std::function<void(const std::string&)>& run) {
+            if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return;
+            for (const char* theme : {"light", "dark"}) {
+                for (int attempt = 1; attempt <= 2; attempt++) { // a second go when the first failed (said)
+                    try {
+                        m_roms_override = roms;
+                        profile(std::string(theme) == "dark" ? "ultraball" : "pokeball");
+                        run(std::string("readme-") + what + "-" + theme);
+                        m_roms_override.clear();
+                        break;
+                    } catch (const std::exception& e) {
+                        say("  %s %s (%s): %s", attempt == 1 ? "again" : "FAIL", what.c_str(), theme, e.what());
+                        end_app();
+                        m_roms_override.clear();
+                        if (attempt == 2) failures++;
+                    }
+                }
+            }
+        };
+        // One start, the steps of --then-open ending on mark-shot, and the picture at 1600x900 once it settled.
+        auto shoot = [&](const std::string& name, const std::wstring& play, const std::wstring& steps, int games) {
+            const HWND w = start(L" --mute --placeholder-games --catalogue " + quoted(catalogue.wstring()) + play +
+                                 L" --then-open wait-scan," + steps + L",mark-shot,wait-30");
+            resize_client(w, 1600, 900);
+            wait_log_after(m_log_from, "--then-open mark-shot", 90); // this start's mark, not one left in an older log
+            Sleep(1500);
+            require(capture(w, name), "the picture " + name + " is empty");
+            const std::string log = log_since_start();
+            std::ofstream(o.out / (name + ".host.log"), std::ios::binary) << log;
+            int running = 0;
+            for (size_t at = log.find("placeholder running (no game)"); at != std::string::npos; at = log.find("placeholder running (no game)", at + 1))
+                running++;
+            require(running == games, name + ": " + std::to_string(running) + " placeholder(s) running, not " + std::to_string(games));
+            require(log.find(" running after ") == std::string::npos, name + ": a game started");
+            for (size_t at = log.find(" pictures from "); at != std::string::npos; at = log.find(" pictures from ", at + 1))
+                require((at >= 3 && log.compare(at - 3, 3, " no") == 0) || log.compare(at + 15, 7, "no game") == 0,
+                        name + ": the Pokédex read pictures from a ROM"); // "no pictures from X", "pictures from no game"
+            close_normally(w, 40);
+            say("  ok   %s", name.c_str());
+        };
+        scene("library", [&](const std::string& n) { shoot(n, L"", L"wait-4,select-pokefirered,wait-3", 0); });
+        scene("saves", [&](const std::string& n) { shoot(n, L"", L"wait-4,manage-pokefirered,wait-4", 0); });
+        scene("settings", [&](const std::string& n) { shoot(n, L"", L"wait-4,settings,wait-4", 0); });
+        // Sinnoh, where the made-up Platinum save owns every third species.
+        scene("pokedex", [&](const std::string& n) {
+            shoot(n, L"", L"wait-4,pokedex-open,wait-3,pad-1-rb,wait-2,pad-1-rb,wait-2,pad-1-rb,wait-4", 0);
+        });
+        scene("stage", [&](const std::string& n) { shoot(n, L" --play pokeyellow,pokecrystal,pokeemerald,pokefirered", L"wait-14", 4); });
+        scene("cable", [&](const std::string& n) { shoot(n, L" --play pokered,pokeblue --link pokered,pokeblue", L"wait-8", 2); });
+        scene("tv", [&](const std::string& n) { shoot(n, L" --play pokestadium", L"wait-8", 1); });
+        scene("gamecube", [&](const std::string& n) {
+            shoot(n, L" --play pokecolosseum --pak " + wide(ruby_save), L"wait-8", 1);
+        });
+        scene("ds", [&](const std::string& n) { shoot(n, L" --play pokeplatinum", L"wait-8", 1); });
+        scene("fullscreen", [&](const std::string& n) { shoot(n, L" --play pokefirered", L"wait-6,menu-1,pick-fullscreen,wait-4", 1); });
+        if (failures) throw Failure(std::to_string(failures) + " scene(s) failed (see above)");
+        say("PASS window readme");
     }
 
     // Two copies of the Trading Card Game: the first starts on its own, its menu offers a second copy,
@@ -9264,7 +9440,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
+        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -9356,6 +9532,8 @@ int window_main(int argc, char** argv) {
                             "--mode shelf,bios,cable-off,red-live,colosseum-live,cpu runs only those");
     if (o.what == "copies" && (o.runtime.empty() || o.roms.empty()))
         return usage_window("copies needs --runtime-dir (an installed game runtime with the firewall rule) and --roms (holding the Trading Card Game)");
+    if (o.what == "readme" && o.runtime.empty())
+        return usage_window("readme needs --runtime-dir (an installed game runtime; no game is started from it)");
     if (o.what == "roundup" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("roundup needs --save-a (Red's save), --runtime-dir and --roms");
     if (o.what == "shelves" && (o.runtime.empty() || o.roms.empty()))

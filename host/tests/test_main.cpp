@@ -5770,6 +5770,7 @@ static void test_n64_interrupted_store() {
 #include "game_copies_tests.hpp"
 #include "save_summaries_tests.hpp"
 #include "save_formats_tests.hpp"
+#include "placeholder_tests.hpp"
 
 int main(int argc, char** argv) {
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
@@ -5824,6 +5825,8 @@ int main(int argc, char** argv) {
         {"save_import_table", save_formats_tests::test_import_table},
         {"save_set_aside_table", save_formats_tests::test_set_aside_table},
         {"save_quarantine_table", save_formats_tests::test_quarantine_table},
+        {"placeholder_sizes", placeholder_tests::test_sizes},
+        {"placeholder_picture", placeholder_tests::test_picture},
         {"settings_categories", settings_saves_tests::test_settings_categories},
         {"settings_keys", settings_saves_tests::test_settings_keys},
         {"settings_fit_1280x720", settings_saves_tests::test_settings_fit},

@@ -137,6 +137,7 @@ ui::StartupOptions parse_args() {
         }
         else if (a == U"--settings-walk") o.settings_walk = true;
         else if (a == U"--mute") o.mute = true;
+        else if (a == U"--placeholder-games") o.placeholder_games = true;
         else if (a == U"--no-sgb") o.no_sgb = true;
         else if (a == U"--turn-off-at" && has_value) o.turn_off_at = ParseOr<double>(args[++i], -1.0);
         else if (a == U"--unplug-at" && has_value) o.unplug_at = ParseOr<double>(args[++i], -1.0);
@@ -163,6 +164,7 @@ ui::StartupOptions parse_args() {
     }
     o.test_pads = o.test_pads && o.mute && o.data_dir.has_value();
     o.no_sgb = o.no_sgb && o.mute && o.data_dir.has_value();
+    o.placeholder_games = o.placeholder_games && o.mute && o.data_dir.has_value();
     o.relay_trace = o.relay_trace && o.mute && o.data_dir.has_value();
     if (!(o.mute && o.data_dir.has_value())) o.unplug_at = -1; // test option, like --test-pads
     // The pretend sign-in service of the checks: on this PC only, for muted runs on their own data.

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 492.5 120" width="492.5" height="120" role="img" aria-label="Poke Vault">
+<title>Poke Vault</title>
+<rect x="19.20" y="4.80" width="81.60" height="110.40" rx="13.20" fill="#3A3940"/>
+<path d="M40.80 98.40 L79.20 98.40" fill="none" stroke="#5A5962" stroke-width="3.84" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M40.80 106.80 L79.20 106.80" fill="none" stroke="#5A5962" stroke-width="3.84" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28.80" y="16.80" width="62.40" height="69.60" rx="9.60" fill="#F5C518"/>
+<circle cx="60.00" cy="51.60" r="20.40" fill="#121114"/>
+<circle cx="86.40" cy="51.60" r="1.92" fill="#121114"/>
+<circle cx="82.86" cy="64.80" r="1.92" fill="#121114"/>
+<circle cx="73.20" cy="74.46" r="1.92" fill="#121114"/>
+<circle cx="60.00" cy="78.00" r="1.92" fill="#121114"/>
+<circle cx="46.80" cy="74.46" r="1.92" fill="#121114"/>
+<circle cx="37.14" cy="64.80" r="1.92" fill="#121114"/>
+<circle cx="33.60" cy="51.60" r="1.92" fill="#121114"/>
+<circle cx="37.14" cy="38.40" r="1.92" fill="#121114"/>
+<circle cx="46.80" cy="28.74" r="1.92" fill="#121114"/>
+<circle cx="60.00" cy="25.20" r="1.92" fill="#121114"/>
+<circle cx="73.20" cy="28.74" r="1.92" fill="#121114"/>
+<circle cx="82.86" cy="38.40" r="1.92" fill="#121114"/>
+<path d="M60.00 51.60 L60.00 37.80" fill="none" stroke="#F5C518" stroke-width="4.32" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="60.00" cy="37.80" r="3.84" fill="#F5C518"/>
+<path d="M60.00 51.60 L71.95 58.50" fill="none" stroke="#F5C518" stroke-width="4.32" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="71.95" cy="58.50" r="3.84" fill="#F5C518"/>
+<path d="M60.00 51.60 L48.05 58.50" fill="none" stroke="#F5C518" stroke-width="4.32" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.05" cy="58.50" r="3.84" fill="#F5C518"/>
+<circle cx="60.00" cy="51.60" r="5.52" fill="#F5C518"/>
+<path d="M140.00 80.00 L140.00 40.00 L153.60 40.00 L156.45 40.37 L159.10 41.47 L161.38 43.22 L163.13 45.50 L164.23 48.15 L164.60 51.00 L164.23 53.85 L163.13 56.50 L161.38 58.78 L159.10 60.53 L156.45 61.63 L153.60 62.00 L140.00 62.00" fill="none" stroke="#F3F1EA" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M176.80 55.20 L177.32 51.27 L178.84 47.60 L181.25 44.45 L184.40 42.04 L188.07 40.52 L192.00 40.00 L195.93 40.52 L199.60 42.04 L202.75 44.45 L205.16 47.60 L206.68 51.27 L207.20 55.20 L207.20 64.80 L206.68 68.73 L205.16 72.40 L202.75 75.55 L199.60 77.96 L195.93 79.48 L192.00 80.00 L188.07 79.48 L184.40 77.96 L181.25 75.55 L178.84 72.40 L177.32 68.73 L176.80 64.80 L176.80 55.20" fill="none" stroke="#F3F1EA" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M217.60 40.00 L217.60 80.00" fill="none" stroke="#F3F1EA" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M243.20 40.00 L217.60 64.80" fill="none" stroke="#F3F1EA" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M226.40 56.40 L244.00 80.00" fill="none" stroke="#F3F1EA" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M279.20 40.00 L255.20 40.00 L255.20 80.00 L279.20 80.00" fill="none" stroke="#F3F1EA" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M255.20 60.00 L275.20 60.00" fill="none" stroke="#F3F1EA" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M305.20 40.00 L320.00 80.00 L334.80 40.00" fill="none" stroke="#F5C518" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M345.20 80.00 L360.00 40.00 L374.80 80.00" fill="none" stroke="#F5C518" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M350.60 66.40 L369.40 66.40" fill="none" stroke="#F5C518" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M385.20 40.00 L385.20 66.00 L385.68 69.62 L387.08 73.00 L389.30 75.90 L392.20 78.12 L395.58 79.52 L399.20 80.00 L402.82 79.52 L406.20 78.12 L409.10 75.90 L411.32 73.00 L412.72 69.62 L413.20 66.00 L413.20 40.00" fill="none" stroke="#F5C518" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M423.60 40.00 L423.60 80.00 L446.80 80.00" fill="none" stroke="#F5C518" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M457.20 40.00 L485.20 40.00" fill="none" stroke="#F5C518" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M471.20 40.00 L471.20 80.00" fill="none" stroke="#F5C518" stroke-width="6.60" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
