@@ -375,7 +375,8 @@ struct Hint {
 double hint_band_h();
 // Bottom-left in the hint band, for the device used last. Returns its rectangle (empty when
 // nothing was drawn); `measure`: only where it would be, nothing drawn.
-RectF hint_bar(const std::vector<Hint>& hints, bool measure = false);
+// `backed`: over a scrim, one surface pill behind the whole bar keeps its labels readable.
+RectF hint_bar(const std::vector<Hint>& hints, bool measure = false, bool backed = false);
 // Link cable toast: an icon disc, the message and the two games in muted text (in the narrow form
 // of g_toast_form: the cable on top, the words wrapped under it; 0 wide when it has no room).
 // Returns where it is drawn.

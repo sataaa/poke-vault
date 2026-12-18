@@ -85,7 +85,7 @@ String HostApp::save_name(const app::SaveSummary& s) const {
 
 // A valid save's play time and, when asked and read, its badges (a Game Boy Advance save's are not).
 String HostApp::save_meta(const app::SaveSummary& s, bool badges) const {
-    String meta = fill_first(fill_first(tr(Str::SvPlayTime), Format(s.info.hours)), U"{:02d}"_fmt(s.info.minutes));
+    String meta = play_time(s.info.hours, s.info.minutes);
     if (badges && !s.gen3)
         meta += U" · " + (s.info.badges == 1 ? tr(Str::SvBadgesOne) : fill_first(tr(Str::SvBadgesMany), Format(s.info.badges)));
     return meta;
@@ -608,8 +608,7 @@ void HostApp::draw_saves() {
                 meta = save_meta(s, true);
             else
                 meta = s.has_data ? tr(Str::SvUnreadable) : tr(Str::SvStartsNew);
-            meta += U" · " + (rec.last_played.empty() ? tr(Str::DetailNeverPlayed)
-                                                       : fill_first(tr(Str::DetailLastPlayed), u8(rec.last_played)));
+            meta += U" · " + last_played_line(rec.last_played);
             text_fit(meta, 20, 15, Vec2{tx, rr.y + px(70)}, rr.w - px(80 + 24), t.ink);
 
             // Actions. A save held by a running game cannot be swapped, restored or deleted.
@@ -966,7 +965,7 @@ void HostApp::draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, 
         if (!g->comment.empty()) meta = u8(g->comment) + U" · " + meta;
         if (!g->modified.empty()) meta += U" · " + fill_first(tr(Str::SvGciSaved), u8(g->modified));
     }
-    meta += U" · " + (rec.last_played.empty() ? tr(Str::DetailNeverPlayed) : fill_first(tr(Str::DetailLastPlayed), u8(rec.last_played)));
+    meta += U" · " + last_played_line(rec.last_played);
     text_fit(meta, 20, 15, Vec2{tx, rr.y + px(70)}, rr.w - px(80 + 24), t.ink);
 
     const String exp = tr(Str::SvGciExport), bk = tr(Str::SvBackups);

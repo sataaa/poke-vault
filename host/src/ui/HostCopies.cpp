@@ -175,8 +175,7 @@ void HostApp::draw_second_copy_modal(double scale) {
                 title = s.valid ? save_name(s) : format_str(tr(Str::CopySaveNumber), {Format(i)});
                 meta = s.valid ? save_meta(s, true) : s.has_data ? String() : tr(Str::SvStartsNew);
                 const auto rec = m_library->record(c.save_id);
-                const String played = rec && !rec->last_played.empty() ? format_str(tr(Str::DetailLastPlayed), {u8(rec->last_played)})
-                                                                       : tr(Str::DetailNeverPlayed);
+                const String played = last_played_line(rec ? rec->last_played : std::string());
                 meta = meta.isEmpty() ? played : meta + U" · " + played;
             }
             const RectF tr_ = text_fit(title, 24, 17, Vec2{tx, rr.y + px(24)}, rr.w * 0.5, t.ink);

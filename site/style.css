@@ -1,5 +1,9 @@
 /* Poke Vault's home page: the app's two themes (light Poké Ball red, black and white; dark Ultra
    Ball yellow on graphite), rounded pills and cards, one font weight. */
+/* The app's font, served from here: Kosugi Maru (Apache-2.0, fonts/LICENSE-KosugiMaru.txt), the
+   app's own copy cut to Latin and a few signs with fontTools
+   (pyftsubset --unicodes="U+0020-007E,U+00A0-00FF,U+2010-2027,U+2190-2194,U+21C4,U+25B6,U+2713" --flavor=woff2). */
+@font-face { font-family: "Kosugi Maru"; src: url("fonts/kosugi-maru.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 :root {
   color-scheme: light dark;
   --bg: #F1ECEE; --surface: #FFFFFF; --surface-alt: #FFF2F5; --ink: #3A2A31; --muted: #776670;

@@ -3299,13 +3299,12 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     text_fit(u8(g.game.title), 36, 24, Vec2{tx, card.y + px(34 + 24)}, card.x + card.w - px(40) - tx, t.ink);
     if (gb) { // Gen 1 saves live in Game Boy cartridges only
         text(sum.has_data ? save_line(sum, true) : tr(Str::DetailNoSave), 26, Vec2{tx, card.y + px(34 + 48)}, t.ink);
-        String last = tr(Str::DetailNeverPlayed);
-        if (auto rec = m_library->record(sid); rec && !rec->last_played.empty())
-            last = fill(tr(Str::DetailLastPlayed), u8(rec->last_played));
+        const auto rec = m_library->record(sid);
+        const String last = last_played_line(rec ? rec->last_played : std::string());
         text(last, 20, Vec2{tx, card.y + px(34 + 48 + 40)}, t.ink_muted);
     } else {
         const auto rec = m_library->record(sid);
-        text(rec && !rec->last_played.empty() ? fill(tr(Str::DetailLastPlayed), u8(rec->last_played)) : tr(Str::DetailNeverPlayed),
+        text(last_played_line(rec ? rec->last_played : std::string()),
              20, Vec2{tx, card.y + px(34 + 52)}, t.ink_muted);
     }
 

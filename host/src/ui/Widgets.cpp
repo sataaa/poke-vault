@@ -1398,8 +1398,17 @@ bool draw_tooltip(const std::vector<RectF>& avoid) {
 
 double hint_band_h() { return app::page::hint_band(g_ui.u, g_ui.display); }
 
-RectF hint_bar(const std::vector<Hint>& hints, bool measure) {
+RectF hint_bar(const std::vector<Hint>& hints, bool measure, bool backed) {
     const Theme& t = T();
+    if (backed && !measure) {
+        const RectF m = hint_bar(hints, true);
+        if (m.w > 0) {
+            // The last label's trailing gap is not part of the pill.
+            const RectF b{m.x - px(12), m.y - px(4), m.w - px(14) + px(24), m.h + px(8)};
+            b.rounded(b.h / 2).drawShadow(Vec2{0, px(4)}, px(14), 0, t.shadow);
+            b.rounded(b.h / 2).draw(t.surface);
+        }
+    }
     const bool pad = g_ui.pad_last;
     const double band = hint_band_h();
     const double h = std::max(px(32), line_height(15) + px(10)), y = page_h() - band + (band - h) / 2;

@@ -198,6 +198,17 @@ inline void test_nav_hints() {
     CHECK((labels(set) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Category, HintLabel::Tabs}));
     set.settings_pane = true;
     CHECK((labels(set) == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Category, HintLabel::Back, HintLabel::Tabs}));
+    // On the keyboard Back and Tabs are both Esc: the bar names Esc once (Back); a controller keeps both.
+    {
+        using app::nav::HintDevice;
+        std::vector<HintLabel> keys, pad;
+        for (const auto& h : app::nav::one_per_key(app::nav::hint_items(set), HintDevice::Keys)) keys.push_back(h.label);
+        for (const auto& h : app::nav::one_per_key(app::nav::hint_items(set), HintDevice::XInput)) pad.push_back(h.label);
+        CHECK((keys == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Category, HintLabel::Back}));
+        CHECK((pad == std::vector<HintLabel>{HintLabel::Choose, HintLabel::Category, HintLabel::Back, HintLabel::Tabs}));
+        CHECK(app::nav::one_per_key(app::nav::hint_items(shelf), HintDevice::Keys).size() == app::nav::hint_items(shelf).size()); // one Esc only: all kept
+        CHECK(app::nav::one_per_key(app::nav::hint_items(set), HintDevice::Generic).size() == 4);
+    }
     // Saves: letters jump to a game; with chips LB/RB change the chip.
     HintPage sv;
     sv.saves = true;

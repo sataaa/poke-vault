@@ -320,14 +320,17 @@ double HostApp::draw_runtime_pane(double x0, double y, double cw, std::vector<Ui
     if (busy && s.installed_set == 0) rt_label = tr(Str::RtPillWorking);
     else if (s.installed_set == 0) rt_label = tr(Str::RtPillMissing);
     else if (!s.bad_files.empty()) rt_label = tr(Str::RtPillDamaged);
-    else rt_label = U"✓ " + u8(m_runtime ? (s.installed_name.empty() ? m_runtime->pins().version : s.installed_name) : std::string()), rt_ok = true;
-    if (rt_ok && s.installed_set < (m_runtime ? m_runtime->pins().set_version : 0)) rt_label += U" · " + tr(Str::RtPillUpdate);
+    else rt_label = u8(m_runtime ? (s.installed_name.empty() ? m_runtime->pins().version : s.installed_name) : std::string()), rt_ok = true;
+    // An update waiting is something to do: the warning tone and no tick.
+    const bool rt_update = rt_ok && s.installed_set < (m_runtime ? m_runtime->pins().set_version : 0);
+    if (rt_update) rt_label += U" · " + tr(Str::RtPillUpdate);
+    else if (rt_ok) rt_label = U"✓ " + rt_label;
     {
         const RectF r = row(y, tr(Str::RtRowRuntime));
         const String check = tr(Str::RtCheckFiles);
         const RectF cb = add(RectF{r.x + r.w - px(24) - pill_width(check, 20, 26), r.center().y - px(26), pill_width(check, 20, 26), px(52)},
                              check, ButtonKind::Secondary, kCheck, s.installed_set > 0 && !busy);
-        status_pill(r, cb.x - px(16), rt_label, rt_ok && s.bad_files.empty());
+        status_pill(r, cb.x - px(16), rt_label, rt_ok && !rt_update && s.bad_files.empty());
         y += row_h + px(12);
     }
     {
@@ -335,7 +338,17 @@ double HostApp::draw_runtime_pane(double x0, double y, double cw, std::vector<Ui
         bool cores_ok = s.installed_set > 0;
         for (const std::string& b : s.bad_files)
             if (b.rfind("cores/", 0) == 0) cores_ok = false;
-        cores_label = cores_ok ? U"✓ " + tr(Str::RtCoresList) : (s.installed_set == 0 ? tr(Str::RtPillMissing) : tr(Str::RtPillDamaged));
+        // The pinned cores the install has (an older set may lack the newest), counted again when the
+        // runtime's state changes.
+        static uint64_t counted_at = ~0ull;
+        static size_t cores = 0;
+        if (m_runtime && counted_at != s.revision) {
+            counted_at = s.revision;
+            cores = 0;
+            for (const auto& [core, rel] : m_runtime->pins().cores)
+                if (std::error_code ec; std::filesystem::is_regular_file(m_runtime->paths().install / platform::path_from_utf8(rel), ec)) cores++;
+        }
+        cores_label = cores_ok ? U"✓ " + fill(tr(Str::RtCoresList), Format(cores)) : (s.installed_set == 0 ? tr(Str::RtPillMissing) : tr(Str::RtPillDamaged));
         status_pill(r, r.x + r.w - px(24), cores_label, cores_ok);
         y += row_h + px(12);
     }
@@ -381,7 +394,9 @@ double HostApp::draw_runtime_pane(double x0, double y, double cw, std::vector<Ui
         if (games_on) text_left_center(turn_off, 18, Vec2{a.x + a.w + px(16), a.center().y}, t.ink_muted);
         y += px(76);
     } else if (m_runtime && s.installed_set < m_runtime->pins().set_version) {
-        text(fill(tr(Str::RtUpdateLine), u8(m_runtime->pins().name)), 22, Vec2{x, y}, t.ink);
+        // The same RetroArch with newer cores or files: no version to name.
+        const bool same = s.installed_name == m_runtime->pins().name;
+        text(same ? tr(Str::RtUpdateLineSame) : fill(tr(Str::RtUpdateLine), u8(m_runtime->pins().name)), 22, Vec2{x, y}, t.ink);
         y += px(44);
         const String up = tr(Str::RtUpdate);
         const RectF a = add(RectF{x, y, pill_width(up, 20, 26), px(52)}, up, ButtonKind::Primary, kUpdate, !games_on);

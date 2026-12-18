@@ -310,8 +310,8 @@ void HostApp::draw_hint_bar() {
     page.settings_pane = page.settings && m_set_nav.in_pane;
     page.saves = on_page && m_tab == Tab::Saves && !m_games.empty();
     page.saves_chips = page.saves && m_sv_chips.size() > 1;
-    std::vector<app::nav::HintItem> items = app::nav::hint_items(page);
     const app::nav::HintDevice device = g_ui.hint_device;
+    std::vector<app::nav::HintItem> items = app::nav::one_per_key(app::nav::hint_items(page), device);
     auto key = [&](B b) -> String {
         switch (b) {
         case B::Confirm: return tr(Str::KeyEnter);
@@ -370,8 +370,10 @@ void HostApp::draw_hint_bar() {
     for (const auto& it : items) h.push_back({key(it.button), pad(it.button), label(it.label)});
     // On the stage the bar has no band of its own: it shows only where it is clear of every game picture.
     bool hidden = false;
+    // Over a scrim (a dialog, the Trainer Card, the Pokédex) the bar gets a surface pill behind it.
+    const bool backed = page.modal || page.card || page.dex;
     if (page.stage && !h.empty()) {
-        const RectF bar = hint_bar(h, true).stretched(px(6));
+        const RectF bar = hint_bar(h, true).stretched(px(backed ? 12 : 6)); // the pill reaches 12 px out
         for (const auto& hh : m_hh)
             if (hh->screen.w > 0 && hh->screen.intersects(bar)) hidden = true;
         if (hidden) items.clear();
@@ -399,7 +401,7 @@ void HostApp::draw_hint_bar() {
         m_hint_drawn = RectF{0, 0, 0, 0};
         return;
     }
-    m_hint_drawn = hint_bar(h);
+    m_hint_drawn = hint_bar(h, false, backed);
 }
 
 void HostApp::draw_tooltips() {

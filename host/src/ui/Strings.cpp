@@ -1,5 +1,8 @@
 #include "Strings.hpp"
 
+#include "../app/PlayedLine.hpp"
+#include "../platform/Fs.hpp"
+
 #include <array>
 #include <iterator>
 #include <vector>
@@ -30,7 +33,9 @@ constexpr const char32_t* kEnglish[] = {
     U"{} on the shelf",
     U"New save · starts a new game",
     U"Last played {}",
-    U"Not played yet",
+    U"Not played here yet", // DetailNeverPlayed: an imported save was played, just not here
+    U"Last played today {}", // DetailPlayedToday
+    U"Last played yesterday {}", // DetailPlayedYesterday
     U"Manage save",
     U"▶ Play",
     U"Library",
@@ -224,7 +229,8 @@ constexpr const char32_t* kEnglish[] = {
     U"New save",
     U"Unreadable save",
     U"Starts a new game",
-    U"{}:{}",
+    U"{}h {}m", // SvPlayTime
+    U"{}m", // SvPlayTimeMinutes
     U"1 badge",
     U"{} badges",
     U"From {}",
@@ -335,7 +341,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Not now",
     U"Done ▶",
     U"You can go on. It keeps downloading in the background.",
-    U"You can get it any time from Settings → Game runtime.",
+    U"You can get it any time from Settings → Game runtime & BIOS.",
     U"Download",
     U"Check",
     U"Unpack",
@@ -364,7 +370,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Use a folder instead",
     U"Choose the folder with the game runtime files",
     U"Getting the game runtime ready…",
-    U"The game runtime needs a repair (Settings → Game runtime).",
+    U"The game runtime needs a repair (Settings → Game runtime & BIOS).",
     U"Game runtime",
     U"Open ▶",
     U"◀ Settings",
@@ -374,13 +380,14 @@ constexpr const char32_t* kEnglish[] = {
     U"Needs a repair",
     U"Update available",
     U"Getting ready…",
-    U"Gambatte · mGBA · Mupen64Plus-Next",
+    U"{} cores", // RtCoresList
     U"Check files",
     U"Repair",
     U"Update",
     U"Every file was checked. All as expected.",
     U"{} file(s) changed or missing. Repair fetches only what is needed.",
     U"A newer game runtime ({}) comes with this version of Poke Vault.",
+    U"Newer game runtime files come with this version of Poke Vault.", // RtUpdateLineSame
     U"Turn the games off first",
     U"Installed in {}",
     U"Games run in {}, free software by the libretro team and the cores' authors.",
@@ -439,7 +446,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Poke Vault will read your games from {}. Nothing there is copied or changed.",
     U"Use this folder",
     U"Where are your games?",
-    U"Poke Vault reads the Pokémon games from a folder of your own ROM dumps (.gb, .gbc, .gba, .min, .z64, GameCube discs or .zip). Nothing is copied: the files stay where they are.",
+    U"Poke Vault reads the Pokémon games from a folder of your own ROM dumps (.gb, .gbc, .gba, .nds, .min, .z64, GameCube discs or .zip). Nothing is copied: the files stay where they are.",
     U"You can also choose it later in Settings.",
     U"Folder: {}",
     U"ROMs folder",
@@ -529,7 +536,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Scroll",
     // Game Boy Advance
     U"Link cable",
-    U"This game needs the newer game runtime. Update it in Settings → Game runtime.",
+    U"This game needs the newer game runtime. Update it in Settings → Game runtime & BIOS.",
     // Super Game Boy colours and the link cable
     U"Link cable",
     U"Restart to connect?",
@@ -561,8 +568,8 @@ constexpr const char32_t* kEnglish[] = {
     U"The link couldn't be made, so the games restart without it.",
     U"The link was lost, so the games restart without it.",
     U"A Game Boy Advance game links only with another Game Boy Advance game.",
-    U"Linking Game Boy Advance games needs the newer game runtime. Update it in Settings → Game runtime.",
-    U"The link needs the firewall rule from setup. Set it up in Settings → Game runtime.",
+    U"Linking Game Boy Advance games needs the newer game runtime. Update it in Settings → Game runtime & BIOS.",
+    U"The link needs the firewall rule from setup. Set it up in Settings → Game runtime & BIOS.",
     U"Achievements off",
     U"{0}: trading Pokémon in can stop this save's catch-'em-all achievement from ever unlocking.",
     U"{0}: Pokémon received while linked do not count toward the catch-'em-all achievement, and can stop it from unlocking.",
@@ -645,10 +652,10 @@ constexpr const char32_t* kEnglish[] = {
     U"Fit",
     U"Whole-number",
     // The link cable item of a game that runs without the firewall rule
-    U"The link cable needs the firewall rule. Set it in Settings → Game runtime.",
+    U"The link cable needs the firewall rule. Set it in Settings → Game runtime & BIOS.",
     // The RetroAchievements mark in the top row
     U"RetroAchievements: signed in as {}. The sign-in is checked when a game starts.",
-    U"RetroAchievements didn't accept the saved sign-in. Sign in again in Settings → Game runtime.",
+    U"RetroAchievements didn't accept the saved sign-in. Sign in again in Settings → RetroAchievements.",
     // Settings: the Super Game Boy border
     U"Super Game Boy border",
     // The handheld menu: the cable item turned off, its reason under it (the tooltip says the rest)
@@ -709,6 +716,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Earned by {} % of players", // BcRarity
     U"Earned by {0} % of players, {1} % in hardcore", // BcRarityHc
     U"Sign in to RetroAchievements to see your achievements here.", // BcSignedOut
+    U"Earn badges as you play your Pokémon games. The account is free.", // BcSignedOutWhy
     U"Open Settings → RetroAchievements", // BcOpenSettings
     U"RetroAchievements has no achievements for this version.", // BcNoSet
     U"Another release of this game may have them.", // BcNoSetMuted
@@ -823,9 +831,9 @@ constexpr const char32_t* kEnglish[] = {
     U"Jump to {0} {1}", // DexJumpTip: "Jump to No.252 Treecko"
     U"In 1 save", // DexInOneSave
     U"In {} saves", // DexInSaves
-    U"Its picture comes from Emerald, FireRed, LeafGreen, Ruby, Sapphire or a DS Pokémon game.", // DexPictureFrom
-    U"Its picture comes from Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 or White 2.", // DexPictureFromSinnoh
-    U"Its picture comes from Black, White, Black 2 or White 2.", // DexPictureFromUnova
+    U"No picture yet: a Game Boy Advance or DS Pokémon game in your ROMs folder brings it.", // DexPictureFrom
+    U"No picture yet: a DS Pokémon game in your ROMs folder brings it.", // DexPictureFromSinnoh
+    U"No picture yet: a Black or White game in your ROMs folder brings it.", // DexPictureFromUnova
     U"In your saves", // DexCardSaves
     U"Not in any save yet.", // DexCardNone
     U"and {} more", // DexCardMore
@@ -933,6 +941,21 @@ String format_str(const String& pattern, std::initializer_list<String> args) {
         out.push_back(pattern[i]);
     }
     return out;
+}
+
+String last_played_line(const std::string& at) {
+    if (at.empty()) return tr(Str::DetailNeverPlayed);
+    const app::played::When w = app::played::when(at, platform::timestamp_human().substr(0, 10));
+    switch (w.day) {
+    case app::played::Day::Today: return tr(Str::DetailPlayedToday).replaced(U"{}", Unicode::FromUTF8(w.text)).trimmed();
+    case app::played::Day::Yesterday: return tr(Str::DetailPlayedYesterday).replaced(U"{}", Unicode::FromUTF8(w.text)).trimmed();
+    case app::played::Day::Date: return tr(Str::DetailLastPlayed).replaced(U"{}", Unicode::FromUTF8(w.text));
+    default: return tr(Str::DetailLastPlayed).replaced(U"{}", Unicode::FromUTF8(at)); // not a stored time: as it is
+    }
+}
+
+String play_time(int hours, int minutes) {
+    return Unicode::FromUTF8(app::played::time(hours, minutes, tr(Str::SvPlayTime).toUTF8(), tr(Str::SvPlayTimeMinutes).toUTF8()));
 }
 
 } // namespace pv::ui
