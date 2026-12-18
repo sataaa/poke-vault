@@ -2,6 +2,8 @@
 
 #include "HostApp.hpp"
 
+#include <chrono>
+
 #include "../app/PageLayout.hpp"
 
 #include "../app/Catalogue.hpp"
@@ -393,7 +395,13 @@ void HostApp::init() {
     err.clear();
     auto quarantined = m_library->load(&err);
     if (!err.empty()) PV_LOG("%s", err.c_str());
-    app::clear_leftover_sessions(*m_library); // no game runs yet: what a killed run left goes now
+    {
+        // No game runs yet: what a killed run left goes now (seldom anything; a Dolphin folder may be big).
+        const auto t0 = std::chrono::steady_clock::now();
+        const int n = app::clear_leftover_sessions(*m_library);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (n > 0 || ms >= 50) PV_LOG("leftover session folders: %d cleared in %.0f ms", n, ms);
+    }
     load_games();
     load_dex_pictures();
     // The themes: the app's folders, then the player's (a theme there is data only, checked before use).

@@ -782,7 +782,7 @@ static void test_leftover_sessions_at_start() {
     app::SaveLibrary lib(paths);
     std::string err;
     lib.load(&err);
-    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue"), fake_game("pokecolosseum")});
     write_file(lib.canonical_path("pokered"), "OLD");
     write_file(paths.sessions() / "pokered-1" / "saves" / "Red Version.srm", "NEW");
     write_file(paths.sessions() / "pokeblue-2" / "retroarch.cfg", "cfg");
@@ -796,6 +796,49 @@ static void test_leftover_sessions_at_start() {
     if (!copies.empty()) CHECK(platform::read_text(copies.front().file) == "NEW");
     CHECK(platform::read_text(lib.canonical_path("pokered")) == "OLD");
     CHECK(app::clear_leftover_sessions(lib) == 0);
+
+    // Names: only <game>-<number> is a slot; a game id may hold dashes of its own.
+    for (const char* name : {"a-", "-1", "a-1b"}) write_file(paths.sessions() / name / "f.txt", "x");
+    write_file(paths.sessions() / "a-b-3" / "retroarch.cfg", "cfg");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    CHECK(!fs::exists(paths.sessions() / "a-b-3"));
+    for (const char* name : {"a-", "-1", "a-1b"}) CHECK(fs::exists(paths.sessions() / name / "f.txt"));
+
+    // Every file the game runtime left is set aside, not only its known saves: an unknown one, one in
+    // a folder of its own, a clock without its .srm. A clock beside its .srm goes with it.
+    write_file(paths.sessions() / "pokered-3" / "saves" / "odd.bin", "ODD");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "core" / "Red.fla", "FLA");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "Lone.rtc", "RTC");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "Pair.srm", "PAIR");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "Pair.rtc", "CLOCK");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    CHECK(!fs::exists(paths.sessions() / "pokered-3"));
+    std::set<std::string> kept;
+    for (const auto& q : lib.list_quarantined("pokered")) kept.insert(platform::read_text(q.file));
+    CHECK(kept.count("ODD") && kept.count("FLA") && kept.count("RTC") && kept.count("PAIR") && !kept.count("CLOCK"));
+    const size_t aside = lib.list_quarantined("pokered").size();
+
+    // Dolphin's GameCube folder: every file but the console's own settings.
+    write_file(paths.sessions() / "pokecolosseum-1" / "User" / "GC" / "memcard" / "Card A.raw", "CARD");
+    write_file(paths.sessions() / "pokecolosseum-1" / "User" / "GC" / "SRAM.raw", "IPL");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    std::set<std::string> gc;
+    for (const auto& q : lib.list_quarantined("pokecolosseum")) gc.insert(platform::read_text(q.file));
+    CHECK(gc.count("CARD") && !gc.count("IPL"));
+
+    // A copy already set aside (a start before could not remove its folder) is not set aside twice.
+    write_file(paths.sessions() / "pokered-4" / "saves" / "again.bin", "ODD");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    CHECK(lib.list_quarantined("pokered").size() == aside);
+
+    // A copy that cannot be set aside keeps its folder, file and all.
+    write_file(paths.sessions() / "pokered-5" / "saves" / "Red.srm", "LATE");
+    fs::remove_all(paths.quarantine());
+    write_file(paths.quarantine(), "blocked");
+    CHECK(app::clear_leftover_sessions(lib) == 0);
+    CHECK(platform::read_text(paths.sessions() / "pokered-5" / "saves" / "Red.srm") == "LATE");
+    fs::remove(paths.quarantine());
+    CHECK(app::clear_leftover_sessions(lib) == 1);
 }
 
 static void test_move_saves() {

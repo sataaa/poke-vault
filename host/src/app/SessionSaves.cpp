@@ -45,6 +45,20 @@ bool same_as_a_save(const SaveLibrary& library, const std::string& game, const f
     return false;
 }
 
+// Whether `file` holds exactly the bytes of a copy already set aside for this save's game.
+bool already_set_aside(const SaveLibrary& library, const std::string& save, const fs::path& file) {
+    bool ok = false;
+    const std::vector<uint8_t> data = platform::read_bytes(file, &ok);
+    if (!ok) return false;
+    std::string game = save;
+    if (const auto r = library.record(save)) game = r->game_id;
+    for (const QuarantinedCopy& q : library.list_quarantined(game)) {
+        bool read = false;
+        if (platform::read_bytes(q.file, &read) == data && read) return true;
+    }
+    return false;
+}
+
 } // namespace
 
 bool clear_session_slot(SaveLibrary& library, const std::string& game, const std::string& instance, std::string* err) {
@@ -81,19 +95,48 @@ bool clear_session_slot(SaveLibrary& library, const std::string& game, const std
         return true;
     };
     // The game runtime's save files.
-    if (!list(saves, false, [&](const fs::path& p) { if (lower_ext(p) == ".srm" || lower_ext(p) == ".eep") copies.push_back({p, game}); })) return false;
-    // Dolphin's: every memory card file, whatever its name, and the Game Boy Advance saves.
+    // A plain file (not a link, not a folder): only those are set aside.
+    auto plain = [](const fs::path& p) {
+        std::error_code e;
+        return fs::symlink_status(p, e).type() == fs::file_type::regular;
+    };
+    // The game runtime's files: its saves (.srm, .eep, .fla, .sra, .mpk ...) and whatever else it left
+    // there, in any folder of its own, all set aside. A clock (.rtc) beside its .srm goes with it.
+    if (!list(saves, true, [&](const fs::path& p) {
+            if (!plain(p)) return;
+            if (lower_ext(p) == ".rtc") {
+                fs::path srm = p;
+                srm.replace_extension(".srm");
+                std::error_code e;
+                if (fs::is_regular_file(srm, e)) return;
+            }
+            copies.push_back({p, game});
+        }))
+        return false;
+    // Dolphin's: every file in its GameCube folder (the memory card files, whatever their names), but
+    // the console's own settings (SRAM.raw, no game's), and the Game Boy Advance saves.
     const fs::path user = dir / "User";
-    if (!list(user / "GC", true, [&](const fs::path& p) { if (lower_ext(p) == ".gci") copies.push_back({p, game}); })) return false;
+    if (!list(user / "GC", true, [&](const fs::path& p) {
+            if (!plain(p)) return;
+            if (p.parent_path() == user / "GC" && platform::path_utf8(p.filename()) == "SRAM.raw") return;
+            copies.push_back({p, game});
+        }))
+        return false;
     if (!list(dolphin::gba_saves_dir(user), false, [&](const fs::path& p) {
-            if (lower_ext(p) != ".sav") return;
-            const std::string g = gba_save_game(library, p);
+            if (!plain(p)) return;
+            const std::string g = lower_ext(p) == ".sav" ? gba_save_game(library, p) : std::string();
             copies.push_back({p, g.empty() ? "unknown-game-boy-advance" : g});
         }))
         return false;
     for (const Copy& c : copies) {
         // A copy that is a save as the library has it is no progress of its own.
         if (same_as_a_save(library, c.save, c.file)) continue;
+        // One already set aside (a start before this one set it aside, then could not remove the folder).
+        if (already_set_aside(library, c.save, c.file)) {
+            fs::remove(c.file, ec);
+            ec.clear();
+            continue;
+        }
         // The original slot is unknown. Recovery always creates a new save for this game.
         if (library.quarantine(c.save, instance, c.file, err).empty())
             return fail(err && !err->empty() ? *err : "cannot set aside " + platform::path_utf8(c.file));
@@ -129,7 +172,8 @@ int clear_leftover_sessions(SaveLibrary& library) {
     std::vector<std::string> slots;
     for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code e;
-        if (it->is_directory(e)) slots.push_back(platform::path_utf8(it->path().filename()));
+        // A link or junction is not a folder the app made: left alone.
+        if (it->symlink_status(e).type() == fs::file_type::directory) slots.push_back(platform::path_utf8(it->path().filename()));
     }
     int cleared = 0;
     for (const std::string& instance : slots) {
