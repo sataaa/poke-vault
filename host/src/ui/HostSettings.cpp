@@ -424,7 +424,7 @@ void HostApp::draw_settings() {
                     if (on) Circle{Vec2{r.x + r.w - px(26), r.center().y}, px(5)}.draw(dot);
                 }
             }
-            if (column_keys && on) focus_ring(rr);
+            if (column_keys && on) focus_ring(rr, t.accent);
             if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
             // A click on another category while a field is being typed in keeps it, as Enter does
             // (and stays when it is refused, with the reason under the field).

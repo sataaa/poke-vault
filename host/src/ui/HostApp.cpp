@@ -2396,7 +2396,7 @@ void HostApp::draw_tabs(const Vec2& lc, bool in_pill) {
         }
         draw_pressed(rr, f);
         text_center(label, 20, r.center(), on ? t.accent_ink : t.band_muted);
-        if (m_zone == Zone::Tabs && m_tab_focus == i && page_has_keys()) focus_ring(rr);
+        if (m_zone == Zone::Tabs && m_tab_focus == i && page_has_keys()) focus_ring(rr, on ? t.accent : t.band);
         if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired) {
             switch_tab((Tab)i);
@@ -2722,7 +2722,7 @@ bool HostApp::shelf_chip(const RectF& r, const app::Shelf& s, const String& name
         draw_feel(rr, f, on);
         if (text_width(name, 20) <= r.w - px(28)) text_center(name, 20, r.center(), on ? t.accent_ink : t.ink);
         else text_fit(name, 20, 20, Vec2{r.x + px(14), r.center().y}, r.w - px(28), on ? t.accent_ink : t.ink);
-        if (focused) focus_ring(rr);
+        if (focused) focus_ring(rr, on ? t.accent : t.surface_alt);
     }
     if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
     if (live && (r.mouseOver() || (focused && g_ui.focus_visible)))
