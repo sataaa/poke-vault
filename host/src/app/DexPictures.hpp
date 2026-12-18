@@ -71,10 +71,11 @@ bool decode_ds_rom(const std::string& game_id, const std::vector<uint8_t>& rom, 
 bool decode_pictures(const std::string& game_id, const std::vector<uint8_t>& rom, std::vector<Picture>* out,
                      std::string* err);
 
-// The installed games that have pictures, best first: Black, White, Black 2, White 2 (every species
-// up to 649; Black and White first, as their archive comes earlier in the ROM), HeartGold,
-// SoulSilver, Platinum, Diamond, Pearl (493), the Game Boy Advance games (Emerald, FireRed,
-// LeafGreen, Ruby, Sapphire: 386), then Crystal, Gold, Silver, Yellow, Red, Blue. The whole Pokédex takes its pictures from one game, so they look alike.
+// The installed games that have pictures, the newest release first: Black 2, White 2, Black, White
+// (every species up to 649), HeartGold, SoulSilver, Platinum, Diamond, Pearl (493), Emerald,
+// FireRed, LeafGreen, Ruby, Sapphire (386), Crystal, Gold, Silver (251), Yellow, Red, Blue (151).
+// The newest game also sets how long the Pokédex is (dex_size), so its pictures cover all of it.
+// The whole Pokédex takes its pictures from one game, so they look alike.
 std::vector<InstalledGame> picture_sources(const std::vector<InstalledGame>& installed);
 
 struct PictureSet {

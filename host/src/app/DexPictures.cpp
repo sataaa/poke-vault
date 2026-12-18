@@ -625,7 +625,7 @@ bool decode_pictures(const std::string& game_id, const std::vector<uint8_t>& rom
 
 std::vector<InstalledGame> picture_sources(const std::vector<InstalledGame>& installed) {
     std::vector<InstalledGame> out;
-    for (const char* id : {"pokeblack", "pokewhite", "pokeblack2", "pokewhite2", "pokeheartgold", "pokesoulsilver",
+    for (const char* id : {"pokeblack2", "pokewhite2", "pokeblack", "pokewhite", "pokeheartgold", "pokesoulsilver",
                            "pokeplatinum", "pokediamond", "pokepearl", "pokeemerald", "pokefirered", "pokeleafgreen", "pokeruby", "pokesapphire", "pokecrystal", "pokegold",
                            "pokesilver", "pokeyellow", "pokered", "pokeblue"})
         for (const InstalledGame& g : installed)
