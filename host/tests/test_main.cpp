@@ -6060,6 +6060,7 @@ int main(int argc, char** argv) {
         {"theme_ids", collection_tests::test_theme_ids},
         {"tab_stops", nav_tests::test_tab_stops},
         {"host_shortcuts", nav_tests::test_host_shortcuts},
+        {"host_held_keys", nav_tests::test_host_held_keys},
         {"tooltips", nav_tests::test_tooltips},
         {"undo_saves", nav_tests::test_undo_saves},
         {"cart_drop", nav_tests::test_cart_drop},

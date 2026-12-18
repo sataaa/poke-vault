@@ -127,6 +127,29 @@ HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pre
     return HostKeyRoute::Take;
 }
 
+bool HostHeldKeys::has(int c) const { return c > 0 && c < 256 && (bits[(size_t)c / 64] >> (c % 64) & 1); }
+
+bool take_host_held_key(int c, bool down, bool was_down, bool host_in_front, bool game_in_front, HostHeldKeys& held) {
+    if (c <= 0 || c >= 256) return false;
+    switch (c) {
+    case 0x10: case 0x11: case 0x12: case 0x5B: case 0x5C: // Shift, Ctrl, Alt, the Win keys
+    case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5: return false;
+    default: break;
+    }
+    uint64_t& word = held.bits[(size_t)c / 64];
+    const uint64_t bit = 1ull << (c % 64);
+    if (word & bit) {
+        if (!down) {
+            word &= ~bit;
+            return false;
+        }
+        if (was_down) return game_in_front; // a repeat while it is held
+        word &= ~bit;                       // its release was missed: a new press
+    }
+    if (down && !was_down && host_in_front && !game_in_front) word |= bit; // pressed over the app (not held into it)
+    return false;
+}
+
 void set_key_bit(KeyBits& bits, int c) {
     if (c > 0 && c < 256) bits[(size_t)c / 64] |= 1ull << (c % 64);
 }
