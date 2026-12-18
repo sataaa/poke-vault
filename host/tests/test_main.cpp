@@ -5858,6 +5858,7 @@ int main(int argc, char** argv) {
         {"save_import_table", save_formats_tests::test_import_table},
         {"save_set_aside_table", save_formats_tests::test_set_aside_table},
         {"save_quarantine_table", save_formats_tests::test_quarantine_table},
+        {"tcg_never_saved", save_formats_tests::test_tcg_never_saved},
         {"placeholder_sizes", placeholder_tests::test_sizes},
         {"placeholder_picture", placeholder_tests::test_picture},
         {"settings_categories", settings_saves_tests::test_settings_categories},

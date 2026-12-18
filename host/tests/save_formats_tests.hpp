@@ -573,4 +573,29 @@ inline void test_quarantine_table() {
     }
 }
 
+// The Trading Card Game started but never saved in: its RAM formatted at the start (made-up bytes
+// here, its signature first) reads as no save, as before the run; its diary copy there is a save.
+inline void test_tcg_never_saved() {
+    std::vector<uint8_t> ram(0x8000, 0);
+    ram[0] = 0x04, ram[1] = 0x21, ram[2] = 0x05;
+    for (size_t i = 0x100; i < 0x200; i++) ram[i] = 0x80;
+    ram[0x2800] = 0x5A;
+    CHECK(app::tcg_never_saved(ram));
+    const app::SaveSummary none = app::summarize_bytes(ram);
+    CHECK(!none.has_data && !none.valid);
+    ram[0x5800] = 0x08, ram[0x5801] = 0x00, ram[0x5802] = 0x40;
+    CHECK(!app::tcg_never_saved(ram) && app::summarize_bytes(ram).has_data);
+    // Anything else in that place may be a save of a layout not known here: it is not called new.
+    ram[0x5800] = 0x00, ram[0x5801] = 0x00, ram[0x5802] = 0x00, ram[0x58A0] = 0x11;
+    CHECK(!app::tcg_never_saved(ram) && app::summarize_bytes(ram).has_data);
+    // A blank place of FF (a cartridge's RAM as it comes) is new too.
+    for (size_t i = 0x5800; i < 0x5900; i++) ram[i] = 0xFF;
+    CHECK(app::tcg_never_saved(ram));
+    // Not its signature, or not its size: not this game's.
+    std::vector<uint8_t> other(0x8000, 0);
+    other[0] = 0x04, other[1] = 0x21, other[3] = 0x05, other[0x100] = 1;
+    CHECK(!app::tcg_never_saved(other));
+    CHECK(!app::tcg_never_saved(std::vector<uint8_t>(0x2000, 0)));
+}
+
 } // namespace save_formats_tests
