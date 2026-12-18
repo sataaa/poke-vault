@@ -176,9 +176,9 @@ int next_game(const std::vector<bool>& live, int focus, int dir);
 
 // The top bar's stops for Left (dir -1) and Right (+1): the three tabs (0-2), then the RetroAchievements
 // mark (kTabStopMark, only while it shows), the profile badge (kTabStopProfile: the Trainer Card),
-// then the Pokédex dock (3). The ends stay where they are.
+// then the Pokédex dock (3, only when the collection has the Pokédex). The ends stay where they are.
 constexpr int kTabStopMark = 4;
 constexpr int kTabStopProfile = 5;
-int tab_stop(int focus, int dir, bool mark);
+int tab_stop(int focus, int dir, bool mark, bool dex = true);
 
 } // namespace pv::app::nav

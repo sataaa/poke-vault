@@ -283,15 +283,16 @@ int next_game(const std::vector<bool>& live, int focus, int dir) {
     return -1;
 }
 
-int tab_stop(int focus, int dir, bool mark) {
+int tab_stop(int focus, int dir, bool mark, bool dex) {
     std::vector<int> order{0, 1, 2};
     if (mark) order.push_back(kTabStopMark);
     order.push_back(kTabStopProfile);
-    order.push_back(3);
+    if (dex) order.push_back(3);
     int at = 0;
     for (int i = 0; i < (int)order.size(); i++)
         if (order[i] == focus) at = i;
     if (focus == kTabStopMark && !mark) return dir < 0 ? 2 : kTabStopProfile; // the mark went: Left Settings, else the profile
+    if (focus == 3 && !dex) return kTabStopProfile; // no dock: the last stop is the profile
     return order[std::clamp(at + (dir < 0 ? -1 : dir > 0 ? 1 : 0), 0, (int)order.size() - 1)];
 }
 

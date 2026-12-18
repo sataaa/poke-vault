@@ -955,7 +955,7 @@ std::vector<app::StageSlot> HostApp::stage_slots(const std::vector<app::ScreenSh
 }
 
 app::StageRect HostApp::stage_keep_clear() const {
-    if (solo()) return {};
+    if (solo() || !m_dex_parts.dock) return {};
     const RectF d = pokedex_dock_rect();
     return {d.x - px(8), d.y, d.w + px(8), d.h};
 }

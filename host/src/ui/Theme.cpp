@@ -1,5 +1,7 @@
 #include "Theme.hpp"
 
+#include "../app/ThemeRoles.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -7,145 +9,86 @@ namespace pv::ui {
 
 namespace {
 
-Theme make_pokeball() {
+// Each colour role of a Theme, in the order of app::themes::roles() (theme.json "colours").
+ColorF Theme::* const kRoleMembers[] = {
+#define PV_ROLE(key, member, pokeball) &Theme::member,
+    PV_THEME_ROLES(PV_ROLE)
+#undef PV_ROLE
+};
+
+ColorF from_rgba(uint32 c) { return hex(c); }
+
+Theme make_theme(const app::themes::ThemeFile& f) {
     Theme t;
-    t.id = U"pokeball";
-    t.dark = false;
-    t.bg = hex6(0xF1ECEE);
-    t.texture = hex(0x8C28500D);
-    t.surface = hex6(0xFFFFFF);
-    t.surface_alt = hex6(0xFFF2F5);
-    t.ink = hex6(0x3A2A31);
-    t.ink_muted = hex6(0x776670);
-    t.accent = hex6(0xE3101E);
-    t.accent_ink = hex6(0xFFFFFF);
-    t.accent_text = hex6(0xCC0F1C);
-    t.band = hex6(0x2B1F26);
-    t.band_ink = hex6(0xFFF4F7);
-    t.band_muted = hex6(0xCDBFC6);
-    t.band_texture = hex(0xFFFFFF09);
-    t.band_hover = hex(0xFFFFFF1F); // 12 % white over the dark band
-    t.band_press = hex(0x00000033); // 20 % black
-    t.h_bar = ColorF{0, 0};
-    t.focus = hex6(0xFFB300);
-    t.focus_edge = hex6(0xB87D00);
-    t.glow = hex(0xFFB3008C);
-    t.success = hex6(0x2FB06E);
-    t.success_text = hex6(0x17774A);
-    t.warning = hex6(0xFF9F1A);
-    t.warning_text = hex6(0xA65B00);
-    t.danger = hex6(0xC81E40);
-    t.danger_fill = hex6(0xC81E40);
-    t.danger_ink = hex6(0xFFFFFF);
-    t.tab_on_bg = hex6(0xFFFFFF);
-    t.tab_on_ink = hex6(0x3A2A31);
-    t.tab_underline = t.accent;
-    t.toast_bg = hex6(0x2B1F26);
-    t.toast_ink = hex6(0xFFF4F7);
-    t.toast_muted = hex6(0xCDBFC6);
-    t.toast_link = hex6(0xA897FF);
-    t.shell = hex6(0xFFFFFF);
-    t.shell_edge = hex(0x3A2A312E);
-    t.screen_off = hex6(0xC9D6B8);
-    t.shadow = hex(0x5A1E321A);
-    t.scrim = hex(0x2B1F2673);
-    t.modal_shadow = hex(0x2B1F2659);
-    t.cart_gb = hex6(0xE4DDE1);
-    t.cart_gba = hex6(0x8C8794);
-    t.gba_shell = hex6(0x5A4FA8);
-    t.cart_n64 = hex6(0x5B5360);
-    t.console = hex6(0x4A4450);
-    t.controller = hex6(0x5B5360);
-    t.tv_body = hex6(0x3A2A31);
-    t.tv_screen = hex6(0x1E2440);
-    t.lens = hex6(0x2B1F26);
-    t.power_led = hex6(0x2FB06E);
-    t.dex_body = hex6(0xE3101E);
-    t.dex_lens = hex6(0x3D7BFF);
-    t.dpad = hex6(0x3A2A31);
-    t.start_select = hex6(0x776670);
-    t.link_port = hex6(0x776670);
-    t.link_cable = hex6(0x6E56CF);
-    t.badge_case = hex6(0x2B1F26); // the band's colour
+    t.id = Unicode::FromUTF8(f.id);
+    t.name = Unicode::FromUTF8(f.name);
+    t.dark = f.dark;
+    t.mark = f.mark == app::themes::Mark::PokeBall ? BrandMark::PokeBall : f.mark == app::themes::Mark::UltraBall ? BrandMark::UltraBall : BrandMark::Disc;
+    for (size_t i = 0; i < std::size(kRoleMembers) && i < f.colours.size(); i++) t.*kRoleMembers[i] = from_rgba(f.colours[i]);
     return t;
 }
 
-Theme make_ultraball() {
-    Theme t;
-    t.id = U"ultraball";
-    t.dark = true;
-    t.bg = hex6(0x121114);
-    t.texture = hex(0xF5C51808);
-    t.surface = hex6(0x1D1C21);
-    t.surface_alt = hex6(0x26252B);
-    t.ink = hex6(0xF3F1EA);
-    t.ink_muted = hex6(0xA8A49A);
-    t.accent = hex6(0xF5C518);
-    t.accent_ink = hex6(0x1B1B1E);
-    t.accent_text = hex6(0xF5C518);
-    t.band = hex6(0x0A0A0B);
-    t.band_ink = hex6(0xF5F1E6);
-    t.band_muted = hex6(0xB9B4A8);
-    t.band_texture = hex(0xFFFFFF08);
-    t.band_hover = hex(0xFFFFFF1C); // 11 % white: the band is almost black
-    t.band_press = hex(0x00000066); // 40 % black: the press still shows on it
-    t.h_bar = hex6(0xF5C518);
-    t.focus = hex6(0xF5C518);
-    t.focus_edge = hex6(0xFFF3C2);
-    t.glow = hex(0xF5C51873);
-    t.success = hex6(0x3DD68C);
-    t.success_text = hex6(0x3DD68C);
-    t.warning = hex6(0xFFA94D);
-    t.warning_text = hex6(0xFFA94D);
-    t.danger = hex6(0xFF5A6E);
-    t.danger_fill = hex6(0xC8233A);
-    t.danger_ink = hex6(0xFFFFFF);
-    t.tab_on_bg = hex6(0xF5C518);
-    t.tab_on_ink = hex6(0x1B1B1E);
-    t.tab_underline = ColorF{0, 0}; // Ultra Ball: yellow pill, no underline
-    t.toast_bg = hex6(0x26252B);
-    t.toast_ink = hex6(0xF3F1EA);
-    t.toast_muted = hex6(0xA8A49A);
-    t.toast_link = hex6(0x9D8CFF);
-    t.shell = hex6(0x2E2D33);
-    t.shell_edge = hex(0xFFFFFF1A);
-    t.screen_off = hex6(0x3B4A3A);
-    t.shadow = hex(0x00000073);
-    t.scrim = hex(0x00000099);
-    t.modal_shadow = hex(0x00000073);
-    t.cart_gb = hex6(0x74717C);
-    t.cart_gba = hex6(0x5E5B66);
-    t.gba_shell = hex6(0x3F3A6E);
-    t.cart_n64 = hex6(0x6B6873);
-    t.console = hex6(0x6B6873);
-    t.controller = hex6(0x6B6873);
-    t.tv_body = hex6(0x6B6873);
-    t.tv_screen = hex6(0x14182B);
-    t.lens = hex6(0x0A0A0B);
-    t.power_led = hex6(0x3DD68C);
-    t.dex_body = hex6(0x6B6873);
-    t.dex_lens = hex6(0xF5C518);
-    t.dpad = hex6(0xC9C5BC);
-    t.start_select = hex6(0xA8A49A);
-    t.link_port = hex6(0xA8A49A);
-    t.link_cable = hex6(0x9D8CFF);
-    t.badge_case = hex6(0x2A2930); // graphite, with the yellow rim of the lens
-    return t;
+std::vector<std::unique_ptr<Theme>>& loaded() {
+    static std::vector<std::unique_ptr<Theme>> themes;
+    return themes;
+}
+
+std::vector<Texture>& pictures() {
+    static std::vector<Texture> p;
+    return p;
 }
 
 } // namespace
 
 const Theme& theme_pokeball() {
-    static const Theme t = make_pokeball();
+    static const Theme t = make_theme(app::themes::fallback());
     return t;
 }
 
-const Theme& theme_ultraball() {
-    static const Theme t = make_ultraball();
-    return t;
+std::vector<std::string> load_themes(const std::filesystem::path& app_dir, const std::filesystem::path& player_dir) {
+    if (app::themes::roles().size() != std::size(kRoleMembers)) return {"the theme roles and the Theme colours differ"};
+    app::themes::Found found = app::themes::load(app_dir, player_dir);
+    auto& all = loaded();
+    all.clear();
+    pictures().clear();
+    for (const app::themes::ThemeFile& f : found.themes) {
+        auto t = std::make_unique<Theme>(make_theme(f));
+        if (!f.picture.empty()) {
+            // Decoded from the bytes already checked (size, PNG header, at most 512 x 512), never from the file again.
+            const Image img{MemoryViewReader{f.picture_png.data(), f.picture_png.size()}, ImageFormat::PNG};
+            if (img.isEmpty() || img.width() > 512 || img.height() > 512)
+                found.problems.push_back(Unicode::FromWstring(f.picture.wstring()).toUTF8() + ": mark.png cannot be decoded, the theme's mark is drawn instead");
+            else {
+                t->picture = (int)pictures().size();
+                pictures().push_back(Texture{img, TextureDesc::Mipped});
+            }
+        }
+        all.push_back(std::move(t));
+    }
+    found.problems.insert(found.problems.begin(), std::to_string(all.size()) + " theme(s):" + [&] {
+        std::string ids;
+        for (const auto& f : found.themes) ids += " " + f.id + (f.builtin ? "" : " (player's)") + (f.defaulted ? " (" + std::to_string(f.defaulted) + " colour(s) from the default)" : "");
+        return ids;
+    }());
+    return found.problems;
 }
 
-const Theme& theme_by_id(StringView id) { return id == U"ultraball" ? theme_ultraball() : theme_pokeball(); }
+const std::vector<std::unique_ptr<Theme>>& themes() { return loaded(); }
+
+void release_themes() {
+    loaded().clear();
+    pictures().clear();
+}
+
+const Texture* theme_picture(const Theme& t) {
+    return t.picture >= 0 && t.picture < (int)pictures().size() ? &pictures()[(size_t)t.picture] : nullptr;
+}
+
+const Theme& theme_by_id(StringView id) {
+    for (const auto& t : loaded())
+        if (t->id == id) return *t;
+    return theme_pokeball();
+}
 
 ColorF colour_from_hex(const std::string& s, const ColorF& fallback) {
     if (s.size() != 7 || s[0] != '#') return fallback;

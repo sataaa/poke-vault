@@ -73,8 +73,7 @@ void unsaved_ring(const Vec2& c, double r, const ColorF& color) {
 void owned_mark(const Vec2& c, double r, bool unsaved) {
     const Theme& t = T();
     if (unsaved) return unsaved_ring(c, r, t.accent);
-    if (t.dark) ultra_ball_icon(c, r);
-    else ball_icon(c, r, t.accent);
+    brand_mark(c, r, t.accent);
 }
 
 void game_dot(const Vec2& c, double r, const std::string& game_id) {
@@ -89,6 +88,7 @@ void game_dot(const Vec2& c, double r, const std::string& game_id) {
 // ---------------------------------------------------------------------------
 
 void HostApp::load_dex_pictures() {
+    if (!m_dex_parts.pictures) return; // no Pokédex: no ROM is read for its pictures
     if (m_dexv.reading.valid()) {
         m_dexv.read_again = true;
         return;
@@ -136,6 +136,7 @@ void HostApp::take_dex_pictures() {
 // The running games' owned flags: asked for when the overlay opens and every few seconds while it
 // is open, never while it is minimised. Each game's worker reads them beside its heartbeat.
 void HostApp::read_live_dex() {
+    if (!m_dex_parts.live_reads) return; // no Pokédex: no running game's memory is read
     if (m_dex_open && g_ui.clock >= m_dexv.read_next) {
         m_dexv.read_next = g_ui.clock + kLiveReadEvery;
         int asked = 0;
@@ -163,6 +164,7 @@ void HostApp::read_live_dex() {
 }
 
 void HostApp::refresh_dex() {
+    if (!m_dex_parts.save_reads) return; // no Pokédex: no save is read for it
     take_dex_pictures();
     read_live_dex();
     std::vector<dex::Tracker::Running> running;
@@ -212,7 +214,7 @@ void HostApp::dex_layout() {
 // ---------------------------------------------------------------------------
 
 void HostApp::open_dex() {
-    if (m_dex_open) return;
+    if (m_dex_open || !m_dex_parts.dock) return;
     close_badge_case("the Pokédex opened");
     m_dex_open = true;
     m_dex_open_frame = Scene::FrameCount();
@@ -428,6 +430,7 @@ void HostApp::handle_dex_keys() {
 // ---------------------------------------------------------------------------
 
 void HostApp::draw_dock() {
+    if (!m_dex_parts.dock) return; // a collection without the Pokédex: no dock
     m_dex_k = g_ui.animations ? std::clamp(m_dex_k + (m_dex_open ? 1 : -1) * g_ui.dt / kGrow, 0.0, 1.0)
                               : (m_dex_open ? 1.0 : 0.0);
     if (m_dex_k > 0) return; // the dock has become the device
@@ -672,8 +675,7 @@ void HostApp::draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest) 
         if (!tile.owned) continue;
         const RectF wr = well(tile);
         if (has_picture(tile.number)) wr.rounded(px(10)).draw(m_dexv.backgrounds[tile.number - 1]);
-        else if (t.dark) ultra_ball_icon(wr.center(), px(22));
-        else ball_icon(wr.center(), px(22), t.accent);
+        else brand_mark(wr.center(), px(22), t.accent);
         owned_mark(Vec2{tile.r.x + px(13), tile.r.y + px(13)}, px(6.5), tile.unsaved);
     }
 
@@ -742,8 +744,7 @@ void HostApp::draw_dex_card(const RectF& device, bool live) {
             .draw(Vec2{wr.x + std::floor((box - drawn) / 2), wr.y + std::floor((box - drawn) / 2)});
     } else {
         wr.rounded(px(18)).drawFrame(px(2), 0, with_alpha(t.ink_muted, 0.3));
-        if (t.dark) ultra_ball_icon(wr.center(), px(44));
-        else ball_icon(wr.center(), px(44), owned ? t.accent : with_alpha(t.ink_muted, 0.5));
+        brand_mark(wr.center(), px(44), owned ? t.accent : with_alpha(t.ink_muted, 0.5));
     }
     if (const dex::Generation* g = dex::generation_at(n))
         text_center(tr(region_name(*g)), 20, Vec2{wr.center().x, wr.y + box + px(30)}, t.ink_muted);

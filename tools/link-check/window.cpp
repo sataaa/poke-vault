@@ -19,6 +19,9 @@
 //   settings     a profile, Settings with --settings-walk (the keyboard focus goes through every row):
 //                at 1280x720 (the smallest window) and 1920x720 every row must be reached and be fully
 //                visible while focused, the ROMs folder and Game runtime rows among them
+//   themes       the app's two theme folders and a player's one (a broken one beside it is left out): the
+//                library in Poke Ball and Ultra Ball, switched while the app runs, at 1280x720 and maximised,
+//                then Settings' theme row on the player's theme; config.json keeps it
 //   roms         a profile and --roms (the player's ROMs folder, only read): with no ROMs folder the
 //                "Choose your ROMs folder" card, whose button is the only thing to click besides the tabs
 //                and the dock (--runtime-dir: with that game runtime installed); a folder of hard links (under --out) to one supported dump
@@ -253,7 +256,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -292,6 +295,7 @@ public:
             else if (o.what == "firewall") firewall();
             else if (o.what == "motion") motion();
             else if (o.what == "settings") settings();
+            else if (o.what == "themes") themes();
             else if (o.what == "saves") saves();
             else if (o.what == "roms") roms();
             else if (o.what == "embed") embed();
@@ -669,6 +673,62 @@ private:
         require(log.find("game runtime: RetroArch") != std::string::npos, "host.log does not report the game runtime");
         say("PASS window runtime: setup step and Game runtime page pictured (1280x720), nothing downloaded or written%s",
             given ? " (installed runtime shown)" : "");
+    }
+
+    // The two themes of the app read from their folders beside it, and a player's theme from the data
+    // folder (a copy of Poke Ball with another name and accent) beside a broken one that is left out:
+    // the library in each of the app's themes, switched while the app runs (the page's background
+    // picture and the labels follow at once), at 1280x720 and maximised; then Settings' theme row with
+    // the player's theme chosen. Nothing is played.
+    void themes() {
+        fresh_profile(true);
+        {
+            std::string text = text_of(o.app / "themes" / "pokeball" / "theme.json");
+            require(!text.empty(), "the app has no themes\\pokeball\\theme.json");
+            const size_t name = text.find("\"name\": \""), end = name == std::string::npos ? name : text.find('"', name + 9);
+            require(end != std::string::npos, "the pokeball theme.json has no name");
+            text.replace(name + 9, end - (name + 9), "Check");
+            for (size_t at; (at = text.find("#E3101E")) != std::string::npos;) text.replace(at, 7, "#2E5A88");
+            fs::create_directories(paths.root / "themes" / "check");
+            fs::create_directories(paths.root / "themes" / "broken");
+            std::ofstream(paths.root / "themes" / "check" / "theme.json", std::ios::binary) << text;
+            std::ofstream(paths.root / "themes" / "broken" / "theme.json", std::ios::binary) << "{\"name\": \"Broken\", \"colours\": 3}";
+        }
+        const char* ids[] = {"pokeball", "ultraball"};
+        std::wstring chain = L" --mute --then-open wait-scan";
+        for (const char* id : ids) chain += L",theme-" + std::wstring(id, id + strlen(id)) + L",wait-7";
+        const HWND w = start(chain + L",theme-check,settings-general");
+        wait_since_start("themes: 3 theme(s)", 1, 30);
+        const std::string found = log_since_start();
+        require(found.find("themes: 3 theme(s): pokeball ultraball check (player's)") != std::string::npos, "host.log does not list the three themes");
+        require(found.find("broken: left out, no \"colours\" object") != std::string::npos, "host.log does not say why the broken theme is left out");
+        std::vector<std::vector<uint8_t>> shown;
+        for (const char* id : ids) {
+            wait_since_start(std::string("--then-open theme-") + id + ": theme " + id + " (" + id + " shown)", 1, 60);
+            resize_client(w, 1280, 720);
+            Sleep(1300);
+            require(capture(w, std::string("themes-library-") + id + "-1280x720"), std::string("the picture of ") + id + " is empty");
+            shown.push_back(m_last);
+            PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+            Sleep(1300);
+            require(capture(w, std::string("themes-library-") + id + "-maximised"), std::string("the maximised picture of ") + id + " is empty");
+            PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+            Sleep(400);
+        }
+        wait_since_start("--then-open settings-general: shown", 1, 30);
+        resize_client(w, 1280, 720);
+        Sleep(1300);
+        require(capture(w, "themes-settings-check-1280x720"), "the picture of Settings is empty");
+        close_normally(w, 30);
+        require(shown.size() == 2 && shown[0] != shown[1], "the library looks the same in both themes");
+        require(log_since_start().find("--then-open theme-check: theme check (check shown)") != std::string::npos, "the player's theme was not shown");
+        std::string err;
+        const std::string kept = app::Json::parse(text_of(paths.config()), &err)["theme"].as_string();
+        require(kept == "check", "config.json keeps the theme \"" + kept + "\", not check");
+        say("PASS window themes: Poke Ball and Ultra Ball read from the app's theme folders, the library in each at 1280x720 "
+            "and maximised, switched while running; a player's theme listed and shown, a broken one left out with its reason; "
+            "config.json keeps the player's theme");
     }
 
     // Waits for host.log to say `what` since the app started (`seconds` at most).
@@ -9204,7 +9264,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
+        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "fixes" && o.what != "copies")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

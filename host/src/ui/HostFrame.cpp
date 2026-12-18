@@ -194,8 +194,7 @@ void HostApp::draw_window_frame() {
     // The app's name, small, as the system's title bar showed it.
     const double cy = strip.center().y;
     const Vec2 ic{12 * s + 8 * s, cy};
-    if (t.dark) ultra_ball_icon(ic, 8 * s);
-    else ball_icon(ic, 8 * s, t.accent);
+    brand_mark(ic, 8 * s, t.accent);
     if (dim > 0) Circle{ic, 8.5 * s}.draw(with_alpha(t.band, 0.45 * dim));
     text_left_center(tr(Str::AppName), 15 * s / g_ui.u, Vec2{ic.x + 16 * s, cy}, with_alpha(ink, 0.85));
 

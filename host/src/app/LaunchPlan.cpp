@@ -1,5 +1,6 @@
 #include "LaunchPlan.hpp"
 
+#include "Collection.hpp"
 #include "SessionPolicy.hpp"
 
 namespace pv::app {
@@ -7,7 +8,7 @@ namespace pv::app {
 namespace {
 
 LaunchWarning catch_warning(const std::string& game_id, int owned, bool signed_in) {
-    switch (catch_em_all_warning(game_id, owned, signed_in)) {
+    switch (collection::catch_warning(game_id, owned, signed_in)) {
     case CatchWarning::TradeBlocks: return LaunchWarning::CatchTradeBlocks;
     case CatchWarning::NotCounted: return LaunchWarning::CatchNotCounted;
     case CatchWarning::None: break;
@@ -43,7 +44,7 @@ LaunchPlan plan_launch(const CatalogGame& game, const LaunchRequest& request, co
     case LaunchMode::Cable:
     case LaunchMode::Gen3Link: p.warning = catch_warning(game.id, save.owned, settings.signed_in); break;
     case LaunchMode::GbaPort:
-        if (box_national_dex_warning(game.id, request.port_game, save.national, settings.signed_in))
+        if (collection::box_warning(game.id, request.port_game, save.national, settings.signed_in))
             p.warning = LaunchWarning::BoxNationalDex;
         break;
     case LaunchMode::Solo: break;

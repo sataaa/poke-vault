@@ -5760,6 +5760,7 @@ static void test_n64_interrupted_store() {
 #include "page_tests.hpp"
 #include "game_definition_tests.hpp"
 #include "launch_plan_tests.hpp"
+#include "collection_tests.hpp"
 #include "held_game_tests.hpp"
 #include "more_games_tests.hpp"
 #include "national_dex_tests.hpp"
@@ -6010,6 +6011,14 @@ int main(int argc, char** argv) {
         {"shell_tips_config", nav_tests::test_shell_tips_config},
         {"nav_gate", nav_tests::test_nav_gate},
         {"next_game", nav_tests::test_next_game},
+        {"builtin_collection", collection_tests::test_builtin_collection},
+        {"collection_without_dex", collection_tests::test_collection_without_dex},
+        {"collection_without_notes", collection_tests::test_collection_without_notes},
+        {"shipped_themes", collection_tests::test_shipped_themes},
+        {"shipped_theme_colours", collection_tests::test_shipped_theme_colours},
+        {"theme_files_checked", collection_tests::test_theme_files_checked},
+        {"theme_folders", collection_tests::test_theme_folders},
+        {"theme_ids", collection_tests::test_theme_ids},
         {"tab_stops", nav_tests::test_tab_stops},
         {"host_shortcuts", nav_tests::test_host_shortcuts},
         {"tooltips", nav_tests::test_tooltips},
@@ -6157,6 +6166,7 @@ int main(int argc, char** argv) {
         // Teardown: a test that set a catalogue of its own (GameDefinitionsFor) leaves the shipped
         // save layouts and cables for the next one, even if it returned early.
         app::use_game_definitions(shipped_games);
+        app::collection::use(app::collection::builtin());
         printf("%s %s\n", g_failed == before ? "ok  " : "FAIL", t.name);
     }
     platform::log_close();

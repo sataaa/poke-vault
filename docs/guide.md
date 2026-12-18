@@ -25,6 +25,24 @@ When the Pokédex or a dialog covers the stage, game windows give way to stills 
 
 Settings has a column of categories on the left: **General** (profile name, theme, sounds, animations, volume), **Display** (controls on screen, fullscreen picture, Super Game Boy border, DS screens), **Controls** (controller and buttons), **Folders** (saves and ROMs), **Game runtime & BIOS** (RetroArch, its cores, the firewall rule, the Game Boy Advance BIOS) and **RetroAchievements** (sign-in, hardcore, progress on the shelf, Trainer Card). Up and Down or LB/RB choose a category; Right or Enter goes into its settings, Esc or B comes back to the column.
 
+### Making a theme
+
+**Settings → General → Theme** lists every theme found: the app's own (Poké Ball and Ultra Ball) first, then yours. Each theme is a folder:
+
+- The app's themes are in the `themes\` folder beside `PokeVault.exe` (`themes\pokeball\`, `themes\ultraball\`). Leave them as they are; an update replaces them.
+- Your themes go in `%LOCALAPPDATA%\PokeVault\themes\` (the data folder below), one folder each. To make one, copy `themes\pokeball\` from beside the app into it, rename the folder (lower-case letters, digits, `-` and `_`, at most 32), and edit its `theme.json`. To share one, share the folder. A folder with the name of one of the app's themes is left out.
+
+`theme.json` holds `"name"` (shown in Settings, at most 24 characters), `"dark"` (true or false), `"mark"` (the emblem on the title strip, the profile badge and the Pokédex: `"pokeball"`, `"ultraball"` or `"disc"`, a plain disc of the accent colour) and `"colours"`: each role the app draws with, as `"#RRGGBB"` or `"#RRGGBBAA"` (the last two digits are the opacity). A role you leave out takes Poké Ball's colour. A `mark.png` in the folder (a PNG of at most 256 KiB and 512 x 512 pixels) is drawn instead of the mark. The page's faint ball pattern is `"texture"` (and `"bandTexture"` on the dark bands); `"#00000000"` turns it off.
+
+A theme is only colours, a name and a picture: nothing in it runs, and nothing is downloaded. Each file is checked when Poke Vault starts. These leave the theme out, and `logs\host.log` says why (lines starting `themes:`):
+
+- a `theme.json` over 64 KiB, broken JSON, a name with control characters, an unknown role or a value that is not a colour;
+- a see-through page, card or band background, or any text colour that is not fully opaque;
+- text that would be hard to read on its background: less than 4.5:1 contrast for `ink` (on `bg`, `surface` and `surfaceAlt`), `accentText` (on the same three), `accentInk` on `accent`, `bandInk` on `band`, `toastInk` on `toastBg`, `tabOnInk` on `tabOnBg`, `dangerInk` on `dangerFill`, and `successText` and `warningText` on `surface`; less than 3:1 for the muted lines: `inkMuted` (on `bg`, `surface` and `surfaceAlt`), `bandMuted` on `band` and `toastMuted` on `toastBg`;
+- a folder or `theme.json` that is a link (shortcut, symbolic link or junction): only plain folders and files are read.
+
+A `mark.png` that is not a PNG, is too large, or is a link is not used (the theme's mark is drawn instead). At most 64 folders are looked at and 32 themes read. A theme you chose whose folder is gone or broken shows Poké Ball until it is back; your choice is kept. Themes are read at start: restart Poke Vault after adding or changing one.
+
 ## Game runtime
 
 The Game Boy games, the Game Boy Advance games, the Nintendo 64 games, the Pokémon mini games and the Nintendo DS games run in [RetroArch](https://www.retroarch.com/) 1.22.2 with the Gambatte, mGBA, gpSP, Mupen64Plus-Next, PokeMini and melonDS DS cores, exactly as the libretro team releases them. Poke Vault does not include them: the second step of the first launch, or **Settings → Game runtime & BIOS**, downloads them once (about 430 MB) from `buildbot.libretro.com`. Nothing is downloaded before you press **Download**.
@@ -127,6 +145,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `sessions\` holds the working copy a running game writes to: the 32 KiB cartridge RAM (`saves\<content>.srm`) and, for Gold, Silver and Crystal, the `.rtc` clock file beside it. It is committed to `saves\` after the game confirms its save, and when you turn the game off. Gambatte's `.rtc` holds only the time at which the clock read zero. When a game starts, the save's clock block becomes that time: the block's clock moved on by the time since the block was written, or not moved on if the block's clock is halted. A block with the day carry gets 512 more days, so the game sees the carry. Gambatte then moves its clock on by 511 days, not 512, and keeps the carry only while the game runs. So the game sees the carry and one day more than a cartridge would show, and the block stored after that session is one day later without the carry. The game asks for the clock to be set again either way. At the end the block is rebuilt from that time and the current time: days past 511 wrap and set the carry, the halt bit is clear. A save with no block gets no `.rtc`, and the game's clock starts at zero. The cartridge RAM is copied byte for byte both ways. A Game Boy Advance game's working copy is the 128 KiB flash alone. The clock Ruby, Sapphire and Emerald read is the computer's clock: mGBA in RetroArch neither reads nor writes a clock file, so changing the computer's time changes the game's, and the stored footer only records when the save was last stored. At the end the flash is stored byte for byte with a footer of that moment; a session that changed nothing, or a game that never saved (the flash still erased), stores nothing. A copy of any other size, an erased flash over an existing save, or one with no whole copy of the game's save (every sector, one save counter, every checksum) is never stored: it is set aside and the save kept. A footer that cannot be read is treated as no footer.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
 - `logs\host.log` is the log.
+- `themes\` holds your own themes, one folder each (see [Making a theme](#making-a-theme)).
 
 You can move the saves folder in **Settings → Folders**, for example to a synced drive. Poke Vault moves your saves and their backups there; any files already in that folder with the same names are renamed to `<name>.backup-<time>.sav` first, and Poke Vault tells you which.
 

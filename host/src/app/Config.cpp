@@ -5,6 +5,8 @@
 
 #include "../platform/Fs.hpp"
 #include "Catalogue.hpp"
+#include "Collection.hpp"
+#include "ThemeFiles.hpp"
 #include "Json.hpp"
 
 namespace pv::app {
@@ -91,8 +93,9 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
         return false;
     }
     out->profile_name = j["profileName"].as_string("");
-    std::string theme = j["theme"].as_string("pokeball");
-    out->theme = (theme == "ultraball") ? "ultraball" : "pokeball";
+    // A theme folder's id (the app shows its default when that folder is not there); anything else: the default.
+    out->theme = j["theme"].as_string("");
+    if (!themes::valid_id(out->theme)) out->theme = collection::current().default_theme;
     out->ui_sounds = j["uiSounds"].as_bool(true);
     out->animations = j["animations"].as_bool(true);
     out->achievements_hardcore = j["achievementsHardcore"].as_bool(true);

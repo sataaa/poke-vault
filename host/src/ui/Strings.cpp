@@ -105,8 +105,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Controls",
     U"Profile name",
     U"Theme",
-    U"Poké Ball",
-    U"Ultra Ball",
     U"UI sounds",
     U"Animations",
     U"App volume",

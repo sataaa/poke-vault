@@ -32,6 +32,7 @@
 #include "../app/DolphinSession.hpp"
 #include "../app/GameCopies.hpp"
 #include "../app/Gen3Link.hpp"
+#include "../app/Collection.hpp"
 #include "../app/LaunchPlan.hpp"
 #include "../app/LinkRules.hpp"
 #include "../platform/LinkRelay.hpp"
@@ -1293,6 +1294,8 @@ private:
     // Pokédex overlay. Its data (what the saves and the running games own, what pops) is the
     // tracker's; the view keeps what it draws from and where the keys are.
     enum class DexFocus { All, Owned, Missing, Minimise, List, Section };
+    // What of the Pokédex the collection has (all of it, or none).
+    app::collection::DexParts m_dex_parts = app::collection::dex_parts(app::collection::current());
     bool m_dex_open = false;
     int32 m_dex_open_frame = -1; // the click that opened it is not a click outside it
     double m_dex_k = 0;          // 0 docked .. 1 open

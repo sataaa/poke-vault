@@ -30,7 +30,7 @@ ControlsShown controls_shown_from(const std::string& id, bool has_old_switch, bo
 
 struct Config {
     std::string profile_name;
-    std::string theme = "pokeball"; // "pokeball" | "ultraball"
+    std::string theme = "pokeball"; // a theme folder's id (ThemeFiles.hpp); "pokeball" and "ultraball" ship with the app
     bool ui_sounds = true;
     bool animations = true;
     int app_volume = 80; // 0..100, games and interface sounds

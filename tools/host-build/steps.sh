@@ -60,6 +60,7 @@ stage_project() {
     sync "$REPO/host/src/" "$PROJ/src/"
     sync "$REPO/host/tests/" "$PROJ/tests/"
     sync "$REPO/host/helper/" "$PROJ/helper/"
+    sync "$REPO/host/themes/" "$PROJ/themes/"
     sync "$REPO/tools/link-check/" "$PROJ/link-check/"
     sync "$REPO/tools/firewall-check/" "$PROJ/firewall-check/"
     rm -f "$PROJ/protocol/pvproto.h" # older versions had the games' protocol there
@@ -185,6 +186,8 @@ install_app() { # install_app <app folder>
     cp "$PROJ/out/pv-firewall/pv-firewall.exe" "$app/pv-firewall.exe"
     cp "$REPO/protocol/games.json" "$app/games.json"
     cp "$REPO/protocol/runtime.json" "$app/runtime.json"
+    rm -rf "$app/themes"
+    cp -R "$REPO/host/themes" "$app/themes"
     rm -rf "$app/assets" "$app/vc-runtime"
     cp -R "$STAGE/assets" "$app/assets"
     if [[ -d "$STAGE/vc-runtime" ]]; then cp -R "$STAGE/vc-runtime" "$app/vc-runtime"; fi
