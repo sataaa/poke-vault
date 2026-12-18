@@ -241,6 +241,38 @@ bool take_gc_window_key(int c, bool down, bool shift, GcFront front, const KeyBi
     return key_bit(tv_keys, c) && !key_bit(gba_keys, c);
 }
 
+bool game_sees_key(int vk, bool os_down, const HostHeldKeys& held) { return os_down && !held.has(vk); }
+
+HookKeyResult hook_key(const HookKeyEvent& e, HookKeyState& s) {
+    HookKeyResult r;
+    if (!e.any_game_window) s.host_held.clear();
+    if (!e.injected && take_host_held_key(e.vk, e.down, e.os_down, e.host_in_front, e.game_in_front, s.host_held)) {
+        r.take = true;
+        return r;
+    }
+    if (e.gc_running && !e.injected &&
+        take_gc_window_key(e.gc_code, e.down, e.shift, e.gc_front, e.gc_tv_keys, e.gc_gba_keys, s.gc_f10_held)) {
+        r.take = true;
+        if (e.down) r.gc = e.gc_code == kDikApps || e.gc_code == kDikF10 ? HookGcTake::Menu : HookGcTake::Pad;
+        return r;
+    }
+    if (!e.any_game_window) {
+        s.held = 0;
+        return r;
+    }
+    if (!host_watches_key(e.vk)) return r;
+    HostKeyEvent k;
+    k.vk = e.vk;
+    k.down = e.down;
+    k.ctrl = e.ctrl, k.alt = e.alt, k.win = e.win, k.shift = e.shift;
+    k.game_in_front = e.game_in_front;
+    k.host_in_front = e.host_in_front;
+    const HostKeyRoute route = route_host_key(k, s.held, r.pressed);
+    r.close = route == HostKeyRoute::Close;
+    r.take = route != HostKeyRoute::Pass;
+    return r;
+}
+
 Bindings default_bindings() {
     Bindings b;
     // Keyboard: X/Z for A/B (A on the right, as on the handheld), Enter/Backspace for Start/Select.

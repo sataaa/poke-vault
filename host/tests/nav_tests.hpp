@@ -469,6 +469,198 @@ inline void test_host_held_keys() {
     CHECK(!held.has('Z') && !take_host_held_key('Z', true, true, false, true, held));
 }
 
+// Who has the keys: the page, the focused game, a menu opened with a controller, the controllers.
+// Each thing of the app that uses the keys takes them from the game on its own.
+inline void test_key_scene() {
+    using namespace app;
+    KeyScene stage; // a live game on the stage, nothing open
+    stage.library = stage.content = stage.focus_live = true;
+    CHECK(page_has_keys(stage) && game_has_keyboard(stage) && keyboard_to_focus(stage) && pads_to_games(stage));
+    auto with = [&](auto change) {
+        KeyScene s = stage;
+        change(s);
+        return s;
+    };
+    // The page loses the keys to a dialog, the Pokédex, or the achievements panel with the keys or over the page.
+    for (const KeyScene& s : {with([](KeyScene& k) { k.dialog = true; }), with([](KeyScene& k) { k.dex_open = true; }),
+                              with([](KeyScene& k) { k.bc_open = k.bc_keys = true; }),
+                              with([](KeyScene& k) { k.bc_open = k.bc_overlay = true; })})
+        CHECK(!page_has_keys(s) && !game_has_keyboard(s) && !keyboard_to_focus(s) && !pads_to_games(s));
+    // The panel open beside the games, without the keys, leaves them to the game.
+    CHECK(page_has_keys(with([](KeyScene& k) { k.bc_open = true; })));
+    CHECK(game_has_keyboard(with([](KeyScene& k) { k.bc_open = true; })));
+    // The keys or the overlay alone, with the panel closed, change nothing.
+    CHECK(page_has_keys(with([](KeyScene& k) { k.bc_keys = k.bc_overlay = true; })));
+    // The game: not while it is not live, off the Library, with the keys on the tabs, or under a slider or a menu.
+    for (const KeyScene& s : {with([](KeyScene& k) { k.focus_live = false; }), with([](KeyScene& k) { k.library = false; }),
+                              with([](KeyScene& k) { k.content = false; }), with([](KeyScene& k) { k.volume_open = true; }),
+                              with([](KeyScene& k) { k.menu_open = true; }), with([](KeyScene& k) { k.cart_menu = true; }),
+                              with([](KeyScene& k) { k.cable_menu = true; })})
+        CHECK(page_has_keys(s) && !game_has_keyboard(s));
+    // A menu opened with a controller still sends the keyboard to the focused handheld; one opened by
+    // mouse or keyboard does not. Only on the stage with the keys on it.
+    CHECK(!keyboard_to_focus(with([](KeyScene& k) { k.menu_open = true; })));
+    CHECK(keyboard_to_focus(with([](KeyScene& k) { k.menu_open = k.menu_by_pad = true; })));
+    CHECK(!keyboard_to_focus(with([](KeyScene& k) { k.menu_by_pad = true, k.menu_open = false, k.cart_menu = true; })));
+    CHECK(!keyboard_to_focus(with([](KeyScene& k) { k.menu_open = k.menu_by_pad = true, k.library = false; })));
+    CHECK(!keyboard_to_focus(with([](KeyScene& k) { k.menu_open = k.menu_by_pad = true, k.content = false; })));
+    CHECK(!keyboard_to_focus(with([](KeyScene& k) { k.menu_open = k.menu_by_pad = true, k.dex_open = true; })));
+    // Controllers play on the Library while the page has the keys, wherever the keyboard is and
+    // whatever menu is open; not on another tab.
+    CHECK(pads_to_games(with([](KeyScene& k) { k.content = false, k.menu_open = true, k.focus_live = false; })));
+    CHECK(!pads_to_games(with([](KeyScene& k) { k.library = false; })));
+}
+
+// The keyboard hook's rules in their order (app::hook_key).
+inline void test_hook_key() {
+    using namespace app;
+    auto ev = [](int code, bool down) {
+        HookKeyEvent e;
+        e.vk = code;
+        e.down = down;
+        e.any_game_window = true;
+        e.game_in_front = true;
+        return e;
+    };
+    auto over_app = [&](int code, bool down) {
+        HookKeyEvent e = ev(code, down);
+        e.game_in_front = false;
+        e.host_in_front = true;
+        return e;
+    };
+    {
+        // A key pressed over the app, then held into a game window: its repeats are taken, its release goes on.
+        HookKeyState s;
+        CHECK(!hook_key(over_app('X', true), s).take && s.host_held.has('X'));
+        HookKeyEvent rep = ev('X', true);
+        rep.os_down = true;
+        CHECK(hook_key(rep, s).take);
+        CHECK(!hook_key(ev('X', false), s).take && !s.host_held.has('X'));
+        // Injected keys (the host's own) skip it: never kept, and a held key's injected repeat goes on.
+        HookKeyEvent inj = over_app('Y', true);
+        inj.injected = true;
+        CHECK(!hook_key(inj, s).take && !s.host_held.has('Y'));
+        CHECK(!hook_key(over_app('Y', true), s).take && s.host_held.has('Y'));
+        HookKeyEvent inj_rep = ev('Y', true);
+        inj_rep.os_down = true;
+        inj_rep.injected = true;
+        CHECK(!hook_key(inj_rep, s).take && s.host_held.has('Y'));
+        // With no game window nothing stays held from the app.
+        HookKeyEvent none = over_app('Q', true);
+        none.any_game_window = false;
+        CHECK(!hook_key(none, s).take && !s.host_held.has('Y'));
+    }
+    {
+        // A GameCube game: a key of the Game Boy Advance's pad pressed with the TV in front is taken
+        // and counted as a pad's key; a menu key with the Game Boy Advance in front as a menu key.
+        HookKeyState s;
+        HookKeyEvent e = ev('K', true);
+        e.gc_running = true;
+        e.gc_code = dinput_key('K');
+        e.gc_front = GcFront::Tv;
+        set_key_bit(e.gc_gba_keys, e.gc_code);
+        HookKeyResult r = hook_key(e, s);
+        CHECK(r.take && r.gc == HookGcTake::Pad);
+        // The key-held rule saw it first all the same: it knows the key is down.
+        CHECK((s.host_held.down[(size_t)'K' / 64] >> ('K' % 64)) & 1);
+        e.down = false;
+        r = hook_key(e, s);
+        CHECK(!r.take && r.gc == HookGcTake::None); // releases go on
+        HookKeyEvent menu = ev(0, true);
+        menu.gc_running = true;
+        menu.gc_code = kDikApps;
+        menu.gc_front = GcFront::Gba;
+        r = hook_key(menu, s);
+        CHECK(r.take && r.gc == HookGcTake::Menu);
+        menu.down = false;
+        r = hook_key(menu, s);
+        CHECK(r.take && r.gc == HookGcTake::None); // taken, not counted again
+        // Not without a GameCube game, nor for injected keys (the host's own reset key).
+        HookKeyEvent off = ev('K', true);
+        off.gc_code = e.gc_code;
+        off.gc_front = GcFront::Tv;
+        off.gc_gba_keys = e.gc_gba_keys;
+        CHECK(!hook_key(off, s).take);
+        HookKeyEvent inj = off;
+        inj.gc_running = true;
+        inj.injected = true;
+        CHECK(!hook_key(inj, s).take);
+        // A key held from the app goes through the key-held rule, before the GameCube one: its repeat
+        // is taken there, not counted as a pad's key.
+        HookKeyState t;
+        HookKeyEvent app_press = e;
+        app_press.down = true;
+        app_press.game_in_front = false;
+        app_press.host_in_front = true;
+        app_press.gc_front = GcFront::None;
+        CHECK(!hook_key(app_press, t).take && t.host_held.has('K'));
+        HookKeyEvent rep = e;
+        rep.down = true;
+        rep.os_down = true;
+        r = hook_key(rep, t);
+        CHECK(r.take && r.gc == HookGcTake::None);
+    }
+    {
+        // F1-F4, Esc and the shortcuts over a game window: taken, their bit handed over.
+        HookKeyState s;
+        HookKeyResult r = hook_key(ev(vk::Escape, true), s);
+        CHECK(r.take && r.pressed == (1u << kHostKeyEsc) && !r.close);
+        CHECK(hook_key(ev(vk::Escape, false), s).take && s.held == 0);
+        HookKeyEvent f2 = ev(vk::F2, true);
+        r = hook_key(f2, s);
+        CHECK(r.take && r.pressed == (1u << 1));
+        // A key the host does not watch goes on.
+        r = hook_key(ev('X', true), s);
+        CHECK(!r.take && r.pressed == 0);
+        // Alt+F4 closes the app.
+        HookKeyEvent close = ev(vk::F4, true);
+        close.alt = true;
+        r = hook_key(close, s);
+        CHECK(r.take && r.close);
+        // With no game window every key goes on and nothing stays held for a later one.
+        CHECK(s.held != 0);
+        HookKeyEvent none = ev(vk::Escape, true);
+        none.any_game_window = false;
+        none.game_in_front = false;
+        r = hook_key(none, s);
+        CHECK(!r.take && r.pressed == 0 && s.held == 0);
+    }
+}
+
+// The Pokédex closed by a key over the app (Enter on its card, Backspace) over a game that had the
+// keys: the game gets the keyboard back, but that key stays hidden from it (no repeats, its button
+// unlit) until released; its next press is the game's.
+inline void test_dex_close_keys() {
+    using namespace app;
+    KeyScene s;
+    s.library = s.content = s.focus_live = true;
+    s.dex_open = true;
+    CHECK(!game_has_keyboard(s) && !keyboard_to_focus(s));
+    HookKeyState st;
+    HookKeyEvent press;
+    press.vk = vk::Backspace;
+    press.down = true;
+    press.any_game_window = true;
+    press.host_in_front = true; // the Pokédex is drawn in the app's window
+    CHECK(!hook_key(press, st).take); // the app reads it: the Pokédex closes
+    s.dex_open = false;
+    CHECK(game_has_keyboard(s) && keyboard_to_focus(s)); // the keys go back to the game
+    HookKeyEvent rep = press;
+    rep.host_in_front = false;
+    rep.game_in_front = true; // its window back in front, the key still down
+    rep.os_down = true;
+    CHECK(hook_key(rep, st).take && hook_key(rep, st).take);
+    CHECK(!game_sees_key(vk::Backspace, true, st.host_held));
+    CHECK(game_sees_key(vk::Enter, true, st.host_held) && !game_sees_key(vk::Enter, false, st.host_held));
+    HookKeyEvent up = rep;
+    up.down = false;
+    CHECK(!hook_key(up, st).take);
+    CHECK(!game_sees_key(vk::Backspace, false, st.host_held));
+    HookKeyEvent again = rep;
+    again.os_down = false;
+    CHECK(!hook_key(again, st).take && game_sees_key(vk::Backspace, true, st.host_held));
+}
+
 // Ctrl+Tab, Ctrl+Shift+Tab, F11, Alt+Enter and Ctrl+M are taken from a game window in front
 // (with their release); plain Tab, Enter and M reach the game.
 inline void test_host_shortcuts() {
