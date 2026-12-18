@@ -215,7 +215,7 @@ double HostApp::draw_bios_row(double x, double y, double w, std::vector<UiButton
     }
     // The Nintendo DS's line under it: the player's own BIOS and firmware (all three from the ROMs
     // folder) or the built-in ones, and what is missing for their own.
-    const app::DsSystemFiles ds = ds_system_files();
+    const app::DsSystemFiles& ds = ds_system_files();
     String ds_note;
     if (ds.native()) {
         ds_note = tr(Str::SetDsBiosOwn);

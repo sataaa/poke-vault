@@ -94,6 +94,7 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         e.ra_hash = f["raHash"].as_string("");
         e.bios = f["bios"].is_bool() && f["bios"].as_bool();
         e.ds_file = f["dsFile"].as_string("");
+        e.not_rom = f["notRom"].is_bool() && f["notRom"].as_bool();
         e.not_game = f["notGame"].as_string("");
         e.not_game_label = f["notGameLabel"].as_string("");
         if (old_scan && !e.recognised()) continue;
@@ -1453,6 +1454,7 @@ bool SaveLibrary::persist_locked(std::string* err) {
             if (!e.ra_hash.empty()) f.set("raHash", e.ra_hash);
             if (e.bios) f.set("bios", true);
             if (!e.ds_file.empty()) f.set("dsFile", e.ds_file);
+            if (e.not_rom) f.set("notRom", true);
             if (!e.not_game.empty()) f.set("notGame", e.not_game);
             if (!e.not_game_label.empty()) f.set("notGameLabel", e.not_game_label);
             files.push_back(f);

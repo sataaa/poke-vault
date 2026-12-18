@@ -575,4 +575,35 @@ Settings core_option_settings(const RetroArchSession& s) {
 
 std::string core_options_cfg(const RetroArchSession& s) { return write_settings(core_option_settings(s)); }
 
+std::string config_value(const std::string& text, const std::string& key) {
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = line.substr(0, eq);
+        while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.pop_back();
+        if (k != key) continue;
+        const size_t q1 = line.find('"', eq), q2 = q1 == std::string::npos ? q1 : line.rfind('"');
+        if (q1 == std::string::npos || q2 <= q1) return {};
+        return line.substr(q1 + 1, q2 - q1 - 1);
+    }
+    return {};
+}
+
+std::vector<std::string> ds_option_mismatches(const std::string& written_back, bool own_system) {
+    std::vector<std::string> out;
+    auto want = [&](const std::string& key, const std::string& value) {
+        const std::string got = config_value(written_back, key);
+        if (got != value) out.push_back(key + ": " + value + " set, " + (got.empty() ? "none" : got) + " came back");
+    };
+    want("melonds_sysfile_mode", own_system ? "native" : "builtin");
+    if (own_system) want("melonds_firmware_nds_path", kDsFirmwareFile);
+    return out;
+}
+
 } // namespace pv::app

@@ -402,6 +402,7 @@ void Session::runtime_worker() {
         return true;
     };
 
+    std::optional<bool> ds_own; // a DS session: whether it got the player's own BIOS and firmware
     auto finish = [&](SessionEnd end, SessionProblem problem, const std::string& technical) {
         out.end = end;
         out.problem = problem;
@@ -455,6 +456,13 @@ void Session::runtime_worker() {
             if (fs::exists(options, ec))
                 fs::copy_file(options, m_library.paths().logs() / platform::path_from_utf8(instance + "-core-options.cfg"),
                               fs::copy_options::overwrite_existing, ec);
+            // The DS BIOS and firmware copies go now, whatever becomes of the folder (the firmware
+            // holds the player's name and Wi-Fi settings); and the options the core kept say whether
+            // it really took them.
+            remove_ds_files(session_system_dir(session_dir));
+            if (ds_own && fs::exists(options, ec))
+                for (const std::string& m : ds_option_mismatches(platform::read_text(options), *ds_own))
+                    PV_LOG("[%s] warning: the DS core did not keep %s", instance.c_str(), m.c_str());
             // The account leaves every config and log before the folder goes or is kept (RetroArch
             // has ended: a file that cannot be rewritten is removed).
             std::string scrub_err;
@@ -593,6 +601,7 @@ void Session::runtime_worker() {
         const DsSystemFiles& own = m_settings.ds_files;
         const DsPlaced placed = place_ds_files(own, session_system_dir(session_dir));
         cfg.ds_own_system = placed.placed;
+        ds_own = placed.placed;
         if (placed.placed) {
             PV_LOG("[%s] DS BIOS and firmware: the player's own (%s, %s, %s)", instance.c_str(), own.bios7_path.c_str(),
                    own.bios9_path.c_str(), own.firmware_path.c_str());

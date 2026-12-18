@@ -46,12 +46,15 @@ struct RomEntry {
     // The player's Nintendo DS BIOS or firmware (loose, or `inner` in a .zip): "bios7", "bios9" or
     // "firmware"; not a game either. A firmware's `sha1` is its own (each console's differs).
     std::string ds_file;
+    // A .bin looked at only as a possible DS BIOS half or firmware (by its size) that is neither: no
+    // ROM at all, so never listed (as before such files were looked at).
+    bool not_rom = false;
     // A known dump that is no game to play (games.json "notGames"): "event" (an event distribution
     // cartridge) or "voice" (a game that needs a part no emulator has). Shown under Not recognised.
     std::string not_game;
     std::string not_game_label; // its name, for the note
     bool recognised() const { return !game_id.empty(); }
-    bool not_recognised() const { return game_id.empty() && !bios && ds_file.empty(); }
+    bool not_recognised() const { return game_id.empty() && !bios && ds_file.empty() && !not_rom; }
 };
 
 // Whether what was found is kept for the next look (and the next start): not a file that could not
@@ -146,12 +149,16 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
 DsSystemFiles ds_system_files(const fs::path& folder, const std::vector<RomEntry>& files, const DsBios& ds, bool folder_missing);
 // Puts the player's DS files into a session's system folder under the names melonDS DS reads them
 // by (each read with read_rom: checked by its hash again). All three go in or none: on any failure
-// nothing is left there (the built-in ones start the game), and `why` says what failed.
+// nothing is left there (the built-in ones start the game), and `why` says what failed (with the
+// files' paths relative to the ROMs folder). Without all three, copies left from before are removed.
 struct DsPlaced {
     bool placed = false;
     std::string why;
 };
 DsPlaced place_ds_files(const DsSystemFiles& files, const fs::path& system_dir);
+// Removes the DS BIOS and firmware copies from a session's system folder (the firmware holds the
+// player's name and Wi-Fi settings): done as soon as RetroArch has ended.
+void remove_ds_files(const fs::path& system_dir);
 
 // The shelf from a scan: one cartridge per game, in catalogue order, from the first file (by
 // path) that is an accepted dump of it, one with achievements before one without.

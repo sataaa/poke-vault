@@ -238,7 +238,9 @@ private:
     };
     const BiosLook& gba_bios_look() const;
     // The player's Nintendo DS BIOS and firmware the ROMs folder scan found (Settings, a DS game's start).
-    app::DsSystemFiles ds_system_files() const;
+    const app::DsSystemFiles& ds_system_files() const;
+    mutable app::DsSystemFiles m_ds_files; // ds_system_files(), for the ROMs folder view of this key
+    mutable std::string m_ds_files_key;
     mutable BiosLook m_bios_look;
     void choose_gba_bios();
     void rebuild_games();

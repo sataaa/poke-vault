@@ -361,7 +361,9 @@ inline void test_own_bios() {
     std::vector<uint8_t> other = arm9;
     other[100] ^= 1;
     write_bytes(dir / "other9.bin", other);
-    CHECK(look("other9.bin").ds_file.empty() && look("other9.bin").not_recognised());
+    // A .bin looked at only for the DS that is neither: no ROM, never listed (as before such files were read).
+    e = look("other9.bin");
+    CHECK(e.ds_file.empty() && e.not_rom && !e.not_recognised());
 
     // A firmware: by its size and header (each console's differs), loose or zipped, with its own hash.
     write_bytes(dir / "firmware.bin", fw);
@@ -371,11 +373,38 @@ inline void test_own_bios() {
     e = look("fw.zip");
     CHECK(e.ds_file == "firmware" && e.inner == "My DS Lite.bin");
     write_bytes(dir / "dsi.bin", firmware(0x57, 'M', 0xFF));
-    CHECK(look("dsi.bin").ds_file.empty());
+    e = look("dsi.bin");
+    CHECK(e.ds_file.empty() && e.not_rom && !e.not_recognised());
+    write_bytes(dir / "dsi-alone.bin", firmware(0x57, 'M', 0xFF)); // without the DS to look for: no ROM either
+    e = app::identify_rom(dir / "dsi-alone.bin", "dsi-alone.bin", catalog, nullptr, nullptr, &gba);
+    CHECK(e.ds_file.empty() && e.not_rom && !e.not_recognised());
+    // In a .zip, such an entry is skipped as before: the zip says nothing of it.
+    write_bytes(dir / "dsi.zip", rom_tests::make_zip({{"dsi.bin", firmware(0x57, 'M', 0xFF), {}}, {"PS1 BIOS.bin", pattern(512u << 10, 2), {}}}));
+    e = look("dsi.zip");
+    CHECK_MSG(e.ds_file.empty() && e.inner.empty() && e.like.empty() && e.problem.empty() && !e.not_rom, e.problem + " " + e.like);
+    // A firmware named as a BIOS file, of a size a game of the catalogue has: hashed for the game first,
+    // then told by its header.
+    {
+        auto with_game = catalog;
+        app::CatalogGame sized;
+        sized.id = "sized";
+        sized.platform = "gb";
+        app::AcceptedRom a;
+        a.rom_size = 256u << 10;
+        a.rom_sha1 = std::string(40, '1');
+        sized.accepted.push_back(a);
+        with_game.push_back(sized);
+        write_bytes(dir / "ds-bios-firmware.bin", fw);
+        e = app::identify_rom(dir / "ds-bios-firmware.bin", "ds-bios-firmware.bin", with_game, nullptr, nullptr, &gba, nullptr, &ds);
+        CHECK(e.ds_file == "firmware" && e.sha1 == platform::sha1_hex(fw.data(), fw.size()) && e.game_id.empty());
+        write_bytes(dir / "ds-bios-other.bin", firmware(0x57, 'M', 0xFF));
+        e = app::identify_rom(dir / "ds-bios-other.bin", "ds-bios-other.bin", with_game, nullptr, nullptr, &gba, nullptr, &ds);
+        CHECK(e.ds_file.empty() && !e.not_rom && e.not_recognised()); // named as a BIOS: listed, as before
+    }
     write_bytes(dir / "Game.gb", fw); // a Game Boy ROM of that size is never taken for one
     CHECK(look("Game.gb").ds_file.empty());
-    write_bytes(dir / "big.bin", std::vector<uint8_t>(fw.begin(), fw.begin() + (128u << 10)));
-    CHECK(look("big.bin").ds_file == "firmware");
+    write_bytes(dir / "fw-128k.bin", std::vector<uint8_t>(fw.begin(), fw.begin() + (128u << 10)));
+    CHECK(look("fw-128k.bin").ds_file == "firmware");
 
     // The choice: the first of each kind by path; the player's own only with all three.
     auto entry = [](const std::string& path, const std::string& kind, const std::string& inner = {}, const std::string& sha1 = {}) {
@@ -417,12 +446,25 @@ inline void test_own_bios() {
         (which == 0 ? changed.bios7 : which == 1 ? changed.bios9 : changed.firmware)->sha1 = std::string(40, '0');
         placed = app::place_ds_files(changed, sys);
         CHECK(!placed.placed && !placed.why.empty());
+        // The file by its path in the ROMs folder, never where that folder is.
+        CHECK_MSG(placed.why.find(dir.string()) == std::string::npos && placed.why.find("changed since it was scanned") != std::string::npos,
+                  placed.why);
         CHECK(!fs::exists(sys / app::kDsBios7File) && !fs::exists(sys / app::kDsBios9File) && !fs::exists(sys / app::kDsFirmwareFile));
     }
     // One half only: nothing is placed.
     app::DsSystemFiles half = chosen;
     half.bios9.reset();
     CHECK(!app::place_ds_files(half, dir / "session4" / "system").placed && !fs::exists(dir / "session4" / "system" / app::kDsBios7File));
+    // Copies left from before go when the next start has not all three, and at the session's end.
+    CHECK(app::place_ds_files(chosen, system).placed && fs::exists(system / app::kDsFirmwareFile));
+    CHECK(!app::place_ds_files(half, system).placed);
+    CHECK(!fs::exists(system / app::kDsBios7File) && !fs::exists(system / app::kDsBios9File) && !fs::exists(system / app::kDsFirmwareFile));
+    CHECK(app::place_ds_files(chosen, system).placed);
+    write_file(system / "other.bin", "kept");
+    app::remove_ds_files(system);
+    CHECK(!fs::exists(system / app::kDsBios7File) && !fs::exists(system / app::kDsBios9File) && !fs::exists(system / app::kDsFirmwareFile));
+    CHECK(fs::exists(system / "other.bin"));
+    app::remove_ds_files(dir / "nowhere"); // nothing there: nothing happens
 
     // The core option: native with the player's BIOS, the firmware by its name in the system folder.
     app::RetroArchSession s;
@@ -440,6 +482,17 @@ inline void test_own_bios() {
     CHECK(value(app::core_option_settings(s), "melonds_firmware_nds_path") == "firmware.bin");
     CHECK(value(app::core_option_settings(s), "melonds_boot_mode") == "direct");
     CHECK(value(app::core_option_settings(s), "melonds_firmware_username") == "melonDS DS"); // the same identity as before
+    // At the end, the options RetroArch wrote back say whether the core kept them.
+    const std::string own_cfg = app::core_options_cfg(s);
+    CHECK(app::config_value(own_cfg, "melonds_sysfile_mode") == "native" && app::config_value(own_cfg, "melonds_firmware_nds_path") == "firmware.bin");
+    CHECK(app::config_value("a = \"1\"\r\nab = \"2\"\n", "ab") == "2" && app::config_value("a = \"1\"", "b").empty());
+    CHECK(app::ds_option_mismatches(own_cfg, true).empty());
+    const auto fell_back = app::ds_option_mismatches("melonds_sysfile_mode = \"native\"\nmelonds_firmware_nds_path = \"/notfound\"\n", true);
+    CHECK(fell_back.size() == 1 && fell_back[0] == "melonds_firmware_nds_path: firmware.bin set, /notfound came back");
+    CHECK(app::ds_option_mismatches("melonds_sysfile_mode = \"builtin\"\n", true).size() == 2);
+    s.ds_own_system = false;
+    CHECK(app::ds_option_mismatches(app::core_options_cfg(s), false).empty());
+    CHECK(app::ds_option_mismatches("melonds_sysfile_mode = \"native\"\n", false).size() == 1);
     CHECK(value(app::retroarch_settings(s), "system_directory") == (fs::path("S") / "system").string());
 
     // The scan remembers what it found.
@@ -447,19 +500,24 @@ inline void test_own_bios() {
     {
         app::SaveLibrary lib(paths);
         lib.load(&err);
-        app::RomEntry a = look("arm7.zip"), f = look("firmware.bin");
-        a.mtime = "1", f.mtime = "2";
-        lib.set_rom_scan(dir.string(), {a, f});
+        app::RomEntry a = look("arm7.zip"), f = look("firmware.bin"), n = look("dsi.bin");
+        a.mtime = "1", f.mtime = "2", n.mtime = "3";
+        lib.set_rom_scan(dir.string(), {a, f, n});
     }
+    CHECK(platform::read_text(paths.library()).find("\"version\": 5") != std::string::npos);
     {
         app::SaveLibrary lib(paths);
         lib.load(&err);
         std::string folder;
         const auto kept = lib.rom_scan(&folder);
-        CHECK(kept.size() == 2);
-        if (kept.size() == 2)
+        CHECK(kept.size() == 3 && folder == dir.string());
+        if (kept.size() == 3) {
             CHECK(kept[0].ds_file == "bios7" && kept[0].inner == "[BIOS] Nintendo DS ARM7TDMI (World).nds" && kept[1].ds_file == "firmware" &&
-                  kept[1].sha1 == fw_sha);
+                  kept[1].sha1 == fw_sha && kept[2].not_rom && !kept[2].not_recognised());
+            // The reloaded scan chooses the same files.
+            const app::DsSystemFiles again = app::ds_system_files(dir, kept, ds, false);
+            CHECK(again.bios7 && !again.bios9 && again.firmware && again.firmware_path == "firmware.bin");
+        }
     }
 }
 

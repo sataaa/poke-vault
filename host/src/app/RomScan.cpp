@@ -437,6 +437,11 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
     };
     // A Nintendo DS firmware: only a .bin of a firmware's size is looked at for one.
     auto firmware_named = [&](const std::string& n, uint64_t size) { return ds && extension(n) == ".bin" && ds_firmware_size(size); };
+    // A .bin looked at only for the DS (no "bios" in its name, not the Game Boy Advance BIOS's size):
+    // a DS BIOS half or firmware, or no ROM at all.
+    auto ds_only = [&](const std::string& n, uint64_t size) {
+        return extension(n) == ".bin" && !candidate_name(n) && size != kGbaBiosSize && !(bios && bios->size != 0 && size == bios->size);
+    };
     auto as_firmware = [&](RomEntry& out, const std::vector<uint8_t>& b, const std::string& inner) {
         if (!ds_firmware_size(b.size()) || !ds_firmware_header(b.data(), b.size())) return false;
         out.ds_file = "firmware";
@@ -461,6 +466,21 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         return false;
     };
     const bool zip = lower(path_utf8(file.extension())) == ".zip";
+    if (!zip && ds_only(name, e.size)) {
+        if (ds && e.size <= (512u << 10)) {
+            bool ok = false;
+            const std::vector<uint8_t> bytes = platform::read_bytes(file, &ok);
+            if (ok && bytes.size() == e.size) {
+                if (const std::string half = ds_bios_half(bytes); !half.empty()) {
+                    e.ds_file = half;
+                    return e;
+                }
+                if (firmware_named(name, e.size) && as_firmware(e, bytes, {})) return e;
+            }
+        }
+        e.not_rom = true;
+        return e;
+    }
     if (!zip) {
         if (e.size > kMaxRomFile) {
             e.problem = "too big";
@@ -553,11 +573,24 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
             too_big = true;
             continue;
         }
-        if (!known_size(z.size)) {
-            if (firmware_named(ln, z.size)) {
-                std::vector<uint8_t> fw;
-                if (platform::zip_read_entry(file, z, kMaxRomFile, &fw, nullptr, cancel) && as_firmware(e, fw, z.name)) return e;
+        if (ds_only(ln, z.size)) {
+            // Looked into only for the DS: a half or a firmware, else skipped as before.
+            std::vector<uint8_t> b;
+            if (ds && z.size <= (512u << 10) && platform::zip_read_entry(file, z, kMaxRomFile, &b, nullptr, cancel)) {
+                if (const std::string half = ds_bios_half(b); !half.empty()) {
+                    e.ds_file = half;
+                    e.inner = z.name;
+                    e.like.clear();
+                    e.like_detail.clear();
+                    e.not_game.clear();
+                    e.not_game_label.clear();
+                    return e;
+                }
+                if (firmware_named(ln, z.size) && as_firmware(e, b, z.name)) return e;
             }
+            continue;
+        }
+        if (!known_size(z.size)) {
             // No dump of that size: its header only, for a hint.
             std::vector<uint8_t> head;
             if (platform::zip_read_head(file, z, kHeadBytes, &head, nullptr)) {
@@ -667,23 +700,35 @@ DsSystemFiles ds_system_files(const fs::path& folder, const std::vector<RomEntry
     return out;
 }
 
+void remove_ds_files(const fs::path& system_dir) {
+    std::error_code ec;
+    for (const char* name : {kDsBios7File, kDsBios9File, kDsFirmwareFile}) fs::remove(system_dir / name, ec);
+}
+
 DsPlaced place_ds_files(const DsSystemFiles& files, const fs::path& system_dir) {
     DsPlaced out;
-    if (!files.native()) return out;
+    if (!files.native()) {
+        remove_ds_files(system_dir);
+        return out;
+    }
     std::error_code ec;
     fs::create_directories(system_dir, ec);
-    auto place = [&](const RomSource& from, const char* name) {
+    auto place = [&](const RomSource& from, const std::string& rel, const char* name) {
         std::vector<uint8_t> bytes;
         std::string err;
         if (!read_rom(from, &bytes, &err) || !platform::write_file_atomic(system_dir / name, bytes.data(), bytes.size(), &err)) {
-            out.why = std::string(name) + ": " + err;
+            // The file by its path in the ROMs folder, not where that folder is.
+            const std::string full = path_utf8(from.file);
+            for (size_t at = err.find(full); !full.empty() && at != std::string::npos; at = err.find(full, at + rel.size()))
+                err.replace(at, full.size(), rel);
+            out.why = std::string(name) + " from " + rel + ": " + err;
             return false;
         }
         return true;
     };
-    out.placed = place(*files.bios7, kDsBios7File) && place(*files.bios9, kDsBios9File) && place(*files.firmware, kDsFirmwareFile);
-    if (!out.placed)
-        for (const char* name : {kDsBios7File, kDsBios9File, kDsFirmwareFile}) fs::remove(system_dir / name, ec);
+    out.placed = place(*files.bios7, files.bios7_path, kDsBios7File) && place(*files.bios9, files.bios9_path, kDsBios9File) &&
+                 place(*files.firmware, files.firmware_path, kDsFirmwareFile);
+    if (!out.placed) remove_ds_files(system_dir);
     return out;
 }
 

@@ -299,9 +299,15 @@ const HostApp::BiosLook& HostApp::gba_bios_look() const {
 
 std::optional<app::RomSource> HostApp::gba_bios_source() const { return gba_bios_look().source; }
 
-app::DsSystemFiles HostApp::ds_system_files() const {
-    if (m_rv.folder.empty()) return {};
-    return app::ds_system_files(path_from_utf8(m_rv.folder), m_rv.files, m_ds_bios, m_rv.missing);
+const app::DsSystemFiles& HostApp::ds_system_files() const {
+    // Chosen again only when the ROMs folder's view changes (Settings asks every frame).
+    const std::string key = m_rv.folder + "|" + std::to_string(m_rv.revision) + "|" + (m_rv.missing ? "1" : "0");
+    if (key != m_ds_files_key) {
+        m_ds_files_key = key;
+        m_ds_files = m_rv.folder.empty() ? app::DsSystemFiles{}
+                                         : app::ds_system_files(path_from_utf8(m_rv.folder), m_rv.files, m_ds_bios, m_rv.missing);
+    }
+    return m_ds_files;
 }
 
 void HostApp::choose_gba_bios() {

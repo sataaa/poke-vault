@@ -105,6 +105,13 @@ std::string retroarch_cfg(const RetroArchSession& s);
 Settings core_option_settings(const RetroArchSession& s);
 std::string core_options_cfg(const RetroArchSession& s);
 
+// The value of `key` in a config RetroArch wrote (key = "value"); empty when it is not there.
+std::string config_value(const std::string& text, const std::string& key);
+// A DS session's core options as RetroArch wrote them back at its end: the BIOS and firmware
+// options that did not keep the value the session set (each "key: wanted, got"). A value the core
+// does not offer comes back as its default, so the player's own files were not used then.
+std::vector<std::string> ds_option_mismatches(const std::string& written_back, bool own_system);
+
 // Settings' volume (0..100) as RetroArch's gain in dB.
 std::string audio_volume_db(int percent);
 // RetroArch's name of a Windows key, "nul" when it has none.
