@@ -149,7 +149,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
             const ScopedRenderStates2D rs{SamplerState::ClampNearest};
             h.gba_placeholder.resized(scr.w, scr.h).draw(scr.pos);
         }
-        if (place.label) text_center(tr(Str::GbaPortName), std::max(12.0, 11 * k / g_ui.u), Vec2{place.label_x + tv_off.x, place.label_y}, ColorF{0, 0.55});
+        if (place.label) text_center(tr(Str::GbaPortName), std::max(12.0, 11 * k / g_ui.u), Vec2{place.label_x + tv_off.x, place.label_y}, t.ink_muted);
         h.gba_screen = scr;
         gba_body = body; // with its label above it
         if (place.label) gba_body = RectF{body.x, std::min(body.y, place.label_y - 14 * k), body.w, body.y + body.h - std::min(body.y, place.label_y - 14 * k)};
