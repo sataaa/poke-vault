@@ -185,6 +185,31 @@ inline void test_by_console_and_totals() {
     const cd::Totals t = cd::totals(games);
     CHECK(t.hardcore_points == 5 + 10 + 15 && t.softcore_points == 5 && t.unlocked == 4);
     CHECK(t.beaten == 1 && t.completed == 0 && t.mastered == 0 && t.with_set == 3 && t.started == 2);
+    CHECK(t.subset_total == 0 && t.subset_unlocked == 0 && t.subset_points == 0);
+    // A bonus subset beside Gold's set (three unlocked, one in hardcore): its own line only; the games'
+    // counts, points, ribbons and consoles stay as they were.
+    cv::Subset bonus;
+    bonus.set_id = 70;
+    bonus.game_id = 9900;
+    bonus.title = "Bonus Run";
+    bonus.type = "bonus";
+    for (int i = 0; i < 4; i++) {
+        cv::Achievement a = held[1].achievements[0];
+        a.id = 9100 + (uint32_t)i;
+        a.points = 10;
+        a.unlocked = i < 3;
+        a.hardcore = i == 0;
+        bonus.achievements.push_back(a);
+    }
+    held[1].subsets.push_back(bonus);
+    held[1].subsets_known = true;
+    const cd::Totals ts = cd::totals(games);
+    CHECK(ts.hardcore_points == t.hardcore_points && ts.softcore_points == t.softcore_points && ts.unlocked == t.unlocked);
+    CHECK(ts.beaten == t.beaten && ts.completed == t.completed && ts.mastered == t.mastered && ts.with_set == t.with_set &&
+          ts.started == t.started);
+    CHECK(ts.subset_total == 4 && ts.subset_unlocked == 3 && ts.subset_points == 30);
+    const auto cs = cd::by_console(games, {"gb", "gbc", "gba", "n64", "gc"});
+    CHECK(cs[1].shelf == "gbc" && cs[1].got == c[1].got && cs[1].total == c[1].total);
 }
 
 inline void test_stars() {
@@ -305,8 +330,12 @@ inline void test_asks() {
     cv::GameProgress held = game("red");
     held.md5 = "m";
     held.set_fetched = "2026-12-17";
+    cv::GameAsk old{"red", "m"};
+    CHECK(cd::ask_for(old, &held, "2026-12-17", false) && old.set.empty()); // kept before subsets were read: the set again
+    held.subsets_known = true;
+    held.subsets.push_back({70, 9001, "Bonus", "bonus", {}});
     cv::GameAsk a{"red", "m"};
-    CHECK(cd::ask_for(a, &held, "2026-12-17", false) && a.set.size() == 6 && a.ra_id == 100);
+    CHECK(cd::ask_for(a, &held, "2026-12-17", false) && a.set.size() == 6 && a.ra_id == 100 && a.subsets.size() == 1);
     cv::GameAsk b{"red", "m"};
     CHECK(cd::ask_for(b, &held, "2026-12-18", false) && b.set.empty()); // read yesterday: the set again
     cv::GameAsk c{"red", "m"};

@@ -49,6 +49,8 @@ struct Entry {
     int index = -1;    // -1: a header
     std::string group; // a header's key: "today", "yesterday", "day:2026-12-14", "nodate",
                        // "type:progression", "type:win_condition", "type:missable", "type:"
+                       // (the panel adds "subset", "empty" and "choose" for the subsets' sections)
+    int set = 0;       // 0: the game's own set; k: its k-th subset (the panel's subsets' sections)
 };
 // `today`: the local day, "2026-12-17"; `d`: the game's times known in this run. Newest first (only
 // with the service's times, else Set order) groups by the unlock's day (Today, Yesterday, each

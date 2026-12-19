@@ -63,4 +63,6 @@
     X(dpad, dpad, 0x3A2A31FFu) \
     X(startSelect, start_select, 0x776670FFu) \
     X(linkPort, link_port, 0x776670FFu) \
-    X(linkCable, link_cable, 0x6E56CFFFu)
+    X(linkCable, link_cable, 0x6E56CFFFu) \
+    X(subsetTag, subset_tag, 0xE5B000FFu) \
+    X(subsetTagInk, subset_tag_ink, 0x1A1A1AFFu)

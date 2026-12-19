@@ -2,7 +2,7 @@
 //
 //   PokeVault.exe [--data-dir DIR] [--play <gameId>[,<gameId>...]] [--link <gameA>,<gameB>]
 //                 [--pak <saveId>] [--runtime-dir DIR]
-//                 [--open setup-runtime|setup-firewall|setup-firewall-continue|game-runtime|settings|saves
+//                 [--open setup-runtime|setup-achievements|setup-firewall|setup-firewall-continue|game-runtime|settings|saves
 //                         |achievements|sign-in|achievement-list]
 //                 [--firewall-stub ok|missing|stale,accept|decline|refuse] [--ui-step S [--ui-freeze T]]
 //                 [--roms-dir DIR] [--mute] [--turn-off-at S] [--unplug-at S] [--test-pads] [--relay-trace]

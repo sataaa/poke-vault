@@ -581,6 +581,8 @@ void HostApp::draw_trainer_card(double scale) {
         line(format_str(tr(Str::TcUnlocked), {grouped(tot.unlocked)}), ink);
         line(format_str(tr(Str::TcStartedGames), {Format(tot.started), Format(tot.with_set)}), ink);
         line(format_str(tr(Str::TcBeatenMastered), {Format(tot.beaten), Format(tot.mastered)}), ink);
+        if (tot.subset_total > 0) // the subsets apart, in a line of their own
+            line(format_str(tr(Str::TcSubsetsLine), {grouped(tot.subset_unlocked), grouped(tot.subset_total), grouped(tot.subset_points)}), muted);
         sy = std::max(cardf.y + cardf.h, ly + px(10)) + px(18);
     }
     // By console: one bar each.
@@ -1060,10 +1062,10 @@ void HostApp::draw_trainer_card(double scale) {
         for (const auto& c : consoles) cons += " " + c.shelf + " " + std::to_string(c.percent()) + "%";
         snprintf(b, sizeof b,
                  "%s, %zu row(s), %s%s%s, stars %d (%s), hardcore %u pts, softcore %u pts, site total %s, unlocked %d, started %d of %d, "
-                 "beaten %d, mastered %d, by console%s, card %.0fx%.0f, side %.0f, badges %.0f px, rows %.0f px, %s, %s, %s",
+                 "beaten %d, mastered %d, subsets %d of %d, by console%s, card %.0fx%.0f, side %.0f, badges %.0f px, rows %.0f px, %s, %s, %s",
                  card::section_id(m_tc_section), stops.size(), state_said.c_str(), pill_said.empty() ? "" : ", ", pill_said.c_str(),
                  stars.count, card::tier_name(tier), tot.hardcore_points, tot.softcore_points, m_ra->score >= 0 ? "shown" : "none", tot.unlocked,
-                 tot.started, tot.with_set, tot.beaten, tot.mastered, cons.c_str(), cr.w, cr.h, L.side_w, L.badge, L.row, L.two_columns ? "two columns" : "one column",
+                 tot.started, tot.with_set, tot.beaten, tot.mastered, tot.subset_unlocked, tot.subset_total, cons.c_str(), cr.w, cr.h, L.side_w, L.badge, L.row, L.two_columns ? "two columns" : "one column",
                  chips_squeezed ? "chips share the row" : "chips at their size", side_max > 0 ? "side column scrolls" : "side column fits");
         std::string said = b;
         {

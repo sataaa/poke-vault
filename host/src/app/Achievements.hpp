@@ -85,6 +85,15 @@ std::optional<Account> load_account(const fs::path& file, std::string* err);
 // Overwrites the file, then removes it. True when no file is left.
 bool forget_account(const fs::path& file, std::string* err);
 
+// RetroAchievements' pages the app opens in the browser (never asked by the app itself): the account's
+// settings, where subsets are turned on or off for every game, and a game's page, whose Subset
+// Configuration button picks them for that game (by the game's own id, never a subset's).
+inline constexpr const char* kSettingsPageUrl = "https://retroachievements.org/settings";
+std::string game_page_url(uint32_t ra_id);
+// The note after a sign-in in the app that subsets load with the game: once (`shown` is kept in the
+// config), and only for a sign-in that worked.
+bool subsets_note_due(bool signed_in, bool shown);
+
 // Whether a session gets the account: never in an unattended (muted) run.
 bool session_gets_account(bool signed_in, bool muted);
 

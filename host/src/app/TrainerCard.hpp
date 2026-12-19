@@ -106,6 +106,9 @@ struct Totals {
     uint32_t hardcore_points = 0, softcore_points = 0; // unlocked in hardcore; unlocked only in softcore
     int unlocked = 0, beaten = 0, completed = 0, mastered = 0; // beaten: beaten or more, by the ribbon now
     int with_set = 0, started = 0;
+    // The subsets loaded with the games, apart from everything above (never in the games' counts).
+    int subset_unlocked = 0, subset_total = 0;
+    uint32_t subset_points = 0; // unlocked, either mode
 };
 Totals totals(const std::vector<Owned>& games);
 

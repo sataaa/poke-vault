@@ -321,6 +321,10 @@ SignInMark sign_in_mark(bool signed_in, bool refused, bool signing_out) {
     return refused ? SignInMark::Refused : SignInMark::SignedIn;
 }
 
+std::string game_page_url(uint32_t ra_id) { return "https://retroachievements.org/game/" + std::to_string(ra_id); }
+
+bool subsets_note_due(bool signed_in, bool shown) { return signed_in && !shown; }
+
 bool session_gets_account(bool signed_in, bool muted) { return signed_in && !muted; }
 
 bool config_achievements_on(const std::string& cfg) {

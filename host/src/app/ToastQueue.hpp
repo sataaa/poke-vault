@@ -41,6 +41,8 @@ struct Toast {
     std::string badge_url;         // an unlock: where its badge's picture comes from ("" none)
     bool summary = false;          // the unlocks held in fullscreen, summed up: a press opens the panel
     bool kept = false;             // shown thin in a fullscreen margin: a copy waits for the stage
+    // An unlock in a subset of the game: the tag it shows (its kind's word and the subset's name; "" none).
+    std::string subset_kind, subset_name;
 };
 
 constexpr int kMaxShown = 2;

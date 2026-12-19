@@ -4,6 +4,7 @@
 
 #include <chrono>
 
+#include "../app/Onboarding.hpp"
 #include "../app/PageLayout.hpp"
 
 #include "../app/Catalogue.hpp"
@@ -377,9 +378,8 @@ void HostApp::init() {
     const bool have_profile = app::load_config(m_paths.config(), &m_cfg, &err);
     if (!err.empty()) PV_LOG("%s (defaults used)", err.c_str());
     // A profile that has not been through the setup steps yet starts at the game runtime step.
-    const bool open_firewall = have_profile && m_opts.open.rfind("setup-firewall", 0) == 0;
-    m_onboarding = !have_profile || !m_cfg.setup_done || m_opts.open == "setup-runtime" || open_firewall;
-    m_onboard_step = open_firewall ? 3 : have_profile ? 1 : 0;
+    m_onboarding = !have_profile || !m_cfg.setup_done || (have_profile && app::onboard::opens_setup(m_opts.open));
+    m_onboard_step = app::onboard::start_step(have_profile, m_opts.open);
     m_fw_press_continue = m_opts.open == "setup-firewall-continue";
     if (have_profile) m_name_input = u8(m_cfg.profile_name);
     init_runtime();
@@ -753,6 +753,7 @@ void HostApp::run_frame() {
         draw_onboarding();
         lay_out_toasts();
         draw_toast();
+        if (m_modal == Modal::SignIn) draw_modal(); // the achievements step's sign-in card
         draw_tooltips();
         return;
     }
@@ -1327,13 +1328,15 @@ void HostApp::run_then_open(bool setup) {
                     }
         }
         else if (w.rfind("lock-", 0) == 0) {
-            // badges-lock-<id>: that achievement of the shown game locked again, for a moment a check needs.
+            // badges-lock-<id>[-for-<game>]: that achievement of the shown game (or that one) locked again, for a moment a check needs.
             const uint32_t id = (uint32_t)std::strtoul(w.c_str() + 5, nullptr, 10);
-            const int gi = bc_target();
+            int gi = bc_target();
+            if (const size_t f = w.find("-for-"); f != std::string::npos)
+                for (int i = 0; i < (int)m_games.size(); i++)
+                    if (m_games[i].game.id == w.substr(f + 5)) gi = i;
             for (auto& g : m_rp)
                 if (gi >= 0 && g.game == m_games[gi].game.id)
-                    for (auto& a : g.achievements)
-                        if (a.id == id) a.unlocked = a.hardcore = a.pending = false;
+                    if (app::cheevos::Achievement* a = app::cheevos::find_achievement(g, id)) a->unlocked = a->hardcore = a->pending = false;
         }
         else if (w.rfind("unlock-", 0) == 0) {
             // badges-unlock-<id>-soft|hard[-for-<game>]: an unlock as a game's log reports it, for the
@@ -1354,9 +1357,17 @@ void HostApp::run_then_open(bool setup) {
             if (gi >= 0)
                 for (const auto& g : m_rp)
                     if (g.game == m_games[gi].game.id)
-                        for (const auto& a : g.achievements)
-                            if (a.id == u.id) u.title = a.title;
+                        if (const app::cheevos::Achievement* a = app::cheevos::find_achievement(g, u.id)) u.title = a->title;
             if (gi >= 0) note_unlock(m_games[gi].game.id, gi, u);
+        }
+        else if (w == "scroll-subsets") m_bc_scroll_subsets = true; // the list from its first subset's header
+        else if (w.rfind("sub-show-", 0) == 0) {
+            // badges-sub-show-all|missing|unlocked: the shown game's first subset's own Show.
+            const int gi = bc_target();
+            for (const auto& g : m_rp)
+                if (gi >= 0 && g.game == m_games[gi].game.id && !g.subsets.empty())
+                    m_bc_sub_show[g.subsets[0].set_id] = w == "sub-show-missing" ? app::badges::Show::Missing
+                                                         : w == "sub-show-unlocked" ? app::badges::Show::Unlocked : app::badges::Show::All;
         }
         else if (w.rfind("session-", 0) == 0) {
             // badges-session-<game>-<service id>: as if that running game's RetroArch said it started its
@@ -1882,10 +1893,28 @@ void HostApp::open_error(const std::string& game_id, const app::SessionOutcome& 
     g_ui.play(Sfx::Prompt); // every dialog opens with the soft prompt tone
 }
 
+void HostApp::open_ra_page(const std::string& url, const char* why) {
+    g_ui.play(Sfx::Tick);
+    // Subsets chosen there change the set lists: the next panel or Trainer Card ask reads them again.
+    if (const auto ra_id = app::cheevos::sets_changed_by(url)) {
+        const int n = app::cheevos::forget_set_day(m_rp, *ra_id);
+        for (const app::cheevos::GameProgress& g : m_rp)
+            if (*ra_id == 0 || g.ra_id == *ra_id) m_rp_asked_at.erase(g.game);
+        PV_LOG("set lists to read again at the next ask: %d (%s)", n, *ra_id == 0 ? "every game" : "that game");
+    }
+    if (m_opts.mute) { // a check never opens a browser
+        PV_LOG("RetroAchievements page not opened (a muted run): %s, from %s", url.c_str(), why);
+        return;
+    }
+    PV_LOG("RetroAchievements page opened in the browser: %s, from %s", url.c_str(), why);
+    System::LaunchBrowser(u8(url));
+}
+
 void HostApp::open_notice(const String& kicker, const String& title, const String& body) {
     m_note_kicker = kicker;
     m_note_title = title;
     m_note_body = body;
+    m_note_link.clear();
     m_modal = Modal::Notice;
     m_modal_t = 0;
     m_modal_focus = 0;
@@ -3625,6 +3654,20 @@ void HostApp::draw_modal() {
         s3d::RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
         const RectF body = card_with_header(card, m_note_kicker, m_note_title, t.accent);
         text_box(m_note_body, 24, RectF{body.x + px(40), body.y + px(28), body.w - px(80), px(230)}, t.ink);
+        if (!m_note_link.empty()) {
+            // A page to open: Got it, or the page in the browser (the note goes either way).
+            using A = app::nav::FooterAnswer;
+            const A answer = dialog_footer(card, {m_note_ok_label, m_note_link_label, ButtonKind::Primary, 160, 160});
+            if (answer == A::Confirm) {
+                const std::string link = m_note_link;
+                m_modal = Modal::None;
+                open_ra_page(link, "the subsets note");
+            } else if (answer == A::Cancel) {
+                m_modal = Modal::None;
+                PV_LOG("subsets note: %s", m_note_ok_label.toUTF8().c_str());
+            }
+            return;
+        }
         const String ok = tr(Str::Ok);
         const double ow = std::max(pill_width(ok, 24, 40), px(160));
         bool ok_hit = pill_button(RectF{card.x + card.w - px(40) - ow, card.y + card.h - px(32 + 68), ow, px(68)}, ok,
@@ -3698,6 +3741,8 @@ MomentToast moment_words(const app::toast::Toast& t) {
     m.message2 = Unicode::FromUTF8(t.message2);
     m.detail2 = Unicode::FromUTF8(t.detail2);
     m.description = Unicode::FromUTF8(t.description);
+    m.tag_kind = Unicode::FromUTF8(t.subset_kind);
+    m.tag_name = Unicode::FromUTF8(t.subset_name);
     m.to = t.total > 0 ? (double)t.of / t.total : 0;
     m.from = t.total > 0 ? (double)std::max(0, t.of - 1) / t.total : 0;
     m.pin = t.moment == (int)app::moments::Moment::Beaten;

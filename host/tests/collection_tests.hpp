@@ -163,7 +163,7 @@ inline void test_shipped_themes() {
     CHECK(ultra.builtin && ultra.name == "Ultra Ball" && ultra.dark && ultra.mark == app::themes::Mark::UltraBall && ultra.defaulted == 0);
     CHECK(ultra.colour("bg") == 0x121114FFu && ultra.colour("accent") == 0xF5C518FFu && ultra.colour("tabUnderline") == 0x00000000u);
     CHECK(poke.colour("tabUnderline") == poke.colour("accent") && poke.colour("texture") == 0x8C28500Du);
-    CHECK(app::themes::roles().size() == 60 && app::themes::role_index("linkCable") == 59 && app::themes::role_index("nope") == -1);
+    CHECK(app::themes::roles().size() == 62 && app::themes::role_index("linkCable") == 59 && app::themes::role_index("subsetTagInk") == 61 && app::themes::role_index("nope") == -1);
 }
 
 // Every colour of the two themes that ship, as their files hold them (a change to a shipped colour
@@ -185,6 +185,7 @@ inline void test_shipped_theme_colours() {
         {"console", "#4A4450"}, {"controller", "#5B5360"}, {"tvBody", "#3A2A31"}, {"tvScreen", "#1E2440"},
         {"lens", "#2B1F26"}, {"powerLed", "#2FB06E"}, {"dexBody", "#E3101E"}, {"dexLens", "#3D7BFF"},
         {"dpad", "#3A2A31"}, {"startSelect", "#776670"}, {"linkPort", "#776670"}, {"linkCable", "#6E56CF"},
+        {"subsetTag", "#E5B000"}, {"subsetTagInk", "#1A1A1A"},
     };
     static const std::pair<const char*, const char*> kUltraBall[] = {
         {"bg", "#121114"}, {"texture", "#F5C51808"}, {"surface", "#1D1C21"}, {"surfaceAlt", "#26252B"},
@@ -202,15 +203,16 @@ inline void test_shipped_theme_colours() {
         {"console", "#6B6873"}, {"controller", "#6B6873"}, {"tvBody", "#6B6873"}, {"tvScreen", "#14182B"},
         {"lens", "#0A0A0B"}, {"powerLed", "#3DD68C"}, {"dexBody", "#6B6873"}, {"dexLens", "#F5C518"},
         {"dpad", "#C9C5BC"}, {"startSelect", "#A8A49A"}, {"linkPort", "#A8A49A"}, {"linkCable", "#9D8CFF"},
+        {"subsetTag", "#CC9900"}, {"subsetTagInk", "#1A1A1A"},
     };
-    CHECK(std::size(kPokeBall) == 60 && std::size(kUltraBall) == 60);
+    CHECK(std::size(kPokeBall) == 62 && std::size(kUltraBall) == 62);
     for (const auto& [id, golden] : {std::pair{"pokeball", &kPokeBall[0]}, std::pair{"ultraball", &kUltraBall[0]}}) {
         std::string err;
         const app::Json j = app::Json::parse(platform::read_text(shipped_themes_dir() / id / "theme.json"), &err);
         CHECK_MSG(err.empty(), id);
         const auto& members = j["colours"].members();
-        CHECK_MSG(members.size() == 60, id);
-        for (size_t i = 0; i < members.size() && i < 60; i++) {
+        CHECK_MSG(members.size() == 62, id);
+        for (size_t i = 0; i < members.size() && i < 62; i++) {
             CHECK_MSG(members[i].first == golden[i].first && members[i].second.as_string("") == golden[i].second,
                       std::string(id) + " " + golden[i].first);
             // The roles in the order the app reads them, which is the order its drawn colours take.
@@ -234,7 +236,7 @@ inline void test_theme_files_checked() {
     // Whole, with a few colours: the rest from the default.
     CHECK(parse_theme("mine", theme_text("Mine", {{"accent", "#225588"}, {"band", "#101820"}}, "\"mark\":\"disc\",\"dark\":false"), &t, &err));
     CHECK(t.id == "mine" && t.name == "Mine" && t.mark == app::themes::Mark::Disc && t.colour("accent") == 0x225588FFu);
-    CHECK(t.defaulted == 58 && t.colour("ink") == app::themes::fallback().colour("ink"));
+    CHECK(t.defaulted == 60 && t.colour("ink") == app::themes::fallback().colour("ink"));
     CHECK(parse_theme("a_b-9", theme_text("  ドット  ", {}), &t, &err) && t.name == "ドット" && t.mark == app::themes::Mark::Disc);
     // Refused, each with its reason.
     struct Bad {

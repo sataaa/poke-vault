@@ -4,6 +4,7 @@
 // when the card goes, by any way); no line written to the log names the password, the token or
 // the account.
 #include "../app/BadgeCase.hpp"
+#include "../app/Onboarding.hpp"
 #include "../app/UnlockMoments.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
@@ -76,6 +77,7 @@ void HostApp::open_sign_in() {
     m_ra_field = m_ra_user.isEmpty() ? 0 : 1;
     m_ra_show = false;
     m_ra_line.clear();
+    m_onb_ra_line.clear(); // a new try: the achievements step's old error goes
     PV_LOG("RetroAchievements: sign-in card opened");
 }
 
@@ -256,6 +258,24 @@ void HostApp::poll_achievements() {
             show_toast(tr(Str::RaSignedIn).replaced(U"{}", u8(m_ra->user)), true);
             g_ui.play(Sfx::Chime);
             m_rt_focus = kRaSignOut;
+            m_onb_ra_line.clear();
+            if (m_onboarding) {
+                // On the first run's achievements step the note shows in the step itself (no dialog over it).
+                if (!m_cfg.subsets_note_shown) {
+                    m_cfg.subsets_note_shown = true;
+                    save_config();
+                    PV_LOG("subsets note shown (once, on the achievements step)");
+                }
+            } else if (app::cheevos::subsets_note_due(true, m_cfg.subsets_note_shown)) {
+                // Once: subsets load with the game, and where to choose them.
+                m_cfg.subsets_note_shown = true;
+                save_config();
+                open_notice(tr(Str::RaSubsetsNoteKicker), tr(Str::RaSubsetsNoteTitle), tr(Str::RaSubsetsNote));
+                m_note_link = app::cheevos::kSettingsPageUrl;
+                m_note_link_label = tr(Str::RaSubsetsOpen);
+                m_note_ok_label = tr(Str::RaSubsetsGotIt);
+                PV_LOG("subsets note shown (once, after the sign-in)");
+            }
             return;
         }
     }
@@ -268,6 +288,7 @@ void HostApp::poll_achievements() {
     case LoginResult::Cancelled: m_ra_line.clear(); break;
     default: m_ra_line = tr(Str::RaErrServer); break;
     }
+    if (m_onboarding) m_onb_ra_line = m_ra_line; // the step keeps it once the card is closed
     // The name stays for another try; the password is typed again.
     wipe(m_ra_pass);
     m_ra_field = 1;
@@ -359,6 +380,12 @@ double HostApp::draw_achievements_pane(double x0, double y, double cw, std::vect
         button(r.x + r.w - px(24), r, tr(Str::SetOpen), kRaList, m_ra.has_value());
         y += row_h + gap;
     }
+    // Subsets: RetroArch loads the bonus sets the account has on; they are chosen on the site.
+    {
+        const RectF r = row(tr(Str::RaSubsetsRow));
+        button(r.x + r.w - px(24), r, tr(Str::RaSubsetsOpen), kRaSubsets, true);
+        y += row_h + gap;
+    }
     return y;
 }
 
@@ -367,6 +394,7 @@ void HostApp::achievements_page_press(int id) {
     case kRaSignIn: open_sign_in(); break;
     case kRaSignOut: sign_out(); break;
     case kRaList: open_trainer_card("Settings", RectF{}); break;
+    case kRaSubsets: open_ra_page(app::cheevos::kSettingsPageUrl, "Settings"); return;
     case kRaShelf:
         m_cfg.achievements_on_shelf = !m_cfg.achievements_on_shelf;
         save_config();
@@ -488,7 +516,7 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     // or more games run (asked as the unlock comes in). No points and no mode: the badge's silver or
     // gold frame says the mode.
     const String detail = m_hh.size() >= 2 ? title : String();
-    std::string badge, badge_url, description;
+    std::string badge, badge_url, description, subset_kind, subset_name;
     int of = 0, total = 0;
     app::badges::Ribbon after = app::badges::Ribbon::None;
     for (const auto& g : m_rp)
@@ -496,13 +524,20 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
             of = g.unlocked();
             total = (int)g.achievements.size();
             after = app::badges::ribbon_of(g);
-            for (const auto& a : g.achievements)
-                if (a.id == u.id) {
-                    badge = a.badge;
-                    badge_url = app::badges::badge_url(a, m_opts.mute && !m_opts.achievements_server.empty());
-                    description = a.description;
-                }
+            if (const app::cheevos::Achievement* a = app::cheevos::find_achievement(g, u.id)) {
+                badge = a->badge;
+                badge_url = app::badges::badge_url(*a, m_opts.mute && !m_opts.achievements_server.empty());
+                description = a->description;
+            }
+            // An unlock of a subset: its tag on the toast, and the subset's own count on the bar (never the game's).
+            if (const app::cheevos::Subset* sub = app::cheevos::subset_of(g, u.id)) {
+                subset_kind = tr(subset_kind_str(sub->type)).toUTF8();
+                subset_name = sub->title;
+                of = sub->unlocked();
+                total = (int)sub->achievements.size();
+            }
         }
+    // A subset's unlock never celebrates the game: the game's ribbon does not move by it.
     const mo::Moment moment = mo::moment_of(before, u.hardcore, after);
     // A game beaten, completed or mastered: its mark lands on the shelf the next time the Library shows.
     if (moment == mo::Moment::Beaten || moment == mo::Moment::Completed || moment == mo::Moment::Mastered)
@@ -518,6 +553,8 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     tt.moment = (int)moment;
     tt.celebration = mo::celebrates(moment);
     tt.game = game;
+    tt.subset_kind = subset_kind;
+    tt.subset_name = subset_name;
     if (moment == mo::Moment::Upgrade) {
         tt.detail = format_str(tr(Str::BcToastUpgrade), {title}).toUTF8();
         tt.of = tt.total = 0; // the count does not move
@@ -540,8 +577,8 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
         m_bc_slide_from = m_bc_row_y;
         PV_LOG("achievements panel: the row of %u turns over in place (%s)", (unsigned)u.id, m_bc_beside ? "beside the games" : "open");
     }
-    PV_LOG("achievement toast queued: %u (%s%s, %s)", (unsigned)u.id, u.hardcore ? "hardcore" : "softcore", badge.empty() ? "" : ", with its badge",
-           mo::moment_name(moment));
+    PV_LOG("achievement toast queued: %u (%s%s, %s%s%s%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "softcore", badge.empty() ? "" : ", with its badge",
+           mo::moment_name(moment), subset_name.empty() ? "" : ", subset '", subset_name.c_str(), subset_name.empty() ? "" : "'");
     return changed;
 }
 
@@ -690,6 +727,78 @@ void HostApp::poll_session_times() {
         PV_LOG("unlock times: asking for %s (game %u, %s), started in this run", s.game.c_str(), (unsigned)s.ra_id,
                s.hardcore ? "hardcore" : "softcore");
         return;
+    }
+}
+
+// The first run's RetroAchievements step: the pitch, Sign in (the sign-in card, over the step),
+// Create a free account (the site), and Skip for now; once signed in, the account and the subsets
+// note, and Next. Never blocks: Skip is there whatever happened (offline, a wrong password).
+void HostApp::draw_achievements_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave) {
+    namespace ob = app::onboard;
+    const Theme& t = T();
+    const double x = body.x + px(40), w = body.w - px(80);
+    const ob::RaView view = ob::ra_view(m_ra.has_value() && !m_ra_refused, m_ra_job != nullptr, !m_onb_ra_line.isEmpty());
+    text_box(tr(Str::RaStepBody), 24, RectF{x, body.y + px(26), w, px(110)}, t.ink);
+
+    enum { kPrimary = 1, kCreate, kSkip, kSubsets };
+    std::vector<UiButton> buttons;
+    const String primary = ob::ra_primary(view) == ob::RaPrimary::Next ? tr(Str::OnboardNext)
+                           : view == ob::RaView::SigningIn               ? tr(Str::RaPillSigningIn)
+                                                                         : tr(Str::RaSignInButton);
+    const double pw = std::max(pill_width(primary, 24, 40), px(180));
+    const RectF pr{primary_slot.x + primary_slot.w - pw, primary_slot.y, pw, primary_slot.h};
+    m_step_primary_x = pr.x;
+
+    double y = body.y + px(150);
+    if (view == ob::RaView::SignedIn) {
+        // The account: its initial in a circle (as on the Trainer Card) and its name.
+        const String name = u8(m_ra->user);
+        const Vec2 ac{x + px(28), y + px(28)};
+        Circle{ac, px(28)}.draw(t.accent);
+        text_center(name.substr(0, 1).uppercased(), 26, ac, t.accent_ink);
+        text_fit(tr(Str::RaStepSignedIn).replaced(U"{}", name), 26, 16, Vec2{ac.x + px(44), ac.y}, w - px(72), t.ink);
+        // The subsets note, with its button to the account's settings on the site.
+        const RectF box{x, y + px(72), w, px(178)};
+        box.rounded(px(16)).draw(t.surface_alt);
+        text(tr(Str::RaSubsetsNoteTitle), 20, Vec2{box.x + px(20), box.y + px(14)}, t.ink);
+        text_box(tr(Str::RaSubsetsNote), 18, RectF{box.x + px(20), box.y + px(46), box.w - px(40), px(52)}, t.ink_muted);
+        const String open = tr(Str::RaSubsetsOpen) + U" ↗";
+        buttons.push_back({RectF{box.x + px(20), box.y + box.h - px(48 + 16), pill_width(open, 18, 24), px(48)}, open,
+                           ButtonKind::Secondary, true, kSubsets, 18});
+    } else {
+        // The line for "Signing in…" or the last error only when there is one: else the link sits under the pitch.
+        if (view == ob::RaView::SigningIn) text(tr(Str::RaPillSigningIn), 20, Vec2{x, y}, t.ink_muted);
+        else if (view == ob::RaView::Failed) text_box(m_onb_ra_line, 20, RectF{x, y - px(4), w, px(52)}, t.warning_text);
+        else y -= px(56);
+        const String create = tr(Str::RaStepCreate) + U" ↗";
+        // Every button stays usable while a request is out (the card covers the step then), so the focus
+        // never jumps to another one under the card.
+        UiButton link{RectF{x - px(6), y + px(56), text_width(create, 22) + px(12), px(44)}, create, ButtonKind::Secondary, true, kCreate, 22};
+        link.link = true;
+        buttons.push_back(link);
+        const String skip = tr(Str::RaStepSkip);
+        const RectF k{x, y + px(124), pill_width(skip, 20, 26), px(52)};
+        buttons.push_back({k, skip, ButtonKind::Secondary, true, kSkip, 20});
+        text_box(tr(Str::RaStepLater), 18, RectF{x, k.y + k.h + px(10), w, px(56)}, t.ink_muted);
+    }
+    buttons.push_back({pr, primary, ButtonKind::Primary, true, kPrimary, 24}); // a press while signing in does nothing
+    if (m_step_focus == 0) m_step_focus = kPrimary;
+    const int pressed = run_buttons(buttons, m_step_focus, keys);
+    if (pressed == kSubsets) {
+        open_ra_page(app::cheevos::kSettingsPageUrl, "the achievements step's subsets note");
+        return;
+    }
+    const ob::RaPress press = pressed == kCreate ? ob::RaPress::CreateAccount : pressed == kSkip ? ob::RaPress::Skip : ob::RaPress::Primary;
+    if (pressed < 0) return;
+    switch (ob::ra_action(view, press)) {
+    case ob::RaAction::OpenSignIn: open_sign_in(); break;
+    case ob::RaAction::OpenCreatePage: open_ra_page(ob::kCreateAccountUrl, "the achievements step's Create a free account"); break;
+    case ob::RaAction::Leave:
+        PV_LOG("achievements step: %s", view == ob::RaView::SignedIn ? "Next (signed in)" : "skipped for now");
+        if (view != ob::RaView::SignedIn && m_ra_job) clear_sign_in_card(); // a request still out is dropped
+        *leave = true;
+        break;
+    case ob::RaAction::None: break;
     }
 }
 

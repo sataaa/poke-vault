@@ -107,6 +107,10 @@
 //                token only in the request bodies) and shows Red's list at 1280x720; an unlock line written into
 //                the running game's log comes up as a toast clear of every screen and marks the list; Sign out
 //                removes the view's file
+//   setup-ra     the first run's RetroAchievements step against a pretend sign-in service on 127.0.0.1 (never the
+//                real one), both themes at 1280x720, by controller presses: signed out; Sign in with a wrong password,
+//                the card closed with B and the error kept on the step; signed in (the name and the subsets note)
+//                and Next; then a fresh profile: Create a free account (no browser in a muted run) and Skip for now
 //   unlock-moments the unlock toasts' moments from a pretend service on 127.0.0.1 (never the real one), both themes:
 //                the badge turning over at 0, 120, 240 and 360 ms, the light across a hardcore frame, a softcore
 //                unlock earned again in hardcore, the game beaten, several at once on the Library at 1280x720; Red on
@@ -284,7 +288,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|setup-ra|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -352,6 +356,7 @@ public:
             else if (o.what == "n64-interrupt") n64_interrupt();
             else if (o.what == "n64-2") n64_2();
             else if (o.what == "achievements") achievements();
+            else if (o.what == "setup-ra") setup_ra();
             else if (o.what == "badge-case") badge_case();
             else if (o.what == "unlock-moments") unlock_moments();
             else if (o.what == "journey") journey();
@@ -7769,6 +7774,26 @@ private:
             pads ? "pad" : "no test pad");
     }
 
+    // A bonus subset of the pretend services' Red, as the service sends one beside the game's own set
+    // (a made-up name as long as real ones, its own set and game ids): four achievements, the first
+    // two unlocked in the game's own unlock lists (9102 in hardcore), badges served on this PC.
+    static std::string subset_json(uint16_t port) {
+        struct S { int id; const char* title; const char* desc; int points; };
+        const S list[] = {{9101, "Long Grass Stroll", "Walk through every patch of tall grass on Route 1", 5},
+                          {9102, "Gatekeeper's Friend", "Talk to the warden at the Safari Zone gate", 10},
+                          {9103, "No Bike Allowed", "Reach Fuchsia City without riding the Bicycle", 25},
+                          {9104, "Ten Thousand Steps", "Walk ten thousand steps with one Pok\u00e9mon in the party", 10}};
+        std::string out = R"({"AchievementSetId":70,"GameId":9900,"Title":"Safari Zone Long Walk Challenge","Type":"bonus","ImageIconUrl":"","Achievements":[)";
+        for (size_t i = 0; i < std::size(list); i++) {
+            const std::string badge = std::to_string(90001 + i);
+            out += std::string(i ? "," : "") + R"({"ID":)" + std::to_string(list[i].id) + R"(,"MemAddr":"0=1","Title":")" + list[i].title +
+                   R"(","Description":")" + list[i].desc + R"(","Points":)" + std::to_string(list[i].points) +
+                   R"(,"Author":"","Modified":1,"Created":1,"BadgeName":")" + badge + R"(","Flags":3,"Type":null,"Rarity":30.0,"RarityHardcore":15.0,)"
+                   R"("BadgeURL":"http://127.0.0.1:)" + std::to_string(port) + "/Badge/" + badge + R"(.png","BadgeLockedURL":""})";
+        }
+        return out + R"(],"Leaderboards":[]})";
+    }
+
     // --- RetroAchievements: sign-in against a pretend service on 127.0.0.1, never the real one.
     static std::string random_word(const char* prefix) {
         std::random_device rd;
@@ -7905,7 +7930,7 @@ private:
                          a.rarity, a.rarity / 2, (unsigned)port, badge.c_str(), (unsigned)port, badge.c_str());
                 out += b;
             }
-            return out + R"(],"Leaderboards":[]}]})";
+            return out + R"(],"Leaderboards":[]},)" + subset_json(port) + "]}";
         };
 
         // The library from the ROMs folder.
@@ -7980,9 +8005,9 @@ private:
                     return {200, it->second, "image/png"};
                 }
                 if (r.body.rfind("r=unlocks&", 0) == 0)
-                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009]})"
-                                                                         : (version >= 2 ? R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9015]})"
-                                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010]})")};
+                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009,9102]})"
+                                                                         : (version >= 2 ? R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9015,9101,9102]})"
+                                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9101,9102]})")};
                 if (r.body.rfind("r=achievementsets&", 0) == 0) {
                     if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, set_json(version)};
                     return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
@@ -8015,6 +8040,8 @@ private:
                 L",badges-sort-unlocked,mark-sort-unlocked,wait-5,badges-sort-newest,mark-sort-newest,wait-5,badges-sort-points,mark-sort-points,wait-5"
                 L",badges-sort-rarest,mark-sort-rarest,wait-5,badges-sort-type,mark-sort-type,wait-5,badges-sort-set,badges-sort-menu,mark-sort-menu,wait-5"
                 L",badges-sort-set,badges-expand-9005,mark-expanded,wait-5,badges-expand-0"
+                // The bonus subset under the game's own set: its own count, points and Show.
+                L",badges-scroll-subsets,mark-subsets,wait-6,badges-sub-show-missing,badges-scroll-subsets,mark-subsets-missing,wait-5,badges-sub-show-all"
                 L",mark-set-update,wait-4,badges-refresh,mark-set-updated,wait-8"
                 L",badges-close,saves,badges-open,mark-saves,wait-25,badges-close,library"
                 L",play-pokered,wait-4,play-pokeblue,wait-25,badges-open,mark-stage,wait-25,badges-close,mark-stage-tab,wait-8"
@@ -8092,6 +8119,23 @@ private:
                 mark(m, 20);
                 say("  %s: %s", m, panel_line(std::string("--then-open mark-") + m).c_str());
                 require(capture(w, base + "-" + m + "-1280x720"), "empty picture");
+            }
+            // The subset: its own section, counted apart (Red stays 6 of 14), its own Show.
+            mark("subsets", 20);
+            {
+                const std::string line = wait_panel("--then-open mark-subsets", "subset 'Safari Zone Long Walk Challenge'", 6);
+                // Red is 8 of 14 here (the two toasts' unlocks): its subset's two never count with it.
+                check(line.find("pokered 8 of 14 (3 hardcore)") != std::string::npos &&
+                          line.find("subset 'Safari Zone Long Walk Challenge' (bonus) 2 of 4 (1 hardcore), 15 of 50 pts, show all, 4 row(s)") != std::string::npos,
+                      th + ": the bonus subset apart (Red still 8 of 14): " + line);
+                require(capture(w, base + "-subsets-1280x720"), "empty picture");
+            }
+            mark("subsets-missing", 20);
+            {
+                const std::string line = wait_panel("--then-open mark-subsets-missing", "show missing, 2 row(s)", 6);
+                check(line.find("show missing, 2 row(s)") != std::string::npos && line.find("pokered 8 of 14 (3 hardcore), 14 row(s), show all") != std::string::npos,
+                      th + ": the subset's own Show (Missing) leaves the game's list as it is: " + line);
+                require(capture(w, base + "-subsets-missing-1280x720"), "empty picture");
             }
             check(log_since_start().find(", sort set (no dates), ") != std::string::npos && log_since_start().find(", sort newest") == std::string::npos,
                   th + ": Newest first chosen with no times known: kept in set order (greyed)");
@@ -8268,7 +8312,7 @@ private:
                        R"(,"Rarity":40.0,"RarityHardcore":20.0,"BadgeURL":"http://127.0.0.1:)" + std::to_string(port) + "/Badge/" + badge +
                        R"(.png","BadgeLockedURL":""})";
             }
-            return out + R"(],"Leaderboards":[]}]})";
+            return out + R"(],"Leaderboards":[]},)" + subset_json(port) + "]}";
         };
 
         // The library from the ROMs folder.
@@ -8364,8 +8408,8 @@ private:
                     return {200, it->second, "image/png"};
                 }
                 if (r.body.rfind("r=unlocks&", 0) == 0)
-                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009]})"
-                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010]})"};
+                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009,9102]})"
+                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9101,9102]})"};
                 if (r.body.rfind("r=achievementsets&", 0) == 0) {
                     if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, set_json()};
                     return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
@@ -8375,7 +8419,9 @@ private:
             port = server.start();
             require(port != 0, "the pretend service could not listen on 127.0.0.1");
             say("pretend service on 127.0.0.1:%u: the set, the unlocks and the badge pictures (nothing goes to the real service)", (unsigned)port);
-            const std::wstring setup = L" --then-open " + wide(tok) + L",select-pokered,ra-mark-signed,badges-open,mark-look,wait-14,badges-close,wait-2";
+            const std::wstring setup = L" --then-open " + wide(tok) + L",select-pokered,ra-mark-signed,badges-open,mark-look,wait-14,badges-close,wait-2"
+                                       // A bonus subset's unlock on the Library: its tag above the title.
+                                       L",toast-hold-1000,badges-unlock-9103-soft,mark-subset-wide,wait-4,toasts-clear,toast-run";
             const std::wstring library =
                 // The badge turning over, on the Library.
                 L",toast-hold-0,badges-unlock-9004-soft,mark-flip-0,wait-3,toast-hold-120,mark-flip-120,wait-3"
@@ -8404,7 +8450,11 @@ private:
                 L",toasts-clear,toast-run,toast-margin-48,badges-lock-9011,toast-hold-1000,badges-unlock-9011-soft-for-pokered,mark-thin,wait-5"
                 // Back on the stage the whole one stops at 1000 ms of its motion for the picture (an unlock
                 // shows only a few seconds and a busy check desktop may take that long to get there).
-                L",toast-margin-off,key-esc,wait-2,mark-back,wait-3,toast-run,picture-whole,mark-end";
+                L",toast-margin-off,key-esc,wait-2,mark-back,wait-3,toast-run,picture-whole"
+                // A subset's unlocks in Emerald's fullscreen margin, then in the 48 px one (thin: its tag cut to the margin).
+                L",wait-3,menu-2,pick-fullscreen,wait-3,toast-hold-1000,badges-unlock-9104-hard-for-pokered,mark-subset-margin,wait-5,toasts-clear,toast-run"
+                L",toast-margin-48,badges-lock-9103-for-pokered,toast-hold-1000,badges-unlock-9103-soft-for-pokered,mark-subset-thin,wait-5"
+                L",toast-margin-off,toasts-clear,key-esc,wait-2,toast-run,mark-end";
             const std::wstring chain = quick ? setup + boot + L",badges-fill-hard-but-9014,badges-unlock-9014-hard,wait-8,toasts-clear,toast-run" + fullscreen
                                              : setup + library + boot + stage + fullscreen;
             const HWND w = start(L" --mute --achievements-server " + wide(server.url()) + chain);
@@ -8417,6 +8467,16 @@ private:
                 for (const auto at = Clock::now(); seconds_since(at) < 20 && line.find("pokered 6 of 14") == std::string::npos; Sleep(250))
                     line = last_line(log_since_start(), "achievements panel: pokered");
                 check(line.find("pokered 6 of 14") != std::string::npos, th + ": Red's list from the pretend service: " + line);
+            }
+            mark("subset-wide", 30);
+            Sleep(300);
+            {
+                const auto v = toast_lines("badges-unlock-9103-soft");
+                const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
+                check(log_since_start().find("toast queued: 9103 (softcore, with its badge, plain, subset 'Safari Zone Long Walk Challenge')") != std::string::npos &&
+                          l.find("all whole") != std::string::npos && l.find("moment plain") != std::string::npos,
+                      th + ": a subset's unlock on the Library: its tag, words whole, a plain moment: " + l);
+                require(capture(w, base + "-subset-wide-1280x720"), "empty picture");
             }
             if (!quick) {
             // The turn: grey with its padlock, starting to turn, edge on with colour coming round, in colour.
@@ -8543,6 +8603,27 @@ private:
                 check(tab.find("flag +") != std::string::npos, th + ": the tab counts them: " + tab);
                 picture_with_games(w, base + "-fit-back-1280x720");
             }
+            // A subset's unlocks: the tag in the margin's form, then cut to the thin margin.
+            for (const char* m : {"subset-margin", "subset-thin"}) {
+                mark(m, 60);
+                Sleep(800);
+                const std::string from = std::string(m) == "subset-thin" ? "badges-unlock-9103-soft-for-pokered" : "badges-unlock-9104-hard-for-pokered";
+                const auto v = toast_lines(from);
+                const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
+                // The queued line comes just before the step's own line: count it in the whole log (9103 shows twice by now).
+                const bool thin = std::string(m) == "subset-thin";
+                const std::string all = log_since_start();
+                const std::string queued = thin ? "toast queued: 9103 (softcore" : "toast queued: 9104 (hardcore";
+                int tagged = 0;
+                for (size_t at = all.find(queued); at != std::string::npos; at = all.find(queued, at + 1)) {
+                    const size_t eol = all.find('\n', at);
+                    if (all.substr(at, eol == std::string::npos ? std::string::npos : eol - at).find("subset 'Safari Zone Long Walk Challenge'") != std::string::npos) ++tagged;
+                }
+                check(tagged >= (thin ? 2 : 1) && l.find("clear of every screen") != std::string::npos &&
+                          (!thin || l.find("thin form") != std::string::npos),
+                      th + ": " + m + ": the subset's unlock with its tag: " + l);
+                picture_with_games(w, base + "-" + m);
+            }
             mark("end", 30);
             close_normally(w, 60);
             server.stop();
@@ -8550,6 +8631,99 @@ private:
         no_locks_left();
         if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
         say("PASS window unlock-moments");
+    }
+
+    // The first run's RetroAchievements step, by controller presses, signed in only at a pretend service.
+    void setup_ra() {
+        const std::string user = "TesterRA", password = random_word("Pw"), wrong = random_word("Wr"), token = random_word("Tk");
+        fake_account::Server server([&](const fake_account::Request& r) -> fake_account::Answer {
+            if (r.method == "POST" && r.body == app::cheevos::login_form(user, password))
+                return {200, "{\"Success\":true,\"User\":\"" + user + "\",\"Token\":\"" + token + "\",\"Score\":0,\"SoftcoreScore\":0}"};
+            if (r.body.rfind("r=login2&", 0) == 0)
+                return {401, R"({"Success":false,"Error":"Invalid User/Password combination. Please try again","Code":"invalid_credentials"})"};
+            return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
+        });
+        const uint16_t port = server.start();
+        require(port != 0, "the pretend sign-in service could not listen on 127.0.0.1");
+        say("pretend sign-in service on 127.0.0.1:%u (nothing goes to the real service)", (unsigned)port);
+        const std::wstring url = wide(server.url());
+        int failures = 0;
+        auto check = [&](bool ok, const std::string& what) {
+            say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+            if (!ok) failures++;
+        };
+        auto profile = [&](const char* theme) {
+            std::error_code ec;
+            fs::remove_all(paths.root, ec);
+            fs::create_directories(paths.root);
+            std::ofstream(paths.config(), std::ios::binary)
+                << "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":false,\"theme\":\"" << theme
+                << "\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0,\"animations\":false}";
+        };
+        for (const char* theme : {"pokeball", "ultraball"}) {
+            const std::string th = std::string(theme) == "pokeball" ? "light" : "dark";
+            // 1. Signed out; a wrong password (the card closed with B, its line kept); then signed in, and Next.
+            profile(theme);
+            HWND w = start(L" --open setup-achievements --mute --firewall-stub missing,decline --achievements-server " + url + L" --sign-in-user " + wide(user) +
+                           L" --then-open wait-5,pad-1-a,wait-8,pad-1-b,wait-5,pad-1-a,wait-10,pad-1-a");
+            resize_client(w, 1280, 720);
+            Sleep(3000);
+            require(capture(w, "setup-ra-" + th + "-signed-out-1280x720"), "the signed-out picture is empty");
+            check(log_since_start().find("sign-in card opened") == std::string::npos, th + ": the step shows by itself (no card yet)");
+            wait_since_start("RetroAchievements: sign-in card opened", 1, 20);
+            Sleep(400);
+            type_chars(w, wrong + "\r");
+            wait_since_start("RetroAchievements: sign-in failed (1)", 1, 20); // WrongPassword
+            wait_since_start("RetroAchievements: sign-in card closed", 1, 20); // B
+            Sleep(700);
+            require(capture(w, "setup-ra-" + th + "-failed-1280x720"), "the failed picture is empty");
+            check(log_since_start().find("setup steps done") == std::string::npos && log_since_start().find("achievements step:") == std::string::npos,
+                  th + ": a wrong password leaves the step as it was (Skip still there)");
+            wait_since_start("RetroAchievements: sign-in card opened", 2, 20);
+            Sleep(400);
+            type_chars(w, password + "\r");
+            wait_since_start("RetroAchievements: signed in", 1, 20);
+            wait_since_start("subsets note shown (once, on the achievements step)", 1, 10);
+            Sleep(900);
+            require(capture(w, "setup-ra-" + th + "-signed-in-1280x720"), "the signed-in picture is empty");
+            check(log_since_start().find("subsets note shown (once, after the sign-in)") == std::string::npos,
+                  th + ": the subsets note shows in the step, not as a dialog over it");
+            wait_since_start("achievements step: Next (signed in)", 1, 20);
+            auto config_flag = [&](const char* key) {
+                std::string err;
+                return app::Json::parse(text_of(paths.config()), &err)[key].as_bool(false);
+            };
+            for (const auto at = Clock::now(); !config_flag("subsetsNoteShown") && seconds_since(at) < 5;) Sleep(100);
+            check(config_flag("subsetsNoteShown"), th + ": the note counts as shown (config.json)");
+            check(text_of(paths.host_log()).find(password) == std::string::npos && text_of(paths.config()).find(password) == std::string::npos,
+                  th + ": the password is in no log and no config");
+            close_normally(w, 30);
+
+            // 2. A fresh profile: Create a free account (a muted run opens no browser), then Skip for now, by the controller.
+            profile(theme);
+            w = start(L" --open setup-achievements --mute --firewall-stub missing,decline --achievements-server " + url +
+                      L" --then-open wait-5,pad-1-down,pad-1-a,wait-2,pad-1-down,pad-1-a");
+            resize_client(w, 1280, 720);
+            wait_since_start("RetroAchievements page not opened (a muted run): https://retroachievements.org/createaccount.php", 1, 20);
+            wait_since_start("achievements step: skipped for now", 1, 20);
+            Sleep(800);
+            require(capture(w, "setup-ra-" + th + "-skipped-1280x720"), "the picture after Skip is empty");
+            check(log_since_start().find("signing in") == std::string::npos, th + ": Skip for now asks nothing of the service");
+            close_normally(w, 30);
+            {
+                std::string err;
+                check(!app::Json::parse(text_of(paths.config()), &err)["setupDone"].as_bool(true) &&
+                          log_since_start().find("setup steps done") == std::string::npos,
+                      th + ": Skip leads on to the next step (setup not done yet)");
+            }
+        }
+        int sign_ins = 0;
+        for (const auto& r : server.requests()) sign_ins += r.body.rfind("r=login2&", 0) == 0;
+        check(sign_ins == 4, std::to_string(sign_ins) + " sign-in requests to the pretend service (2 in each theme)");
+        server.stop();
+        if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
+        say("PASS window setup-ra: the achievements step signed out, after a wrong password, signed in (name and subsets "
+            "note) and Next; Create a free account and Skip for now by the controller; both themes at 1280x720");
     }
 
     void achievements() {
@@ -8597,7 +8771,8 @@ private:
         const fs::path account = app::cheevos::account_file(paths.root);
 
         // 1. The card: a wrong password, then the right one, typed as keys type them.
-        HWND w = start(L" --open sign-in --mute --achievements-server " + url + L" --sign-in-user " + wide(user));
+        // At 20 s, well after the sign-in: right to the subsets note's Open RetroAchievements, then A (a muted run opens no browser).
+        HWND w = start(L" --open sign-in --mute --achievements-server " + url + L" --sign-in-user " + wide(user) + L" --then-open wait-20,pad-1-right,pad-1-a");
         wait_since_start("RetroAchievements: sign-in card opened", 20);
         resize_client(w, 1280, 720);
         Sleep(800);
@@ -8610,6 +8785,11 @@ private:
         require(!fs::exists(account), "a wrong password left an account file");
         type_chars(w, password + "\r");
         wait_since_start("RetroAchievements: signed in", 20);
+        Sleep(800);
+        // Once, after the sign-in: subsets load with the game, and where to choose them (the note's picture).
+        wait_since_start("subsets note shown (once, after the sign-in)", 10);
+        require(capture(w, "ra-subsets-note-720"), "the subsets note picture is empty");
+        wait_since_start("RetroAchievements page not opened (a muted run): https://retroachievements.org/settings, from the subsets note", 30);
         Sleep(800);
         require(capture(w, "ra-signed-in-720"), "the signed-in picture is empty");
         runtime_page_fits("signed in");
@@ -8630,6 +8810,7 @@ private:
         w = start(L" --open achievement-list --mute --achievements-server " + url);
         wait_since_start("; pokered 2 of 3 (1 hardcore)", 30);
         wait_since_start("; pokeblue no set", 30);
+        require(log_since_start().find("subsets note shown") == std::string::npos, "the subsets note showed again in a later start");
         resize_client(w, 1280, 720);
         Sleep(800);
         require(capture(w, "ra-list-720"), "the Trainer Card picture is empty");
@@ -8769,13 +8950,25 @@ private:
         Sleep(800);
         require(capture(w, "ra-page-signed-in-720"), "the page picture is empty");
         runtime_page_fits("signed in, after a restart");
+        // The start scrubs them first, then clears the leftover session folders (their saves set aside in
+        // quarantine, the config not kept): a config still there must be scrubbed; one gone must have
+        // left the token nowhere in the data folder.
+        int kept = 0;
         for (const char* d : {"pokered-1", "pokeblue-1-20261214-010203"}) {
-            const std::string t = text_of(paths.sessions() / d / "retroarch.cfg");
+            const fs::path cfg = paths.sessions() / d / "retroarch.cfg";
+            if (!fs::exists(cfg)) continue;
+            kept++;
+            const std::string t = text_of(cfg);
             require(t.find(token) == std::string::npos && !app::cheevos::config_holds_account(t), std::string(d) + ": the leftover config still holds the account");
             require(!pv::platform::retroarch::tools_may_attach(t + "network_cmd_port = \"55355\"\r\n", 55355),
                     std::string(d) + ": the tools could drive a session with achievements");
         }
-        say("  both leftover session configs scrubbed at the start; the tools still refuse them");
+        wait_since_start("leftover session folders: ", 20);
+        {
+            const auto hits = files_holding(paths.root, token);
+            require(hits.empty(), "the token is in " + (hits.empty() ? std::string() : hits[0]) + " after the leftovers were cleared");
+        }
+        say("  both leftover session configs scrubbed at the start (%d kept, the rest cleared with their folders); the token is in no file", kept);
         // One left after the start: Sign out takes the account out of it.
         require(log_since_start().find("RetroAchievements: signed out") == std::string::npos, "Sign out came too early for the check");
         fs::create_directories(paths.sessions() / "pokegold-1");
@@ -8892,13 +9085,13 @@ private:
     }
 
     // 1. Setup on a fresh root: the profile name typed in, the game runtime from the offline folder,
-    // the ROMs folder, and the firewall step (pretended: no prompt, no rule changes), each through
-    // its step's own button. The fresh install must be complete and hold the same programs as the
-    // install the games then run from.
+    // the ROMs folder, the achievements step skipped (Skip for now, two presses down from Sign in), and
+    // the firewall step (pretended: no prompt, no rule changes), each through its step's own button.
+    // The fresh install must be complete and hold the same programs as the install the games then run from.
     void journey_setup() {
         const fs::path rt = runtime_dir();
         require(!fs::exists(rt), rt.string() + " is there already: the root is not fresh");
-        const std::wstring steps = L"pad-1-a,runtime-folder,wait-runtime,pad-1-a,pad-1-a,wait-5,pad-1-a,wait-2,pad-1-a,wait-3,pad-1-a";
+        const std::wstring steps = L"pad-1-a,runtime-folder,wait-runtime,pad-1-a,pad-1-a,wait-5,pad-1-a,wait-2,pad-1-down,pad-1-down,pad-1-a,wait-2,pad-1-a,wait-3,pad-1-a";
         const HWND w = start(L" --mute --firewall-stub missing,accept --pick-folder " +
                              quoted(L"runtime=" + o.runtime_from.wstring() + L"|roms=" + o.roms.wstring()) + L" --then-open " + steps + L"@6");
         // The firewall step must be pretended before anything is pressed: a real one would change a rule.
@@ -8908,7 +9101,11 @@ private:
         const auto t0 = Clock::now();
         for (;;) {
             const std::string log = text_of(paths.host_log());
-            if (log.find("setup steps done") != std::string::npos) break;
+            if (log.find("setup steps done") != std::string::npos) {
+                require(log.find("achievements step: skipped for now") != std::string::npos, "the setup went by the achievements step without its Skip");
+                require(log.find("sign-in card opened") == std::string::npos, "a press meant for Skip opened the sign-in card");
+                break;
+            }
             require(log.find("the rest of the list is dropped") == std::string::npos, "the game runtime was not installed: " +
                                                                                            last_line(log, "--then-open wait-runtime"));
             // The press that submits the name must not also press the next step's Download.
@@ -9942,7 +10139,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "script")
+        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "setup-ra" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "script")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];

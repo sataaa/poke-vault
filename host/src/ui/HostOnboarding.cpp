@@ -1,6 +1,7 @@
-// First launch: one card per step (the profile name, the game runtime, the ROMs folder, then
-// the Windows permission for the firewall rule), with step dots,
+// First launch: one card per step (the profile name, the game runtime, the ROMs folder, the
+// RetroAchievements account (optional), then the Windows permission for the firewall rule), with step dots,
 // Back on every step but the first, and the card sliding in the direction of travel.
+#include "../app/Onboarding.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
@@ -9,7 +10,8 @@ namespace pv::ui {
 
 namespace {
 
-constexpr int kSteps = 4; // Name, Game runtime, ROMs folder, Firewall
+using app::onboard::Step;
+constexpr int kSteps = app::onboard::kSteps; // Name, Game runtime, ROMs folder, Achievements, Firewall
 
 } // namespace
 
@@ -37,6 +39,7 @@ void HostApp::draw_onboarding() {
         m_step_focus = 0;
         g_ui.play(Sfx::Tick);
     };
+    const bool card_open = m_modal == Modal::SignIn; // the sign-in card over the achievements step takes the keys
     auto submit_name = [&]() {
         std::string name;
         switch (app::check_profile_name(m_name_input.toUTF8(), &name)) {
@@ -60,11 +63,11 @@ void HostApp::draw_onboarding() {
             return;
         }
     }
-    bool keys = !m_onboard_leaving && m_step_t > 0.05;
+    bool keys = !m_onboard_leaving && m_step_t > 0.05 && !card_open;
     const int step_before = m_onboard_step;
     // Esc is Back; on the first step it does nothing.
     if (keys && nav_back() && m_onboard_step > 0 && TextInput::GetEditingText().isEmpty()) {
-        go_to(m_onboard_step - 1);
+        go_to(app::onboard::back_step(m_onboard_step));
         return;
     }
     if (keys && m_onboard_step == 0) {
@@ -86,16 +89,19 @@ void HostApp::draw_onboarding() {
     const ScopedColorMul2D fade{ColorF{1, in * (1.0 - out) * (1.0 - 0.6 * slide)}};
     const Transformer2D scale{Mat3x2::Scale(0.96 + 0.04 * in, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const String title = m_onboard_step == 0   ? tr(Str::OnboardTitle)
-                         : m_onboard_step == 1 ? tr(Str::RtStepTitle)
-                         : m_onboard_step == 2 ? tr(Str::RomsStepTitle)
-                                               : tr(Str::FwStepTitle);
+    const Step step = app::onboard::step_at(m_onboard_step);
+    const String title = step == Step::Name           ? tr(Str::OnboardTitle)
+                         : step == Step::Runtime      ? tr(Str::RtStepTitle)
+                         : step == Step::Roms         ? tr(Str::RomsStepTitle)
+                         : step == Step::Achievements ? tr(Str::RaStepTitle)
+                                                      : tr(Str::FwStepTitle);
     const RectF body = card_with_header(card, tr(Str::OnboardKicker), title, ball::red);
 
     // Footer: Back on the left; the step dots, "Step n of N" and the primary on the right.
     const RectF primary_slot{card.x + px(40), card.y + card.h - px(32 + 68), card.w - px(80), px(68)};
     bool leave = false;
-    if (m_onboard_step == 0) {
+    g_ui.mouse_consumed = card_open;
+    if (step == Step::Name) {
         const double x = body.x + px(40), w = body.w - px(80);
         text_box(tr(Str::OnboardBody), 26, RectF{x, body.y + px(30), w, px(80)}, t.ink);
         text(tr(Str::OnboardHint), 20, Vec2{x, body.y + px(118)}, t.ink_muted);
@@ -120,12 +126,13 @@ void HostApp::draw_onboarding() {
         m_step_primary_x = nb.x;
         if (pill_button(nb, next, ButtonKind::Primary) && !m_onboard_leaving) submit_name();
     } else {
-        if (m_onboard_step == 1) draw_runtime_step(body, primary_slot, keys, &leave);
-        else if (m_onboard_step == 2) draw_roms_step(body, primary_slot, keys, &leave);
+        if (step == Step::Runtime) draw_runtime_step(body, primary_slot, keys, &leave);
+        else if (step == Step::Roms) draw_roms_step(body, primary_slot, keys, &leave);
+        else if (step == Step::Achievements) draw_achievements_step(body, primary_slot, keys, &leave);
         else draw_firewall_step(body, primary_slot, keys, &leave);
         const String back = tr(Str::OnboardBack);
         const RectF bb{primary_slot.x, primary_slot.center().y - px(26), pill_width(back, 20, 26), px(52)};
-        if (pill_button(bb, back, ButtonKind::Secondary, false, !m_onboard_leaving, 20)) go_to(m_onboard_step - 1);
+        if (pill_button(bb, back, ButtonKind::Secondary, false, !m_onboard_leaving, 20)) go_to(app::onboard::back_step(m_onboard_step));
     }
     // Step dots and their caption, left of the primary.
     const double dot = px(12), gap = px(12);
@@ -136,7 +143,8 @@ void HostApp::draw_onboarding() {
             i <= m_onboard_step ? t.accent : with_alpha(t.ink_muted, 0.30));
     text_right_center(tr(Str::OnboardStepOf).replaced(U"{0}", Format(m_onboard_step + 1)).replaced(U"{1}", Format(kSteps)), 17,
                       Vec2{dx + dots_w, primary_slot.center().y + px(16)}, t.ink_muted);
-    if (leave && m_onboard_step < kSteps - 1) go_to(m_onboard_step + 1);
+    g_ui.mouse_consumed = false;
+    if (leave && app::onboard::next_step(m_onboard_step) >= 0) go_to(app::onboard::next_step(m_onboard_step));
     else if (leave) finish_onboarding();
 }
 

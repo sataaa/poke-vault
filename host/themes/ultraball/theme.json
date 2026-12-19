@@ -63,6 +63,8 @@
     "dpad": "#C9C5BC",
     "startSelect": "#A8A49A",
     "linkPort": "#A8A49A",
-    "linkCable": "#9D8CFF"
+    "linkCable": "#9D8CFF",
+    "subsetTag": "#CC9900",
+    "subsetTagInk": "#1A1A1A"
   }
 }

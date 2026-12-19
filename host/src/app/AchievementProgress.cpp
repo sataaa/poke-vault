@@ -306,6 +306,101 @@ Ribbon ribbon_of(const GameProgress& g) {
     return Ribbon::None;
 }
 
+int Subset::unlocked() const {
+    int n = 0;
+    for (const Achievement& a : achievements) n += a.unlocked ? 1 : 0;
+    return n;
+}
+
+int Subset::unlocked_hardcore() const {
+    int n = 0;
+    for (const Achievement& a : achievements) n += a.hardcore ? 1 : 0;
+    return n;
+}
+
+uint32_t Subset::points() const {
+    uint32_t n = 0;
+    for (const Achievement& a : achievements) n += a.points;
+    return n;
+}
+
+uint32_t Subset::points_unlocked() const {
+    uint32_t n = 0;
+    for (const Achievement& a : achievements) n += a.unlocked ? a.points : 0;
+    return n;
+}
+
+const Subset* subset_of(const GameProgress& g, uint32_t id) {
+    for (const Subset& s : g.subsets)
+        for (const Achievement& a : s.achievements)
+            if (a.id == id) return &s;
+    return nullptr;
+}
+
+Achievement* find_achievement(GameProgress& g, uint32_t id) {
+    for (Achievement& a : g.achievements)
+        if (a.id == id) return &a;
+    for (Subset& s : g.subsets)
+        for (Achievement& a : s.achievements)
+            if (a.id == id) return &a;
+    return nullptr;
+}
+
+const Achievement* find_achievement(const GameProgress& g, uint32_t id) { return find_achievement(const_cast<GameProgress&>(g), id); }
+
+const char* subset_kind_word(const std::string& type) {
+    const std::string t = lower(type);
+    if (t == "bonus") return "Bonus";
+    if (t == "challenge") return "Challenge";
+    if (t == "specialty") return "Specialty";
+    if (t == "exclusive") return "Exclusive";
+    return "Subset";
+}
+
+bool mark_seen(GameProgress& g) {
+    bool changed = false;
+    for (Achievement& a : g.achievements)
+        if (a.is_new) a.is_new = false, changed = true;
+    for (Subset& s : g.subsets)
+        for (Achievement& a : s.achievements)
+            if (a.is_new) a.is_new = false, changed = true;
+    if (g.set_added > 0) g.set_added = 0, changed = true;
+    return changed;
+}
+
+int forget_set_day(std::vector<GameProgress>& held, uint32_t ra_id) {
+    int n = 0;
+    for (GameProgress& g : held)
+        if ((ra_id == 0 || g.ra_id == ra_id) && !g.set_fetched.empty()) g.set_fetched.clear(), n++;
+    return n;
+}
+
+std::optional<uint32_t> sets_changed_by(const std::string& url) {
+    if (url == kSettingsPageUrl) return 0u;
+    const std::string game = "https://retroachievements.org/game/";
+    if (url.rfind(game, 0) != 0 || url.size() == game.size()) return std::nullopt;
+    uint32_t id = 0;
+    for (size_t i = game.size(); i < url.size(); i++) {
+        if (url[i] < '0' || url[i] > '9' || id > 400000000u) return std::nullopt;
+        id = id * 10 + (uint32_t)(url[i] - '0');
+    }
+    if (id == 0) return std::nullopt;
+    return id;
+}
+
+SubsetTotals subset_totals(const GameProgress& g) {
+    SubsetTotals t;
+    for (const Subset& s : g.subsets) {
+        if (s.achievements.empty()) continue;
+        t.sets++;
+        t.unlocked += s.unlocked();
+        t.total += (int)s.achievements.size();
+        t.points_unlocked += s.points_unlocked();
+        t.points += s.points();
+    }
+    return t;
+}
+
 const char* ribbon_name(Ribbon r) {
     switch (r) {
     case Ribbon::Beaten: return "beaten";
@@ -394,11 +489,13 @@ FetchResult read_sets_reply(int status, const std::string& body, GameProgress& g
     g.ra_id = id;
     g.title = one_line(j["Title"].as_string(""), 200);
     g.achievements.clear();
+    g.subsets.clear();
+    g.subsets_known = true;
     g.unlocks_known = false;
     std::set<uint32_t> seen;
-    for (const Json& set : j["Sets"].items()) {
-        // The game's own set; bonus and other sets are not part of its progress here.
-        if (lower(set["Type"].as_string("core")) != "core" || !set["Achievements"].is_array()) continue;
+    // The published achievements of one set (each id once across every set).
+    auto read_list = [&](const Json& set) {
+        std::vector<Achievement> list;
         for (const Json& a : set["Achievements"].items()) {
             const uint32_t aid = whole(a["ID"]);
             if (aid == 0 || aid == kClientWarningId || whole(a["Flags"]) != kFlagPublished || !seen.insert(aid).second) continue;
@@ -420,10 +517,43 @@ FetchResult read_sets_reply(int status, const std::string& body, GameProgress& g
             auto pct = [](const Json& v) { return v.is_number() && v.as_number() >= 0 && v.as_number() <= 100 ? v.as_number() : -1.0; };
             x.rarity = pct(a["Rarity"]);
             x.rarity_hc = pct(a["RarityHardcore"]);
-            g.achievements.push_back(std::move(x));
+            list.push_back(std::move(x));
         }
+        return list;
+    };
+    // The game's own set ("core"); every other set the service sent is a subset of its own, never
+    // part of the game's progress. The service leaves out the sets the account chose not to load.
+    // With no core set (an exclusive set loads alone), the first set stands for the game's own.
+    bool core = false;
+    for (const Json& set : j["Sets"].items())
+        core = core || (lower(set["Type"].as_string("core")) == "core" && set["Achievements"].is_array());
+    bool first = true;
+    for (const Json& set : j["Sets"].items()) {
+        if (!set["Achievements"].is_array()) continue;
+        const std::string type = lower(set["Type"].as_string("core"));
+        if (type == "core" || (!core && first)) {
+            first = false;
+            if (type == "core" || g.achievements.empty()) {
+                std::vector<Achievement> list = read_list(set);
+                g.achievements.insert(g.achievements.end(), std::make_move_iterator(list.begin()), std::make_move_iterator(list.end()));
+                continue;
+            }
+        }
+        first = false;
+        Subset sub;
+        sub.set_id = whole(set["AchievementSetId"]);
+        sub.game_id = whole(set["GameId"]);
+        sub.title = one_line(set["Title"].as_string(""), 120);
+        sub.type = one_line(type, 20);
+        if (sub.title.empty()) sub.title = subset_kind_word(type);
+        sub.achievements = read_list(set);
+        if (!sub.achievements.empty()) g.subsets.push_back(std::move(sub));
     }
-    if (detail) *detail = http(status) + ", " + std::to_string(g.achievements.size()) + " achievements";
+    if (detail) {
+        *detail = http(status) + ", " + std::to_string(g.achievements.size()) + " achievements";
+        for (const Subset& sub : g.subsets)
+            *detail += "; subset '" + sub.title + "' (" + sub.type + ", " + std::to_string(sub.achievements.size()) + ")";
+    }
     return FetchResult::Ok;
 }
 
@@ -528,6 +658,8 @@ ProgressReply fetch_progress(const Poster& post, const Account& a, const std::ve
             g.ra_id = want.ra_id;
             g.title = want.title;
             g.achievements = want.set;
+            g.subsets = want.subsets;
+            g.subsets_known = true;
             g.set_ids = "";
         } else {
             res = ask(sets_form(a, want.md5), [&](const platform::HttpReply& h, std::string* d) {
@@ -545,11 +677,16 @@ ProgressReply fetch_progress(const Poster& post, const Account& a, const std::ve
             }
             if (res == FetchResult::Ok) {
                 const std::set<uint32_t> soft(casual.begin(), casual.end()), hard(hardcore.begin(), hardcore.end());
-                for (Achievement& x : g.achievements) {
-                    x.hardcore = hard.count(x.id) > 0;
-                    x.unlocked = x.hardcore || soft.count(x.id) > 0;
-                    x.pending = false; // the service has spoken (a held list may carry a log's unlock)
-                }
+                // The game's unlock lists hold its subsets' unlocks too.
+                auto mark = [&](std::vector<Achievement>& list) {
+                    for (Achievement& x : list) {
+                        x.hardcore = hard.count(x.id) > 0;
+                        x.unlocked = x.hardcore || soft.count(x.id) > 0;
+                        x.pending = false; // the service has spoken (a held list may carry a log's unlock)
+                    }
+                };
+                mark(g.achievements);
+                for (Subset& sub : g.subsets) mark(sub.achievements);
             }
         }
         if (res == FetchResult::Ok) {
@@ -571,18 +708,17 @@ ProgressReply fetch_progress(const Poster& post, const Account& a, const std::ve
 bool apply_unlock(std::vector<GameProgress>& games, const std::string& game, const Unlock& u) {
     for (GameProgress& g : games) {
         if (g.game != game) continue;
-        for (Achievement& a : g.achievements) {
-            if (a.id != u.id) continue;
-            const bool was_unlocked = a.unlocked, was_hardcore = a.hardcore;
-            a.unlocked = true;
-            a.hardcore = a.hardcore || u.hardcore;
-            if (a.unlocked != was_unlocked || a.hardcore != was_hardcore) {
-                a.pending = true;
-                g.best = std::max(g.best, ribbon_of(g)); // the furthest it has come, seen as it happened
-                return true;
-            }
-            return false;
+        Achievement* a = find_achievement(g, u.id); // in the game's own set or a subset
+        if (!a) continue;
+        const bool was_unlocked = a->unlocked, was_hardcore = a->hardcore;
+        a->unlocked = true;
+        a->hardcore = a->hardcore || u.hardcore;
+        if (a->unlocked != was_unlocked || a->hardcore != was_hardcore) {
+            a->pending = true;
+            g.best = std::max(g.best, ribbon_of(g)); // the furthest it has come, seen as it happened
+            return true;
         }
+        return false;
     }
     return false;
 }
@@ -615,6 +751,18 @@ bool merge_progress(std::vector<GameProgress>& held, std::vector<GameProgress> f
                 a.is_new = old->is_new;
             }
             f.set_added = added > 0 ? added : (it->set_ids == f.set_ids ? it->set_added : 0);
+            // A subset's achievements are new only when that subset was held before (a subset seen for
+            // the first time, or a list kept before subsets were read, marks nothing new; set_added
+            // stays the game's own set's).
+            for (Subset& sub : f.subsets) {
+                const auto was = std::find_if(it->subsets.begin(), it->subsets.end(), [&](const Subset& o) { return o.set_id == sub.set_id; });
+                if (was == it->subsets.end()) continue;
+                for (Achievement& a : sub.achievements) {
+                    const auto old = std::find_if(was->achievements.begin(), was->achievements.end(), [&](const Achievement& o) { return o.id == a.id; });
+                    if (old == was->achievements.end()) a.is_new = known;
+                    else a.is_new = old->is_new;
+                }
+            }
         }
         // The furthest it has come carries over for the same ROM (a set update lowers the ribbon, not this).
         if (!f.failed) f.best = std::max({same ? it->best : Ribbon::None, same ? ribbon_of(*it) : Ribbon::None, ribbon_of(f)});
@@ -651,8 +799,9 @@ bool save_progress(const fs::path& file, const std::vector<GameProgress>& games,
         o.set("setFetched", g.set_fetched);
         o.set("setAdded", (int64_t)g.set_added);
         if (g.best != Ribbon::None) o.set("best", ribbon_name(g.best));
+        auto list_of = [](const std::vector<Achievement>& list) {
         Json as = Json::array();
-        for (const Achievement& a : g.achievements) {
+        for (const Achievement& a : list) {
             Json x = Json::object();
             x.set("id", (int64_t)a.id);
             x.set("title", a.title);
@@ -669,7 +818,22 @@ bool save_progress(const fs::path& file, const std::vector<GameProgress>& games,
             if (a.is_new) x.set("new", true);
             as.push_back(std::move(x));
         }
-        o.set("achievements", std::move(as));
+        return as;
+        };
+        o.set("achievements", list_of(g.achievements));
+        if (g.subsets_known) {
+            Json subs = Json::array();
+            for (const Subset& sub : g.subsets) {
+                Json x = Json::object();
+                x.set("setId", (int64_t)sub.set_id);
+                x.set("gameId", (int64_t)sub.game_id);
+                x.set("title", sub.title);
+                x.set("type", sub.type);
+                x.set("achievements", list_of(sub.achievements));
+                subs.push_back(std::move(x));
+            }
+            o.set("subsets", std::move(subs));
+        }
         list.push_back(std::move(o));
     }
     root.set("games", std::move(list));
@@ -721,8 +885,9 @@ std::vector<GameProgress> load_progress(const fs::path& file, const std::string&
         g.set_fetched = o["setFetched"].as_string("");
         g.set_added = (int)whole(o["setAdded"]);
         if (g.game.empty()) continue;
-        if (o["achievements"].is_array())
-            for (const Json& x : o["achievements"].items()) {
+        auto read_list = [](const Json& from, std::vector<Achievement>& to) {
+            if (!from.is_array()) return;
+            for (const Json& x : from.items()) {
                 Achievement a;
                 a.id = whole(x["id"]);
                 if (a.id == 0) continue;
@@ -738,8 +903,21 @@ std::vector<GameProgress> load_progress(const fs::path& file, const std::string&
                 a.rarity = x["rarity"].is_number() ? x["rarity"].as_number() : -1;
                 a.rarity_hc = x["rarityHc"].is_number() ? x["rarityHc"].as_number() : -1;
                 a.is_new = x["new"].as_bool(false);
-                g.achievements.push_back(std::move(a));
+                to.push_back(std::move(a));
             }
+        };
+        read_list(o["achievements"], g.achievements);
+        // Lists kept before subsets were read have no "subsets": their set is asked again.
+        g.subsets_known = o["subsets"].is_array();
+        for (const Json& x : o["subsets"].items()) {
+            Subset sub;
+            sub.set_id = whole(x["setId"]);
+            sub.game_id = whole(x["gameId"]);
+            sub.title = x["title"].as_string("");
+            sub.type = x["type"].as_string("");
+            read_list(x["achievements"], sub.achievements);
+            if (!sub.achievements.empty()) g.subsets.push_back(std::move(sub));
+        }
         g.best = std::max(ribbon_from_name(o["best"].as_string("")), ribbon_of(g)); // files before it: as it is now
         out.push_back(std::move(g));
     }

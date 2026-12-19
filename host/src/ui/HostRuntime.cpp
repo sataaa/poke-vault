@@ -175,7 +175,18 @@ int HostApp::run_buttons(const std::vector<UiButton>& buttons, int& focus, bool 
         if (nav_enter() || key_space()) pressed = focus;
     }
     for (const UiButton& b : buttons) {
-        if (b.toggle) {
+        if (b.link) {
+            // A link: accent text, underlined while hovered or focused, a ring when focused.
+            const Theme& t = T();
+            const Feel f = feel(b.r, b.enabled);
+            const bool focused = keys && b.id == focus;
+            const double lw = text_width(b.label, b.font);
+            text_left_center(b.label, b.font, Vec2{b.r.x + px(6), b.r.center().y}, t.accent_text);
+            if (f.over || focused) RectF{b.r.x + px(6), b.r.center().y + line_height(b.font) / 2 - px(2), lw, px(1.5)}.draw(t.accent_text);
+            if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+            if (focused) focus_ring(b.r.rounded(px(10)));
+            if (f.fired && b.enabled) pressed = b.id;
+        } else if (b.toggle) {
             const ScopedColorMul2D dim{ColorF{1, b.enabled ? 1.0 : kDisabledAlpha}};
             if (toggle_switch(b.r, b.on, keys && b.id == focus) && b.enabled) pressed = b.id;
         } else if (pill_button(b.r, b.label, b.kind, keys && b.id == focus, b.enabled, b.font)) {

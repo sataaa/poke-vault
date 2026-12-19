@@ -185,6 +185,10 @@ Totals totals(const std::vector<Owned>& games) {
         t.beaten += r >= Ribbon::Beaten ? 1 : 0;
         t.completed += r >= Ribbon::Completed ? 1 : 0;
         t.mastered += r == Ribbon::Mastered ? 1 : 0;
+        const cheevos::SubsetTotals st = cheevos::subset_totals(*o.p);
+        t.subset_unlocked += st.unlocked;
+        t.subset_total += st.total;
+        t.subset_points += st.points_unlocked;
     }
     return t;
 }
@@ -324,8 +328,9 @@ CardLayout card_layout(double page_w, double top, double bottom, double u) {
 bool ask_for(GameAsk& a, const GameProgress* held, const std::string& today, bool force_set) {
     if (force_set || !held || held->failed || held->md5 != a.md5 || held->set_fetched != today) return true;
     if (held->ra_id == 0) return !held->unlocks_known; // no set for this ROM, known today
-    if (held->achievements.empty()) return true;
+    if (held->achievements.empty() || !held->subsets_known) return true; // a list kept before subsets: its set again
     a.set = held->achievements;
+    a.subsets = held->subsets;
     a.ra_id = held->ra_id;
     a.title = held->title;
     return true;

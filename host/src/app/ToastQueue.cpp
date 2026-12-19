@@ -72,6 +72,7 @@ void Queue::cap_waiting() {
         into.detail = gone.detail;
         into.description.clear(); // "4 achievements unlocked" names no one achievement
         into.badge.clear(); // several unlocks in one: no one badge
+        if (into.subset_name != gone.subset_name) into.subset_kind.clear(), into.subset_name.clear(); // of one subset: its tag stays
         into.of = into.total = 0;
         into.moment = 0;
         into.hardcore = false;

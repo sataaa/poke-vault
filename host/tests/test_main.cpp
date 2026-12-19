@@ -6338,6 +6338,8 @@ int main(int argc, char** argv) {
         {"achievements_scrub_and_tools", achievements_tests::test_scrub_and_tools},
         {"achievements_account_file", achievements_tests::test_account_file},
         {"achievements_hardcore_setting", achievements_tests::test_hardcore_setting},
+        {"achievements_subsets_note", achievements_tests::test_subsets_note},
+        {"onboarding_steps", achievements_tests::test_onboarding_steps},
 #ifdef _WIN32
         {"achievements_sign_in_loopback", achievements_tests::test_sign_in_loopback},
 #endif
@@ -6348,9 +6350,11 @@ int main(int argc, char** argv) {
         {"achievement_transport_results", achievement_progress_tests::test_transport_results},
         {"achievement_fetch_progress", achievement_progress_tests::test_fetch_progress},
         {"achievement_merge_progress", achievement_progress_tests::test_merge_progress},
+        {"achievement_subsets", achievement_progress_tests::test_subsets},
         {"achievement_progress_asks", achievement_progress_tests::test_progress_asks},
         {"achievement_progress_file", achievement_progress_tests::test_progress_file},
         {"unlock_moment_of", unlock_moments_tests::test_moment_of},
+        {"unlock_moment_subsets", unlock_moments_tests::test_subset_moments},
         {"unlock_moment_lengths", unlock_moments_tests::test_lengths},
         {"unlock_moment_look", unlock_moments_tests::test_look_over_time},
         {"unlock_moment_animations_off", unlock_moments_tests::test_animations_off},
@@ -6361,6 +6365,7 @@ int main(int argc, char** argv) {
         {"toast_words_wrap", toast_layout_tests::test_wrap},
         {"toast_words_heights", toast_layout_tests::test_heights},
         {"toast_margin_choice", toast_layout_tests::test_margin_choice},
+        {"toast_subset_tag", toast_layout_tests::test_subset_tag},
         {"toast_stage_levels", toast_layout_tests::test_stage_levels},
         {"toast_unlocks_beside_waiting", toast_layout_tests::test_unlocks_beside_waiting},
         {"toast_thin_form", toast_layout_tests::test_thin_form},

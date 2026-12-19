@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -102,12 +103,33 @@ enum class Ribbon { None, Beaten, Completed, Mastered };
 const char* ribbon_name(Ribbon r);           // "", "beaten", "completed", "mastered"
 Ribbon ribbon_from_name(const std::string& s); // unknown: None
 
+// A set the service loads with the game besides its own (RetroAchievements' subsets: a bonus set,
+// a challenge, a specialty or an exclusive one), as the account's choices on the site give them.
+// Its achievements are never part of the game's progress: not its count, its points, its ribbon,
+// its next step or the Trainer Card's game counts (the service does not count them for the game
+// either). Their unlocks come in the game's own unlock lists.
+struct Subset {
+    uint32_t set_id = 0;  // the service's AchievementSetId
+    uint32_t game_id = 0; // the subset's own game id on the service
+    std::string title;    // its name as the service gives it ("Professor Oak Challenge")
+    std::string type;     // "bonus", "challenge", "specialty", "exclusive" (as the service names it)
+    std::vector<Achievement> achievements;
+
+    int unlocked() const;
+    int unlocked_hardcore() const;
+    uint32_t points() const;
+    uint32_t points_unlocked() const;
+};
+
 struct GameProgress {
     std::string game;     // the catalogue's id ("pokered")
     std::string md5;      // the ROM's hash it was asked by
     uint32_t ra_id = 0;   // 0: the service has no set for this ROM
     std::string title;    // the service's title
-    std::vector<Achievement> achievements;
+    std::vector<Achievement> achievements; // the game's own set only
+    std::vector<Subset> subsets;           // the other sets loaded with it, in the service's order
+    // The list was read with its subsets (lists kept before them have this false: their set is asked again).
+    bool subsets_known = false;
     bool unlocks_known = false;
     bool failed = false;  // the last look could not read this game (what it shows is older)
     std::string set_ids;     // a hash of the set's ids, to tell a set update
@@ -124,6 +146,30 @@ struct GameProgress {
 
 // The game's ribbon from its list as it is now (pending unlocks count).
 Ribbon ribbon_of(const GameProgress& g);
+
+// The subset an achievement is in (null: the game's own set, or not listed).
+const Subset* subset_of(const GameProgress& g, uint32_t id);
+// The achievement with this id in the game's own set or any of its subsets (null: not listed).
+const Achievement* find_achievement(const GameProgress& g, uint32_t id);
+Achievement* find_achievement(GameProgress& g, uint32_t id);
+// The word for a subset's kind as the service's site puts it on its tag: "Bonus", "Challenge",
+// "Specialty", "Exclusive" (another kind: "Subset").
+const char* subset_kind_word(const std::string& type);
+// The subsets' achievements together: unlocked of all, and points unlocked of all.
+struct SubsetTotals {
+    int sets = 0, unlocked = 0, total = 0;
+    uint32_t points_unlocked = 0, points = 0;
+};
+SubsetTotals subset_totals(const GameProgress& g);
+// The NEW tags and the set-update chip of a game as seen: in its own set and in every subset.
+// True when anything changed.
+bool mark_seen(GameProgress& g);
+// After the player chose subsets on the site, the set lists held may be out of date: the day they were
+// read is forgotten, so the next ask reads the set again (`ra_id` 0: every game's). Returns how many.
+int forget_set_day(std::vector<GameProgress>& held, uint32_t ra_id);
+// Which held set lists a page of the site may change: its settings page every game's (0), a game's page
+// that game's id, any other page none.
+std::optional<uint32_t> sets_changed_by(const std::string& url);
 
 enum class FetchResult {
     Ok,
@@ -144,6 +190,7 @@ struct GameAsk {
     // The list held for it, when its set was read today: only its unlocks are asked (sets at most
     // once a day). Empty: the set is asked too.
     std::vector<Achievement> set;
+    std::vector<Subset> subsets; // the held list's subsets (asked again with the set when not known)
     uint32_t ra_id = 0;
     std::string title;
 };
@@ -165,7 +212,8 @@ std::string start_session_form(const Account& a, uint32_t ra_id, bool hardcore, 
 
 // What the transport said, before the body is read (Ok: read the body).
 FetchResult fetch_result_of(const platform::HttpReply& h, std::string* detail);
-// What a reply means (HTTP 401 is a refused sign-in whatever the body). `g.ra_id` stays 0 when
+// What a reply means (HTTP 401 is a refused sign-in whatever the body): the game's own set, and each
+// other set the service sent as a subset. `g.ra_id` stays 0 when
 // the service has no set for the ROM. `detail` is one line for host.log.
 FetchResult read_sets_reply(int status, const std::string& body, GameProgress& g, std::string* detail);
 FetchResult read_unlocks_reply(int status, const std::string& body, std::vector<uint32_t>& ids, std::string* detail);

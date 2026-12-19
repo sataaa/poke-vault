@@ -395,6 +395,7 @@ struct MomentToast {
     String message, detail;   // the title and the small line (the game; "" none)
     String message2, detail2; // a celebration's words (empty: none)
     String description;       // the achievement's description ("" none)
+    String tag_kind, tag_name; // a subset's unlock: its tag above the title ("Bonus", the subset's name; "" none)
     double from = 0, to = 0;  // the bar's shares of the set (to 0: no bar)
     bool pin = false;         // room on the right for the pin (beaten)
     bool burst = false;       // room for the stars (completed, mastered)
@@ -405,6 +406,14 @@ SizeF moment_toast_size(const MomentToast& m);
 bool moment_toast_whole(const MomentToast& m); // every word shows (for the checks)
 RectF moment_toast(const MomentToast& m, double alpha, const Vec2& at, double line, double bar,
                    const std::function<void(const RectF& picture, const RectF& toast)>& picture);
+// A subset's tag, as RetroAchievements marks one (in our own drawing): a yellow chip with dark ink,
+// its kind on a lighter part ending in a notch, then the subset's name; text at reference size
+// `size`, its left edge and vertical centre at `left_center`. With `max_w` > 0 the name is cut with
+// "…" to keep within it. Returns where it is drawn.
+RectF subset_tag(const Vec2& left_center, const String& kind, const String& name, double size, double max_w = 0, double alpha = 1);
+double subset_tag_width(const String& kind, const String& name, double size);
+// The same at a text size in physical px, its top left at `at` (as a toast lays it out).
+void draw_subset_tag(const app::toastlayout::Tag& tag, const Vec2& at, double alpha = 1);
 // The star disc of an unlock toast without a badge, in its picture square.
 void unlock_star(const RectF& square);
 // A Poké Ball as the app draws it, tipped by `tilt` radians about its bottom, `turn` wide (1 flat),
