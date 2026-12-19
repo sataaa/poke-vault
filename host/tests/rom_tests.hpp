@@ -5,8 +5,10 @@
 // the player's own files are checked too. No ROM bytes are part of these tests.
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <set>
+#include <thread>
 
 #include "app/RomScan.hpp"
 #include "platform/Inflate.hpp"
@@ -292,12 +294,6 @@ inline void test_rom_scanner() {
     const fs::path base = fresh_dir("roms-scanner"), dir = base / "roms", other = base / "other";
     const auto red = fake_gb("POKEMON RED", 0, 1), blue = fake_gb("POKEMON BLUE", 0, 2), red_rev = fake_gb("POKEMON RED", 1, 3);
     std::vector<app::CatalogGame> catalog = {game_with("pokered", red), game_with("pokeblue", blue)};
-    // A dump size the big file below has, so the scan reads it whole (files of other sizes only get
-    // their header read).
-    app::AcceptedRom big_dump;
-    big_dump.rom_size = 100u << 20;
-    big_dump.rom_sha1 = std::string(40, '0');
-    catalog[0].accepted.push_back(big_dump);
     write_bytes(dir / "red.zip", make_zip({{"Red.gb", red, {}}}));
     write_bytes(dir / "red-rev-a.gb", red_rev);
     fs::create_directories(other);
@@ -328,19 +324,31 @@ inline void test_rom_scanner() {
         for (const auto& e : v.files) recognised += e.recognised();
         CHECK(recognised == 1);
 
-        // A chosen folder cancelled while it is looked through (a big file takes a moment to read):
-        // the folder in use stays.
-        write_bytes(other / "big.z64", std::vector<uint8_t>(100u << 20, 0x40));
+        // A chosen folder cancelled while it is looked through: the folder in use stays. The scan is
+        // held in its file hook until the cancel is in, so the test never races a short scan.
+        write_bytes(other / "blue.gb", blue);
+        std::atomic<bool> hold{true}, held{false}, release{false};
+        scanner.set_file_hook([&](const app::RomEntry&) {
+            if (!hold.exchange(false)) return; // only the first file read from here on
+            held = true;
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        });
         scanner.choose(platform::path_utf8(other));
-        CHECK(eventually([&] { auto w = scanner.view(); return w.scanning && w.chosen; }));
+        CHECK(eventually([&] { return held.load(); }));
+        {
+            const auto w = scanner.view();
+            CHECK(w.scanning && w.chosen);
+        }
         scanner.cancel();
+        release = true;
         CHECK(eventually([&] { return !scanner.view().scanning; }));
+        scanner.set_file_hook(nullptr);
         CHECK(scanner.view().folder == platform::path_utf8(dir) && scanner.view().files.size() == 2);
         {
             std::lock_guard<std::mutex> lock(mutex);
             CHECK(commits == 1);
         }
-        fs::remove(other / "big.z64");
+        fs::remove(other / "blue.gb");
 
         // A file copied in is noticed and its game arrives.
         const uint64_t seq = scanner.view().arrived_seq;
