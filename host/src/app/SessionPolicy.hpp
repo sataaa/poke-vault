@@ -94,6 +94,34 @@ bool dolphin_remove_folder(bool scrubbed, bool keep);
 // Achievements end (the note says so) when the account could not be scrubbed or the folder that
 // held it could not be removed.
 bool dolphin_achievements_ended(bool had_account, bool scrubbed, bool removed);
+// "Restart the Game Boy Advance?" stays open only while the game it asks about is still on the
+// stage, not turning off, with a Game Boy Advance in port 2; otherwise it closes unanswered.
+bool gba_restart_ask_stands(bool game_on_stage, bool turning_off, bool has_gba);
+// After Restart: the Game Boy Advance's window is put away while a dialog covers the stage, and its
+// reset key reaches it only once it is shown again and has settled (brought to the front at once it
+// refuses). The reset brings that window to the front, so it is sent only while the app or one of
+// this game's two windows is in front: never taken from another program. Each frame: restart once
+// the window has been back kGbaRestartSettleS with ours in front; drop it when the game left or
+// turns off, another dialog opened, the window went again after it came back, or nothing of this
+// came within kGbaRestartWaitS; else wait.
+struct GbaRestartWait {
+    bool game_on_stage = false, turning_off = false;
+    bool dialog_open = false;  // any dialog (the restart's own has closed by then)
+    double shown_s = -1;       // how long its window has been shown again, -1: not shown
+    bool was_shown = false;    // it had been shown again since Restart
+    bool ours_in_front = false; // the app's window, the game's TV or its Game Boy Advance in front
+    double waited_s = 0;        // since Restart
+};
+enum class GbaRestartStep { Wait, Restart, Drop };
+constexpr double kGbaRestartWaitS = 5.0, kGbaRestartSettleS = 0.5;
+GbaRestartStep gba_restart_step(const GbaRestartWait& w);
+// What the player is told of a Game Boy Advance restart: nothing yet while its reset key is still
+// on its way, that it turns off and on again once the key was sent, that it could not be restarted
+// when it was not (or nothing came back within kGbaResetNoteWaitS). Counts as before the restart
+// and now.
+enum class GbaResetNote { Wait, Restarted, Failed };
+constexpr double kGbaResetNoteWaitS = 4.0; // the reset itself takes about 430 ms, ticks come every 20 ms
+GbaResetNote gba_reset_note(int sent_before, int sent_now, int failed_before, int failed_now, double waited_s);
 
 // A game turned off to start again on the other core (for the cable, or back to the Super Game
 // Boy) starts again only after a clean turn off (its save stored, or turned off before it ran):

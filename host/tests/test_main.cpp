@@ -43,6 +43,7 @@
 #include <tuple>
 #include <vector>
 
+#include "app/Achievements.hpp"
 #include "app/Catalogue.hpp"
 #include "app/ShelfLayout.hpp"
 #include "app/Config.hpp"
@@ -839,6 +840,39 @@ static void test_leftover_sessions_at_start() {
     CHECK(platform::read_text(paths.sessions() / "pokered-5" / "saves" / "Red.srm") == "LATE");
     fs::remove(paths.quarantine());
     CHECK(app::clear_leftover_sessions(lib) == 1);
+}
+
+// A killed GameCube run left its folder with the account in Dolphin's settings (and in Dolphin's
+// half-written copy of them): after the start's scrub and clearing, no file under the sessions
+// folder holds the token, whether the folder went or had to stay.
+static void test_leftover_session_account() {
+    app::DataPaths paths{fresh_dir("leftover-account")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokecolosseum"), fake_game("pokexd")});
+    const std::string ini = "[Achievements]\nEnabled = True\nUsername = Ash\nApiToken = MadeUpToken77\n";
+    for (const char* slot : {"pokecolosseum-0", "pokexd-1"}) {
+        write_file(paths.sessions() / slot / "User" / "Config" / "RetroAchievements.ini", ini);
+        write_file(paths.sessions() / slot / "User" / "Config" / "RetroAchievements.ini.xxx", ini);
+    }
+    // pokexd-1 cannot be cleared: a copy of its own that cannot be set aside keeps the folder.
+    write_file(paths.sessions() / "pokexd-1" / "User" / "GC" / "memcard" / "01-GXXE-x.gci", "CARD");
+    write_file(paths.quarantine(), "blocked");
+    // As the app starts: the scrub (signed out, so the token is not known), then the clearing.
+    app::cheevos::scrub_all_session_dirs(paths.sessions(), "", {}, &err);
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    CHECK(!fs::exists(paths.sessions() / "pokecolosseum-0"));
+    CHECK(fs::exists(paths.sessions() / "pokexd-1" / "User" / "GC" / "memcard" / "01-GXXE-x.gci"));
+    std::error_code ec;
+    int files = 0;
+    for (auto it = fs::recursive_directory_iterator(paths.sessions(), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file()) continue;
+        files++;
+        CHECK(platform::read_text(it->path()).find("MadeUpToken77") == std::string::npos);
+    }
+    CHECK(files == 3);
+    fs::remove(paths.quarantine());
 }
 
 static void test_move_saves() {
@@ -6060,6 +6094,7 @@ int main(int argc, char** argv) {
         {"quarantine", test_quarantine},
         {"orphan_runtime_save", test_orphan_runtime_save},
         {"leftover_sessions_at_start", test_leftover_sessions_at_start},
+        {"leftover_session_account", test_leftover_session_account},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
@@ -6283,6 +6318,7 @@ int main(int argc, char** argv) {
         {"dolphin_session_files", dolphin_tests::test_dolphin_session_files},
         {"dolphin_keys", dolphin_tests::test_dolphin_keys},
         {"dolphin_account", dolphin_tests::test_dolphin_account},
+        {"dolphin_account_watch", dolphin_tests::test_dolphin_account_watch},
         {"memory_card_files", dolphin_tests::test_memory_card_files},
         {"memory_card_adoption", dolphin_tests::test_memory_card_adoption},
         {"slot_keeps_every_card", dolphin_tests::test_slot_keeps_every_card},

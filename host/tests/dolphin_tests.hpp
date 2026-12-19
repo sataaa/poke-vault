@@ -10,6 +10,7 @@
 #include "app/DolphinSession.hpp"
 #include "app/Gen3Save.hpp"
 #include "app/RomScan.hpp"
+#include "app/HostNav.hpp"
 #include "app/SessionPolicy.hpp"
 #include "app/SessionSaves.hpp"
 #include "app/Stage.hpp"
@@ -520,6 +521,71 @@ inline void test_dolphin_account() {
     CHECK(!app::cheevos::config_holds_account(after));
 }
 
+// While Dolphin runs: the account leaves its RetroAchievements.ini at the first look, and again
+// after each write of the file (Dolphin saving its settings); an unchanged file is not rewritten.
+inline void test_dolphin_account_watch() {
+    g_test = "dolphin account watch";
+    using namespace app::dolphin;
+    SessionConfig c = sample_config(false);
+    c.account = app::SessionAccount{"Ash", "MadeUpToken77", false, false};
+    c.user = fresh_dir("dolphin-account-watch") / "User";
+    std::string err;
+    CHECK(write_session(c, &err));
+    const fs::path file = achievements_file(c.user);
+    AccountWatch watch(c.user);
+    int64_t t = 0;
+    CHECK(watch.look(t += 100, &err) == AccountWatch::Look::Scrubbed && watch.scrubs() == 1);
+    std::string after = platform::read_text(file);
+    CHECK(after.find("MadeUpToken77") == std::string::npos && after.find("Ash") == std::string::npos);
+    CHECK(has_line(after, "Enabled = True") && has_line(after, "HardcoreEnabled = False"));
+    // Unchanged: nothing to do.
+    CHECK(watch.look(t += 100, &err) == AccountWatch::Look::Clean && watch.scrubs() == 1);
+    // Dolphin saves its settings, the token in them again (its own spacing): out again.
+    CHECK(platform::write_text_atomic(file, "[Achievements]\nEnabled = True\nUsername = Ash\nApiToken = MadeUpToken77\nSpectatorEnabled = False\n", &err));
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(2)); // a coarse clock still sees the write
+    CHECK(watch.look(t += 100, &err) == AccountWatch::Look::Scrubbed && watch.scrubs() == 2);
+    after = platform::read_text(file);
+    CHECK(after.find("MadeUpToken77") == std::string::npos && has_line(after, "SpectatorEnabled = False"));
+    // A write without the account (signed out, or a failed sign-in: Dolphin empties the token) is left as it is.
+    CHECK(platform::write_text_atomic(file, "[Achievements]\nEnabled = True\nApiToken = \n", &err));
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(4));
+    CHECK(watch.look(t += 100, &err) == AccountWatch::Look::Clean && watch.scrubs() == 2);
+    CHECK(has_line(platform::read_text(file), "ApiToken = "));
+    // The file gone for a moment (Dolphin between its temporary file and the rename): nothing in it.
+    fs::remove(file);
+    CHECK(watch.look(t += 100, &err) == AccountWatch::Look::Clean);
+    // A rewrite that fails: Failed, tried again ever more slowly (nothing touched in between), the
+    // account left as it was until a rewrite works.
+    {
+        CHECK(platform::write_text_atomic(file, "[Achievements]\nApiToken = MadeUpToken77\n", &err));
+        AccountWatch locked(c.user);
+        int writes = 0;
+        locked.write = [&](const fs::path&, const std::string&, std::string* e) {
+            writes++;
+            if (e) *e = "locked";
+            return false;
+        };
+        int64_t now = 1000;
+        std::string why;
+        CHECK(locked.look(now, &why) == AccountWatch::Look::Failed && writes == 1 && why.find("locked") != std::string::npos);
+        CHECK(locked.look(now + AccountWatch::kRetryFirstMs - 1) == AccountWatch::Look::Failed && writes == 1); // backing off
+        CHECK(locked.look(now += AccountWatch::kRetryFirstMs) == AccountWatch::Look::Failed && writes == 2);
+        CHECK(locked.look(now + 2 * AccountWatch::kRetryFirstMs - 1) == AccountWatch::Look::Failed && writes == 2); // twice as long
+        for (int i = 0; i < 12; i++) locked.look(now += AccountWatch::kRetryMostMs);
+        CHECK(locked.failing_ms(now) >= 5000);
+        const int before = writes;
+        CHECK(locked.look(now + AccountWatch::kRetryMostMs - 1) == AccountWatch::Look::Failed && writes == before); // never more than the most
+        CHECK(platform::read_text(file).find("MadeUpToken77") != std::string::npos);
+        locked.write = [](const fs::path& f, const std::string& text, std::string* e) { return platform::write_text_atomic(f, text, e); };
+        CHECK(locked.look(now += AccountWatch::kRetryMostMs) == AccountWatch::Look::Scrubbed && locked.failing_ms(now) == 0);
+        CHECK(platform::read_text(file).find("MadeUpToken77") == std::string::npos);
+    }
+    // Dolphin's temporary copy left by a killed run is a config too: the scrub after the run takes it.
+    CHECK(platform::write_text_atomic(fs::path(file).concat(".xxx"), "[Achievements]\nApiToken = MadeUpToken77\n", &err));
+    CHECK(app::cheevos::scrub_session_dir(c.user.parent_path(), "", false, &err));
+    CHECK(platform::read_text(fs::path(file).concat(".xxx")).find("MadeUpToken77") == std::string::npos);
+}
+
 inline void test_memory_card_files() {
     g_test = "memory card files";
     using namespace app::dolphin;
@@ -658,6 +724,47 @@ inline void test_dolphin_endings() {
     CHECK(app::dolphin_remove_folder(true, false) && !app::dolphin_remove_folder(false, false) && !app::dolphin_remove_folder(true, true));
     CHECK(app::dolphin_achievements_ended(true, false, true) && app::dolphin_achievements_ended(true, true, false));
     CHECK(!app::dolphin_achievements_ended(true, true, true) && !app::dolphin_achievements_ended(false, false, false));
+    // "Restart the Game Boy Advance?" closes once its game left, turns off or shows no Game Boy Advance.
+    CHECK(app::gba_restart_ask_stands(true, false, true));
+    CHECK(!app::gba_restart_ask_stands(false, false, true) && !app::gba_restart_ask_stands(true, true, true) &&
+          !app::gba_restart_ask_stands(true, false, false));
+    // After Restart: once the window is back and settled with ours in front; dropped when the game
+    // leaves or turns off, another dialog opens, the window goes again, or nothing comes in time.
+    using S = app::GbaRestartStep;
+    app::GbaRestartWait w;
+    w.game_on_stage = true, w.shown_s = app::kGbaRestartSettleS, w.was_shown = true, w.ours_in_front = true, w.waited_s = 0.6;
+    CHECK(app::gba_restart_step(w) == S::Restart);
+    {
+        app::GbaRestartWait x = w;
+        x.ours_in_front = false; // another program in front: never taken from it
+        CHECK(app::gba_restart_step(x) == S::Wait);
+        x.waited_s = app::kGbaRestartWaitS + 0.1;
+        CHECK(app::gba_restart_step(x) == S::Drop);
+    }
+    {
+        app::GbaRestartWait x = w;
+        x.shown_s = 0.1; // just shown again: not yet
+        CHECK(app::gba_restart_step(x) == S::Wait);
+        x.shown_s = -1, x.was_shown = false; // not back yet
+        CHECK(app::gba_restart_step(x) == S::Wait);
+        x.was_shown = true; // back, then gone again
+        CHECK(app::gba_restart_step(x) == S::Drop);
+        x.was_shown = false, x.waited_s = app::kGbaRestartWaitS + 0.1; // never came back
+        CHECK(app::gba_restart_step(x) == S::Drop);
+    }
+    for (int i = 0; i < 3; i++) {
+        app::GbaRestartWait x = w;
+        (i == 0 ? x.game_on_stage : i == 1 ? x.turning_off : x.dialog_open) = i != 0;
+        CHECK(app::gba_restart_step(x) == S::Drop);
+    }
+    // The toast after a restart: only once its reset key was sent; a failure (or no answer in time) says so.
+    using N = app::GbaResetNote;
+    CHECK(app::gba_reset_note(2, 2, 1, 1, 0.2) == N::Wait);
+    CHECK(app::gba_reset_note(2, 3, 1, 1, 0.2) == N::Restarted);
+    CHECK(app::gba_reset_note(2, 2, 1, 2, 0.2) == N::Failed);
+    CHECK(app::gba_reset_note(0, 0, 0, 0, app::kGbaResetNoteWaitS + 0.1) == N::Failed);
+    // It opens on Cancel: the restart loses anything not saved.
+    CHECK(app::nav::footer_first_focus(true) == 0 && app::nav::footer_first_focus(false) != 0);
 }
 
 inline void test_box_warning_and_gba_place() {

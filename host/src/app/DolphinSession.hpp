@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -73,6 +74,40 @@ std::string achievements_ini(const SessionConfig& c);
 // Writes the user folder: Config\ with every file above, the memory card and Game Boy Advance
 // save folders. False with the reason.
 bool write_session(const SessionConfig& c, std::string* err);
+
+// The account in the session's RetroAchievements.ini while Dolphin runs. Dolphin reads its settings
+// once, as it starts, and signs in with the token it holds from then on: the file needs no token
+// once the game runs. Dolphin still writes the file back whenever it saves its settings (as it
+// closes, and seldom while it runs), each time with the token: every look after a change to the
+// file takes the account out again (the name and token lines, as scrub_config_text). A look at an
+// unchanged file reads nothing.
+class AccountWatch {
+public:
+    enum class Look {
+        Clean,     // the file holds no account (or is not there)
+        Scrubbed,  // it held the account and no longer does
+        Failed,    // it holds the account and could not be rewritten: tried again, ever more slowly
+    };
+    explicit AccountWatch(fs::path user) : m_file(achievements_file(user)) {}
+    // `now_ms`: a steady clock. After a failure the file is tried again only once kRetryFirstMs have
+    // passed, then twice that, up to kRetryMostMs; a look before then is Failed without touching it.
+    Look look(int64_t now_ms, std::string* err = nullptr);
+    int scrubs() const { return m_scrubs; }
+    // How long the file has held the account without being rewritten (0 while it does not).
+    int64_t failing_ms(int64_t now_ms) const { return m_failing_since < 0 ? 0 : now_ms - m_failing_since; }
+    static constexpr int64_t kRetryFirstMs = 200, kRetryMostMs = 5000;
+    // How the file is rewritten (a test puts a failing one in).
+    std::function<bool(const fs::path&, const std::string&, std::string*)> write = platform_write;
+
+private:
+    static bool platform_write(const fs::path& f, const std::string& text, std::string* err);
+    fs::path m_file;
+    int64_t m_failing_since = -1, m_retry_at = 0, m_retry_gap = 0;
+    bool m_seen = false; // m_time and m_size are the file as last seen without the account
+    fs::file_time_type m_time{};
+    uintmax_t m_size = 0;
+    int m_scrubs = 0;
+};
 
 // Qt's saved window geometry (QWidget::saveGeometry, version 3) for a window whose client area
 // is `client`, as a Qt.ini value ("@ByteArray(...)").

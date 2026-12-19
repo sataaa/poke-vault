@@ -371,6 +371,7 @@ void DolphinProcess::press_gba_reset() {
     const HWND g = m_gba.load();
     if (!g || !m_gba_shown.load()) {
         PV_LOG("[%s] Game Boy Advance not restarted: its window is not shown", id());
+        m_gba_reset_fails++;
         return;
     }
     // Dolphin's hotkeys act for the window in front: the Game Boy Advance's, then its reset key, then
@@ -380,11 +381,13 @@ void DolphinProcess::press_gba_reset() {
     for (int i = 0; i < 25 && GetForegroundWindow() != g; i++) Sleep(10);
     if (GetForegroundWindow() != g) {
         PV_LOG("[%s] Game Boy Advance not restarted: its window could not be brought to the front (asked: %s)", id(), front ? "yes" : "no");
+        m_gba_reset_fails++;
         return;
     }
     const int vk = m_launch.gba_reset_vk;
     if (!vk) {
         PV_LOG("[%s] Game Boy Advance not restarted: no free key for its reset hotkey", id());
+        m_gba_reset_fails++;
         return;
     }
     Sleep(60);
@@ -404,6 +407,7 @@ void DolphinProcess::press_gba_reset() {
     const UINT up = SendInput(1, &in[1], sizeof(INPUT));
     if (!still_front) {
         PV_LOG("[%s] Game Boy Advance not restarted: another window came to the front", id());
+        m_gba_reset_fails++;
         return;
     }
     m_gba_resets++;

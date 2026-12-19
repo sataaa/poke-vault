@@ -6,6 +6,7 @@
 #include <set>
 
 #include "../platform/Fs.hpp"
+#include "Achievements.hpp"
 #include "SaveLibrary.hpp"
 #include "../platform/Sha256.hpp"
 
@@ -302,6 +303,54 @@ bool write_session(const SessionConfig& c, std::string* err) {
     for (const auto& [name, text] : files)
         if (!platform::write_text_atomic(config_dir(c.user) / name, text, err)) return false;
     return true;
+}
+
+bool AccountWatch::platform_write(const fs::path& f, const std::string& text, std::string* err) {
+    return platform::write_text_atomic(f, text, err);
+}
+
+AccountWatch::Look AccountWatch::look(int64_t now_ms, std::string* err) {
+    if (m_failing_since >= 0 && now_ms < m_retry_at) return Look::Failed; // backing off
+    auto failed = [&](const std::string& why) {
+        m_seen = false;
+        if (m_failing_since < 0) m_failing_since = now_ms;
+        m_retry_gap = m_retry_gap ? std::min(m_retry_gap * 2, kRetryMostMs) : kRetryFirstMs;
+        m_retry_at = now_ms + m_retry_gap;
+        if (err) *err = path_utf8(m_file) + ": " + why;
+        return Look::Failed;
+    };
+    auto clean = [&] {
+        m_failing_since = -1;
+        m_retry_gap = 0;
+    };
+    std::error_code ec;
+    const fs::file_time_type time = fs::last_write_time(m_file, ec);
+    if (ec) {
+        m_seen = false;
+        clean();
+        return Look::Clean; // not there (Dolphin may be between writing and renaming it): nothing in it
+    }
+    const uintmax_t size = fs::file_size(m_file, ec);
+    if (!ec && m_seen && time == m_time && size == m_size) return Look::Clean;
+    bool read = false;
+    const std::vector<uint8_t> bytes = platform::read_bytes(m_file, &read);
+    if (!read) return failed("cannot be read");
+    std::string text(bytes.begin(), bytes.end());
+    Look out = Look::Clean;
+    if (cheevos::config_holds_account(text)) {
+        std::string werr;
+        const bool ok = write(m_file, cheevos::scrub_config_text(text), &werr);
+        cheevos::wipe(text);
+        if (!ok) return failed(werr.empty() ? "cannot be rewritten" : werr);
+        m_scrubs++;
+        out = Look::Scrubbed;
+    }
+    cheevos::wipe(text);
+    clean();
+    m_time = fs::last_write_time(m_file, ec);
+    m_size = ec ? 0 : fs::file_size(m_file, ec);
+    m_seen = !ec;
+    return out;
 }
 
 std::string gci_game_code(const std::vector<uint8_t>& gci) { return gci.size() < 64 ? std::string() : std::string((const char*)gci.data(), 4); }

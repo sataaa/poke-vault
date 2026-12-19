@@ -91,4 +91,19 @@ bool dolphin_remove_folder(bool scrubbed, bool keep) { return scrubbed && !keep;
 
 bool dolphin_achievements_ended(bool had_account, bool scrubbed, bool removed) { return had_account && (!scrubbed || !removed); }
 
+bool gba_restart_ask_stands(bool game_on_stage, bool turning_off, bool has_gba) { return game_on_stage && !turning_off && has_gba; }
+
+GbaResetNote gba_reset_note(int sent_before, int sent_now, int failed_before, int failed_now, double waited_s) {
+    if (sent_now > sent_before) return GbaResetNote::Restarted;
+    if (failed_now > failed_before || waited_s > kGbaResetNoteWaitS) return GbaResetNote::Failed;
+    return GbaResetNote::Wait;
+}
+
+GbaRestartStep gba_restart_step(const GbaRestartWait& w) {
+    if (!w.game_on_stage || w.turning_off || w.dialog_open) return GbaRestartStep::Drop;
+    if (w.was_shown && w.shown_s < 0) return GbaRestartStep::Drop; // its window went again
+    if (w.shown_s >= kGbaRestartSettleS && w.ours_in_front) return GbaRestartStep::Restart;
+    return w.waited_s > kGbaRestartWaitS ? GbaRestartStep::Drop : GbaRestartStep::Wait;
+}
+
 } // namespace pv::app

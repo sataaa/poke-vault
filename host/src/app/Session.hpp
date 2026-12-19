@@ -211,6 +211,9 @@ public:
     int gba_clicks() const;
     // Restarts the Game Boy Advance in port 2 (Dolphin's own reset, through its hotkey).
     void reset_gba();
+    // The Game Boy Advance restarts done and those that could not send its reset key, so far.
+    int gba_resets_sent() const;
+    int gba_resets_failed() const;
 
     SessionPhase phase() const { return m_phase.load(); }
     AchievementsNote achievements_note() const { return m_ra_note.load(); }
