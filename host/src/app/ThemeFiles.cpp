@@ -44,6 +44,7 @@ const TextPair kTextPairs[] = {
     {"warningText", "surface", kMinTextContrast},  {"inkMuted", "surface", kMinMutedContrast},
     {"inkMuted", "surfaceAlt", kMinMutedContrast}, {"inkMuted", "bg", kMinMutedContrast},
     {"bandMuted", "band", kMinMutedContrast},      {"toastMuted", "toastBg", kMinMutedContrast},
+    {"subsetTagInk", "subsetTag", kMinTextContrast},
 };
 
 // Up to `cap` bytes of a file; false when it cannot be read. `whole`: the file ended within them.
