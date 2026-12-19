@@ -280,16 +280,17 @@ struct StageShell {
 };
 StageShell stage_shell(double x, double y, const ShellGeometry& g);
 // The way a cable runs between handhelds `a` and `b` of `shells`. Side by side (one row): it hangs
-// between the ports facing each other. In two rows it never crosses a shell: out of the side of each
-// that has no handheld further out in its row, down a lane beside them all, and when those sides
-// differ, across the gap between the rows.
+// between the ports facing each other; with handhelds between them it goes round those, under them
+// (over them, below `top`, when `window_h` leaves no room under them). In two rows it never crosses
+// a shell: out of the side of each that has no handheld further out in its row, down a lane beside
+// them all, and when those sides differ, across the gap between the rows.
 struct CableRoute {
     StagePoint a, b;                // the ports it is plugged into
     bool a_right = true, b_right = false; // which side's port of each
     bool hangs = true;              // hangs between a and b (cable_point); else along `path`
     std::vector<StagePoint> path;   // from a to b, corners rounded
 };
-CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, double window_w);
+CableRoute cable_route(const std::vector<StageShell>& shells, int a, int b, double window_w, double window_h = 0, double top = 0);
 // The cable's points from `a`, `run` (0..1) of the way while it is plugged in: the hanging curve
 // (`sag`) in `parts` pieces, or the path.
 std::vector<StagePoint> cable_points(const CableRoute& r, double sag, double run, int parts);

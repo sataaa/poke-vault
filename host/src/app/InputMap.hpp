@@ -83,6 +83,23 @@ struct HostKeyEvent {
 // release was missed does not take the next plain press of that key.
 HostKeyRoute route_host_key(const HostKeyEvent& e, unsigned& held, unsigned& pressed);
 
+// A key pressed over the app's own window (Enter answering a dialog, Space, an arrow) stays the
+// app's until it is released, whatever comes to the front meanwhile: with a game window in front
+// its repeats are taken, so the game never sees it held, and the buttons it works do not light.
+// Its release passes as it is. Whether an event is a repeat is told by what the hook itself saw
+// (`down`: every press it saw, each cleared by the release it saw) and by `os_down` (Windows' state
+// of the key before this event): both must say held. A release the hook swallowed elsewhere leaves
+// Windows thinking the key is down, and a release the hook missed leaves its own bit set; neither
+// makes the next press a repeat. Shift, Ctrl, Alt and Win are left alone (Windows' own shortcuts use
+// them). By virtual-key code; true: take this event.
+struct HostHeldKeys {
+    std::array<uint64_t, 4> bits{}; // pressed over the app, not yet released
+    std::array<uint64_t, 4> down{}; // every key the hook saw pressed and not yet released
+    bool has(int vk_code) const;
+    void clear() { bits = {}, down = {}; }
+};
+bool take_host_held_key(int vk_code, bool down, bool os_down, bool host_in_front, bool game_in_front, HostHeldKeys& held);
+
 // --- a GameCube game's two windows (Dolphin's TV and its Game Boy Advance)
 //
 // Dolphin reads the keyboard for every pad while any of its windows is in front, so the host's

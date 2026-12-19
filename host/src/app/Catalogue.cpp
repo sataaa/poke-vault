@@ -493,7 +493,10 @@ TitleInk title_ink(const GameLook& look) {
     };
     auto pick = [&](const std::string& plate) {
         if (!look.title.colour.empty() && worst(look.title.colour) >= 3) return TitleInk{look.title.colour, worst(look.title.colour) < 4.5, plate};
-        const std::string ink = worst(kLabelInkDark) >= worst(kLabelInkLight) ? kLabelInkDark : kLabelInkLight;
+        std::string ink = worst(kLabelInkDark) >= worst(kLabelInkLight) ? kLabelInkDark : kLabelInkLight;
+        // Dark letters on a mid-tone label (Red's, Blue's, Gold's) are printed deeper when that
+        // reaches 4.5:1, with no edge: a light edge round letters this small blurs them.
+        if (ink == kLabelInkDark && worst(ink) < 4.5 && worst(kLabelInkDeep) >= 4.5) ink = kLabelInkDeep;
         return TitleInk{ink, worst(ink) < 4.5, plate};
     };
     TitleInk ink = pick("");

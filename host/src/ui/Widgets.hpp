@@ -171,6 +171,9 @@ void draw_background(const RectF& area);
 
 // The keyboard focus ring: only while focus is visible (after keys, not after the mouse).
 void focus_ring(const RoundRect& r);
+// The same on a shape filled with `fill`: where the fill is the ring's own colour (a chosen chip in
+// the Ultra Ball theme) a gap of the page parts them, so the ring still stands out.
+void focus_ring(const RoundRect& r, const ColorF& fill);
 void focus_ring_circle(const Circle& c);
 // The same gold ring as a mark of selection (the selected cart): always shown.
 void selection_ring(const RoundRect& r);

@@ -310,6 +310,11 @@ static void test_shelf_looks() {
     CHECK(std::abs(app::colour_contrast("#FFFFFF", "#000000") - 21) < 1e-9 && app::colour_contrast("#FFF", "#000000") == 1);
     CHECK(app::title_ink(look("pokeyellow")).colour != "#E2C627"); // yellow on yellow: 1.03
     CHECK(row("poketcg") && app::title_ink(*row("poketcg")).colour == "#F5DB51"); // yellow on navy
+    // Red, Blue and Gold: dark letters on a mid-tone label, printed deeper with no edge.
+    for (const char* id : {"pokered", "pokeblue", "pokegold", "pokecrystal"}) {
+        const app::TitleInk ink = app::title_ink(look(id));
+        CHECK_MSG(ink.colour == app::kLabelInkDeep && !ink.outline && ink.plate.empty(), id);
+    }
     {
         app::GameLook two; // a light band with a dark block over the title: a plate
         two.label = {{"#F0F0F0", 0, 1}};
@@ -769,6 +774,71 @@ static void test_orphan_runtime_save() {
     CHECK(copies.size() == 1);
     if (!copies.empty()) CHECK(platform::read_text(copies.front().file) == "NEW");
     CHECK(platform::read_text(lib.canonical_path("pokered")) == "OLD");
+}
+
+static void test_leftover_sessions_at_start() {
+    // A killed run left two slots: one with a copy the stale lock missed, one with only its config.
+    app::DataPaths paths{fresh_dir("leftover-sessions")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue"), fake_game("pokecolosseum")});
+    write_file(lib.canonical_path("pokered"), "OLD");
+    write_file(paths.sessions() / "pokered-1" / "saves" / "Red Version.srm", "NEW");
+    write_file(paths.sessions() / "pokeblue-2" / "retroarch.cfg", "cfg");
+    write_file(paths.sessions() / "notes" / "keep.txt", "not a slot");
+    CHECK(app::clear_leftover_sessions(lib) == 2);
+    CHECK(!fs::exists(paths.sessions() / "pokered-1"));
+    CHECK(!fs::exists(paths.sessions() / "pokeblue-2"));
+    CHECK(fs::exists(paths.sessions() / "notes" / "keep.txt"));
+    auto copies = lib.list_quarantined("pokered");
+    CHECK(copies.size() == 1);
+    if (!copies.empty()) CHECK(platform::read_text(copies.front().file) == "NEW");
+    CHECK(platform::read_text(lib.canonical_path("pokered")) == "OLD");
+    CHECK(app::clear_leftover_sessions(lib) == 0);
+
+    // Names: only <game>-<number> is a slot; a game id may hold dashes of its own.
+    for (const char* name : {"a-", "-1", "a-1b"}) write_file(paths.sessions() / name / "f.txt", "x");
+    write_file(paths.sessions() / "a-b-3" / "retroarch.cfg", "cfg");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    CHECK(!fs::exists(paths.sessions() / "a-b-3"));
+    for (const char* name : {"a-", "-1", "a-1b"}) CHECK(fs::exists(paths.sessions() / name / "f.txt"));
+
+    // Every file the game runtime left is set aside, not only its known saves: an unknown one, one in
+    // a folder of its own, a clock without its .srm. A clock beside its .srm goes with it.
+    write_file(paths.sessions() / "pokered-3" / "saves" / "odd.bin", "ODD");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "core" / "Red.fla", "FLA");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "Lone.rtc", "RTC");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "Pair.srm", "PAIR");
+    write_file(paths.sessions() / "pokered-3" / "saves" / "Pair.rtc", "CLOCK");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    CHECK(!fs::exists(paths.sessions() / "pokered-3"));
+    std::set<std::string> kept;
+    for (const auto& q : lib.list_quarantined("pokered")) kept.insert(platform::read_text(q.file));
+    CHECK(kept.count("ODD") && kept.count("FLA") && kept.count("RTC") && kept.count("PAIR") && !kept.count("CLOCK"));
+    const size_t aside = lib.list_quarantined("pokered").size();
+
+    // Dolphin's GameCube folder: every file but the console's own settings.
+    write_file(paths.sessions() / "pokecolosseum-1" / "User" / "GC" / "memcard" / "Card A.raw", "CARD");
+    write_file(paths.sessions() / "pokecolosseum-1" / "User" / "GC" / "SRAM.raw", "IPL");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    std::set<std::string> gc;
+    for (const auto& q : lib.list_quarantined("pokecolosseum")) gc.insert(platform::read_text(q.file));
+    CHECK(gc.count("CARD") && !gc.count("IPL"));
+
+    // A copy already set aside (a start before could not remove its folder) is not set aside twice.
+    write_file(paths.sessions() / "pokered-4" / "saves" / "again.bin", "ODD");
+    CHECK(app::clear_leftover_sessions(lib) == 1);
+    CHECK(lib.list_quarantined("pokered").size() == aside);
+
+    // A copy that cannot be set aside keeps its folder, file and all.
+    write_file(paths.sessions() / "pokered-5" / "saves" / "Red.srm", "LATE");
+    fs::remove_all(paths.quarantine());
+    write_file(paths.quarantine(), "blocked");
+    CHECK(app::clear_leftover_sessions(lib) == 0);
+    CHECK(platform::read_text(paths.sessions() / "pokered-5" / "saves" / "Red.srm") == "LATE");
+    fs::remove(paths.quarantine());
+    CHECK(app::clear_leftover_sessions(lib) == 1);
 }
 
 static void test_move_saves() {
@@ -2961,7 +3031,7 @@ static void test_handheld_shapes() {
     {
         const S kinds[3] = {S::GameBoy, S::SuperGameBoy, S::GameBoyAdvance};
         std::vector<std::string> patterns;
-        int cables = 0;
+        int cables = 0, rounded = 0;
         for (auto [w, h] : {std::pair{1280.0, 720.0}, std::pair{1920.0, 1000.0}, std::pair{1920.0, 1080.0}})
             for (int n = 2; n <= 4; n++) {
                 int combos = 1;
@@ -2982,9 +3052,19 @@ static void test_handheld_shapes() {
                         for (int a = 0; a < n; a++)
                             for (int b = 0; b < n; b++) {
                                 if (a == b) continue;
-                                // In one row only neighbours: a cable to one further on passes behind those between.
-                                if (slots[a].row == slots[b].row && std::abs(a - b) > 1 && pattern.find('1') == std::string::npos) continue;
-                                const CableRoute r = cable_route(shells, a, b, w);
+                                // In one row a cable to one further on goes round those between, under or over them.
+                                const CableRoute r = cable_route(shells, a, b, w, h, top);
+                                if (slots[a].row == slots[b].row && std::abs(a - b) > 1 && pattern.find('1') == std::string::npos) {
+                                    // Only where the one between fills the stage's height does it still hang behind it.
+                                    double under = -1e9, over = 1e9;
+                                    for (int j = std::min(a, b) + 1; j < std::max(a, b); j++)
+                                        under = std::max(under, shells[j].y + shells[j].h), over = std::min(over, shells[j].y - shells[j].above);
+                                    const bool room = under + 12 <= h - 2 || over - 12 >= top + 2;
+                                    CHECK_MSG(r.hangs == !room, pattern + " " + std::to_string(a) + "-" + std::to_string(b) + " at " +
+                                                                    std::to_string((int)w) + "x" + std::to_string((int)h));
+                                    if (r.hangs) continue;
+                                    rounded++;
+                                }
                                 const double unit_ = std::min(shell_geometry(shapes[a], slots[a].picture).unit,
                                                               shell_geometry(shapes[b], slots[b].picture).unit);
                                 const double sag = std::clamp(std::hypot(r.b.x - r.a.x, r.b.y - r.a.y) * 0.24, 46 * unit_, 190 * unit_);
@@ -3011,7 +3091,7 @@ static void test_handheld_shapes() {
             }
         for (const char* p : {"001", "011", "0011", "0101"})
             CHECK(std::find(patterns.begin(), patterns.end(), std::string(p)) != patterns.end());
-        CHECK(cables > 1000);
+        CHECK(cables > 1000 && rounded > 50);
         // Plugging in: the part drawn grows from `a`.
         const std::vector<StageShell> stacked{stage_shell(100, 100, gb3), stage_shell(700, 100, gb3), stage_shell(400, 800, gb3)};
         const CableRoute r = cable_route(stacked, 0, 2, 1920);
@@ -3027,6 +3107,24 @@ static void test_handheld_shapes() {
         for (const auto& p : cable_points(x, 0, 1, 64))
             if (p.x > 100 + gb3.w && p.x < 700) lowest = std::max(lowest, p.y); // between the columns: in the gap
         CHECK(lowest > 100 + gb3.h && lowest < 800 - gb3.above);
+    }
+    // One row of four at 1280x720: 1 to 4 runs out into the gaps beside them and under 2 and 3, as
+    // high as it must; with no room under them, over them; with no room either way it hangs.
+    {
+        const ShellGeometry g = shell_geometry(S::GameBoy, 1);
+        const std::vector<StageShell> row{stage_shell(20, 200, g), stage_shell(330, 200, g), stage_shell(640, 200, g), stage_shell(950, 200, g)};
+        const CableRoute r = cable_route(row, 0, 3, 1280, 720, 124);
+        CHECK(!r.hangs && r.a_right && !r.b_right && r.a.x == 20 + g.w && r.b.x == 950);
+        double low = 0;
+        for (const auto& p : cable_points(r, 0, 1, 64)) low = std::max(low, p.y);
+        CHECK(low > 200 + g.h && low < 200 + g.h + 20);
+        const CableRoute nb = cable_route(row, 1, 2, 1280, 720, 124); // neighbours: it hangs
+        CHECK(nb.hangs);
+        const CableRoute up = cable_route(row, 3, 0, 1280, 200 + g.h + 4, 124);
+        double high = 1e9;
+        for (const auto& p : cable_points(up, 0, 1, 64)) high = std::min(high, p.y);
+        CHECK(!up.hangs && !up.a_right && up.b_right && high < 200 - g.above && high > 124);
+        CHECK(cable_route(row, 0, 2, 1280, 200 + g.h + 4, 200 - g.above).hangs);
     }
 
     // The layout: whole multiples; no shell (nor the room over it) touches another's; all inside the stage.
@@ -5825,6 +5923,7 @@ int main(int argc, char** argv) {
         {"save_import_table", save_formats_tests::test_import_table},
         {"save_set_aside_table", save_formats_tests::test_set_aside_table},
         {"save_quarantine_table", save_formats_tests::test_quarantine_table},
+        {"tcg_never_saved", save_formats_tests::test_tcg_never_saved},
         {"placeholder_sizes", placeholder_tests::test_sizes},
         {"placeholder_picture", placeholder_tests::test_picture},
         {"settings_categories", settings_saves_tests::test_settings_categories},
@@ -5859,6 +5958,7 @@ int main(int argc, char** argv) {
         {"save_commit", test_save_commit},
         {"quarantine", test_quarantine},
         {"orphan_runtime_save", test_orphan_runtime_save},
+        {"leftover_sessions_at_start", test_leftover_sessions_at_start},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
@@ -6023,9 +6123,11 @@ int main(int argc, char** argv) {
         {"shipped_theme_colours", collection_tests::test_shipped_theme_colours},
         {"theme_files_checked", collection_tests::test_theme_files_checked},
         {"theme_folders", collection_tests::test_theme_folders},
+        {"theme_natural_order", collection_tests::test_theme_natural_order},
         {"theme_ids", collection_tests::test_theme_ids},
         {"tab_stops", nav_tests::test_tab_stops},
         {"host_shortcuts", nav_tests::test_host_shortcuts},
+        {"host_held_keys", nav_tests::test_host_held_keys},
         {"tooltips", nav_tests::test_tooltips},
         {"undo_saves", nav_tests::test_undo_saves},
         {"cart_drop", nav_tests::test_cart_drop},

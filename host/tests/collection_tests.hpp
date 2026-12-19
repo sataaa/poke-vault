@@ -278,6 +278,15 @@ inline void test_theme_files_checked() {
     CHECK(std::abs(app::themes::contrast(0x000000FFu, 0xFFFFFFFFu) - 21.0) < 0.01);
 }
 
+// Theme folders in reading order: numbers in a name compare as numbers.
+inline void test_theme_natural_order() {
+    std::vector<std::string> v{"mine10", "mine2", "mine1", "alpha", "mine02", "mine", "b9", "a10b", "a10a", "a9z"};
+    std::sort(v.begin(), v.end(), app::themes::natural_less);
+    CHECK_MSG((v == std::vector<std::string>{"a9z", "a10a", "a10b", "alpha", "b9", "mine", "mine1", "mine2", "mine02", "mine10"}),
+              [&] { std::string all; for (const auto& s : v) all += s + " "; return all; }());
+    CHECK(!app::themes::natural_less("mine2", "mine2") && app::themes::natural_less("mine9", "mine10"));
+}
+
 // A PNG's signature and IHDR declaring that size, and nothing else.
 inline std::string png_header(uint32_t w, uint32_t h) {
     std::string b = "\x89PNG\r\n\x1a\n";

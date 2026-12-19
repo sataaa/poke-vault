@@ -1307,6 +1307,20 @@ void HostApp::draw_ds_handheld(const Handheld& h, const RectF& shell, bool power
             break;
         }
     }
+    {
+        // The console's own markings, as on the other handhelds: A, B, X and Y on their buttons, L and
+        // R by the shoulders (the key caps of Full cover them, as they do the others').
+        const ArtText art_text;
+        for (const auto& [c, letter] : {std::pair{app::Control::A, U"A"}, std::pair{app::Control::B, U"B"}, std::pair{app::Control::X, U"X"},
+                                        std::pair{app::Control::Y, U"Y"}}) {
+            const Vec2 p = ds_control_spot(shape, c, W, H);
+            text_center(letter, 14 * u / g_ui.u, at(p.x, p.y), hex6(0x3A3B40));
+        }
+        for (const auto& [c, letter] : {std::pair{app::Control::L, U"L"}, std::pair{app::Control::R, U"R"}}) {
+            const Vec2 p = ds_control_spot(shape, c, W, H);
+            text_center(letter, 11 * u / g_ui.u, at(p.x, p.y + 16), with_alpha(ColorF{1, 1, 1}, 0.75));
+        }
+    }
     // The power light.
     const Circle led{at(side ? W / 2 : 60, side ? H - 20 : H - 24), 4 * u};
     if (powered) led.drawShadow(Vec2{0, 0}, 6 * u, 0, t.power_led);
@@ -2211,7 +2225,8 @@ void HostApp::layout_cables(const std::vector<RectF>& shells) {
             std::vector<app::StageShell> all;
             for (int i = 0; i < (int)m_hh.size() && i < (int)shells.size(); i++)
                 all.push_back(app::stage_shell(shells[i].x, shells[i].y, geometry_of(*m_hh[i])));
-            c.route = app::cable_route(all, ia, ib, page_w());
+            // Round handhelds between the two: under them, above the controls' band where it is kept.
+            c.route = app::cable_route(all, ia, ib, page_w(), page_h() - (m_legend_band ? legend_band_h() : 0.0), px(124));
             c.from = Vec2{c.route.a.x, c.route.a.y};
             c.to = Vec2{c.route.b.x, c.route.b.y};
             c.scale = std::min(geometry_of(*m_hh[ia]).unit, geometry_of(*m_hh[ib]).unit);

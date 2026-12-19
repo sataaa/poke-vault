@@ -73,6 +73,9 @@ struct SaveSummary {
 SaveSummary summarize_file(const fs::path& file);
 // The same for bytes already read.
 SaveSummary summarize_bytes(std::vector<uint8_t> data);
+// The Trading Card Game's RAM as the game leaves it when it was started but never saved in: it
+// still offers only New Game (the summaries call it no save).
+bool tcg_never_saved(const std::vector<uint8_t>& sram);
 // The clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
 // In the library the clock is part of the save file itself.
 fs::path rtc_companion(const fs::path& save_file);

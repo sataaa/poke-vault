@@ -196,6 +196,17 @@ void focus_ring(const RoundRect& r) {
     if (g_ui.focus_visible) selection_ring(r);
 }
 
+void focus_ring(const RoundRect& r, const ColorF& fill) {
+    if (!g_ui.focus_visible) return;
+    const Theme& t = T();
+    if (contrast(t.focus, fill) >= 1.6) return selection_ring(r);
+    const double gap = px(2);
+    r.drawFrame(0, gap, t.bg);
+    const RoundRect ring{r.rect.stretched(gap), r.r + gap};
+    ring.drawFrame(0, px(3), t.focus);
+    RoundRect{r.rect.stretched(gap + px(3)), r.r + gap + px(3)}.drawFrame(0, px(1), t.focus_edge);
+}
+
 void focus_ring_circle(const Circle& c) {
     if (!g_ui.focus_visible) return;
     c.drawFrame(0, px(3), T().focus);
@@ -416,7 +427,7 @@ bool pill_button(const RectF& r, const String& label, ButtonKind kind, bool focu
     }
     draw_feel(rr, f, kind == ButtonKind::Primary || kind == ButtonKind::DangerFilled);
     text_center(label, font_size, r.center(), with_alpha(fg, a));
-    if (focused) focus_ring(rr);
+    if (focused) focus_ring(rr, kind == ButtonKind::Primary ? t.accent : kind == ButtonKind::DangerFilled ? t.danger_fill : t.surface);
     return f.fired;
 }
 
@@ -1065,7 +1076,7 @@ bool toggle_switch(const RectF& r, bool on, bool focused) {
     const double kr = r.h / 2 - px(4);
     const double kx = on ? r.x + r.w - r.h / 2 : r.x + r.h / 2;
     Circle{kx, r.center().y, kr}.draw(on ? t.accent_ink : t.surface);
-    if (focused) focus_ring(rr);
+    if (focused) focus_ring(rr, on ? t.accent : t.surface);
     if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
     return f.fired;
 }
@@ -1102,7 +1113,7 @@ bool chip(const RectF& r, const String& label, bool active, bool focused) {
     rr.draw(active ? t.accent : t.surface_alt); // the one selected look: the accent
     draw_feel(rr, f, active);
     text_center(label, 20, r.center(), active ? t.accent_ink : t.ink);
-    if (focused) focus_ring(rr);
+    if (focused) focus_ring(rr, active ? t.accent : t.surface_alt);
     if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
     return f.fired;
 }

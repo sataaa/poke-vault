@@ -426,6 +426,49 @@ inline void test_next_game() {
     CHECK(next_game({false, true}, 1, 1) == -1);
 }
 
+// A key pressed over the app's window (Enter answering a dialog) stays the app's until released: a
+// game window that comes to the front meanwhile gets none of its repeats; its release passes.
+inline void test_host_held_keys() {
+    using namespace app;
+    HostHeldKeys held;
+    // Enter answers a dialog over the app; the game comes to the front while it is held.
+    CHECK(!take_host_held_key(vk::Enter, true, false, true, false, held) && held.has(vk::Enter));
+    CHECK(take_host_held_key(vk::Enter, true, true, false, true, held));  // a repeat: kept from the game
+    CHECK(take_host_held_key(vk::Enter, true, true, false, true, held));
+    CHECK(!take_host_held_key(vk::Enter, false, true, false, true, held) && !held.has(vk::Enter)); // released: passes
+    // The next press over the game is the game's.
+    CHECK(!take_host_held_key(vk::Enter, true, false, false, true, held) && !held.has(vk::Enter));
+    CHECK(!take_host_held_key(vk::Enter, false, true, false, true, held));
+    // Repeats over the app's own window are the app's: never taken there.
+    CHECK(!take_host_held_key('X', true, false, true, false, held) && !take_host_held_key('X', true, true, true, false, held) && held.has('X'));
+    // A release the hook missed: Windows has the key up, so its next press over the game is a new one.
+    CHECK(!take_host_held_key('X', true, false, false, true, held) && !held.has('X'));
+    CHECK(!take_host_held_key('X', false, true, false, true, held));
+    // A release the hook saw but another part of it swallowed (Alt+Enter, Ctrl+Tab): Windows still
+    // has the key down, yet the next press is a new one, and the game's.
+    CHECK(!take_host_held_key('Q', true, false, true, false, held) && held.has('Q'));
+    CHECK(!take_host_held_key('Q', false, true, true, false, held) && !held.has('Q'));
+    CHECK(!take_host_held_key('Q', true, true, false, true, held) && !held.has('Q'));
+    CHECK(!take_host_held_key('Q', true, true, false, true, held)); // its own repeats: the game's too
+    CHECK(!take_host_held_key('Q', false, true, false, true, held));
+    // Shift, Ctrl, Alt and Win are left alone.
+    for (int m : {0x10, 0x11, 0x12, 0x5B, 0xA0, 0xA3}) {
+        CHECK(!take_host_held_key(m, true, false, true, false, held) && !held.has(m));
+        CHECK(!take_host_held_key(m, true, true, false, true, held));
+    }
+    // Held from the game into the app's window (a dialog opened over it): not the app's press.
+    CHECK(!take_host_held_key(vk::Down, true, false, false, true, held));
+    CHECK(!take_host_held_key(vk::Down, true, true, true, false, held) && !held.has(vk::Down));
+    CHECK(!take_host_held_key(vk::Down, false, true, true, false, held));
+    // Pressed with no window of ours in front (another program): nothing is kept.
+    CHECK(!take_host_held_key(vk::Space, true, false, false, false, held) && !held.has(vk::Space));
+    CHECK(!take_host_held_key(vk::Space, true, true, false, true, held));
+    // Cleared (the hook starts, or no game window is left): nothing is held any more.
+    CHECK(!take_host_held_key('Z', true, false, true, false, held) && held.has('Z'));
+    held.clear();
+    CHECK(!held.has('Z') && !take_host_held_key('Z', true, true, false, true, held));
+}
+
 // Ctrl+Tab, Ctrl+Shift+Tab, F11, Alt+Enter and Ctrl+M are taken from a game window in front
 // (with their release); plain Tab, Enter and M reach the game.
 inline void test_host_shortcuts() {

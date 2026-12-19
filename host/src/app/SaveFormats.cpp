@@ -137,6 +137,19 @@ SaveSummary summarize_file(const fs::path& p) {
     return summarize_bytes(std::move(data));
 }
 
+bool tcg_never_saved(const std::vector<uint8_t>& s) {
+    // The Trading Card Game formats its RAM on its first start (04 21 05 at the very start); a game
+    // saved in it is the diary's copy in the third bank (08 00, then its size and checksum, at
+    // 0x5800), which its title menu looks for before offering Continue. Only a blank place there (all
+    // 00 or all FF) is read as never saved: anything else may be a save, and stays as it reads.
+    if (s.size() != 0x8000 || s[0] != 0x04 || s[1] != 0x21 || s[2] != 0x05) return false;
+    const uint8_t first = s[0x5800];
+    if (first != 0x00 && first != 0xFF) return false;
+    for (size_t i = 0x5800; i < 0x5900; i++)
+        if (s[i] != first) return false;
+    return true;
+}
+
 SaveSummary summarize_bytes(std::vector<uint8_t> data) {
     SaveSummary s;
     if (data.empty()) return s;
@@ -155,7 +168,7 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data) {
     std::vector<uint8_t> sram, block;
     if (!gen2::split(data, &sram, &block)) sram = std::move(data);
     // Nothing saved yet: blank RAM, or a game that was played but never saved.
-    if (format == SaveFormat::Unknown && (gen1::is_blank(sram) || gen2::never_saved(sram))) return s;
+    if (format == SaveFormat::Unknown && (gen1::is_blank(sram) || gen2::never_saved(sram) || tcg_never_saved(sram))) return s;
     s.has_data = true;
     switch (format) {
     case SaveFormat::Unknown: break;

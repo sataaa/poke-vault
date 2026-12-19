@@ -584,17 +584,32 @@ void HostApp::draw_trainer_card(double scale) {
         sy = std::max(cardf.y + cardf.h, ly + px(10)) + px(18);
     }
     // By console: one bar each.
+    const char* names_said = "";
     {
         text_left_center(tr(Str::TcByConsole), 17, Vec2{side.x + px(4), sy + px(12)}, t.ink_muted);
         sy += px(30);
-        const bool wide_names = side.w >= px(440);
+        // The consoles' full names in a wide column, else their short ones. With large text (a 150 %
+        // display) the names cannot shrink far, so the column takes what its widest name needs, up to
+        // leaving the bar some room; a full name that would still be cut gives the short names.
+        const double pcw = px(52);
+        const double name_room = std::max(px(64), side.w - pcw - px(8) - px(72));
+        auto widest = [&](bool full, double size) {
+            double w = 0;
+            for (const card::ConsoleTotal& c : consoles) {
+                const app::ConsoleInfo info = app::console_info(m_consoles, c.shelf);
+                w = std::max(w, text_width(u8(full || info.short_name.empty() ? info.name : info.short_name), size));
+            }
+            return w + px(6);
+        };
+        const bool wide_names = side.w >= px(440) && widest(true, 12) <= std::max(px(170), name_room);
+        const double name_w = wide_names ? std::clamp(widest(true, 16), px(170), std::max(px(170), name_room))
+                                         : std::clamp(widest(false, 16), px(64), name_room);
+        names_said = !wide_names ? "short console names" : name_w > px(170) + 0.5 ? "full console names, widened" : "full console names";
         for (const card::ConsoleTotal& c : consoles) {
             const app::ConsoleInfo info = app::console_info(m_consoles, c.shelf);
             const String nm = u8(wide_names || info.short_name.empty() ? info.name : info.short_name);
-            const double name_w = wide_names ? px(170) : px(64);
             text_fit(nm, 16, 12, Vec2{side.x + px(4), sy + rh / 2}, name_w - px(6), t.ink);
             const String pc = c.total > 0 ? U"{}%"_fmt(c.percent()) : String(U"–");
-            const double pcw = px(52);
             const RectF bar{side.x + name_w, sy + rh / 2 - px(5), side.w - name_w - pcw - px(8), px(10)};
             bar.rounded(px(5)).draw(t.surface_alt.lerp(t.ink_muted, 0.15));
             if (c.total > 0 && c.got > 0) RectF{bar.x, bar.y, std::max(px(10), bar.w * c.got / c.total), bar.h}.rounded(px(5)).draw(t.success);
@@ -1055,6 +1070,7 @@ void HostApp::draw_trainer_card(double scale) {
             int played = 0;
             for (const auto& row : dv.recent.rows) played += row.group.empty() && row.ach < 0 && !row.at.empty() ? 1 : 0;
             said += "; recent " + std::to_string(dv.recent.session) + " this session, " + std::to_string(played) + " played";
+            if (*names_said) said += ", " + std::string(names_said);
         }
         for (const card::Owned& o : owned) {
             said += "; " + o.game;
