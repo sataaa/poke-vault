@@ -89,14 +89,25 @@ Tag tag_of(const std::string& kind, const std::string& name, double px, double m
         t.name += "\xE2\x80\xA6";
         measure();
     };
+    // The name cut: with the kind, keeping three letters at least; then alone, keeping six (fewer say
+    // less than the kind word does).
     for (bool with_kind : {true, false}) {
         if (!with_kind) t.kind.clear();
-        for (size_t n = cs.size(); n-- > 1;) {
+        const size_t least = std::min<size_t>(with_kind ? 3 : 6, cs.size());
+        for (size_t n = cs.size(); n-- > least;) {
             cut_to(n);
             if (t.w <= most) return t;
         }
     }
-    cut_to(1);
+    // Then the kind word alone on the yellow ("Bonus"), and at the last a bare yellow marker of the
+    // width there is (no letters at all, never a lone letter and a dot).
+    t.kind.clear();
+    t.name = kind;
+    measure();
+    if (!kind.empty() && t.w <= most) return t;
+    t.name.clear();
+    measure();
+    t.w = std::max(0.0, std::min(most, 1.6 * t.h));
     return t;
 }
 

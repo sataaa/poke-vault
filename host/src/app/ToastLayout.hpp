@@ -39,7 +39,8 @@ constexpr double kThinBadgeLeast = 28;
 // A subset's tag, as RetroAchievements marks one: a yellow chip, its kind on a lighter part ending in
 // a notch ("Bonus ▸"), then the subset's name. Sizes from the text size `px`; with `most` > 0 the
 // name is cut with "…" to keep the tag that wide, and when even that does not fit the kind is left
-// out (the name alone, cut).
+// out (the name alone, cut, keeping six letters at least); then the kind word alone, and at the
+// last a bare marker of the width there is, without letters.
 struct Tag {
     std::string kind, name; // as drawn (the name possibly cut)
     bool cut = false;       // the name or the kind was cut or left out

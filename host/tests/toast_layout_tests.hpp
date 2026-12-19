@@ -361,6 +361,17 @@ inline void test_subset_tag() {
     CHECK(cut.cut && cut.w <= 160 && cut.kind == "Bonus" && cut.name.size() > 3 && cut.name.substr(cut.name.size() - 3) == "\xE2\x80\xA6");
     const tl::Tag bare = tl::tag_of("Bonus", "Professor Oak Challenge", 17, 60, m); // no room for the kind: the name alone, cut
     CHECK(bare.cut && bare.kind.empty() && bare.kind_w == 0 && bare.w <= 60 + 1e-9);
+    // Narrower still: the kind word alone, then a bare marker (never a lone letter and a dot).
+    const double kind_only = m.width("Bonus", 17) + 2 * 0.45 * 17 + 1;
+    const tl::Tag word = tl::tag_of("Bonus", "Professor Oak Challenge", 17, kind_only, m);
+    CHECK(word.cut && word.kind.empty() && word.name == "Bonus" && word.w <= kind_only + 1e-9);
+    const tl::Tag mark = tl::tag_of("Bonus", "Professor Oak Challenge", 17, 20, m);
+    CHECK(mark.cut && mark.kind.empty() && mark.name.empty() && mark.w > 0 && mark.w <= 20 + 1e-9);
+    for (double most : {20.0, 30.0, 45.0, 60.0, 90.0, 120.0}) {
+        const tl::Tag x = tl::tag_of("Bonus", "Professor Oak Challenge", 17, most, m);
+        CHECK(x.w <= most + 1e-9);
+        CHECK(x.name.empty() || x.name == "Bonus" || (x.kind.empty() ? x.name.size() >= 6 + 3 : x.name.size() >= 3 + 3)); // letters and the ellipsis
+    }
 
     tl::Words w;
     w.title = "Charmeleon, Ivysaur or Wartortle";
