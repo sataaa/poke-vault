@@ -343,9 +343,7 @@ void HostApp::focus_game_or_host() {
     st.focused_foreground = window && (window == foreground || (gba && gba == foreground));
     st.keyboard = keyboard;
     st.covered = game_windows_covered();
-    // While the fullscreen view's picture moves, the game's window waits unseen where the view ends;
-    // it takes the keys at once all the same, so none goes astray meanwhile.
-    st.window_shown = window && (h->session->window_shown() || (solo_flying() && m_solo_mo.serial == h->serial && h->have_frame));
+    st.window_shown = window && h->session->window_shown();
     st.pending = h && m_pending_game_focus == h->serial;
     if (st.focused_foreground && st.pending) m_pending_game_focus = 0, st.pending = false;
     // Not while a button is held over the host (a press or a drag of its own).

@@ -894,7 +894,7 @@ void HostApp::place_game_windows() {
         const RectF& r = h.screen;
         // Not while the fullscreen view's picture moves: the still is drawn where the motion has it.
         const bool visible = !covered && r.w > 0 && h.screen_open && h.settled && h.off_t < 0 &&
-                             !h.session->turn_off_requested() && m_opts.ui_step <= 0 && !solo_flying();
+                             !h.session->turn_off_requested() && m_opts.ui_step <= 0 && !m_solo_mo.hides(h.serial);
         // Its screen drawn under the host's own layer (a menu, a dialog, the Pokédex): the still there
         // follows the game. Not while it saves to turn off or starts again (the game is not there), nor
         // in the checks' fixed-step pictures.
@@ -917,9 +917,10 @@ void HostApp::place_game_windows() {
     // A frame at most a 30th of a second on: the frame that turns the window fullscreen, or back,
     // takes long, and the motion would skip half its way.
     if (solo_flying()) {
-        m_solo_mo.t += std::min(g_ui.dt, 1.0 / 30);
-        m_solo_mo.frames++;
-        if (m_solo_mo.t > std::max(motion::kSoloMove, motion::kSoloSwitch) + 1.0) end_solo_motion("not drawn");
+        const motion::SoloMotion was = m_solo_mo;
+        if (!m_solo_mo.step(g_ui.dt) && m_opts.data_dir)
+            PV_LOG("game fullscreen motion: %s not drawn to its end, ended after %d frame(s), %.0f ms", motion::solo_kind_name(was.kind),
+                   was.frames + 1, was.t * 1000);
     }
 }
 
@@ -1491,8 +1492,6 @@ int HostApp::solo_index() const {
 namespace {
 motion::Box box_of(const RectF& r) { return {r.x, r.y, r.w, r.h}; }
 RectF rect_of(const motion::Box& b) { return RectF{b.x, b.y, b.w, b.h}; }
-// Where the motion's start is on this page (the window may change size between the two ends).
-motion::Box on_page(const motion::Box& b, const Vec2& was, const RectF& page) { return motion::box_on_page(b, was.x, was.y, page.w, page.h); }
 } // namespace
 
 app::SoloSystem HostApp::solo_system(const Handheld& h) const {
@@ -1518,56 +1517,50 @@ RectF HostApp::solo_rect(const Handheld& h) const {
     return RectF{f.x, f.y, f.w, f.h};
 }
 
-// The view's motion begins: from where its picture is now (where a motion still under way last drew
-// it, else its screen as last laid out). Nothing with Animations off: the view cuts, as before.
-void HostApp::begin_solo_motion(SoloMotion kind, const Handheld& h, uint64 old_serial) {
-    if (!g_ui.animations || m_last_page.x <= 0 || m_last_page.y <= 0) {
-        end_solo_motion("cut");
-        return;
-    }
-    SoloMove m;
-    m.kind = kind;
-    m.serial = h.serial;
-    m.old_serial = old_serial;
-    const bool turns_back = m_solo_mo.kind != SoloMotion::None && m_solo_mo.have_drawn && m_solo_mo.serial == h.serial;
-    if (turns_back) m.from = m_solo_mo.drawn, m.from_page = m_solo_mo.drawn_page;
-    else m.from = box_of(h.last_screen), m.from_page = m_last_page;
-    if (m_solo_mo.kind != SoloMotion::None) end_solo_motion("replaced");
-    m_solo_mo = m;
-    if (m_opts.data_dir)
-        PV_LOG("game fullscreen motion: %s%s, from %.0f,%.0f,%.0fx%.0f on a %.0fx%.0f page", solo_motion_name(kind),
-               turns_back ? " (from where the motion before left it)" : kind == SoloMotion::Switch ? " (a cross-fade)" : "", m.from.x,
-               m.from.y, m.from.w, m.from.h, m.from_page.x, m.from_page.y);
+// The view's motion begins (motion::SoloMotion::begin): from where its picture is now. Nothing with
+// Animations off: the view cuts, as before.
+void HostApp::begin_solo_motion(motion::SoloKind kind, const Handheld& h, uint64 old_serial) {
+    const motion::SoloMotion::Begun b = m_solo_mo.begin(kind, h.serial, old_serial, box_of(h.last_screen), m_last_page.x, m_last_page.y,
+                                                        g_ui.animations);
+    if (!m_opts.data_dir) return;
+    if (b.replaced != motion::SoloKind::None)
+        PV_LOG("game fullscreen motion: %s replaced after %d frame(s), %.0f ms", motion::solo_kind_name(b.replaced), b.replaced_frames,
+               b.replaced_t * 1000);
+    if (b.started)
+        PV_LOG("game fullscreen motion: %s%s, from %.0f,%.0f,%.0fx%.0f on a %.0fx%.0f page", motion::solo_kind_name(kind),
+               b.turns_back ? " (from where the motion before left it)" : kind == motion::SoloKind::Switch ? " (a cross-fade)" : "",
+               m_solo_mo.from.x, m_solo_mo.from.y, m_solo_mo.from.w, m_solo_mo.from.h, m_solo_mo.from_w, m_solo_mo.from_h);
 }
 
-const char* HostApp::solo_motion_name(SoloMotion kind) {
-    return kind == SoloMotion::Enter ? "enter" : kind == SoloMotion::Leave ? "leave" : kind == SoloMotion::Switch ? "switch" : "none";
-}
-
-// The motion ends: the game windows may show again (place_game_windows).
+// The motion ends: the game's window may show again (place_game_windows).
 void HostApp::end_solo_motion(const char* how) {
-    if (m_solo_mo.kind != SoloMotion::None && m_opts.data_dir)
-        PV_LOG("game fullscreen motion: %s %s after %d frame(s), %.0f ms", solo_motion_name(m_solo_mo.kind), how, m_solo_mo.frames,
+    if (m_solo_mo.active() && m_opts.data_dir)
+        PV_LOG("game fullscreen motion: %s %s after %d frame(s), %.0f ms", motion::solo_kind_name(m_solo_mo.kind), how, m_solo_mo.frames,
                m_solo_mo.t * 1000);
-    m_solo_mo = {};
+    m_solo_mo.end();
 }
 
 bool HostApp::solo_hides_screen(const Handheld& h) const {
-    return m_solo_mo.kind == SoloMotion::Leave && m_solo_mo.serial == h.serial;
+    return m_solo_mo.kind == motion::SoloKind::Leave && m_solo_mo.serial == h.serial;
 }
 
 // Back on the stage: the game's picture shrinks from where the view had it onto its handheld's
 // screen while the black around it fades; over the stage, the top row and the dock.
 void HostApp::draw_solo_fly() {
-    if (m_solo_mo.kind != SoloMotion::Leave) return;
+    if (m_solo_mo.kind != motion::SoloKind::Leave) return;
     Handheld* h = handheld_by_serial(m_solo_mo.serial);
     if (!h || solo() || m_tab != Tab::Library || !running() || !h->have_frame || h->screen.w <= 0) {
         end_solo_motion("the stage is not shown");
         return;
     }
+    // Something of the app opened over the stage (a dialog, the Trainer Card, the Pokédex, the
+    // achievements panel): the picture is not drawn over it; it is simply back.
+    if (m_modal != Modal::None || m_dex_open || m_dex_k > 0 || m_bc_open || m_bc_k > 0) {
+        end_solo_motion("covered");
+        return;
+    }
     const RectF page = page_rect();
-    const motion::SoloFly f = motion::solo_fly(on_page(m_solo_mo.from, m_solo_mo.from_page, page), box_of(h->screen), m_solo_mo.t,
-                                               g_ui.animations);
+    const motion::SoloFly f = motion::solo_fly(m_solo_mo.start_on(page.w, page.h), box_of(h->screen), m_solo_mo.t, g_ui.animations);
     const ScopedRenderStates2D rs{is_n64(h->game) ? SamplerState::ClampLinear : SamplerState::ClampNearest};
     if (!f.active) {
         // Its screen was left empty for it this frame: the picture lands there (its window shows
@@ -1579,9 +1572,7 @@ void HostApp::draw_solo_fly() {
     page.draw(ColorF{0, 0, 0, 1 - f.k});
     const RectF r = rect_of(f.rect);
     h->tex.resized(r.w, r.h).draw(r.pos);
-    m_solo_mo.drawn = f.rect;
-    m_solo_mo.drawn_page = Vec2{page.w, page.h};
-    m_solo_mo.have_drawn = true;
+    m_solo_mo.drew(f.rect, page.w, page.h);
 }
 
 // The window goes fullscreen as F11 makes it (unless it already is), the game keeps the keys and
@@ -1609,8 +1600,8 @@ void HostApp::enter_solo(Handheld& h) {
         }
     }
     m_solo_serial = h.serial;
-    if (!before) begin_solo_motion(SoloMotion::Enter, h);
-    else if (before != h.serial) begin_solo_motion(SoloMotion::Switch, h, before);
+    if (!before) begin_solo_motion(motion::SoloKind::Enter, h);
+    else if (before != h.serial) begin_solo_motion(motion::SoloKind::Switch, h, before);
     m_solo_t = 0;
     m_solo_press = false;
     m_solo_logged = false;
@@ -1630,7 +1621,7 @@ void HostApp::leave_solo(const char* why) {
     if (!m_solo_serial) return;
     Handheld* h = solo();
     // Its picture shrinks back onto its handheld (only a game still there).
-    if (h && h->live()) begin_solo_motion(SoloMotion::Leave, *h);
+    if (h && h->live()) begin_solo_motion(motion::SoloKind::Leave, *h);
     else end_solo_motion("the game is not there");
     m_solo_serial = 0;
     m_solo_press = false;
@@ -1645,6 +1636,9 @@ void HostApp::leave_solo(const char* why) {
 
 void HostApp::update_solo() {
     if (!m_solo_serial) return;
+    // The game shown is gone (its handheld removed): its picture's motion goes with it. (A leave
+    // has no game shown; draw_solo_fly ends that one when its handheld is gone.)
+    if (!solo() && m_solo_mo.active() && m_solo_mo.kind != motion::SoloKind::Leave) end_solo_motion("the game is gone");
     std::vector<bool> can;
     const int shown = solo_index();
     for (const auto& h : m_hh) can.push_back(showable(*h));
@@ -1660,7 +1654,7 @@ void HostApp::update_solo() {
         return;
     }
     if (m_hh[next]->serial != m_solo_serial) {
-        begin_solo_motion(SoloMotion::Switch, *m_hh[next], m_solo_serial);
+        begin_solo_motion(motion::SoloKind::Switch, *m_hh[next], m_solo_serial);
         m_solo_serial = m_hh[next]->serial;
         m_solo_logged = false;
         m_solo_picture_logged = false;
@@ -1692,11 +1686,11 @@ void HostApp::draw_solo(Handheld& h) {
     // before, the picture where the motion has it (the window waits, see place_game_windows).
     RectF shown = scr;
     double alpha = 1;
-    if (m_solo_mo.kind == SoloMotion::Enter && m_solo_mo.serial == h.serial) {
-        const motion::SoloFly f = motion::solo_fly(on_page(m_solo_mo.from, m_solo_mo.from_page, page), box_of(scr), m_solo_mo.t, g_ui.animations);
+    if (m_solo_mo.kind == motion::SoloKind::Enter && m_solo_mo.serial == h.serial) {
+        const motion::SoloFly f = motion::solo_fly(m_solo_mo.start_on(page.w, page.h), box_of(scr), m_solo_mo.t, g_ui.animations);
         if (f.active) shown = rect_of(f.rect);
         else end_solo_motion("done");
-    } else if (m_solo_mo.kind == SoloMotion::Switch && m_solo_mo.serial == h.serial) {
+    } else if (m_solo_mo.kind == motion::SoloKind::Switch && m_solo_mo.serial == h.serial) {
         const Handheld* old = handheld_by_serial(m_solo_mo.old_serial);
         const RectF o = old ? solo_rect(*old) : RectF{0, 0, 0, 0};
         const motion::SoloSwitch sw = motion::solo_switch(m_solo_mo.t, g_ui.animations, o == scr);
@@ -1709,14 +1703,10 @@ void HostApp::draw_solo(Handheld& h) {
         } else {
             end_solo_motion("done");
         }
-    } else if (m_solo_mo.kind != SoloMotion::None) {
+    } else if (m_solo_mo.active()) {
         end_solo_motion("replaced"); // a motion of another game, or the leave of this one: it is shown here now
     }
-    if (solo_flying()) {
-        m_solo_mo.drawn = box_of(shown);
-        m_solo_mo.drawn_page = Vec2{page.w, page.h};
-        m_solo_mo.have_drawn = true;
-    }
+    m_solo_mo.drew(box_of(shown), page.w, page.h);
     if (h.have_frame) {
         const ScopedRenderStates2D rs{n64 ? SamplerState::ClampLinear : SamplerState::ClampNearest};
         h.tex.resized(shown.w, shown.h).draw(shown.pos, ColorF{1, alpha});

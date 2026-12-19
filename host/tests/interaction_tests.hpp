@@ -301,4 +301,54 @@ inline void test_solo_motion() {
     CHECK(m::box_on_page(b, 0, 720, 1920, 1080).w == 0);
 }
 
+// The view's motion from frame to frame, with made-up time: it begins (or cuts with Animations off),
+// hides only its own game's window (and the old one's on a switch), keeps its start across a page
+// resize, turns back from where it was drawn, is replaced by the next one, steps at most a 30th of
+// a second a frame, and ends by itself when it is never drawn to its end.
+inline void test_solo_motion_state() {
+    using K = m::SoloKind;
+    const m::Box screen{100, 200, 512, 448};
+    m::SoloMotion s;
+    CHECK(!s.active() && !s.hides(1));
+    // Animations off: nothing begins; a motion under way ends.
+    m::SoloMotion::Begun b = s.begin(K::Enter, 1, 0, screen, 1280, 720, false);
+    CHECK(!b.started && !s.active() && b.replaced == K::None);
+    // No page laid out yet: a cut too.
+    CHECK(!s.begin(K::Enter, 1, 0, screen, 0, 0, true).started && !s.active());
+    // Enter: game 1's window waits, game 2's does not.
+    b = s.begin(K::Enter, 1, 0, screen, 1280, 720, true);
+    CHECK(b.started && !b.turns_back && s.kind == K::Enter && s.hides(1) && !s.hides(2) && !s.hides(0));
+    // Its start follows the page: the window went fullscreen.
+    const m::Box start = s.start_on(1920, 1080);
+    CHECK(std::abs(start.w - 768) < 1e-9 && std::abs(start.h - 672) < 1e-9);
+    // Frames: a slow one (the window turning fullscreen) moves it a 30th of a second only.
+    CHECK(s.step(0.5) && std::abs(s.t - 1.0 / 30) < 1e-12 && s.frames == 1);
+    CHECK(s.step(0.016) && std::abs(s.t - (1.0 / 30 + 0.016)) < 1e-12 && s.frames == 2);
+    CHECK(s.step(-1) && s.frames == 3 && std::abs(s.t - (1.0 / 30 + 0.016)) < 1e-12); // no step back
+    s.drew(m::Box{300, 100, 900, 800}, 1920, 1080);
+    // Esc mid-enter: the leave starts where the enter left the picture, on that page.
+    b = s.begin(K::Leave, 1, 0, m::Box{448, 92, 1024, 896}, 1920, 1080, true);
+    CHECK(b.started && b.turns_back);
+    CHECK(b.replaced == K::Enter && b.replaced_frames == 3 && s.kind == K::Leave && s.t == 0 && s.frames == 0);
+    CHECK(s.from.x == 300 && s.from.w == 900 && s.from_w == 1920 && s.from_h == 1080 && !s.have_drawn);
+    // Another game's motion never starts from this one's picture.
+    s.drew(m::Box{10, 10, 20, 20}, 1280, 720);
+    b = s.begin(K::Enter, 2, 0, screen, 1280, 720, true);
+    CHECK(b.started && !b.turns_back && b.replaced == K::Leave && s.from.x == 100 && s.serial == 2);
+    // A switch hides both games' windows, no other.
+    b = s.begin(K::Switch, 3, 2, m::Box{}, 1920, 1080, true);
+    CHECK(b.started && s.hides(3) && s.hides(2) && !s.hides(1));
+    // Not drawn to its end (its game no longer drawn): it ends by itself, after its time and a second more.
+    int frames = 0;
+    while (s.step(1.0 / 30) && frames < 1000) frames++;
+    CHECK(!s.active() && frames >= 35 && frames <= 37);
+    // Drawn while none runs: nothing.
+    s.drew(screen, 1280, 720);
+    CHECK(!s.active() && !s.have_drawn);
+    // Ended: nothing hides any more.
+    s.begin(K::Enter, 1, 0, screen, 1280, 720, true);
+    s.end();
+    CHECK(!s.active() && !s.hides(1) && s.frames == 0);
+}
+
 } // namespace interaction_tests

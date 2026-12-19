@@ -6088,6 +6088,7 @@ int main(int argc, char** argv) {
         {"spring_and_fade", interaction_tests::test_spring_and_fade},
         {"page_blend", interaction_tests::test_page_blend},
         {"solo_motion", interaction_tests::test_solo_motion},
+        {"solo_motion_state", interaction_tests::test_solo_motion_state},
         {"scroll_drag_follows", scroll_tests::test_scroll_drag_follows},
         {"scroll_glide", scroll_tests::test_scroll_glide},
         {"scroll_slow_release", scroll_tests::test_scroll_slow_release},
