@@ -8950,13 +8950,25 @@ private:
         Sleep(800);
         require(capture(w, "ra-page-signed-in-720"), "the page picture is empty");
         runtime_page_fits("signed in, after a restart");
+        // The start scrubs them first, then clears the leftover session folders (their saves set aside in
+        // quarantine, the config not kept): a config still there must be scrubbed; one gone must have
+        // left the token nowhere in the data folder.
+        int kept = 0;
         for (const char* d : {"pokered-1", "pokeblue-1-20261214-010203"}) {
-            const std::string t = text_of(paths.sessions() / d / "retroarch.cfg");
+            const fs::path cfg = paths.sessions() / d / "retroarch.cfg";
+            if (!fs::exists(cfg)) continue;
+            kept++;
+            const std::string t = text_of(cfg);
             require(t.find(token) == std::string::npos && !app::cheevos::config_holds_account(t), std::string(d) + ": the leftover config still holds the account");
             require(!pv::platform::retroarch::tools_may_attach(t + "network_cmd_port = \"55355\"\r\n", 55355),
                     std::string(d) + ": the tools could drive a session with achievements");
         }
-        say("  both leftover session configs scrubbed at the start; the tools still refuse them");
+        wait_since_start("leftover session folders: ", 20);
+        {
+            const auto hits = files_holding(paths.root, token);
+            require(hits.empty(), "the token is in " + (hits.empty() ? std::string() : hits[0]) + " after the leftovers were cleared");
+        }
+        say("  both leftover session configs scrubbed at the start (%d kept, the rest cleared with their folders); the token is in no file", kept);
         // One left after the start: Sign out takes the account out of it.
         require(log_since_start().find("RetroAchievements: signed out") == std::string::npos, "Sign out came too early for the check");
         fs::create_directories(paths.sessions() / "pokegold-1");
