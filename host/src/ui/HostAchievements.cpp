@@ -77,6 +77,7 @@ void HostApp::open_sign_in() {
     m_ra_field = m_ra_user.isEmpty() ? 0 : 1;
     m_ra_show = false;
     m_ra_line.clear();
+    m_onb_ra_line.clear(); // a new try: the achievements step's old error goes
     PV_LOG("RetroAchievements: sign-in card opened");
 }
 
@@ -263,8 +264,8 @@ void HostApp::poll_achievements() {
                 if (!m_cfg.subsets_note_shown) {
                     m_cfg.subsets_note_shown = true;
                     save_config();
+                    PV_LOG("subsets note shown (once, on the achievements step)");
                 }
-                PV_LOG("subsets note shown (once, on the achievements step)");
             } else if (app::cheevos::subsets_note_due(true, m_cfg.subsets_note_shown)) {
                 // Once: subsets load with the game, and where to choose them.
                 m_cfg.subsets_note_shown = true;
@@ -765,8 +766,10 @@ void HostApp::draw_achievements_step(const RectF& body, const RectF& primary_slo
         buttons.push_back({RectF{box.x + px(20), box.y + box.h - px(48 + 16), pill_width(open, 18, 24), px(48)}, open,
                            ButtonKind::Secondary, true, kSubsets, 18});
     } else {
+        // The line for "Signing in…" or the last error only when there is one: else the link sits under the pitch.
         if (view == ob::RaView::SigningIn) text(tr(Str::RaPillSigningIn), 20, Vec2{x, y}, t.ink_muted);
         else if (view == ob::RaView::Failed) text_box(m_onb_ra_line, 20, RectF{x, y - px(4), w, px(52)}, t.warning_text);
+        else y -= px(56);
         const String create = tr(Str::RaStepCreate) + U" ↗";
         // Every button stays usable while a request is out (the card covers the step then), so the focus
         // never jumps to another one under the card.
