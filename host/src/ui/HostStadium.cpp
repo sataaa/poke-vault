@@ -304,12 +304,17 @@ void HostApp::draw_gamecube(const Handheld& h, const app::TvLayout& l, const Vec
     const bool gba = h.game >= 0 && h.session && !h.session->paks().empty();
     const ColorF top_face = t.console.lerp(ColorF{1, 1, 1}, 0.10), dark = t.console.lerp(ColorF{0, 0, 0}, 0.30);
 
-    // Cords first: they hang from the ports, behind nothing but the page.
+    // Cords first: they hang from the ports, behind nothing but the page, and run out to the side
+    // (the controller's to the left, the Game Boy Advance cable's to the right), never below the
+    // page's bottom: on a short page the console stands at the bottom and they leave by its sides.
     const double port_y = 108, port_x0 = 110, port_dx = 60;
+    const double cord_y = std::min(150.0 + 34, (page_h() - body.y) / k - 8);
     auto cord = [&](int port, const ColorF& c) {
         const Vec2 from = at(port_x0 + port * port_dx, port_y + 10);
-        const Vec2 to = at(port_x0 + port * port_dx + (port == 0 ? -40 : 46), 150 + 34);
-        Bezier3{from, from + Vec2{0, 40 * k}, to + Vec2{0, -16 * k}, to}.draw(LineStyle::RoundCap, 7 * k, c);
+        const double side = port == 0 ? -1.0 : 1.0;
+        const Vec2 to = at(port == 0 ? 24 : 376, cord_y);
+        Bezier3{from, from + Vec2{0, std::max(8.0, cord_y - port_y - 10) * 0.8 * k}, to - Vec2{side * 60 * k, 0}, to}
+            .draw(LineStyle::RoundCap, 7 * k, c);
     };
     if (h.game >= 0) cord(0, t.controller.lerp(ColorF{0, 0, 0}, 0.2));
     if (gba) cord(app::dolphin::kGbaPort - 1, t.link_cable);
