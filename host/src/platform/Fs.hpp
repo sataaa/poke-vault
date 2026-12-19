@@ -34,6 +34,9 @@ bool write_text_atomic(const fs::path& target, const std::string& text, std::str
 // Its two halves: the new file beside the target, then its rename over the target.
 bool write_temporary(const fs::path& target, const void* data, size_t size, std::string* err = nullptr);
 bool replace_with_temporary(const fs::path& target, std::string* err = nullptr);
+// One try of the above; `held`: it failed because something else has the file open for now
+// (a sharing violation or access denied), so a later try may work.
+bool replace_with_temporary_once(const fs::path& target, bool* held, std::string* err = nullptr);
 void remove_temporary(const fs::path& target);
 
 // Replaces several files, all or none. Every new file is written and flushed first; only

@@ -65,6 +65,30 @@ bool write_text(const fs::path& p, const std::string& text, std::string* err) {
     return true;
 }
 
+// RetroArch's config, replaced whole: a reader finds the old text or the new one, never a part.
+// While something else has the file open (a sharing violation or access denied) the replace is
+// tried again, every 25 ms for at most 0.5 s; a turn off ends the wait.
+bool write_config_file(const fs::path& p, const std::string& text, HANDLE turn_off, std::string* err) {
+    if (!platform::write_temporary(p, text.data(), text.size(), err)) return false;
+    for (int attempt = 0;; ++attempt) {
+        bool held = false;
+        if (platform::replace_with_temporary_once(p, &held, err)) return true;
+        if (!held || attempt >= 20 || WaitForSingleObject(turn_off, 25) == WAIT_OBJECT_0) break;
+    }
+    platform::remove_temporary(p);
+    return false;
+}
+
+// What RetroArch wrote to its log from `from` on (at most the last `max` bytes of it).
+std::string log_since(const fs::path& p, uint64_t from, uint64_t max) {
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(p, ec);
+    if (ec || size <= from) return {};
+    std::vector<uint8_t> bytes;
+    if (!platform::read_tail(p, std::min<uint64_t>(size - from, max), &bytes)) return {};
+    return std::string(bytes.begin(), bytes.end());
+}
+
 } // namespace
 
 struct Session::Impl {
@@ -112,6 +136,11 @@ void Session::request_turn_off(bool closing_app) {
     if (closing_app) m_closing = true;
     m_turn_off = true;
     SetEvent(m_impl->turn_off_event);
+    SetEvent(m_impl->wake_event);
+}
+
+void Session::hurry() {
+    m_hurry = true;
     SetEvent(m_impl->wake_event);
 }
 
@@ -266,9 +295,9 @@ Session::MemoryRead Session::last_read() const {
     return m_last_read;
 }
 
-int Session::closing_budget_ms() const {
+int Session::closing_budget_ms(bool hurry) const {
     if (m_settings.game.game.gamecube()) return kDolphinCloseMs + platform::DolphinProcess::kStartCloseWaitMs + 500;
-    return app::closing_budget_ms(has_own_save(game_id()), (int)m_settings.paks.size());
+    return app::closing_budget_ms(has_own_save(game_id()), (int)m_settings.paks.size(), hurry);
 }
 
 bool Session::shutdown(int budget_ms) {
@@ -668,8 +697,15 @@ void Session::runtime_worker() {
             err = "the inert account is not in the config";
             return false;
         }
-        return write_text(config, text, &err);
+        return write_config_file(config, text, m_impl->turn_off_event, &err);
     };
+    // A config is there before the link port opens, with achievements off and no account. Nothing
+    // in the app reads it and RetroArch never starts on it (the full config replaces it just before
+    // RetroArch starts); it is there so that whatever looks at the session folder in between (a
+    // check reading it once the cable plugs in, the player) never finds a folder without a config
+    // or one with achievements on.
+    if (!write_config_file(config, retroarch_cfg_before_start(cfg), m_impl->turn_off_event, &err))
+        return finish(SessionEnd::BootFailed, SessionProblem::SpawnFailed, err);
     const std::string program = path_utf8(rt.exe.lexically_normal());
     // The link cable needs Winsock in RetroArch, which only its command interface starts: a game
     // without a verified block rule has no link port.
@@ -879,19 +915,82 @@ void Session::runtime_worker() {
         std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
         m_impl->commands.reset();
     }
+    // Only what RetroArch logs from the turn off on counts as its quit (never an older line).
+    const fs::path ra_log = session_log_file(session_dir);
+    uintmax_t quit_from = 0;
+    {
+        std::error_code ec;
+        quit_from = fs::file_size(ra_log, ec);
+        if (ec) quit_from = 0;
+    }
+    auto quit_log = [&] { return log_since(ra_log, quit_from, 64 * 1024); };
     if (commands && !m_kill && !ra->process_exited()) {
         const bool answered = commands->request_save_and_status();
         PV_LOG("[%s] SAVE_FILES before WM_CLOSE: %s", instance.c_str(), answered ? "status received" : "no status");
     }
     if (!m_kill && ra->request_close()) {
-        const int64_t limit = times.flush + times.exit;
+        // Past the usual limit a game is waited for while it still works (its log or its save file
+        // changing, or its log showing the save written and the game unloading), up to the extra
+        // time; one that shows nothing is given up on (killed, its working copy set aside).
+        struct Stamp {
+            uintmax_t log_size = 0, save_size = 0;
+            fs::file_time_type save_time{};
+            bool operator!=(const Stamp& o) const { return log_size != o.log_size || save_size != o.save_size || save_time != o.save_time; }
+        };
+        auto stamp_now = [&] {
+            Stamp st;
+            std::error_code ec;
+            st.log_size = fs::file_size(ra_log, ec);
+            if (ec) st.log_size = 0;
+            st.save_size = fs::file_size(working, ec);
+            if (ec) st.save_size = 0;
+            st.save_time = fs::last_write_time(working, ec);
+            if (ec) st.save_time = {};
+            return st;
+        };
+        Stamp last = stamp_now();
+        uintmax_t logged_size = last.log_size;
+        int64_t last_work = -1, next_look = t0 + 100;
+        bool past_save = false, told = false;
         for (;;) {
             if (ra->wait_exit(10, &code, m_impl->kill_event)) {
                 exited = ra->process_exited();
                 break;
             }
-            if (m_kill || steady_ms() - t0 >= limit) break;
+            const int64_t now = steady_ms();
+            if (now >= next_look) {
+                next_look = now + 100;
+                const Stamp st = stamp_now();
+                if (st != last) {
+                    last_work = now;
+                    last = st;
+                }
+                // Its log is read on every look past the usual limit (its size may not show a write
+                // while RetroArch holds it open), and at each change before.
+                if (st.log_size != logged_size || now - t0 >= (int64_t)times.flush + times.exit) {
+                    logged_size = st.log_size;
+                    past_save = quit_log_past_save(quit_log());
+                }
+            }
+            QuitSigns signs;
+            signs.elapsed_ms = now - t0;
+            signs.since_work_ms = last_work < 0 ? -1 : now - last_work;
+            signs.past_save = past_save;
+            signs.kill_asked = m_kill;
+            signs.hurry = m_hurry;
+            if (quit_wait(times, signs) == QuitWait::GiveUp) break;
+            if (!told && signs.elapsed_ms >= (int64_t)times.flush + times.exit) {
+                told = true;
+                PV_LOG("[%s] still quitting after %lld ms (%s): waited for", instance.c_str(), (long long)signs.elapsed_ms,
+                       past_save ? "its save is written, it is unloading" : "its log or its save is still changing");
+            }
         }
+        // One last look: a game that ended right as the wait gave up is not killed.
+        if (!exited && !m_kill && ra->wait_exit(0, &code, nullptr)) exited = ra->process_exited();
+        past_save = quit_log_past_save(quit_log());
+        PV_LOG("[%s] %s after %lld ms: work seen while quitting %s, its log past its save %s", instance.c_str(),
+               exited ? "ended" : m_kill ? "ended without waiting" : "given up on", (long long)(steady_ms() - t0),
+               last_work >= 0 ? "yes" : "no", past_save ? "yes" : "no");
     }
     if (exited && exit_allows_commit(true, code) && netplay != NetplayRole::None) {
         // A linked game: the save is in the file RetroArch's log names last (a netplay client may

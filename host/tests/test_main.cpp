@@ -2442,7 +2442,97 @@ static void test_session_save_policy() {
         const app::OffTimes t = app::off_times(true, true);
         CHECK(app::closing_budget_ms(true, paks) >= t.flush + t.exit + (paks ? 500 : 0));
     }
-    CHECK(app::closing_budget_ms(false, 0) == 1800);
+    // It also allows for a slow but working quit, and for the store after it.
+    for (bool own : {false, true}) {
+        const app::OffTimes t = app::off_times(own, true);
+        CHECK(app::closing_budget_ms(own, 0) > t.flush + t.exit + app::kSlowQuitExtraMs);
+        // Windows ending the session: the usual time and the store, no extra time.
+        CHECK(app::closing_budget_ms(own, 0, true) > t.flush + t.exit);
+        CHECK(app::closing_budget_ms(own, 0, true) < t.flush + t.exit + app::kSlowQuitExtraMs);
+        CHECK(app::closing_budget_ms(own, 0) - app::closing_budget_ms(own, 0, true) == app::kSlowQuitExtraMs);
+    }
+    // Waiting for a game that quits: the usual limit, then only while it shows work, never past the extra time.
+    {
+        using app::QuitWait;
+        const app::OffTimes t = app::off_times(false, true); // 900 + 900, the window closing
+        const int64_t limit = t.flush + t.exit;
+        auto wait = [&](int64_t elapsed, int64_t since_work, bool past_save, bool kill) {
+            app::QuitSigns s;
+            s.elapsed_ms = elapsed;
+            s.since_work_ms = since_work;
+            s.past_save = past_save;
+            s.kill_asked = kill;
+            return app::quit_wait(t, s);
+        };
+        // Within the usual limit: waited for, whatever it shows.
+        CHECK(wait(0, -1, false, false) == QuitWait::Wait);
+        CHECK(wait(limit - 1, -1, false, false) == QuitWait::Wait);
+        // A kill asked for ends the wait at once.
+        CHECK(wait(10, 5, true, true) == QuitWait::GiveUp);
+        // Stuck or crashed: nothing changed since the turn off, or not for a while: given up at the limit.
+        CHECK(wait(limit, -1, false, false) == QuitWait::GiveUp);
+        CHECK(wait(limit + 1, app::kQuitQuietMs, false, false) == QuitWait::GiveUp);
+        CHECK(wait(limit + 1, 5000, false, false) == QuitWait::GiveUp);
+        // Slow but working: its log or save changed lately, or it is past its save and unloading.
+        CHECK(wait(limit, 0, false, false) == QuitWait::Wait);
+        CHECK(wait(limit + 2000, app::kQuitQuietMs - 1, false, false) == QuitWait::Wait);
+        CHECK(wait(limit + 2000, -1, true, false) == QuitWait::Wait);
+        CHECK(wait(limit + 2000, 4000, true, false) == QuitWait::Wait);
+        // Never past the extra time, however busy it looks.
+        CHECK(wait(limit + app::kSlowQuitExtraMs - 1, 0, true, false) == QuitWait::Wait);
+        CHECK(wait(limit + app::kSlowQuitExtraMs, 0, true, false) == QuitWait::GiveUp);
+        CHECK(wait(limit + app::kSlowQuitExtraMs + 1, 0, false, false) == QuitWait::GiveUp);
+        // Windows ending the session: the usual limit only, however busy it looks.
+        app::QuitSigns h;
+        h.hurry = true;
+        h.since_work_ms = 0;
+        h.past_save = true;
+        h.elapsed_ms = limit - 1;
+        CHECK(app::quit_wait(t, h) == QuitWait::Wait);
+        h.elapsed_ms = limit;
+        CHECK(app::quit_wait(t, h) == QuitWait::GiveUp);
+        // The same rule for a turn off while the app runs on (its usual limit is longer).
+        const app::OffTimes on = app::off_times(false, false);
+        app::QuitSigns s;
+        s.elapsed_ms = limit + 100;
+        CHECK(app::quit_wait(on, s) == QuitWait::Wait);
+        s.elapsed_ms = (int64_t)on.flush + on.exit;
+        CHECK(app::quit_wait(on, s) == QuitWait::GiveUp);
+    }
+    // Past its save in RetroArch's log: unloading, after the last save write it began was done.
+    {
+        const std::string saving = "[INFO] [SRAM] Saving RAM type #0 to \"x.srm\".\n";
+        const std::string saved = "[INFO] [SRAM] Saved successfully to \"x.srm\".\n";
+        const std::string unloading = "[INFO] [Core] Unloading game...\n";
+        CHECK(!app::quit_log_past_save(""));
+        CHECK(!app::quit_log_past_save(saving + saved)); // saved on request, still running
+        CHECK(app::quit_log_past_save(saving + saved + saving + saved + unloading + "[INFO] [Core] Unloading core...\n"));
+        CHECK(!app::quit_log_past_save(saving + saved + saving + unloading)); // the last write never said it was done
+        CHECK(!app::quit_log_past_save(saving + saved + saving)); // writing now
+        CHECK(app::quit_log_past_save(unloading)); // nothing written through RetroArch (a core with its own file)
+        CHECK(!app::quit_log_past_save(unloading + saving + saved)); // an unload from before the last write
+        // RetroArch 1.22.2's own lines as a linked Gambatte game quits (only the save's folder changed).
+        const std::string real =
+            "[libretro INFO] [Gambatte] GameLink network client connected to server!\n"
+            "[INFO] [SRAM] Saving RAM type #0 to \"C:\\PV\\sessions\\pokered-1\\saves\\Pokemon - Red Version (USA, Europe) (SGB Enhanced).srm\".\n"
+            "[INFO] [SRAM] Saved successfully to \"C:\\PV\\sessions\\pokered-1\\saves\\Pokemon - Red Version (USA, Europe) (SGB Enhanced).srm\".\n"
+            "[INFO] [SRAM] Saving RAM type #0 to \"C:\\PV\\sessions\\pokered-1\\saves\\Pokemon - Red Version (USA, Europe) (SGB Enhanced).srm\".\n"
+            "[INFO] [SRAM] Saved successfully to \"C:\\PV\\sessions\\pokered-1\\saves\\Pokemon - Red Version (USA, Europe) (SGB Enhanced).srm\".\n"
+            "[INFO] [Runtime] Content ran for a total of: 00 hours, 02 minutes, 22 seconds.\n"
+            "[INFO] [Core] Unloading game...\n"
+            "[INFO] [Core] Unloading core...\n"
+            "[INFO] [Core] Unloading core symbols...\n"
+            "[libretro INFO] [Gambatte] Stopping GameLink network\n"
+            "[INFO] [Core] Saved core options file to \"C:\\PV\\sessions\\pokered-1\\config\\core-options.cfg\".\n";
+        CHECK(app::quit_log_past_save(real));
+        // Cut at each line: past its save only from the unload on.
+        const size_t unload_at = real.find("[INFO] [Core] Unloading game");
+        for (size_t at = real.find('\n'); at != std::string::npos; at = real.find('\n', at + 1))
+            CHECK(app::quit_log_past_save(real.substr(0, at + 1)) == (at > unload_at));
+        // The second write begun but not reported done: not past its save, even with the unload after it.
+        const size_t second_ok = real.rfind("[INFO] [SRAM] Saved successfully");
+        CHECK(!app::quit_log_past_save(real.substr(0, second_ok) + "[INFO] [Core] Unloading game...\n"));
+    }
     // Exit: only a self-exit with code 0 commits.
     CHECK(app::exit_allows_commit(true, 0));
     CHECK(!app::exit_allows_commit(true, 1));

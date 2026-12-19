@@ -52,6 +52,7 @@ constexpr const char32_t* kEnglish[] = {
     U"PLAYING",
     U"Booting…",
     U"Saving… one moment",
+    U"Saving your games…",
     U"Turn off",
     U"Use another controller",
     U"Keyboard only",

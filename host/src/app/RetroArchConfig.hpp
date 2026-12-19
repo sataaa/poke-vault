@@ -101,6 +101,10 @@ fs::path save_content_name(const fs::path& rom_file, const fs::path& inner);
 // The settings in the order they are written.
 Settings retroarch_settings(const RetroArchSession& s);
 std::string retroarch_cfg(const RetroArchSession& s);
+// The config a session folder holds from the moment it is made until RetroArch is started with
+// the full one: achievements off, no account, no command or pad port. Whatever looks at the folder
+// in between (a cable plugged in as the game starts) finds a config with achievements off.
+std::string retroarch_cfg_before_start(RetroArchSession s);
 // The core's options: the defaults this app wants for that core, then the entry's own.
 Settings core_option_settings(const RetroArchSession& s);
 std::string core_options_cfg(const RetroArchSession& s);

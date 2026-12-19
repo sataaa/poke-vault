@@ -377,6 +377,16 @@ app::frame::Front HostApp::front_now() const {
 
 void HostApp::init() {
     start_key_hook();
+    // Windows ending the session (log off, restart, shut down) while games run: it is told why to
+    // wait, and the games are turned off and their saves stored before the window lets it go on.
+    platform::frame::on_end_session(
+        [this] { return std::any_of(m_hh.begin(), m_hh.end(), [](const auto& h) { return h->session && !h->session->finished(); }); },
+        [this] {
+            PV_LOG("Windows is ending the session: the games are turned off now");
+            m_end_session = true;
+            shutdown();
+        },
+        tr(Str::SavingYourGames).toWstr());
     std::string err;
     const bool have_profile = app::load_config(m_paths.config(), &m_cfg, &err);
     if (!err.empty()) PV_LOG("%s (defaults used)", err.c_str());
@@ -1660,6 +1670,24 @@ void HostApp::request_close() {
 }
 
 void HostApp::shutdown() {
+    // Once: Windows ending the session runs it from a message the close's own wait may handle.
+    if (m_shutting_down) {
+        if (!m_end_session) return;
+        // Windows ends the session during the close's wait: the games get no extra time, and this
+        // message returns only once they have ended (Windows may end the process right after).
+        int budget_ms = 1800;
+        for (auto& h : m_hh)
+            if (h->session) {
+                h->session->hurry();
+                budget_ms = std::max(budget_ms, h->session->closing_budget_ms(true));
+            }
+        const uint64 t0 = Time::GetMillisec();
+        while ((int)(Time::GetMillisec() - t0) < budget_ms &&
+               !std::all_of(m_hh.begin(), m_hh.end(), [](const auto& h) { return !h->session || h->session->finished(); }))
+            Sleep(10);
+        return;
+    }
+    m_shutting_down = true;
     stop_key_hook();
     clear_sign_in_card(); // a sign-in on its way is closed at once
     close_volume();
@@ -1668,15 +1696,33 @@ void HostApp::shutdown() {
     m_dexv.cancel_read->store(true); // a picture read on its worker ends at its next piece
     m_runtime.reset(); // stops a download; its partial file waits for the next start
     m_fw.reset();      // waits for a status read (or for Windows' prompt, if one is up)
-    // Every game saves and exits at the same time, within one shared budget.
+    // Every game saves and exits at the same time, within one shared budget: the usual time, the
+    // extra time a slow but working quit may take, and the store. Windows ending the session gets
+    // the usual time only: a game is never cut off by Windows in the middle of a write.
+    const bool hurry = m_end_session;
     int budget_ms = 1800;
     for (auto& h : m_hh)
-        if (h->session) budget_ms = std::max(budget_ms, h->session->closing_budget_ms());
+        if (h->session) budget_ms = std::max(budget_ms, h->session->closing_budget_ms(hurry));
     const uint64 t0 = Time::GetMillisec();
+    bool any = false;
     for (auto& h : m_hh) {
         if (!h->session) continue;
         PV_LOG("window closing: turning %s off", h->session->instance_id().c_str());
+        if (hurry) h->session->hurry();
         h->session->request_turn_off(true);
+        any = true;
+    }
+    void* const window = s3d::Platform::Windows::Window::GetHWND();
+    if (any) {
+        // The window keeps answering while the games save (and Windows, ending the session, is told why to wait).
+        platform::frame::block_end_session(window);
+        auto all_done = [&] {
+            return std::all_of(m_hh.begin(), m_hh.end(), [](const auto& h) { return !h->session || h->session->finished(); });
+        };
+        while (!all_done() && (int)(Time::GetMillisec() - t0) < budget_ms) {
+            if (hurry) Sleep(10); // inside Windows' WM_ENDSESSION: no other message is handled now
+            else platform::frame::pump_messages(10);
+        }
     }
     for (auto& h : m_hh) {
         if (!h->session) continue;
@@ -1687,6 +1733,7 @@ void HostApp::shutdown() {
                o && o->committed ? "save committed" : "no commit");
         h->session.reset();
     }
+    if (any) platform::frame::unblock_end_session(window);
     stop_leftover_rumble();
     m_hh.clear();
 }

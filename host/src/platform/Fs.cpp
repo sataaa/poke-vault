@@ -140,16 +140,13 @@ bool write_temporary(const fs::path& target, const void* data, size_t size, std:
     return true;
 }
 
-bool replace_with_temporary(const fs::path& target, std::string* err) {
+bool replace_with_temporary_once(const fs::path& target, bool* held, std::string* err) {
     const fs::path tmp = temporary_of(target);
+    if (held) *held = false;
 #ifdef _WIN32
-    DWORD code = 0;
-    for (int attempt = 0; attempt < 10; attempt++) { // a virus scanner or a backup program may hold it for a moment
-        if (attempt) Sleep(20);
-        if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-        code = GetLastError();
-        if (code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION) break;
-    }
+    if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    const DWORD code = GetLastError();
+    if (held) *held = code == ERROR_ACCESS_DENIED || code == ERROR_SHARING_VIOLATION;
     if (err) *err = "cannot replace " + path_utf8(target) + " (error " + std::to_string(code) + ")";
     return false;
 #else
@@ -158,6 +155,17 @@ bool replace_with_temporary(const fs::path& target, std::string* err) {
     if (ec && err) *err = "cannot replace " + target.string() + ": " + ec.message();
     return !ec;
 #endif
+}
+
+bool replace_with_temporary(const fs::path& target, std::string* err) {
+    for (int attempt = 0;; attempt++) { // a virus scanner or a backup program may hold it for a moment
+        bool held = false;
+        if (replace_with_temporary_once(target, &held, err)) return true;
+        if (!held || attempt >= 9) return false;
+#ifdef _WIN32
+        Sleep(20);
+#endif
+    }
 }
 
 void remove_temporary(const fs::path& target) {

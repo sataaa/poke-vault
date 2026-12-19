@@ -456,6 +456,13 @@ static std::string write_settings(const Settings& settings) {
 
 std::string retroarch_cfg(const RetroArchSession& s) { return write_settings(retroarch_settings(s)); }
 
+std::string retroarch_cfg_before_start(RetroArchSession s) {
+    s.account.reset();
+    s.command_port = 0;
+    s.test_pad_port = 0;
+    return retroarch_cfg(s);
+}
+
 Settings core_option_settings(const RetroArchSession& s) {
     Settings o;
     if (s.core == "gambatte") {

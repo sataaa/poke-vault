@@ -175,6 +175,24 @@ inline void test_session_config() {
     CHECK(cv::config_holds_account(app::retroarch_cfg(inert)));
     CHECK(!cv::config_achievements_on(app::retroarch_cfg(inert)));
     CHECK(!cv::config_carries_account(app::retroarch_cfg(inert), "Red_01", "TokenMarker42"));
+    // The config a session folder holds before RetroArch starts: achievements off and no account,
+    // whatever account the session plays with; no command or pad port either.
+    app::RetroArchSession ported = on;
+    ported.command_port = 53591;
+    ported.test_pad_port = 53592;
+    for (const app::RetroArchSession& s : {on, inert, ported}) {
+        const std::string early = app::retroarch_cfg_before_start(s);
+        CHECK(!cv::config_achievements_on(early));
+        CHECK(!cv::config_holds_account(early));
+        CHECK(early.find("TokenMarker42") == std::string::npos);
+        CHECK(early.find("cheevos_enable = \"false\"") != std::string::npos);
+        CHECK(early.find("network_cmd_enable = \"false\"") != std::string::npos);
+        CHECK(early.find("network_cmd_port") == std::string::npos);
+        CHECK(early.find("network_remote_base_port") == std::string::npos);
+    }
+    app::RetroArchSession plain = off;
+    plain.command_port = 0;
+    CHECK(app::retroarch_cfg_before_start(plain) == app::retroarch_cfg(plain)); // without an account or ports: the same text
     // A value that would break out of its quotes is never written.
     CHECK(app::config_value_ok("Red_01"));
     CHECK(!app::config_value_ok("a\"b"));

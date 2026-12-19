@@ -45,6 +45,7 @@ enum class Str : int {
     Playing,
     Booting,
     SavingOneMoment,
+    SavingYourGames,   // why Windows waits to log off or shut down while the app stores the saves
     TurnOff,
     UseAnotherController,
     KeyboardOnly,

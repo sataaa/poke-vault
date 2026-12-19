@@ -1369,6 +1369,7 @@ private:
     std::vector<app::BackupInfo> m_sv_backups;
 
     bool m_closing = false;
+    bool m_shutting_down = false, m_end_session = false; // shutdown() ran; Windows is ending the session
 };
 
 } // namespace pv::ui
