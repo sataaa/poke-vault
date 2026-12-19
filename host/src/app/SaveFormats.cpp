@@ -310,6 +310,8 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data, const std::string& layout
     // A layout with no reader: only whether anything was saved (the Trading Card Game's RAM formatted
     // but never saved in is no save, as for any game told from its bytes).
     s.has_data = !all_same(data) && !tcg_never_saved(data);
+    s.plain = s.has_data;
+    s.bytes = data.size();
     return s;
 }
 

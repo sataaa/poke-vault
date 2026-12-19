@@ -70,6 +70,10 @@ struct SaveSummary {
     // `medals` and `cards` (the album: the cards ever owned) are read instead.
     bool tcg = false;
     int medals = 0, cards = 0;
+    // A save of a game the app has no reader for (Pinball, Mystery Dungeon, Ranger, Pokémon mini...):
+    // `has_data`, never `valid`, and nothing to check it against, so it is no unreadable save.
+    bool plain = false;
+    size_t bytes = 0; // the file's size
     gen1::Info info;
 };
 

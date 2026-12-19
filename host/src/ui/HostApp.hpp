@@ -771,6 +771,7 @@ private:
     void draw_n64_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
                       const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
     void import_n64(int game_index, const std::filesystem::path& file);
+    String plain_meta(const app::SaveSummary& s) const; // "32 KiB saved"
     String n64_line(const app::SaveSummary& s) const; // "Saved" or "No save yet", in the list and Backups
     void export_gci(const std::string& save_id, std::filesystem::path file);
     String gci_line(const std::string& save_id) const;

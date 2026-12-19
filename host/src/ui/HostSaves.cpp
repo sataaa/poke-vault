@@ -82,6 +82,7 @@ String HostApp::gci_line(const std::string& save_id) const {
 
 String HostApp::save_name(const app::SaveSummary& s) const {
     if (!s.has_data) return tr(Str::SvEmptySave);
+    if (s.plain) return tr(Str::SvPlainName);
     if (!s.valid) return tr(Str::SvUnreadable);
     return s.info.name.empty() ? tr(Str::SvEmptySave) : u8(s.info.name);
 }
@@ -98,7 +99,13 @@ String HostApp::save_meta(const app::SaveSummary& s, bool badges) const {
     return meta;
 }
 
+// A save of a game with no reader: its size, as nothing more is read from it.
+String HostApp::plain_meta(const app::SaveSummary& s) const {
+    return s.bytes % 1024 == 0 ? fill_first(tr(Str::SvPlainKiB), Format(s.bytes / 1024)) : fill_first(tr(Str::SvPlainBytes), Format(s.bytes));
+}
+
 String HostApp::save_line(const app::SaveSummary& s, bool badges) const {
+    if (s.plain) return badges ? save_name(s) + U" · " + plain_meta(s) : save_name(s); // the short form fits the list
     if (!s.valid) return save_name(s);
     return save_name(s) + U" · " + save_meta(s, badges);
 }
@@ -625,6 +632,8 @@ void HostApp::draw_saves() {
             String meta;
             if (s.valid)
                 meta = save_meta(s, true);
+            else if (s.plain)
+                meta = plain_meta(s);
             else
                 meta = s.has_data ? tr(Str::SvUnreadable) : tr(Str::SvStartsNew);
             meta += U" · " + last_played_line(rec.last_played);

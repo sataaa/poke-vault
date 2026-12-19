@@ -173,7 +173,7 @@ void HostApp::draw_second_copy_modal(double scale) {
             } else {
                 const app::SaveSummary& s = summary(c.save_id);
                 title = s.valid ? save_name(s) : format_str(tr(Str::CopySaveNumber), {Format(i)});
-                meta = s.valid ? save_meta(s, true) : s.has_data ? String() : tr(Str::SvStartsNew);
+                meta = s.valid ? save_meta(s, true) : s.plain ? plain_meta(s) : s.has_data ? String() : tr(Str::SvStartsNew);
                 const auto rec = m_library->record(c.save_id);
                 const String played = last_played_line(rec ? rec->last_played : std::string());
                 meta = meta.isEmpty() ? played : meta + U" · " + played;

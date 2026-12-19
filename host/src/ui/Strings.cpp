@@ -228,6 +228,9 @@ constexpr const char32_t* kEnglish[] = {
     U"In a running game. Turn it off to change this save.",
     U"New save",
     U"Unreadable save",
+    U"Saved game", // SvPlainName: a save of a game the app reads nothing from
+    U"{} KiB saved", // SvPlainKiB
+    U"{} bytes saved", // SvPlainBytes
     U"Starts a new game",
     U"{}h {}m", // SvPlayTime
     U"{}m", // SvPlayTimeMinutes

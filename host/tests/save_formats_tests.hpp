@@ -724,7 +724,13 @@ inline void test_summary_by_layout() {
     for (const char* layout : {"battery", "tcg", "stadium", "n64flash", "gamecube", "diamondpearl", "goldsilver", "crystal", "emerald"}) {
         const app::SaveSummary s = app::summarize_bytes(red, layout);
         CHECK_MSG(s.has_data && !s.valid && !s.gen1 && !s.gen3 && s.info.name.empty() && s.info.badges == 0, layout);
+        // A layout with no reader holds a plain save of its size; one with a reader that fails it is unreadable.
+        const bool no_reader = std::string(layout) == "battery" || std::string(layout) == "stadium" ||
+                               std::string(layout) == "n64flash" || std::string(layout) == "gamecube";
+        CHECK_MSG(s.plain == no_reader && (!no_reader || s.bytes == red.size()), layout);
     }
+    CHECK(!as_red.plain && !app::summarize_bytes(red).plain);
+    CHECK(!app::summarize_bytes(std::vector<uint8_t>(0x8000, 0xFF), "battery").plain);
     // Blank bytes are no save, whatever the layout.
     for (const char* layout : {"battery", "gen1", "n64flash", "blackwhite"}) {
         CHECK_MSG(!app::summarize_bytes(std::vector<uint8_t>(0x8000, 0xFF), layout).has_data, layout);
@@ -744,7 +750,7 @@ inline void test_summary_by_layout() {
     CHECK(lib.import_save("pokepinballrs", file, &pin, &err) == app::SaveEdit::Ok);
     CHECK(lib.import_save("pokered", file, &r, &err) == app::SaveEdit::Ok);
     CHECK(lib.layout_of_save(pin) == "battery" && lib.layout_of_save(r) == "gen1");
-    CHECK(lib.summarize(pin).has_data && !lib.summarize(pin).valid);
+    CHECK(lib.summarize(pin).has_data && !lib.summarize(pin).valid && lib.summarize(pin).plain);
     CHECK(lib.summarize(r).valid && lib.summarize(r).info.name == "RED");
     app::SaveSummaries cache;
     CHECK(cache.save(lib, pin).has_data && !cache.save(lib, pin).valid);
