@@ -308,7 +308,7 @@ void HostApp::draw_gamecube(const Handheld& h, const app::TvLayout& l, const Vec
     // (the controller's to the left, the Game Boy Advance cable's to the right), never below the
     // page's bottom: on a short page the console stands at the bottom and they leave by its sides.
     const double port_y = 108, port_x0 = 110, port_dx = 60;
-    const double cord_y = std::min(150.0 + 34, (page_h() - body.y) / k - 8);
+    const double cord_y = std::max(port_y + 20, std::min(150.0 + 34, (page_h() - body.y) / k - 8));
     auto cord = [&](int port, const ColorF& c) {
         const Vec2 from = at(port_x0 + port * port_dx, port_y + 10);
         const double side = port == 0 ? -1.0 : 1.0;
