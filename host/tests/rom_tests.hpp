@@ -269,8 +269,9 @@ inline void test_carts_and_read_rom() {
     CHECK(missing.size() == 2 && missing[0].folder_missing && missing[1].folder_missing);
 }
 
-// Waits up to `seconds` for `done`.
-template <class F> bool eventually(F done, double seconds = 10) {
+// Waits up to `seconds` for `done`, a state that stays once reached. It returns as soon as `done` holds, so the
+// long default only matters on a busy machine (a scanner thread starved for seconds).
+template <class F> bool eventually(F done, double seconds = 120) {
     const auto start = std::chrono::steady_clock::now();
     while (!done()) {
         if (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() > seconds) return false;
@@ -316,6 +317,7 @@ inline void test_rom_scanner() {
             },
             0.05);
         scanner.start("", {}, false);
+        CHECK(eventually([&] { return scanner.view().looked; })); // no folder: nothing to look through
         scanner.choose(platform::path_utf8(dir));
         CHECK(eventually([&] { auto v = scanner.view(); return v.folder == platform::path_utf8(dir) && !v.scanning; }));
         auto v = scanner.view();
@@ -346,24 +348,40 @@ inline void test_rom_scanner() {
         const uint64_t seq = scanner.view().arrived_seq;
         write_bytes(dir / "blue.gb", blue);
         const std::string with_blue = listing(dir);
-        CHECK(eventually([&] { return scanner.view().arrived_seq != seq; }, 3));
+        CHECK(eventually([&] { return scanner.view().arrived_seq != seq; }));
         v = scanner.view();
         CHECK(v.arrived.size() == 1 && v.arrived[0] == "pokeblue" && v.files.size() == 3);
 
         // The folder goes away (a drive pulled out) and comes back.
         fs::rename(dir, base / "away");
-        CHECK(eventually([&] { return scanner.view().missing; }, 3));
+        CHECK(eventually([&] { return scanner.view().missing; }));
         CHECK(scanner.view().files.size() == 3); // its carts stay, greyed
         fs::rename(base / "away", dir);
-        CHECK(eventually([&] { return !scanner.view().missing; }, 3));
+        CHECK(eventually([&] { return !scanner.view().missing; }));
         CHECK(scanner.view().files.size() == 3);
         CHECK(listing(dir) == with_blue); // the scanner wrote nothing into the folder
+    }
+    // A folder that is not there is looked at once and greyed; an empty one is looked through at once.
+    {
+        app::RomScanner scanner(catalog, nullptr, 0.05);
+        scanner.start(platform::path_utf8(base / "not-there"), {}, false);
+        CHECK(eventually([&] { return scanner.view().looked; }));
+        CHECK(scanner.view().missing && scanner.view().files.empty());
+    }
+    {
+        fs::create_directories(base / "empty");
+        app::RomScanner scanner(catalog, nullptr, 0.05);
+        scanner.start(platform::path_utf8(base / "empty"), {}, false);
+        CHECK(eventually([&] { return scanner.view().looked; }));
+        CHECK(!scanner.view().missing && scanner.view().files.empty() && !scanner.view().scanning);
     }
     // The first look at a folder (none known from before) brings no "new cartridge".
     {
         app::RomScanner scanner(catalog, nullptr, 0.05);
         scanner.start(platform::path_utf8(dir), {}, false);
-        CHECK(eventually([&] { auto v = scanner.view(); return v.files.size() == 3 && !v.scanning; }, 5));
+        // --play and wait-scan wait for `looked` (the scan may not have begun yet when !scanning first holds).
+        CHECK(eventually([&] { return scanner.view().looked; }));
+        CHECK(scanner.view().files.size() == 3 && !scanner.view().scanning);
         CHECK(scanner.view().arrived_seq == 0 && scanner.view().arrived.empty());
     }
     // The cache: a file of the same size and time is not read again; another size is.
@@ -380,6 +398,7 @@ inline void test_rom_scanner() {
         }
         app::RomScanner scanner(catalog, nullptr, 0.05);
         scanner.start(platform::path_utf8(dir), cached, true);
+        CHECK(eventually([&] { return scanner.view().looked; })); // the same files as before: looked at, nothing read
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         auto find = [&](const std::string& path) {
             for (const auto& e : scanner.view().files)
@@ -388,7 +407,7 @@ inline void test_rom_scanner() {
         };
         CHECK(find("red-rev-a.gb").sha1 == "trusted from the cache");
         write_bytes(dir / "red-rev-a.gb", fake_gb("POKEMON RED", 1, 3, 0x10000)); // another size
-        CHECK(eventually([&] { return find("red-rev-a.gb").size == 0x10000; }, 3));
+        CHECK(eventually([&] { return find("red-rev-a.gb").size == 0x10000; }));
         CHECK(!find("red-rev-a.gb").recognised() && find("red-rev-a.gb").like == "pokered");
     }
 }

@@ -104,7 +104,7 @@ void HostApp::poll_roms() {
     } else if (m_games_stale) {
         rebuild_games();
     }
-    if (m_autostart_waiting && !m_rv.scanning && !m_onboarding) {
+    if (m_autostart_waiting && !m_rv.scanning && m_rv.looked && !m_onboarding) {
         m_autostart_scanned = true; // a cart still missing now is not in the folder: start the others
         autostart();
     }

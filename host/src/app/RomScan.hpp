@@ -160,6 +160,7 @@ struct RomFolderView {
     bool missing = false;        // the folder is not there now
     bool scanning = false;       // a scan runs
     bool chosen = false;         // that scan is of a newly chosen folder (it can be cancelled)
+    bool looked = false;         // the first look through the folder has ended (read, found unchanged or not there)
     std::string scan_folder;
     int seen = 0, total = 0;          // files of the running scan looked at, and found
     std::vector<RomEntry> found;      // a chosen folder's files recognised so far
@@ -201,6 +202,7 @@ private:
     void run();
     bool scan(const std::string& folder, bool chosen, const std::vector<RomFileStamp>& files);
     void changed() { m_view.revision = ++m_revision; }
+    void first_look_done(); // with the lock held: `looked` set and logged, once
 
     const std::vector<CatalogGame> m_catalog;
     const Commit m_commit;
@@ -221,6 +223,7 @@ private:
     std::string m_pending;                   // a chosen folder waiting for the worker
     bool m_have_pending = false;
     bool m_kick = false; // look at the folder now
+    bool m_started = false; // start() has set the folder (the worker may wake before it)
     std::atomic<bool> m_cancel{false}, m_stop{false};
     std::thread m_thread;
 };

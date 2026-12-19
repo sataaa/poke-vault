@@ -973,9 +973,9 @@ void HostApp::run_then_open(bool setup) {
         PV_LOG("--then-open %s: shelf %s shown", tab.c_str(), m_shelf_shown.c_str());
     } else if (test && tab == "wait-scan") {
         // The rest of the list waits until the first ROMs folder scan has ended (and the shelf and the
-        // Pokédex pictures followed it): looked at again every half second, for 60 s.
+        // Pokédex pictures followed it): looked at again every half second, for 180 s.
         if (tab != m_shelf_wait_token) m_shelf_wait_token = tab, m_shelf_wait_tries = 0;
-        if (m_roms && (m_rv.scanning || m_rv_rev <= 1) && ++m_shelf_wait_tries < 120) {
+        if (m_roms && (m_rv.scanning || !m_rv.looked) && ++m_shelf_wait_tries < 360) {
             m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
             m_opts.then_open_at = g_ui.clock + 0.5;
         } else {

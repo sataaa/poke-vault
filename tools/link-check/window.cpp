@@ -137,7 +137,7 @@
 //                its legend under it) and Colosseum with a copy of --save-b (Ruby) in port 2 (the GameCube
 //                controller with its legend, the Game Boy Advance's under its shell, then Full's caps); host.log
 //                names every pair or cap, clear of every game picture
-//   shelves      every shelf tab (the Pokémon mini's too) with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
+//   shelves      every shelf tab (the Pokémon mini's and the Nintendo DS's too) with --roms (--runtime-dir with Dolphin, for the discs) on the library page and
 //                in the top row (Red running), 1280x720 and maximised, both themes, the choice kept over a
 //                restart; then made-up shelves of 2, 12 and 60 games (--catalogue: a games.json of the real
 //                looks with small made-up dumps written under --out) at 1280x720, 1366x768, 1280x1024 and
@@ -162,6 +162,14 @@
 //                library, Saves, Settings, the Pokédex, four handhelds, two joined by the cable, Stadium's
 //                TV, Colosseum with the Game Boy Advance beside the TV, a DS game and fullscreen, in both
 //                themes at 1600x900; --roms and --save-a are not used (--scenes a,b runs only those)
+//   script       a free run that judges nothing (--runtime-dir; --roms when games are played): either --chain STEPS,
+//                the app driven by those --then-open steps, each pictured once host.log shows it ran (steps that log
+//                nothing are timed from the one before), over --runs starts (--chain2: the steps after the first),
+//                or --script FILE, one start whose step file gives the options and pictures at marks, after a
+//                host.log line or each time a line comes, presses a game's test pad, keeps the sessions and saves;
+//                no picture once the window is gone. Both import saves into cartridges first (--import), set
+//                config.json keys (--config) and export cartridge saves at the end (--export); host.log, the saves
+//                and library.json land in --out. The step file's verbs are listed at script_file()
 //   (motion --games reads the games from --roms)
 //
 // link-check journey (the same program, below): one library from a fresh install through every leg,
@@ -203,6 +211,10 @@
 
 #include <cstdarg>
 #include <ctime>
+#include <cwctype>
+#include <iomanip>
+#include <map>
+#include <sstream>
 #include <shellapi.h>
 #include <set>
 #include <tuple>
@@ -258,15 +270,27 @@ struct WindowOptions {
     int late_console = 0;              // gen2-link: --late-console S: one side uses its console S seconds after the other (both seated)
     int late_side = 0;                 // gen2-link: --late-side 0|1: which one is late (0 Gold, 1 Silver)
     bool real_desktop = false;         // gamecube-gba: --real-desktop: the app on the user's own desktop, where keys can be pressed
+    fs::path script;                   // script: --script FILE, the steps of one free run (see script_file())
+    std::string chain;                 // script: --chain a,b,c: the --then-open steps
+    std::string chain2;                // script: --chain2 a,b: the steps of the second and later starts (default: --chain)
+    std::string app_args;              // script: --app-args "...": more options for the app (e.g. --play pokered)
+    fs::path seed;                     // script: --seed DIR: a data folder copied in before the first start
+    std::string config_set;            // script: --config k=v,k=v: set in config.json before each start (v raw JSON or a word)
+    std::string shots;                 // script: --shots a,b: picture only after these steps (default: every step but wait-*)
+    std::string imports;               // script: --import id=FILE;id=FILE: each save imported into that game's cartridge
+    bool size_given = false;           // --size was given (script: the page's size)
+    std::string exports;               // script: --export id=FILE;id=FILE: each cartridge's save exported into --out at the end
 };
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
             "                  [--gen3-saves DIR] (gen3, gen3-start: FireRed and LeafGreen saves standing in Viridian's Center 2F)\n"
+            "                  script: --script FILE | --chain STEPS [--chain2 STEPS] [--runs N] [--shots a,b] [--size WxH|max]\n"
+            "                  [--import id=FILE;...] [--export id=FILE;...] [--config k=v,...] [--app-args \"...\"] [--seed DIR]\n"
             "       link-check journey --app DIR --root NEW_DIR --runtime-from DIR --runtime-dir DIR --roms DIR --save-a RED.sav\n"
             "                  [--save-b YELLOW.sav] [--gold GOLD.sav] [--silver SILVER.sav] [--no-trace]\n",
             why);
@@ -314,6 +338,7 @@ public:
             else if (o.what == "shelves") shelves();
             else if (o.what == "roundup") roundup();
             else if (o.what == "readme") readme();
+            else if (o.what == "script") script();
             else if (o.what == "stage") stage();
             else if (o.what == "cable") cable();
             else if (o.what == "sgb") sgb();
@@ -403,8 +428,10 @@ private:
     }
 
     // Starts PokeVault.exe on the hidden desktop and waits for its window.
-    HWND start(const std::wstring& options, const fs::path& app_dir = {}) {
+    HWND start(const std::wstring& given, const fs::path& app_dir = {}) {
         const fs::path app = app_dir.empty() ? o.app : app_dir;
+        const bool roms = !m_roms_override.empty() || (!o.roms.empty() && o.what != "roms" && o.what != "journey");
+        const std::wstring options = roms ? after_scan(given) : given;
         if (!m_desk)
             m_desk = o.real_desktop ? OpenDesktopW(L"Default", 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_ENUMERATE)
                                     : CreateDesktopW(L"pokevault-check", NULL, NULL, 0, GENERIC_ALL, NULL);
@@ -428,9 +455,10 @@ private:
         if (options.find(L"--mute") != std::wstring::npos)
             cmd += (m_confirm_close ? L" --confirm-close" : L"") + std::wstring(L" --data-dir ") + quoted(paths.root.wstring());
         // Every check but sgb and looks keeps Red and Blue on Gambatte, as they were tested before the Super Game
-        // Boy colours (only a muted run with its own data folder takes the option).
+        // Boy colours (only a muted run with its own data folder takes the option). A script runs as a player
+        // would; --app-args --no-sgb asks for Gambatte there.
         if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks" && o.what != "fullscreen" &&
-            o.what != "fixes" && o.what != "controls")
+            o.what != "fixes" && o.what != "controls" && o.what != "script")
             cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!m_roms_override.empty()) cmd += L" --roms-dir " + quoted(m_roms_override.wstring());
@@ -463,9 +491,45 @@ private:
         say("started PokeVault.exe%s (pid %lu)", narrow.c_str(), m_pid);
         const auto at = Clock::now();
         for (;;) {
-            if (HWND w = window(); w && f_area(w) >= 320L * 240) return w;
+            if (HWND w = window(); w && f_area(w) >= 320L * 240) {
+                // --play starts nothing before the ROMs folder was looked through: the check's own waits for
+                // the games count from the end of that first look.
+                if (roms && options.find(L"--play ") != std::wstring::npos) wait_first_scan(180);
+                return w;
+            }
             require(WaitForSingleObject(m_process, 100) == WAIT_TIMEOUT, "PokeVault.exe ended before it showed a window");
             require(seconds_since(at) < 30, "no window after 30 s");
+        }
+    }
+
+    // A --then-open list that opens with a fixed wait or a play-<id> waits for the first look through the
+    // ROMs folder first (a full folder is hashed in 15 s and more on a fresh data folder): wait-scan put
+    // in front of it.
+    static std::wstring after_scan(const std::wstring& options) {
+        const std::wstring key = L"--then-open ";
+        const size_t at = options.find(key);
+        if (at == std::wstring::npos) return options;
+        const size_t first = at + key.size();
+        const bool fixed_wait = options.compare(first, 5, L"wait-") == 0 && first + 5 < options.size() && iswdigit(options[first + 5]);
+        if (!fixed_wait && options.compare(first, 5, L"play-") != 0) return options;
+        return options.substr(0, first) + L"wait-scan," + options.substr(first);
+    }
+
+    // Until host.log says the first look through the ROMs folder ended (the app logs it once per start:
+    // the files read, found as known from before, no folder chosen, or the folder not there).
+    void wait_first_scan(int seconds) {
+        const auto t0 = Clock::now();
+        for (;;) {
+            const std::string log = log_since_start();
+            const size_t at = log.find("ROMs folder: first look done");
+            if (at != std::string::npos) {
+                const size_t eol = log.find('\n', at);
+                say("  %s after %.1f s", log.substr(at, (eol == std::string::npos ? log.size() : eol) - at).c_str(), seconds_since(t0));
+                return;
+            }
+            require(WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT, "PokeVault.exe ended during the first look through the ROMs folder");
+            require(seconds_since(t0) < seconds, "the first look through the ROMs folder did not end within " + std::to_string(seconds) + " s");
+            Sleep(200);
         }
     }
 
@@ -773,9 +837,9 @@ private:
             }
             if (rounds >= 2) break;
         }
-        // General 6 (the licences last), Display 3, Controls 10 (the controller, eight buttons, reset), Folders 2, and the
-        // Game runtime & BIOS and RetroAchievements categories as a whole.
-        require(seen.size() == 23, size + ": the walk reached " + std::to_string(seen.size()) + " rows and categories, not 23");
+        // General 6 (the licences last), Display 4 (the DS screens too), Controls 11 (the controller, the show-controls row,
+        // eight buttons, reset), Folders 2, and the Game runtime & BIOS and RetroAchievements categories as a whole.
+        require(seen.size() == 25, size + ": the walk reached " + std::to_string(seen.size()) + " rows and categories, not 25");
         require(seen.count("folders row 19") && seen.count("runtime") && seen.count("achievements"),
                 size + ": the ROMs folder row, the Game runtime & BIOS category or the RetroAchievements category was not reached");
         for (const auto& [key, line] : seen) {
@@ -2379,7 +2443,7 @@ private:
             saves = library.saves_for_game("pokered").size();
         }
         const std::vector<std::string> steps = {
-            "pad-1-rb", "pad-1-rb", "pad-1-down", "pad-1-right", "wait-5",                   // Settings, the theme
+            "pad-1-rb", "pad-1-rb", "pad-1-right", "pad-1-down", "pad-1-right", "wait-5",    // Settings, the theme
             "pad-1-menu", "pad-1-right", "pad-1-right", "pad-1-a", "wait-5",                  // the profile, the Pokédex
             "pad-1-b", "pad-1-b", "pad-1-lb", "pad-1-lb", "pad-1-x", "pad-1-down", "pad-1-left", "pad-1-a", "wait-4", // put in
             "pad-1-y",                                                                        // Undo
@@ -4567,6 +4631,7 @@ private:
         }
         if (count == 2) all = {all[0], all[1]};
         if (count == 12) {
+            all.resize(std::min<size_t>(all.size(), 16)); // the sixteen games of the first catalogue
             std::vector<Made> twelve;
             for (const Made& m : all)
                 if (m.id != "pokesilver" && m.id != "pokesapphire" && m.id != "pokeleafgreen" && m.id != "pokeboxrs") twelve.push_back(m);
@@ -4630,7 +4695,7 @@ private:
     void shelves() {
         m_own_appdata = true;
         int failures = 0;
-        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "mini", "n64", "gc"};
+        static const char* kShelves[] = {"all", "gb", "gbc", "gba", "mini", "nds", "n64", "gc"};
         auto scene = [&](const std::string& what, const std::function<void()>& run) {
             // --scenes a,b: only those scenes.
             if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return;
@@ -4709,7 +4774,7 @@ private:
         scene("library-light", [&] {
             fresh_profile(true);
             const HWND w = start(L" --mute" + chain);
-            wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
+            wait_new("shelves: all gb gbc gba mini nds n64 gc;", 90);
             walk(w, "library", "light", false);
             // The chain's last token picks Game Boy Advance a second time (after the GameCube).
             for (const auto at = Clock::now();;) {
@@ -4733,7 +4798,7 @@ private:
         scene("library-dark", [&] {
             set_theme("ultraball");
             const HWND w = start(L" --mute" + chain);
-            const std::string log = wait_new("shelves: all gb gbc gba mini n64 gc;", 90);
+            const std::string log = wait_new("shelves: all gb gbc gba mini nds n64 gc;", 90);
             const std::string first = last_line(log, "shelves: ");
             say("  after the restart: %s", first.c_str());
             if (first.find("shown gba (chosen gba)") == std::string::npos) {
@@ -5441,6 +5506,418 @@ private:
         named_scene("badges", [&](const std::string& n) { shoot(n, L"", L"wait-4,select-pokefirered,wait-2,badges-open,wait-3", 0); });
         if (failures) throw Failure(std::to_string(failures) + " scene(s) failed (see above)");
         say("PASS window readme");
+    }
+
+    // script: a free run of the app that judges nothing; the pictures and host.log are for a person to look at.
+    // Two forms, one of them per run:
+    //   --chain a,b,c   one or more starts (--runs; --chain2 for the second and later) driven by --then-open
+    //                   steps, each step pictured once it was logged (--shots a,b: only after those; default
+    //                   every step but wait-*), the window at --size (WxH or max)
+    //   --script FILE   one start described by a step file, pictured at marks the app logs (see script_file())
+    // Both take --import id=FILE;id=FILE (saves put into those games' cartridges before the start), --config
+    // k=v,k=v (set in config.json; the sounds stay off), --app-args "..." (more PokeVault.exe options),
+    // --seed DIR (a data folder copied in) and --export id=FILE;id=FILE (the cartridges' saves exported into
+    // --out at the end). The games get their own APPDATA under the data folder. host.log, the saves,
+    // library.json and config.json are copied into --out.
+    struct ScriptImport {
+        std::string game;
+        fs::path save;
+        bool second = false; // kept beside the cartridge's save, not put in
+    };
+
+    static std::vector<std::pair<std::string, std::string>> script_pairs(const std::string& text, char sep) {
+        std::vector<std::pair<std::string, std::string>> v;
+        std::string item;
+        for (size_t at = 0; at <= text.size(); at++) {
+            if (at == text.size() || text[at] == sep) {
+                const size_t eq = item.find('=');
+                if (eq != std::string::npos) v.push_back({item.substr(0, eq), item.substr(eq + 1)});
+                item.clear();
+            } else item += text[at];
+        }
+        return v;
+    }
+
+    static std::vector<std::string> script_list(const std::string& text) {
+        std::vector<std::string> v;
+        std::string cur;
+        for (char ch : text) {
+            if (ch == ',') {
+                if (!cur.empty()) v.push_back(cur);
+                cur.clear();
+            } else cur += ch;
+        }
+        if (!cur.empty()) v.push_back(cur);
+        return v;
+    }
+
+    // The catalogue's games of `ids` as installed (all of them when `ids` is empty).
+    std::vector<app::InstalledGame> script_installed(const std::set<std::string>& ids) {
+        const auto text = read_file(o.app / "games.json");
+        std::string err;
+        std::vector<app::InstalledGame> installed;
+        for (const auto& g : app::parse_games_json(std::string(text.begin(), text.end()), &err))
+            if (ids.empty() || ids.count(g.id)) {
+                app::InstalledGame ig;
+                ig.game = g;
+                installed.push_back(ig);
+            }
+        return installed;
+    }
+
+    // A fresh profile with the imports, the seed folder and the config keys (raw JSON values).
+    void script_profile(const std::vector<ScriptImport>& imports, const std::vector<std::pair<std::string, std::string>>& config) {
+        m_own_appdata = true;
+        fresh_profile(true);
+        if (!imports.empty()) {
+            std::set<std::string> ids;
+            for (const ScriptImport& im : imports) ids.insert(im.game);
+            std::string err;
+            app::SaveLibrary library(paths);
+            library.load(&err);
+            library.set_installed(script_installed(ids));
+            for (const ScriptImport& im : imports) {
+                std::string id;
+                err.clear();
+                require(library.import_save(im.game, im.save, &id, &err) == app::SaveEdit::Ok,
+                        "cannot import " + im.save.string() + " into " + im.game + ": " + err);
+                if (!im.second && library.cartridge_save(im.game) != id) library.swap(im.game, id);
+                say("  imported %s into %s as %s%s", im.save.string().c_str(), im.game.c_str(), id.c_str(),
+                    im.second ? " (beside the cartridge's save)" : " (in the cartridge)");
+            }
+        }
+        if (!o.seed.empty()) {
+            std::error_code ec;
+            fs::copy(o.seed, paths.root, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+            require(!ec, "cannot copy the seed folder: " + ec.message());
+        }
+        script_config(config);
+    }
+
+    // Sets the keys in config.json (each value raw JSON, or a bare word taken as a string); the sounds stay off.
+    void script_config(const std::vector<std::pair<std::string, std::string>>& config) {
+        std::string err;
+        app::Json j = app::Json::parse(text_of(paths.config()), &err);
+        for (const auto& [k, v] : config) {
+            std::string verr;
+            const app::Json value = app::Json::parse(v, &verr);
+            j.set(k, verr.empty() ? value : app::Json(v));
+        }
+        j.set("uiSounds", false);
+        j.set("uiVolume", 0);
+        j.set("gameVolume", 0);
+        j.set("stadiumVolume", 0);
+        std::ofstream(paths.config(), std::ios::binary) << j.dump();
+    }
+
+    void script_size(HWND w, const std::string& size) {
+        if (size == "max") {
+            PostMessageW(w, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            for (const auto at = Clock::now(); !IsZoomed(w) && seconds_since(at) < 5;) Sleep(100);
+            Sleep(600);
+            return;
+        }
+        int sw = 0, sh = 0;
+        if (sscanf(size.c_str(), "%dx%d", &sw, &sh) == 2) resize_client(w, sw, sh);
+    }
+
+    // The window with the games' own pictures put in (NAME.png, and NAME-host.png without them); none
+    // once the window or the app is gone.
+    void script_picture(HWND w, const std::string& name) {
+        if (!IsWindow(w) || !m_process || WaitForSingleObject(m_process, 0) != WAIT_TIMEOUT) {
+            say("  no picture %s: the window is gone", name.c_str());
+            return;
+        }
+        try {
+            picture_with_games(w, name);
+            say("  picture %s.png (%zu game window(s) put in)", name.c_str(), live_games(w).size());
+        } catch (const std::exception& e) {
+            say("  no picture %s: %s", name.c_str(), e.what());
+        }
+    }
+
+    // After the run: host.log (as host-<tag>.log), and with `last` the saves, library.json, config.json and the exports.
+    void script_keep(const std::string& tag, bool last, const std::vector<std::pair<std::string, std::string>>& exports) {
+        std::error_code ec;
+        fs::copy_file(paths.host_log(), o.out / ("host" + tag + ".log"), fs::copy_options::overwrite_existing, ec);
+        if (!last) return;
+        fs::copy(paths.saves(), o.out / "saves-end", fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(paths.library(), o.out / "library-end.json", fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(paths.config(), o.out / "config-end.json", fs::copy_options::overwrite_existing, ec);
+        if (exports.empty()) return;
+        std::string err;
+        app::SaveLibrary library(paths);
+        library.load(&err);
+        library.set_installed(script_installed({}));
+        for (const auto& [game, file] : exports) {
+            const std::string id = library.cartridge_save(game);
+            err.clear();
+            const auto r = id.empty() ? app::SaveEdit::NoSuchSave : library.export_save(id, o.out / file, &err);
+            say("  exported %s's cartridge save (%s) to %s: %s %s", game.c_str(), id.empty() ? "none" : id.c_str(), file.c_str(),
+                r == app::SaveEdit::Ok ? "ok" : "FAILED", err.c_str());
+        }
+    }
+
+    void script() {
+        if (!o.script.empty()) script_file();
+        else script_chain();
+    }
+
+    std::vector<ScriptImport> script_option_imports() const {
+        std::vector<ScriptImport> v;
+        for (const auto& [game, file] : script_pairs(o.imports, ';')) v.push_back({game, fs::path(file), false});
+        return v;
+    }
+
+    // --chain: wait-N, library, saves and settings write nothing to host.log, so their moment is reckoned from
+    // the step before (the app runs the next step 3 s later, 0.4 s after a press, N s after wait-N); every
+    // other step is waited for in host.log.
+    void script_chain() {
+        script_profile(script_option_imports(), script_pairs(o.config_set, ','));
+        const std::vector<std::string> shots = script_list(o.shots);
+        const bool games = o.app_args.find("--play") != std::string::npos;
+        for (int run = 1; run <= std::max(1, o.runs); run++) {
+            std::string chain = run > 1 && !o.chain2.empty() ? o.chain2 : o.chain;
+            // As start() does it: a list that opens with a fixed wait or a play step waits for the scan first,
+            // and wait-scan is then a step of its own (waited for in host.log).
+            if (!o.roms.empty() && !chain.empty()) {
+                const std::wstring w = after_scan(L"--then-open " + wide(chain));
+                chain.clear();
+                for (size_t i = 12; i < w.size(); i++) chain += (char)w[i]; // ASCII
+            }
+            const std::vector<std::string> steps = script_list(chain);
+            if (run > 1) script_config(script_pairs(o.config_set, ','));
+            std::wstring opts = L" --mute" + (o.app_args.empty() ? std::wstring() : L" " + wide(o.app_args));
+            if (!steps.empty()) opts += L" --then-open " + wide(chain);
+            const HWND w = start(opts);
+            script_size(w, o.width == 9999 ? "max" : std::to_string(o.width) + "x" + std::to_string(o.height));
+            const std::string pre = "r" + std::to_string(run) + "-";
+            auto shot = [&](const std::string& name) {
+                if (games) script_picture(w, pre + name);
+                else if (IsWindow(w) && WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT) capture(w, pre + name);
+            };
+            Sleep(2500);
+            shot("00-start");
+            std::map<std::string, size_t> seen;
+            int n = 0;
+            auto anchor = Clock::now();
+            double gap = 0;
+            for (const std::string& st : steps) {
+                n++;
+                const bool plain_wait = st.rfind("wait-", 0) == 0 && st != "wait-scan" && st.rfind("wait-shelf-", 0) != 0;
+                const bool silent = plain_wait || st == "library" || st == "saves" || st == "settings";
+                if (WaitForSingleObject(m_process, 0) != WAIT_TIMEOUT) break;
+                if (silent) {
+                    while (seconds_since(anchor) < gap) Sleep(50);
+                    anchor = Clock::now();
+                } else {
+                    const size_t want = ++seen[st];
+                    const bool long_wait = st == "wait-scan" || st.rfind("wait-shelf-", 0) == 0 || n == 1;
+                    const double limit = long_wait ? std::max(o.seconds, 120) : gap + 8;
+                    bool came = true;
+                    while (count_of(log_since_start(), "--then-open " + st) < want) {
+                        if (seconds_since(anchor) > limit || WaitForSingleObject(m_process, 0) != WAIT_TIMEOUT) {
+                            came = false;
+                            break;
+                        }
+                        Sleep(50);
+                    }
+                    if (!came) say("  step %s not logged; going on as if it ran", st.c_str());
+                    anchor = Clock::now();
+                }
+                say("  step %d %s", n, st.c_str());
+                gap = plain_wait ? atof(st.c_str() + 5) : st.rfind("pad-", 0) == 0 ? 0.4 : 3.0;
+                const bool wanted = shots.empty() ? st.rfind("wait-", 0) != 0 : std::find(shots.begin(), shots.end(), st) != shots.end();
+                if (wanted) {
+                    Sleep(1200);
+                    char name[160];
+                    snprintf(name, sizeof name, "%02d-%s", n, st.c_str());
+                    shot(name);
+                }
+            }
+            Sleep(2000);
+            if (WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT) {
+                shot("99-end");
+                close_normally(w, 60);
+            }
+            script_keep("-" + std::to_string(run), run == std::max(1, o.runs), script_pairs(o.exports, ';'));
+        }
+        say("PASS window script (pictures only; judge them)");
+    }
+
+    // --script FILE: one step per line ('#' starts a comment):
+    //   import <game> <save> [second]   the save into the game's cartridge (second: kept beside its save)
+    //   config <key> <json>             a key of config.json (the sounds stay off)
+    //   size <W>x<H> | max              the page's size once the window shows
+    //   own-appdata                     (always so now: the app and its games get their own APPDATA)
+    //   ask-close                       the close box asks first (as for a player)
+    //   options <PokeVault.exe options> (--mute and --data-dir are added; --then-open with mark-... steps)
+    //   timeout <S>                     the run ends after S seconds at most (default 300)
+    //   watch <ms> <name> <text>        NAME-<n>.png <ms> after host.log says <text> the n-th time
+    //   export-after <game> <file>      the game's cartridge save exported into --out at the end
+    // In the --then-open list: mark-shot-NAME takes NAME.png (the game windows' own pictures put in),
+    // mark-burst-N-MS-NAME takes N pictures MS apart, mark-press-INSTANCE-BUTTON[+BUTTON]-MS holds those
+    // buttons on that game's test pad (--test-pads) for MS, mark-keep-sessions-TAG and mark-keep-saves-TAG
+    // copy the session folders, or the saves and library.json, into --out, mark-max maximises, mark-restore
+    // restores, mark-size-WxH sizes the page, mark-close closes the window as its close box does, mark-end
+    // ends the run. --import, --config, --app-args, --seed and --export add to the file's own.
+    void script_file() {
+        std::ifstream in(o.script);
+        require(in.good(), "cannot read " + o.script.string());
+        std::vector<ScriptImport> imports = script_option_imports();
+        std::vector<std::pair<std::string, std::string>> config = script_pairs(o.config_set, ','), exports = script_pairs(o.exports, ';');
+        // --size gives the page's size (the file's own size line wins); 1280x720 without either.
+        std::string size = o.width == 9999 ? "max" : o.size_given ? std::to_string(o.width) + "x" + std::to_string(o.height) : "1280x720",
+                    options = o.app_args;
+        int timeout = 300;
+        bool ask_close = false;
+        struct Watch {
+            int ms = 0;
+            std::string name, text;
+            size_t fired = 0;
+        };
+        std::vector<Watch> watches;
+        for (std::string line; std::getline(in, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            std::istringstream ls(line);
+            std::string verb, rest;
+            ls >> verb;
+            std::getline(ls, rest);
+            while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+            if (verb == "import") {
+                std::istringstream rs(rest);
+                ScriptImport im;
+                std::string path, flag;
+                rs >> im.game >> std::quoted(path, '"', '\x01') >> flag;
+                im.save = path;
+                im.second = flag == "second";
+                imports.push_back(im);
+            } else if (verb == "config") {
+                const size_t sp = rest.find(' ');
+                require(sp != std::string::npos, "config needs a key and a value: " + line);
+                config.push_back({rest.substr(0, sp), rest.substr(sp + 1)});
+            } else if (verb == "size") size = rest;
+            else if (verb == "own-appdata") {
+            } else if (verb == "ask-close") ask_close = true;
+            else if (verb == "options") options += (options.empty() ? "" : " ") + rest;
+            else if (verb == "timeout") timeout = atoi(rest.c_str());
+            else if (verb == "watch") {
+                std::istringstream ws(rest);
+                Watch wt;
+                ws >> wt.ms >> wt.name;
+                std::getline(ws, wt.text);
+                while (!wt.text.empty() && wt.text[0] == ' ') wt.text.erase(0, 1);
+                require(!wt.name.empty() && !wt.text.empty(), "watch needs <ms> <name> <text>: " + line);
+                watches.push_back(wt);
+            } else if (verb == "export-after") {
+                const size_t sp = rest.find(' ');
+                require(sp != std::string::npos, "export-after needs a game and a file name: " + line);
+                exports.push_back({rest.substr(0, sp), rest.substr(sp + 1)});
+            } else throw Failure("unknown script step: " + line);
+        }
+        script_profile(imports, config);
+        m_confirm_close = !ask_close;
+        const HWND w = start(L" --mute " + wide(options));
+        script_size(w, size);
+        size_t seen = 0;
+        bool ended = false;
+        const auto t0 = Clock::now();
+        while (!ended && seconds_since(t0) < timeout) {
+            if (WaitForSingleObject(m_process, 0) != WAIT_TIMEOUT) {
+                say("  the app ended by itself");
+                for (int k = 0; k < 20 && !job_pids().empty(); k++) Sleep(500);
+                const auto left = job_pids();
+                say("  processes of the app left 10 s after it ended: %zu%s", left.size(), left.empty() ? "" : " (a game outlived the app)");
+                for (DWORD pid : left) say("    pid %lu%s", pid, is_retroarch(pid) ? " retroarch.exe" : "");
+                break;
+            }
+            const std::string log = log_since_start();
+            for (Watch& wt : watches)
+                if (count_of(log, wt.text) > wt.fired) {
+                    wt.fired++;
+                    Sleep(wt.ms);
+                    say("  watch '%s' seen (%zu) at %.1f s", wt.text.c_str(), wt.fired, seconds_since(t0));
+                    script_picture(w, wt.name + "-" + std::to_string(wt.fired));
+                }
+            for (size_t at = log.find("--then-open mark-", seen); at != std::string::npos; at = log.find("--then-open mark-", seen)) {
+                const size_t eol = log.find('\n', at);
+                if (eol == std::string::npos) break;
+                std::string mark = log.substr(at + 17, eol - at - 17);
+                while (!mark.empty() && (mark.back() == '\r' || mark.back() == ' ')) mark.pop_back();
+                seen = eol;
+                say("  mark %s at %.1f s", mark.c_str(), seconds_since(t0));
+                // keep-saves-TAG and keep-sessions-TAG: the tag without its dash
+                auto tag_of = [&](size_t from) { return mark.substr(from + (mark.size() > from && mark[from] == '-')); };
+                if (mark.rfind("shot-", 0) == 0) script_picture(w, mark.substr(5));
+                else if (mark.rfind("burst-", 0) == 0) { // burst-<count>-<ms>-<name>: pictures in a row
+                    int count = 0, ms = 0;
+                    char name[64] = "";
+                    if (sscanf(mark.c_str() + 6, "%d-%d-%63s", &count, &ms, name) == 3)
+                        for (int k = 0; k < count; k++) {
+                            char each[96];
+                            snprintf(each, sizeof each, "%s%03d-%.2fs", name, k, seconds_since(t0));
+                            script_picture(w, each);
+                            Sleep(ms);
+                        }
+                } else if (mark.rfind("keep-sessions", 0) == 0) {
+                    std::error_code ec;
+                    fs::copy(paths.sessions(), o.out / ("sessions-" + tag_of(13)), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+                    say("  sessions copied%s", ec ? (" with an error: " + ec.message()).c_str() : "");
+                } else if (mark.rfind("keep-saves", 0) == 0) {
+                    std::error_code ec;
+                    fs::copy(paths.saves(), o.out / ("saves-" + tag_of(10)), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+                    fs::copy_file(paths.library(), o.out / ("library-" + tag_of(10) + ".json"), fs::copy_options::overwrite_existing, ec);
+                } else if (mark.rfind("press-", 0) == 0) { // press-<instance>-<button>[+<button>]-<ms>
+                    const size_t last = mark.rfind('-'), mid = last == std::string::npos || last < 7 ? std::string::npos : mark.rfind('-', last - 1);
+                    if (mid == std::string::npos || mid < 6) {
+                        say("  press needs press-<instance>-<buttons>-<ms>: %s", mark.c_str());
+                        continue;
+                    }
+                    const std::string inst = mark.substr(6, mid - 6), buttons = mark.substr(mid + 1, last - mid - 1);
+                    const int ms = atoi(mark.c_str() + last + 1);
+                    uint32_t bits = 0;
+                    for (size_t b = 0; b <= buttons.size();) {
+                        size_t e = buttons.find('+', b);
+                        if (e == std::string::npos) e = buttons.size();
+                        const std::string one = buttons.substr(b, e - b);
+                        bits |= one == "a" ? 1u : one == "b" ? 2u : one == "select" ? 4u : one == "start" ? 8u : one == "right" ? 16u
+                              : one == "left" ? 32u : one == "up" ? 64u : one == "down" ? 128u : 0u;
+                        b = e + 1;
+                    }
+                    try {
+                        platform::RetroArchCommands ch;
+                        uint16_t c = 0, d = 0;
+                        test_ports(inst, &c, &d);
+                        if (ch.attach(c, d, session_cfg_file(inst))) {
+                            linkplay::RuntimePad pad(ch);
+                            Sleep(50);
+                            pad.hold(bits);
+                            Sleep(ms);
+                            pad.hold(0);
+                            Sleep(120);
+                            say("  pressed %s on %s for %d ms", buttons.c_str(), inst.c_str(), ms);
+                        } else say("  cannot reach %s's test channel", inst.c_str());
+                    } catch (const std::exception& e) {
+                        say("  press failed: %s", e.what());
+                    }
+                } else if (mark == "max") script_size(w, "max");
+                else if (mark == "restore") {
+                    PostMessageW(w, WM_SYSCOMMAND, SC_RESTORE, 0);
+                    Sleep(600);
+                } else if (mark.rfind("size-", 0) == 0) script_size(w, mark.substr(5));
+                else if (mark == "close") PostMessageW(w, WM_CLOSE, 0, 0);
+                else if (mark == "end") ended = true;
+            }
+            Sleep(100);
+        }
+        if (m_process && WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT) {
+            PostMessageW(w, WM_CLOSE, 0, 0);
+            if (WaitForSingleObject(m_process, 60000) == WAIT_TIMEOUT) say("  the app did not end after its close message");
+        }
+        end_app();
+        script_keep("", true, exports);
+        say("PASS window script: %.0f s, host.log in --out (pictures only; judge them)", seconds_since(t0));
     }
 
     // Two copies of the Trading Card Game: the first starts on its own, its menu offers a second copy,
@@ -6821,12 +7298,27 @@ private:
                 if (gba) game_picture(gba, "gamecube-gba-screen-before-restart");
                 Sleep(3000);
             }
-            const std::string l = wait_log_after(mark, "Game Boy Advance restart: its reset key sent", 15);
-            const size_t at = l.find("Game Boy Advance restart: its reset key sent");
+            // Dolphin takes its reset hotkey only from the window in front. This desktop nobody sees has no
+            // window in front, so there the app logs that it could not bring the Game Boy Advance forward and
+            // sends no key (as it must); the key itself is judged only with --real-desktop.
+            std::string l;
+            size_t at = std::string::npos;
+            for (const auto t2 = Clock::now(); at == std::string::npos;) {
+                require(seconds_since(t2) < 15, "host.log says nothing of the Game Boy Advance restart within 15 s");
+                Sleep(200);
+                l = text_of(paths.host_log());
+                at = l.find("Game Boy Advance restart: its reset key sent", mark);
+                if (at == std::string::npos) at = l.find("Game Boy Advance not restarted: ", mark);
+            }
             say("  %s", l.substr(at, l.find('\n', at) - at).c_str());
-            const bool sent = l.find("window in front: yes, keys sent: 2", at) != std::string::npos;
+            const bool sent = l.compare(at, 44, "Game Boy Advance restart: its reset key sent") == 0 &&
+                              l.find("window in front: yes, keys sent: 2", at) != std::string::npos;
             if (o.real_desktop) check(sent, "the reset key went to the Game Boy Advance window in front (press and release)");
-            else say("  NOT CHECKED: the reset key on the hidden desktop (%s)", sent ? "it says sent" : "not sent");
+            else {
+                check(sent || l.compare(at, 76, "Game Boy Advance not restarted: its window could not be brought to the front") == 0,
+                      "on the hidden desktop the restart was asked for and only the window in front was missing (host.log)");
+                say("  NOT CHECKED: the reset key on the hidden desktop (%s; --real-desktop presses it)", sent ? "it says sent" : "no window in front there");
+            }
             if (gba) {
                 Sleep(1500);
                 game_picture(gba, "gamecube-gba-screen-1s-after-restart");
@@ -9450,7 +9942,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies")
+        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "script")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -9483,12 +9975,23 @@ int window_main(int argc, char** argv) {
         else if (a == "--pair") o.pair = argv[++i];
         else if (a == "--mode") o.mode = argv[++i];
         else if (a == "--scenes") o.scenes = argv[++i];
+        else if (a == "--script") o.script = argv[++i];
+        else if (a == "--chain") o.chain = argv[++i];
+        else if (a == "--chain2") o.chain2 = argv[++i];
+        else if (a == "--app-args") o.app_args = argv[++i];
+        else if (a == "--seed") o.seed = argv[++i];
+        else if (a == "--config") o.config_set = argv[++i];
+        else if (a == "--shots") o.shots = argv[++i];
+        else if (a == "--import") o.imports = argv[++i];
+        else if (a == "--export") o.exports = argv[++i];
         else if (a == "--runs") o.runs = atoi(argv[++i]);
         else if (a == "--late-console") o.late_console = atoi(argv[++i]);
         else if (a == "--late-side") o.late_side = atoi(argv[++i]);
         else if (a == "--size") {
             const std::string v = argv[++i];
-            if (sscanf(v.c_str(), "%dx%d", &o.width, &o.height) != 2) return usage_window("--size is WxH");
+            o.size_given = true;
+            if (v == "max") o.width = o.height = 9999;
+            else if (sscanf(v.c_str(), "%dx%d", &o.width, &o.height) != 2) return usage_window("--size is WxH or max");
         }
         else return usage_window(("unknown option: " + a).c_str());
     }
@@ -9542,6 +10045,12 @@ int window_main(int argc, char** argv) {
                             "--mode shelf,bios,cable-off,red-live,colosseum-live,cpu runs only those");
     if (o.what == "copies" && (o.runtime.empty() || o.roms.empty()))
         return usage_window("copies needs --runtime-dir (an installed game runtime with the firewall rule) and --roms (holding the Trading Card Game)");
+    if (o.what == "script" && !o.chain2.empty() && o.chain.empty())
+        return usage_window("script: --chain2 gives the steps of the later starts; it needs --chain for the first");
+    if (o.what == "script" && !o.script.empty() && (!o.chain2.empty() || o.runs != 1 || !o.shots.empty()))
+        return usage_window("script: --chain2, --runs and --shots belong to --chain; a --script FILE is one start pictured at its marks");
+    if (o.what == "script" && (o.script.empty() == o.chain.empty() || o.runtime.empty()))
+        return usage_window("script needs either --script FILE or --chain STEPS (not both), and --runtime-dir");
     if (o.what == "readme" && o.runtime.empty())
         return usage_window("readme needs --runtime-dir (an installed game runtime; no game is started from it)");
     if (o.what == "roundup" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
