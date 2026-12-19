@@ -329,6 +329,23 @@ GbaBios parse_gba_bios(const std::string& games_json) {
     return b;
 }
 
+DsBios parse_ds_bios(const std::string& games_json) {
+    DsBios b;
+    std::string perr;
+    const Json j = Json::parse(games_json, &perr);
+    if (!perr.empty()) return b;
+    auto half = [&](const char* key) {
+        BiosDump d;
+        d.size = (uint64_t)j["dsBios"][key]["size"].as_number(0);
+        d.sha1 = j["dsBios"][key]["sha1"].as_string("");
+        for (char& ch : d.sha1) ch = (char)std::tolower((unsigned char)ch);
+        return d.known() ? d : BiosDump{};
+    };
+    b.arm7 = half("arm7");
+    b.arm9 = half("arm9");
+    return b;
+}
+
 const CatalogGame* game_by_disc(const std::vector<CatalogGame>& catalog, const std::string& disc_id, int revision,
                                 const AcceptedDisc** disc) {
     // The game ID decides the game; the revision only picks the closest entry (achievements follow the hash).

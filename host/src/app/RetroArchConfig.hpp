@@ -51,6 +51,9 @@ struct RetroArchSession {
     bool super_game_boy = false;      // a Game Boy game on mGBA as a Super Game Boy (Red, Blue): no L and R
     bool sgb_border = true;           // as a Super Game Boy: its border (256x224), or the colours alone (160x144)
     bool ds_side = false;             // Nintendo DS: the two screens side by side (512x192), else stacked (256x384)
+    // Nintendo DS: the player's own BIOS (both halves) and firmware are in the session's system
+    // folder. Without them, melonDS DS's built-in BIOS and firmware.
+    bool ds_own_system = false;
     // Achievements on: exactly the four cheevos_ settings change, and no test pad is ever written.
     // Never on the link core (gpSP): its config gets neither achievements nor the account.
     std::optional<SessionAccount> account;
@@ -81,6 +84,12 @@ std::vector<std::string> session_subfolders();
 fs::path session_config_file(const fs::path& dir); // <dir>\retroarch.cfg
 fs::path session_core_options_file(const fs::path& dir);
 fs::path session_log_file(const fs::path& dir);
+fs::path session_system_dir(const fs::path& dir); // <dir>\system: RetroArch's system folder for the core
+// The names melonDS DS reads the DS BIOS and firmware by, at the top of the system folder (as its
+// core info file lists them).
+constexpr const char* kDsBios7File = "bios7.bin";
+constexpr const char* kDsBios9File = "bios9.bin";
+constexpr const char* kDsFirmwareFile = "firmware.bin";
 // RetroArch names a game's save after its content file: <dir>\saves\<content stem>.srm.
 fs::path session_save_file(const fs::path& dir, const fs::path& content, const std::string& core = {});
 // The save file a core writes: ".srm" (RetroArch's), ".eep" for PokeMini (its own EEPROM file).
@@ -95,6 +104,13 @@ std::string retroarch_cfg(const RetroArchSession& s);
 // The core's options: the defaults this app wants for that core, then the entry's own.
 Settings core_option_settings(const RetroArchSession& s);
 std::string core_options_cfg(const RetroArchSession& s);
+
+// The value of `key` in a config RetroArch wrote (key = "value"); empty when it is not there.
+std::string config_value(const std::string& text, const std::string& key);
+// A DS session's core options as RetroArch wrote them back at its end: the BIOS and firmware
+// options that did not keep the value the session set (each "key: wanted, got"). A value the core
+// does not offer comes back as its default, so the player's own files were not used then.
+std::vector<std::string> ds_option_mismatches(const std::string& written_back, bool own_system);
 
 // Settings' volume (0..100) as RetroArch's gain in dB.
 std::string audio_volume_db(int percent);

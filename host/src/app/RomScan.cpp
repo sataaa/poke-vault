@@ -11,6 +11,7 @@
 #include "../platform/Sha1.hpp"
 #include "../platform/Sha256.hpp"
 #include "../platform/Zip.hpp"
+#include "RetroArchConfig.hpp"
 
 namespace pv::app {
 
@@ -75,9 +76,20 @@ const CatalogGame* game_by_rom(const std::vector<CatalogGame>& catalog, const st
 
 } // namespace
 
+bool ds_firmware_size(uint64_t size) { return size == (128u << 10) || size == (256u << 10) || size == (512u << 10); }
+
+bool ds_firmware_header(const uint8_t* head, size_t size) {
+    if (!head || size < 0x20) return false;
+    const uint8_t console = head[0x1D];
+    // FF: DS, 20: DS Lite, 43: iQue DS, 63: iQue DS Lite (57, the DSi, is not one).
+    const bool ds = console == 0xFF || console == 0x20 || console == 0x43 || console == 0x63;
+    return head[0x08] == 'M' && head[0x09] == 'A' && head[0x0A] == 'C' && ds && head[0x1E] == 0xFF && head[0x1F] == 0xFF;
+}
+
 bool rom_candidate(const fs::path& file, uint64_t size) {
     const std::string name = path_utf8(file.filename());
-    return candidate_name(name) || (size == kGbaBiosSize && extension(name) == ".bin");
+    if (candidate_name(name)) return true;
+    return extension(name) == ".bin" && (size == kGbaBiosSize || size == kDsBios9Size || ds_firmware_size(size));
 }
 
 bool plain_disc(const std::string& name) {
@@ -98,7 +110,7 @@ bool read_plain_disc_header(const std::vector<uint8_t>& first, DiscHeader* out) 
 bool rom_entry_cacheable(const RomEntry& e) { return e.problem.empty() && (e.disc_id.empty() || e.game_id.empty() || !e.ra_hash.empty()); }
 
 RomEntry entry_shown(const RomEntry& e, bool discs_readable) {
-    if (discs_readable || e.bios || !e.problem.empty() || !disc_file(path_utf8(path_from_utf8(e.path).filename()))) return e;
+    if (discs_readable || e.bios || !e.ds_file.empty() || !e.problem.empty() || !disc_file(path_utf8(path_from_utf8(e.path).filename()))) return e;
     RomEntry w = e;
     w.game_id.clear();
     w.sha1.clear();
@@ -344,7 +356,7 @@ std::vector<NotRecognisedSection> group_not_recognised(const std::vector<RomEntr
 
 RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::vector<CatalogGame>& catalog,
                       const std::atomic<bool>* cancel, const DiscProbe* probe, const GbaBios* bios,
-                      const std::vector<NotGame>* not_games) {
+                      const std::vector<NotGame>* not_games, const DsBios* ds) {
     static const std::vector<NotGame> kNone;
     const std::vector<NotGame>& known = not_games ? *not_games : kNone;
     // A known dump that is no game: by its hash.
@@ -416,10 +428,36 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
     auto is_bios = [&](const std::vector<uint8_t>& b) {
         return bios && bios->size != 0 && b.size() == bios->size && platform::sha1_hex(b.data(), b.size()) == bios->sha1;
     };
+    // A half of the Nintendo DS BIOS: "bios7" or "bios9", else empty.
+    auto ds_bios_half = [&](const std::vector<uint8_t>& b) -> std::string {
+        if (!ds) return {};
+        for (const auto& [half, dump] : {std::pair<const char*, const BiosDump*>{"bios7", &ds->arm7}, {"bios9", &ds->arm9}})
+            if (dump->known() && b.size() == dump->size && platform::sha1_hex(b.data(), b.size()) == dump->sha1) return half;
+        return {};
+    };
+    // A Nintendo DS firmware: only a .bin of a firmware's size is looked at for one.
+    auto firmware_named = [&](const std::string& n, uint64_t size) { return ds && extension(n) == ".bin" && ds_firmware_size(size); };
+    // A .bin looked at only for the DS (no "bios" in its name, not the Game Boy Advance BIOS's size):
+    // a DS BIOS half or firmware, or no ROM at all.
+    auto ds_only = [&](const std::string& n, uint64_t size) {
+        return extension(n) == ".bin" && !candidate_name(n) && size != kGbaBiosSize && !(bios && bios->size != 0 && size == bios->size);
+    };
+    auto as_firmware = [&](RomEntry& out, const std::vector<uint8_t>& b, const std::string& inner) {
+        if (!ds_firmware_size(b.size()) || !ds_firmware_header(b.data(), b.size())) return false;
+        out.ds_file = "firmware";
+        out.inner = inner;
+        out.sha1 = platform::sha1_hex(b.data(), b.size());
+        out.like.clear();
+        out.like_detail.clear();
+        out.not_game.clear();
+        out.not_game_label.clear();
+        return true;
+    };
     // Only a file (or a zip entry) of a size some known dump has is read whole and hashed; any
     // other gets its first bytes looked at, for a hint of what it is.
     auto known_size = [&](uint64_t size) {
         if (bios && bios->size != 0 && size == bios->size) return true;
+        if (ds && ((ds->arm7.known() && size == ds->arm7.size) || (ds->arm9.known() && size == ds->arm9.size))) return true;
         for (const CatalogGame& g : catalog)
             for (const AcceptedRom& a : g.accepted)
                 if (a.rom_size == size) return true;
@@ -428,12 +466,32 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         return false;
     };
     const bool zip = lower(path_utf8(file.extension())) == ".zip";
+    if (!zip && ds_only(name, e.size)) {
+        if (ds && e.size <= (512u << 10)) {
+            bool ok = false;
+            const std::vector<uint8_t> bytes = platform::read_bytes(file, &ok);
+            if (ok && bytes.size() == e.size) {
+                if (const std::string half = ds_bios_half(bytes); !half.empty()) {
+                    e.ds_file = half;
+                    return e;
+                }
+                if (firmware_named(name, e.size) && as_firmware(e, bytes, {})) return e;
+            }
+        }
+        e.not_rom = true;
+        return e;
+    }
     if (!zip) {
         if (e.size > kMaxRomFile) {
             e.problem = "too big";
             return e;
         }
         if (!known_size(e.size)) {
+            if (firmware_named(name, e.size)) {
+                bool ok = false;
+                const std::vector<uint8_t> bytes = platform::read_bytes(file, &ok);
+                if (ok && bytes.size() == e.size && as_firmware(e, bytes, {})) return e;
+            }
             std::vector<uint8_t> head;
             if (!platform::read_head(file, kHeadBytes, &head)) {
                 e.problem = "unreadable";
@@ -456,6 +514,10 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
             e.bios = true;
             return e;
         }
+        if (const std::string half = ds_bios_half(bytes); !half.empty()) {
+            e.ds_file = half;
+            return e;
+        }
         e.sha1 = platform::sha1_hex(bytes.data(), bytes.size());
         if (const CatalogGame* g = game_by_rom(catalog, e.sha1, bytes.size())) {
             e.game_id = g->id;
@@ -463,6 +525,7 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         }
         const std::string sha1 = e.sha1;
         e.sha1.clear();
+        if (firmware_named(name, bytes.size()) && as_firmware(e, bytes, {})) return e;
         if (not_game(e, sha1, bytes.size())) return e;
         take(e, resemble(bytes.data(), bytes.size(), catalog, known));
         return e;
@@ -498,7 +561,9 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
     bool damaged = false, too_big = false;
     for (const platform::ZipEntry& z : entries) {
         const std::string ln = lower(z.name);
-        const bool bios_sized = bios && bios->size != 0 && z.size == bios->size && extension(ln) == ".bin";
+        const bool ds_sized = ds && ((ds->arm7.known() && z.size == ds->arm7.size) || (ds->arm9.known() && z.size == ds->arm9.size));
+        const bool bios_sized = extension(ln) == ".bin" && ((bios && bios->size != 0 && z.size == bios->size) || ds_sized ||
+                                                            firmware_named(ln, z.size));
         if (ln.empty() || ln.back() == '/' || (!candidate_name(ln) && !bios_sized) || extension(ln) == ".zip") continue;
         if (cancel && cancel->load()) {
             e.problem = "cancelled";
@@ -506,6 +571,23 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
         }
         if (z.size > kMaxRomFile) {
             too_big = true;
+            continue;
+        }
+        if (ds_only(ln, z.size)) {
+            // Looked into only for the DS: a half or a firmware, else skipped as before.
+            std::vector<uint8_t> b;
+            if (ds && z.size <= (512u << 10) && platform::zip_read_entry(file, z, kMaxRomFile, &b, nullptr, cancel)) {
+                if (const std::string half = ds_bios_half(b); !half.empty()) {
+                    e.ds_file = half;
+                    e.inner = z.name;
+                    e.like.clear();
+                    e.like_detail.clear();
+                    e.not_game.clear();
+                    e.not_game_label.clear();
+                    return e;
+                }
+                if (firmware_named(ln, z.size) && as_firmware(e, b, z.name)) return e;
+            }
             continue;
         }
         if (!known_size(z.size)) {
@@ -534,6 +616,15 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
             e.like_detail.clear();
             return e;
         }
+        if (const std::string half = ds_bios_half(rom); !half.empty()) {
+            e.ds_file = half;
+            e.inner = z.name;
+            e.like.clear();
+            e.like_detail.clear();
+            e.not_game.clear();
+            e.not_game_label.clear();
+            return e;
+        }
         const std::string sha1 = platform::sha1_hex(rom.data(), rom.size());
         if (const CatalogGame* g = game_by_rom(catalog, sha1, rom.size())) {
             e.game_id = g->id;
@@ -543,6 +634,7 @@ RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::v
             e.like_detail.clear();
             return e;
         }
+        if (firmware_named(ln, rom.size()) && as_firmware(e, rom, z.name)) return e;
         if (not_game(e, sha1, rom.size())) return e;
         if (e.like.empty() && e.not_game.empty()) take(e, resemble(rom.data(), rom.size(), catalog, known));
     }
@@ -584,6 +676,59 @@ std::vector<InstalledGame> carts_from(const fs::path& folder, const std::vector<
         }
         if (pick) out.push_back(installed(c, *pick));
     }
+    return out;
+}
+
+DsSystemFiles ds_system_files(const fs::path& folder, const std::vector<RomEntry>& files, const DsBios& ds, bool folder_missing) {
+    DsSystemFiles out;
+    if (folder_missing || folder.empty()) return out;
+    std::vector<const RomEntry*> sorted;
+    for (const RomEntry& f : files)
+        if (!f.ds_file.empty()) sorted.push_back(&f);
+    std::sort(sorted.begin(), sorted.end(), [](const RomEntry* a, const RomEntry* b) { return a->path < b->path; });
+    for (const RomEntry* f : sorted) {
+        std::optional<RomSource>* slot = nullptr;
+        std::string* where = nullptr;
+        std::string sha1;
+        if (f->ds_file == "bios7" && ds.arm7.known()) slot = &out.bios7, where = &out.bios7_path, sha1 = ds.arm7.sha1;
+        else if (f->ds_file == "bios9" && ds.arm9.known()) slot = &out.bios9, where = &out.bios9_path, sha1 = ds.arm9.sha1;
+        else if (f->ds_file == "firmware" && f->sha1.size() == 40) slot = &out.firmware, where = &out.firmware_path, sha1 = f->sha1;
+        if (!slot || *slot) continue;
+        *slot = RomSource{folder / path_from_utf8(f->path), f->inner, sha1};
+        *where = f->path;
+    }
+    return out;
+}
+
+void remove_ds_files(const fs::path& system_dir) {
+    std::error_code ec;
+    for (const char* name : {kDsBios7File, kDsBios9File, kDsFirmwareFile}) fs::remove(system_dir / name, ec);
+}
+
+DsPlaced place_ds_files(const DsSystemFiles& files, const fs::path& system_dir) {
+    DsPlaced out;
+    if (!files.native()) {
+        remove_ds_files(system_dir);
+        return out;
+    }
+    std::error_code ec;
+    fs::create_directories(system_dir, ec);
+    auto place = [&](const RomSource& from, const std::string& rel, const char* name) {
+        std::vector<uint8_t> bytes;
+        std::string err;
+        if (!read_rom(from, &bytes, &err) || !platform::write_file_atomic(system_dir / name, bytes.data(), bytes.size(), &err)) {
+            // The file by its path in the ROMs folder, not where that folder is.
+            const std::string full = path_utf8(from.file);
+            for (size_t at = err.find(full); !full.empty() && at != std::string::npos; at = err.find(full, at + rel.size()))
+                err.replace(at, full.size(), rel);
+            out.why = std::string(name) + " from " + rel + ": " + err;
+            return false;
+        }
+        return true;
+    };
+    out.placed = place(*files.bios7, files.bios7_path, kDsBios7File) && place(*files.bios9, files.bios9_path, kDsBios9File) &&
+                 place(*files.firmware, files.firmware_path, kDsFirmwareFile);
+    if (!out.placed) remove_ds_files(system_dir);
     return out;
 }
 
@@ -769,6 +914,11 @@ void RomScanner::set_gba_bios(GbaBios bios) {
     m_bios = std::move(bios);
 }
 
+void RomScanner::set_ds_bios(DsBios bios) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_ds_bios = std::move(bios);
+}
+
 RomFolderView RomScanner::view() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_view;
@@ -884,14 +1034,16 @@ bool RomScanner::scan(const std::string& folder, bool chosen, const std::vector<
         if (!cached) {
             DiscProbe probe;
             GbaBios bios;
+            DsBios ds;
             std::vector<NotGame> not_games;
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 probe = m_probe;
                 bios = m_bios;
+                ds = m_ds_bios;
                 not_games = m_not_games;
             }
-            e = identify_rom(root / path_from_utf8(f.path), f.path, m_catalog, &m_cancel, &probe, &bios, &not_games);
+            e = identify_rom(root / path_from_utf8(f.path), f.path, m_catalog, &m_cancel, &probe, &bios, &not_games, &ds);
             if (e.problem == "cancelled") return false;
             e.size = f.size;
             e.mtime = f.mtime;

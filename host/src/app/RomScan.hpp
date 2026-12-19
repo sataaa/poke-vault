@@ -43,12 +43,18 @@ struct RomEntry {
     std::string ra_hash;
     // The player's Game Boy Advance BIOS (loose, or `inner` in a .zip): not a game, never "not recognised".
     bool bios = false;
+    // The player's Nintendo DS BIOS or firmware (loose, or `inner` in a .zip): "bios7", "bios9" or
+    // "firmware"; not a game either. A firmware's `sha1` is its own (each console's differs).
+    std::string ds_file;
+    // A .bin looked at only as a possible DS BIOS half or firmware (by its size) that is neither: no
+    // ROM at all, so never listed (as before such files were looked at).
+    bool not_rom = false;
     // A known dump that is no game to play (games.json "notGames"): "event" (an event distribution
     // cartridge) or "voice" (a game that needs a part no emulator has). Shown under Not recognised.
     std::string not_game;
     std::string not_game_label; // its name, for the note
     bool recognised() const { return !game_id.empty(); }
-    bool not_recognised() const { return game_id.empty() && !bios; }
+    bool not_recognised() const { return game_id.empty() && !bios && ds_file.empty() && !not_rom; }
 };
 
 // Whether what was found is kept for the next look (and the next start): not a file that could not
@@ -63,8 +69,18 @@ std::vector<RomEntry> entries_shown(const std::vector<RomEntry>& files, bool dis
 
 // The Game Boy Advance BIOS's size: any .bin of this size is looked at, whatever its name.
 constexpr uint64_t kGbaBiosSize = 16384;
-// Files worth looking into: .gb .gbc .gba .z64 .n64 .v64 .min .zip, GameCube discs (.iso .gcm .rvz
-// .gcz .ciso) and a .bin with "bios" in its name (any case) or of the BIOS's size.
+// The Nintendo DS BIOS halves' sizes (ARM7, ARM9).
+constexpr uint64_t kDsBios7Size = 16384, kDsBios9Size = 4096;
+// The sizes a Nintendo DS firmware dump has (128, 256 or 512 KB, as melonDS DS takes them).
+bool ds_firmware_size(uint64_t size);
+// Whether these are the first bytes of a Nintendo DS (or DS Lite, iQue DS) firmware dump, as
+// melonDS DS tells one: the identifier "MAC" at 0x08, a DS console type at 0x1D and the unused
+// bytes at 0x1E left at FF. A DSi firmware is not one (DS games start in DS mode). Each console's
+// firmware differs (its user settings, its Wi-Fi address), so it is known by this, not by a hash.
+bool ds_firmware_header(const uint8_t* head, size_t size);
+// Files worth looking into: .gb .gbc .gba .nds .z64 .n64 .v64 .min .zip, GameCube discs (.iso .gcm
+// .rvz .gcz .ciso) and a .bin with "bios" in its name (any case), of a BIOS's size or of a DS
+// firmware's size.
 bool rom_candidate(const fs::path& file, uint64_t size = 0);
 // A GameCube disc image Dolphin reads: .iso .gcm .rvz .gcz .ciso.
 bool disc_file(const std::string& name);
@@ -122,9 +138,27 @@ std::vector<NotRecognisedSection> group_not_recognised(const std::vector<RomEntr
 // A disc goes to `probe` (DolphinTool): without one it is "pending" (looked at again once there
 // is one). A file of `bios`'s size and hash is the Game Boy Advance BIOS.
 // A dump in `not_games` (by its hash, or its header) is a known dump that is not a game.
+// With `ds`: a file of one of its halves' size and hash is that half of the Nintendo DS BIOS, and
+// a .bin of a firmware's size with a DS firmware's header (no game matched) is a DS firmware.
 RomEntry identify_rom(const fs::path& file, const std::string& rel, const std::vector<CatalogGame>& catalog,
                       const std::atomic<bool>* cancel = nullptr, const DiscProbe* probe = nullptr, const GbaBios* bios = nullptr,
-                      const std::vector<NotGame>* not_games = nullptr);
+                      const std::vector<NotGame>* not_games = nullptr, const DsBios* ds = nullptr);
+
+// The player's Nintendo DS files from a scan of `folder`: the first of each kind by path. Nothing
+// when the folder is missing.
+DsSystemFiles ds_system_files(const fs::path& folder, const std::vector<RomEntry>& files, const DsBios& ds, bool folder_missing);
+// Puts the player's DS files into a session's system folder under the names melonDS DS reads them
+// by (each read with read_rom: checked by its hash again). All three go in or none: on any failure
+// nothing is left there (the built-in ones start the game), and `why` says what failed (with the
+// files' paths relative to the ROMs folder). Without all three, copies left from before are removed.
+struct DsPlaced {
+    bool placed = false;
+    std::string why;
+};
+DsPlaced place_ds_files(const DsSystemFiles& files, const fs::path& system_dir);
+// Removes the DS BIOS and firmware copies from a session's system folder (the firmware holds the
+// player's name and Wi-Fi settings): done as soon as RetroArch has ended.
+void remove_ds_files(const fs::path& system_dir);
 
 // The shelf from a scan: one cartridge per game, in catalogue order, from the first file (by
 // path) that is an accepted dump of it, one with achievements before one without.
@@ -191,6 +225,7 @@ public:
     // at again then. Any thread.
     void set_disc_probe(DiscProbe probe);
     void set_gba_bios(GbaBios bios);
+    void set_ds_bios(DsBios bios);
     // The known dumps that are not games (games.json "notGames"). Before start.
     void set_not_games(std::vector<NotGame> not_games);
     // For the tests: runs on the worker after each file a scan reads, before the next one.
@@ -208,6 +243,7 @@ private:
     const Commit m_commit;
     DiscProbe m_probe;  // guarded by m_mutex
     GbaBios m_bios;     // guarded by m_mutex
+    DsBios m_ds_bios;   // guarded by m_mutex
     std::vector<NotGame> m_not_games; // guarded by m_mutex
     std::function<void(const RomEntry&)> m_file_hook; // guarded by m_mutex
     const double m_watch;

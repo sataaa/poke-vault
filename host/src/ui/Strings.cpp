@@ -596,7 +596,7 @@ constexpr const char32_t* kEnglish[] = {
     U"{0} has no National Pokédex yet. Pokémon Box reads the Pokémon it deposits by their Hoenn Pokédex number as if it were the National one, so its achievements can unlock for the wrong Pokémon (Treecko counts as Bulbasaur). Get the National Pokédex first, or deposit from Emerald, FireRed or LeafGreen.",
     U"Box's reward Pokémon count the deposits of each Game Boy Advance game on their own.",
     U"This disc is not the one RetroAchievements accepts, so achievements are off for this game.",
-    U"Game Boy Advance BIOS",
+    U"Game Boy Advance and DS BIOS",
     U"Found in the ROMs folder: {}",
     U"Chosen: {}",
     U"Not found. GameCube games play; their Game Boy Advance port needs it.",
@@ -886,6 +886,13 @@ constexpr const char32_t* kEnglish[] = {
     U", ", // NamesComma: between names, "Red, Blue and Gold"
     U" and ", // NamesAnd: before the last name
     U"Mouse", // LegendMouse: what touches the DS's bottom screen without a controller (the legend's key)
+    U"Nintendo DS: your own BIOS and firmware, from the ROMs folder.", // SetDsBiosOwn
+    U"Nintendo DS: the built-in BIOS and firmware ({} not found).", // SetDsBiosBuiltin: what is missing for the player's own
+    U"your BIOS and firmware", // SetDsBiosPartAll
+    U"the BIOS", // SetDsBiosPartBios: both halves
+    U"the ARM7 BIOS", // SetDsBiosPartArm7
+    U"the ARM9 BIOS", // SetDsBiosPartArm9
+    U"the firmware", // SetDsBiosPartFirmware
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

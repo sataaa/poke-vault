@@ -215,7 +215,7 @@ inline void test_recognition() {
         CHECK(files.size() == 2 && files[0].not_game == "event" && files[0].not_game_label == "An event cart" && files[1].not_game == "voice");
     }
     std::string text = platform::read_text(paths.library());
-    const size_t v = text.find("\"version\": 4");
+    const size_t v = text.find("\"version\": 5");
     CHECK(v != std::string::npos);
     if (v != std::string::npos) text.replace(v, 12, "\"version\": 2");
     write_file(paths.library(), text);

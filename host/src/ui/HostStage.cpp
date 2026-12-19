@@ -257,6 +257,7 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.use_plan(choice);
     s.sgb_border = m_cfg.sgb_border;
     s.ds_side = g.game.ds() && cart_shape(g.game, false) == app::ScreenShape::DsSide;
+    if (g.game.ds()) s.ds_files = ds_system_files();
     if (choice.netplay != app::NetplayRole::None) s.netplay_port = link->port;
     s.save_id = save_id;
     s.paks = std::move(paks);

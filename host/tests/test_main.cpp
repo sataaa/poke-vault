@@ -5906,6 +5906,7 @@ int main(int argc, char** argv) {
         {"ds_caps", ds_tests::test_caps},
         {"ds_alone_and_settings", ds_tests::test_alone_and_settings},
         {"ds_zip_scan_reads_little", ds_tests::test_zip_scan_reads_little},
+        {"ds_own_bios", ds_tests::test_own_bios},
         {"ds_dex_gen4_owned_flags", ds_dex_tests::test_gen4_owned_flags},
         {"ds_dex_gen5_owned_flags", ds_dex_tests::test_gen5_owned_flags},
         {"ds_dex_size_and_names", ds_dex_tests::test_size_and_names},

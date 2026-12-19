@@ -123,6 +123,9 @@ struct SessionSettings {
     // A GameCube game: paks holds at most the cartridge in its Game Boy Advance (port 2), and this
     // is the player's Game Boy Advance BIOS (checked by its SHA-1, copied into the session).
     RomSource gba_bios;
+    // A Nintendo DS game: the player's own BIOS and firmware from the ROMs folder, copied into the
+    // session's system folder (checked by their hashes); without all three, the built-in ones.
+    DsSystemFiles ds_files;
     int volume = 80;
     bool muted = false;
     uint64_t link_id = 0;           // this game's number in `relay`

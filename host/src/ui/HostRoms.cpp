@@ -53,6 +53,7 @@ void HostApp::init_roms() {
     m_roms = std::make_unique<app::RomScanner>(
         m_catalog, [library](const std::string& f, const std::vector<app::RomEntry>& files) { library->set_rom_scan(f, files); });
     m_roms->set_gba_bios(m_gba_bios);
+    m_roms->set_ds_bios(m_ds_bios);
     m_roms->set_not_games(m_not_games);
     update_disc_probe(); // before the start: discs known from before show only when Dolphin can read them
     m_roms->start(folder, std::move(cached), scanned);
@@ -297,6 +298,17 @@ const HostApp::BiosLook& HostApp::gba_bios_look() const {
 }
 
 std::optional<app::RomSource> HostApp::gba_bios_source() const { return gba_bios_look().source; }
+
+const app::DsSystemFiles& HostApp::ds_system_files() const {
+    // Chosen again only when the ROMs folder's view changes (Settings asks every frame).
+    const std::string key = m_rv.folder + "|" + std::to_string(m_rv.revision) + "|" + (m_rv.missing ? "1" : "0");
+    if (key != m_ds_files_key) {
+        m_ds_files_key = key;
+        m_ds_files = m_rv.folder.empty() ? app::DsSystemFiles{}
+                                         : app::ds_system_files(path_from_utf8(m_rv.folder), m_rv.files, m_ds_bios, m_rv.missing);
+    }
+    return m_ds_files;
+}
 
 void HostApp::choose_gba_bios() {
     std::filesystem::path f;
