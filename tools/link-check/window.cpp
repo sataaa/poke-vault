@@ -8771,7 +8771,8 @@ private:
         const fs::path account = app::cheevos::account_file(paths.root);
 
         // 1. The card: a wrong password, then the right one, typed as keys type them.
-        HWND w = start(L" --open sign-in --mute --achievements-server " + url + L" --sign-in-user " + wide(user));
+        // At 20 s, well after the sign-in: A on the subsets note's Open RetroAchievements (a muted run opens no browser).
+        HWND w = start(L" --open sign-in --mute --achievements-server " + url + L" --sign-in-user " + wide(user) + L" --then-open wait-20,pad-1-a");
         wait_since_start("RetroAchievements: sign-in card opened", 20);
         resize_client(w, 1280, 720);
         Sleep(800);
@@ -8787,6 +8788,9 @@ private:
         Sleep(800);
         // Once, after the sign-in: subsets load with the game, and where to choose them (the note's picture).
         wait_since_start("subsets note shown (once, after the sign-in)", 10);
+        require(capture(w, "ra-subsets-note-720"), "the subsets note picture is empty");
+        wait_since_start("RetroAchievements page not opened (a muted run): https://retroachievements.org/settings, from the subsets note", 30);
+        Sleep(800);
         require(capture(w, "ra-signed-in-720"), "the signed-in picture is empty");
         runtime_page_fits("signed in");
         const auto reqs = server.requests();
@@ -9069,13 +9073,13 @@ private:
     }
 
     // 1. Setup on a fresh root: the profile name typed in, the game runtime from the offline folder,
-    // the ROMs folder, and the firewall step (pretended: no prompt, no rule changes), each through
-    // its step's own button. The fresh install must be complete and hold the same programs as the
-    // install the games then run from.
+    // the ROMs folder, the achievements step skipped (Skip for now, two presses down from Sign in), and
+    // the firewall step (pretended: no prompt, no rule changes), each through its step's own button.
+    // The fresh install must be complete and hold the same programs as the install the games then run from.
     void journey_setup() {
         const fs::path rt = runtime_dir();
         require(!fs::exists(rt), rt.string() + " is there already: the root is not fresh");
-        const std::wstring steps = L"pad-1-a,runtime-folder,wait-runtime,pad-1-a,pad-1-a,wait-5,pad-1-a,wait-2,pad-1-a,wait-3,pad-1-a";
+        const std::wstring steps = L"pad-1-a,runtime-folder,wait-runtime,pad-1-a,pad-1-a,wait-5,pad-1-a,wait-2,pad-1-down,pad-1-down,pad-1-a,wait-2,pad-1-a,wait-3,pad-1-a";
         const HWND w = start(L" --mute --firewall-stub missing,accept --pick-folder " +
                              quoted(L"runtime=" + o.runtime_from.wstring() + L"|roms=" + o.roms.wstring()) + L" --then-open " + steps + L"@6");
         // The firewall step must be pretended before anything is pressed: a real one would change a rule.
@@ -9085,7 +9089,11 @@ private:
         const auto t0 = Clock::now();
         for (;;) {
             const std::string log = text_of(paths.host_log());
-            if (log.find("setup steps done") != std::string::npos) break;
+            if (log.find("setup steps done") != std::string::npos) {
+                require(log.find("achievements step: skipped for now") != std::string::npos, "the setup went by the achievements step without its Skip");
+                require(log.find("sign-in card opened") == std::string::npos, "a press meant for Skip opened the sign-in card");
+                break;
+            }
             require(log.find("the rest of the list is dropped") == std::string::npos, "the game runtime was not installed: " +
                                                                                            last_line(log, "--then-open wait-runtime"));
             // The press that submits the name must not also press the next step's Download.
