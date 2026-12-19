@@ -8689,7 +8689,12 @@ private:
             check(log_since_start().find("subsets note shown (once, after the sign-in)") == std::string::npos,
                   th + ": the subsets note shows in the step, not as a dialog over it");
             wait_since_start("achievements step: Next (signed in)", 1, 20);
-            check(text_of(paths.config()).find("\"subsetsNoteShown\":true") != std::string::npos, th + ": the note counts as shown");
+            auto config_flag = [&](const char* key) {
+                std::string err;
+                return app::Json::parse(text_of(paths.config()), &err)[key].as_bool(false);
+            };
+            for (const auto at = Clock::now(); !config_flag("subsetsNoteShown") && seconds_since(at) < 5;) Sleep(100);
+            check(config_flag("subsetsNoteShown"), th + ": the note counts as shown (config.json)");
             check(text_of(paths.host_log()).find(password) == std::string::npos && text_of(paths.config()).find(password) == std::string::npos,
                   th + ": the password is in no log and no config");
             close_normally(w, 30);
@@ -8705,7 +8710,12 @@ private:
             require(capture(w, "setup-ra-" + th + "-skipped-1280x720"), "the picture after Skip is empty");
             check(log_since_start().find("signing in") == std::string::npos, th + ": Skip for now asks nothing of the service");
             close_normally(w, 30);
-            check(text_of(paths.config()).find("\"setupDone\":true") == std::string::npos, th + ": Skip leads on to the next step (setup not done yet)");
+            {
+                std::string err;
+                check(!app::Json::parse(text_of(paths.config()), &err)["setupDone"].as_bool(true) &&
+                          log_since_start().find("setup steps done") == std::string::npos,
+                      th + ": Skip leads on to the next step (setup not done yet)");
+            }
         }
         int sign_ins = 0;
         for (const auto& r : server.requests()) sign_ins += r.body.rfind("r=login2&", 0) == 0;

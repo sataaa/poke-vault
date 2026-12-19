@@ -757,12 +757,12 @@ void HostApp::draw_achievements_step(const RectF& body, const RectF& primary_slo
         text_center(name.substr(0, 1).uppercased(), 26, ac, t.accent_ink);
         text_fit(tr(Str::RaStepSignedIn).replaced(U"{}", name), 26, 16, Vec2{ac.x + px(44), ac.y}, w - px(72), t.ink);
         // The subsets note, with its button to the account's settings on the site.
-        const RectF box{x, y + px(76), w, px(150)};
+        const RectF box{x, y + px(72), w, px(178)};
         box.rounded(px(16)).draw(t.surface_alt);
         text(tr(Str::RaSubsetsNoteTitle), 20, Vec2{box.x + px(20), box.y + px(14)}, t.ink);
         text_box(tr(Str::RaSubsetsNote), 18, RectF{box.x + px(20), box.y + px(46), box.w - px(40), px(52)}, t.ink_muted);
         const String open = tr(Str::RaSubsetsOpen) + U" ↗";
-        buttons.push_back({RectF{box.x + px(20), box.y + box.h - px(52 + 12), pill_width(open, 18, 24), px(48)}, open,
+        buttons.push_back({RectF{box.x + px(20), box.y + box.h - px(48 + 16), pill_width(open, 18, 24), px(48)}, open,
                            ButtonKind::Secondary, true, kSubsets, 18});
     } else {
         if (view == ob::RaView::SigningIn) text(tr(Str::RaPillSigningIn), 20, Vec2{x, y}, t.ink_muted);
