@@ -149,11 +149,43 @@ inline void run(const fs::path& golden_dir) {
     CHECK(value_of(cfg, "input_driver") == "raw");
     CHECK(value_of(cfg, "video_driver") == "d3d11");
     CHECK(value_of(cfg, "pause_nonactive") == "false");
-    // RetroAchievements' hardcore rules: no frame delay, swap interval 1, no black frames, no fast-forward.
+    // RetroAchievements' hardcore rules: no frame delay, swap interval 1, no black frames, no slow motion.
     CHECK(value_of(cfg, "video_frame_delay") == "0");
     CHECK(value_of(cfg, "video_swap_interval") == "1");
     CHECK(value_of(cfg, "video_black_frame_insertion") == "0");
+    CHECK(value_of(cfg, "slowmotion_ratio") == "1.000000");
+    // Fast-forward's speed comes from the session (1 when none is set); the app turns it on and off.
     CHECK(value_of(cfg, "fastforward_ratio") == "1.000000");
+    {
+        app::RetroArchSession fast = s;
+        fast.fast_ratio = 4;
+        CHECK(value_of(app::retroarch_settings(fast), "fastforward_ratio") == "4.000000");
+        CHECK(app::config_value(app::retroarch_cfg_before_start(fast), "fastforward_ratio") == "4.000000");
+        // A Game Boy game with its relay port keeps the speed: a cable turns fast-forward off first.
+        fast.link_port = 56400;
+        CHECK(value_of(app::retroarch_settings(fast), "fastforward_ratio") == "4.000000");
+        fast.fast_ratio = 8;
+        CHECK(value_of(app::retroarch_settings(fast), "fastforward_ratio") == "8.000000");
+        // Out of range: none.
+        for (int bad : {0, -2, 9, 100}) {
+            fast.fast_ratio = bad;
+            CHECK(value_of(app::retroarch_settings(fast), "fastforward_ratio") == "1.000000");
+        }
+        // Linked for its whole run (the link core): never fast.
+        app::RetroArchSession linked = s;
+        linked.core = app::kLinkCore;
+        linked.fast_ratio = 6;
+        CHECK(app::session_fast_ratio(linked) == 1);
+        CHECK(value_of(app::retroarch_settings(linked), "fastforward_ratio") == "1.000000");
+        // A Nintendo 64 game reading a Transfer Pak cartridge: never fast; without one it may be.
+        app::RetroArchSession n64 = s;
+        n64.core = "mupen64plus_next";
+        n64.fast_ratio = 3;
+        CHECK(app::session_fast_ratio(n64) == 3);
+        n64.transfer_pak = true;
+        CHECK(app::session_fast_ratio(n64) == 1);
+        CHECK(value_of(app::retroarch_settings(n64), "fastforward_ratio") == "1.000000");
+    }
     app::RetroArchSession neg = s;
     neg.spawn_x = -5;
     CHECK(value_of(app::retroarch_settings(neg), "video_windowed_position_x") == "0"); // RetroArch reads it unsigned

@@ -302,6 +302,30 @@ int pad_target(const InputRouting& r, int pad);
 // stick pressed in (XInput), button 11 on other controllers. -1 when the player
 // bound that button to a Game Boy button.
 int menu_button(const Bindings& b, ControllerKind kind);
+// The controller button that turns fast-forward on and off for the handheld it plays: the left
+// stick pressed in (XInput), button 10 on other controllers. -1 when the player bound that button
+// to a Game Boy button.
+int fast_button(const Bindings& b, ControllerKind kind);
+
+// --- fast-forward
+// Whether a handheld's game may be fast-forwarded now (turning it off is always allowed).
+enum class FastOff {
+    None,       // it may
+    NotRunning, // booting, saving, restarting: nothing happens
+    OnCable,    // a link cable is in, or it runs linked on the link core: games on a cable run at 1x
+    NotHere,    // a GameCube game, a Nintendo 64 game reading a Transfer Pak cartridge, or no speed
+    NoRule,     // it runs without the firewall rule, so without the command interface
+};
+struct FastSide {
+    bool running = false;   // live, running, no turn off or restart asked
+    bool on_cable = false;  // a relay cable is in (either end)
+    bool link_core = false; // a Game Boy Advance game linked on the link core
+    bool gamecube = false;
+    bool pak_cart = false;  // a Nintendo 64 game with a cartridge in its Transfer Pak
+    bool no_rule = false;   // running without the verified block rule
+    int ratio = 1;          // the session's fast-forward speed (1: none)
+};
+FastOff fast_off(const FastSide& s);
 
 // --- link cable
 

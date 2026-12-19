@@ -746,6 +746,25 @@ inline void test_host_shortcuts() {
     none.game_in_front = false;
     pressed = 0;
     CHECK(route_host_key(none, held, pressed) == HostKeyRoute::Pass && pressed == 0 && held == 0);
+    // Ctrl+F: fast-forward, taken from a game window in front with its release; F alone is the game's.
+    CHECK(host_watches_key(vk::F));
+    CHECK(host_shortcut(vk::F, KeyMods{true, false, false, false}) == kHostKeyFastForward);
+    CHECK(host_shortcut(vk::F, KeyMods{}) == -1 && host_shortcut(vk::F, KeyMods{true, true, false, false}) == -1);
+    CHECK(host_shortcut(vk::F, KeyMods{true, false, true, false}) == -1);
+    CHECK(route_host_key(ev(vk::F, true), held, pressed) == HostKeyRoute::Pass && pressed == 0);
+    CHECK(route_host_key(ev(vk::F, true, true), held, pressed) == HostKeyRoute::Take);
+    CHECK(pressed == (1u << kHostKeyFastForward));
+    pressed = 0;
+    CHECK(route_host_key(ev(vk::F, true, true), held, pressed) == HostKeyRoute::Take && pressed == 0); // a repeat
+    CHECK(route_host_key(ev(vk::F, false), held, pressed) == HostKeyRoute::Take && held == 0);
+    // Over the app's own window it passes: the app reads it itself.
+    HostKeyEvent own_f = ev(vk::F, true, true);
+    own_f.game_in_front = false;
+    own_f.host_in_front = true;
+    CHECK(route_host_key(own_f, held, pressed) == HostKeyRoute::Pass && pressed == 0);
+    // Its pressed bit is apart from every other shortcut's.
+    for (int b : {kHostKeyEsc, kHostKeyNextGame, kHostKeyPrevGame, kHostKeyFullscreen, kHostKeyMute, kHostKeyAchievements})
+        CHECK(b != kHostKeyFastForward);
 }
 
 // Enter, Space and Tab with Ctrl, Alt or Win are not themselves in the host UI: Alt+Enter (full

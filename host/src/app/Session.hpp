@@ -128,6 +128,9 @@ struct SessionSettings {
     DsSystemFiles ds_files;
     int volume = 80;
     bool muted = false;
+    // Fast-forward's speed from Settings (2..8; 1: none), written into the game's config at its
+    // start. A change in Settings reaches the next start only.
+    int fast_ratio = 1;
     uint64_t link_id = 0;           // this game's number in `relay`
     platform::LinkRelay* relay = nullptr; // the link cable relay; must outlive the session
     std::optional<RuntimeGame> runtime; // the game runtime: a session without it does not start
@@ -249,6 +252,15 @@ public:
     bool cable_possible() const { return m_cable_possible.load(); }
     // It runs without a verified block rule (no command interface): no cable can work for it.
     bool runs_without_rule() const { return m_no_rule.load(); }
+    // --- fast-forward (the app's own toggle, RetroArch's FAST_FORWARD on the command port)
+    // The speed it can run at once running: its config's ratio when it runs with the command
+    // interface, else 1 (none). Every game starts at 1x.
+    int fast_ratio() const { return m_fast_ratio.load(); }
+    bool fast() const { return m_fast.load(); }
+    // Turns fast-forward on or off: one command, sent at once on the loopback command port (RetroArch
+    // never answers it, so nothing waits). True when it is now as asked; false (unchanged, logged)
+    // when the command could not be sent, or for `on` when the game is not running or has no speed.
+    bool set_fast(bool on);
     const std::string& save_id() const { return m_settings.save_id; }
     const std::vector<PakCart>& paks() const { return m_settings.paks; }
     // The player's keys the game started with (A, B, Select, Start, Right, Left, Up, Down; 0: none):
@@ -299,6 +311,8 @@ private:
     std::atomic<bool> m_muted{false};
     std::atomic<bool> m_cable_possible{false};
     std::atomic<bool> m_no_rule{false};
+    std::atomic<int> m_fast_ratio{1};
+    std::atomic<bool> m_fast{false};
     std::atomic<uint16_t> m_netplay_port{0};
     std::atomic<NetplayState> m_netplay_state{NetplayState::Waiting};
     std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};

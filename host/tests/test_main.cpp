@@ -4323,6 +4323,57 @@ static void test_stage_cable_input() {
     binds.generic[(int)GbButton::Start] = 11;
     CHECK(menu_button(binds, ControllerKind::Generic) == -1);
 
+    // Fast-forward's button: the left stick pressed in, unless the player gave it to the Game Boy.
+    {
+        Bindings fb = default_bindings();
+        CHECK(fast_button(fb, ControllerKind::XInput) == xi::LThumb);
+        CHECK(fast_button(fb, ControllerKind::Generic) == 10);
+        CHECK(fast_button(fb, ControllerKind::XInput) != menu_button(fb, ControllerKind::XInput));
+        fb.xinput[(int)GbButton::A] = xi::LThumb;
+        CHECK(fast_button(fb, ControllerKind::XInput) == -1);
+        CHECK(fast_button(fb, ControllerKind::Generic) == 10);
+        fb.generic[(int)GbButton::B] = 10;
+        CHECK(fast_button(fb, ControllerKind::Generic) == -1);
+        // The other stick's binding leaves it alone.
+        Bindings menu_bound = default_bindings();
+        menu_bound.xinput[(int)GbButton::Select] = xi::RThumb;
+        CHECK(fast_button(menu_bound, ControllerKind::XInput) == xi::LThumb);
+    }
+    // When a game may run fast: running, off the cable, a RetroArch game with a speed and the rule.
+    {
+        FastSide ok;
+        ok.running = true;
+        ok.ratio = 4;
+        CHECK(fast_off(ok) == FastOff::None);
+        FastSide s = ok;
+        s.running = false;
+        CHECK(fast_off(s) == FastOff::NotRunning);
+        s = ok;
+        s.on_cable = true;
+        CHECK(fast_off(s) == FastOff::OnCable);
+        s = ok;
+        s.link_core = true;
+        s.ratio = 1;
+        CHECK(fast_off(s) == FastOff::OnCable);
+        s = ok;
+        s.gamecube = true;
+        CHECK(fast_off(s) == FastOff::NotHere);
+        s = ok;
+        s.pak_cart = true;
+        CHECK(fast_off(s) == FastOff::NotHere);
+        s = ok;
+        s.no_rule = true;
+        s.ratio = 1;
+        CHECK(fast_off(s) == FastOff::NoRule);
+        s = ok;
+        s.ratio = 1;
+        CHECK(fast_off(s) == FastOff::NotHere);
+        // A cable wins over every other reason (the player sees why it is off now).
+        s = ok;
+        s.on_cable = s.no_rule = true;
+        CHECK(fast_off(s) == FastOff::OnCable);
+    }
+
     // It opens the menu of the handheld that controller plays.
     const int pad1 = pad_key(ControllerKind::XInput, 0), pad2 = pad_key(ControllerKind::XInput, 1);
     InputRouting r;

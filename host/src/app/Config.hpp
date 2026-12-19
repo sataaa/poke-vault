@@ -28,6 +28,12 @@ const char* controls_shown_id(ControlsShown c); // "legend", "off", "full"
 // is missing. Missing (and no switch) or unknown: Legend.
 ControlsShown controls_shown_from(const std::string& id, bool has_old_switch, bool old_switch);
 
+// Fast-forward's speeds (times the normal speed), in the order Settings shows them; 4x by default.
+// Any other stored value reads as the default.
+constexpr int kFastSpeeds[] = {2, 3, 4, 6, 8};
+constexpr int kDefaultFastSpeed = 4;
+int fast_speed_from(int stored);
+
 struct Config {
     std::string profile_name;
     std::string theme = "pokeball"; // a theme folder's id (ThemeFiles.hpp); "pokeball" and "ultraball" ship with the app
@@ -50,6 +56,7 @@ struct Config {
     ControlsShown show_controls = ControlsShown::Legend; // Settings' "Show controls on screen"
     bool light_buttons = true; // Settings' "Light buttons when pressed": a drawn button lights while its key or controller button is held
     bool fullscreen_whole = true; // a game shown alone: at a whole multiple of its picture (true) or as large as fits
+    int fast_speed = kDefaultFastSpeed; // fast-forward's speed for games started from now on (kFastSpeeds)
     std::string ds_layout = "auto"; // the Nintendo DS's two screens: "auto", "stacked" or "side" (games started from now on)
     bool sgb_border = true;       // Red and Blue as a Super Game Boy: with its border (true), or the colours alone at 160x144
     bool center_reminder_off = false; // "Don't show again" on the Pokémon Center reminder before a GameCube game with a Game Boy Advance

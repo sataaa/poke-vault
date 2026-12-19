@@ -1,5 +1,6 @@
 // Typed requests to a single RetroArch instance. No arbitrary command strings
 // cross the public API. Only test runs without achievements get a gamepad.
+// Fast-forward is the one toggle the app itself sends, achievements on or off.
 #pragma once
 
 #include <cstdint>
@@ -47,7 +48,7 @@ public:
     RetroArchCommands(const RetroArchCommands&) = delete;
     RetroArchCommands& operator=(const RetroArchCommands&) = delete;
 
-    // With achievements, only GET_STATUS, SAVE_FILES and memory reads ever go out.
+    // With achievements, only GET_STATUS, SAVE_FILES, memory reads and FAST_FORWARD ever go out.
     bool open(bool test_mode = false, bool achievements = false);
     // Test tools only: talk to a game another program started with these ports (pad_port 0: none).
     // The session's retroarch.cfg is read now; refused when it has achievements on or belongs to
@@ -67,7 +68,9 @@ public:
     bool button(int id, bool down) const;
     bool write(uint32_t address, const std::vector<uint8_t>& bytes) const;
     bool screenshot() const;
-    // Checks only: toggles fast-forward (its speed is the config's fastforward_ratio).
+    // Toggles fast-forward (its speed is the config's fastforward_ratio). Allowed on every opened
+    // channel, achievements included: RetroAchievements permits fast-forward even in hardcore.
+    // RetroArch gives no answer: true means the command was sent.
     bool fast_forward() const;
 
 private:

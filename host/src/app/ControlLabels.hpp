@@ -7,6 +7,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,7 @@ enum class Control {
     CUp, CDown, CLeft, CRight,  // the Nintendo 64's C buttons
     C, Shake, Power,            // the Pokémon mini's C button, its shake (the console shaken) and power button
     Cursor, Touch,              // the Nintendo DS's touch cursor (a controller's right stick) and touch (its right trigger)
+    FastForward,                // the app's fast-forward toggle (no button of the console; the legend only)
 };
 
 // A part of an XInput controller, as the game runtime's profile and Dolphin read it.
@@ -81,11 +83,15 @@ struct LegendWords {
     std::string start = "START", select = "SELECT", power = "POWER", shake = "Shake", stick = "Stick", dpad = "✚", c = "C";
     std::string arrows = "Arrows";
     std::string touch = "Touch", mouse = "Mouse"; // the DS's touch screen, and what touches it without a controller
+    std::string fast = "Fast";                     // fast-forward's pair: L3 on a controller, Ctrl+F on the keyboard
 };
 // The pairs of `set` in the order the legend reads them. `controller`: the controller's parts
 // (a control the controller does not work, as the GameCube's Game Boy Advance, keeps its key).
 std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCap>& caps, bool controller, const LegendWords& w = {},
                                      const std::function<std::string(int)>& other_key = {});
+// Fast-forward's pair, after the console's: L3 on a controller (none when the player gave the left
+// stick's press to a Game Boy button: `pad_button_free` false), Ctrl+F on the keyboard.
+std::optional<LegendPair> fast_forward_pair(bool controller, bool pad_button_free, const LegendWords& w = {});
 // The pairs as one line of text, for host.log and the checks: "(A) X · (B) Z · (START) Enter".
 std::string legend_text(const std::vector<LegendPair>& pairs);
 // What the legend line starts with: the game's name when more than one game runs (whose keys they
