@@ -2069,7 +2069,7 @@ void HostApp::handle_global_keys() {
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
         } else if (m_dex_open) {
-            if (m_dexv.card) close_dex_card(); // the species card first, then the Pokédex
+            if (m_dexv.card) close_dex_card("Esc or B"); // the species card first, then the Pokédex
             else close_dex();
         } else if (m_menu_open) {
             close_handheld_menu();

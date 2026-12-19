@@ -834,7 +834,7 @@ private:
     void jump_dex_section(int section, const char* how); // the list to that generation's first species
     void move_dex_cursor(int place, bool ease = true);  // the focused tile, kept in view
     void open_dex_card(int number, const char* how);
-    void close_dex_card();
+    void close_dex_card(const char* how);
     void draw_dex_card(const RectF& device, bool live);
     String dex_game_name(const std::string& game_id) const; // its short name, installed or not
     void dex_layout();                                  // the device's size and the grid's columns, from the page

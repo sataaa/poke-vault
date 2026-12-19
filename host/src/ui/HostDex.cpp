@@ -303,8 +303,9 @@ void HostApp::open_dex_card(int number, const char* how) {
     g_ui.play(Sfx::Tick);
 }
 
-void HostApp::close_dex_card() {
+void HostApp::close_dex_card(const char* how) {
     if (!m_dexv.card) return;
+    PV_LOG("Pokedex: card No.%03d closed by %s", m_dexv.card, how);
     m_dexv.card = 0;
     m_keys_used_frame = Scene::FrameCount();
     g_ui.play(Sfx::Tick);
@@ -326,7 +327,7 @@ void HostApp::handle_dex_keys() {
             const int n = m_dex_data.list()[m_dexv.cursor];
             if (n != m_dexv.card) open_dex_card(n, step > 0 ? "Right" : "Left");
         }
-        if (enter) close_dex_card();
+        if (enter) close_dex_card("Enter");
         return;
     }
     // Tab and Shift+Tab: the generations, as LB and RB (nothing at an end).
@@ -584,8 +585,11 @@ void HostApp::draw_dex() {
         scrollbar(RectF{view.x + view.w + px(24), view.y, px(10), view.h}, m_dex_sc, m_dexv.view_h, grid_live);
     }
 
-    if (m_dexv.card) draw_dex_card(device, live);
-    else if (live && mouse_down() && !device.mouseOver() && Scene::FrameCount() != m_dex_open_frame) close = true;
+    if (m_dexv.card) {
+        // The grid behind the card stays deaf, but the card's own Close button takes the mouse.
+        g_ui.mouse_consumed = !live;
+        draw_dex_card(device, live);
+    } else if (live && mouse_down() && !device.mouseOver() && Scene::FrameCount() != m_dex_open_frame) close = true;
     g_ui.mouse_consumed = modal;
     if (close) close_dex();
 
@@ -777,10 +781,12 @@ void HostApp::draw_dex_card(const RectF& device, bool live) {
 
     const String& label = tr(Str::Close);
     const double cw = pill_width(label, 22, 30);
-    bool close = pill_button(RectF{card.x + card.w - px(32) - cw, card.y + card.h - px(32) - px(56), cw, px(56)}, label,
-                             ButtonKind::Secondary, false);
-    if (live && mouse_down() && !card.mouseOver() && device.mouseOver()) close = true;
-    if (close) close_dex_card();
+    const char* how = nullptr;
+    if (pill_button(RectF{card.x + card.w - px(32) - cw, card.y + card.h - px(32) - px(56), cw, px(56)}, label,
+                    ButtonKind::Secondary, false))
+        how = "its Close button";
+    else if (live && mouse_down() && !card.mouseOver() && device.mouseOver()) how = "a click beside it";
+    if (how) close_dex_card(how);
 }
 
 } // namespace pv::ui
