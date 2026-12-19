@@ -2309,10 +2309,13 @@ void HostApp::handle_pad_fast() {
         return;
     }
     const app::InputRouting r = routing();
+    // A game's own window in front counts as the app: that is where the player plays (and where
+    // the controller plays the game), so the press toggles there too.
+    const bool ours_in_front = r.window_active || front_now() == app::frame::Front::Game;
     for (const auto& c : m_controllers) {
         const int key = app::pad_key(c.kind, c.index);
         const bool down = controller_button(c.kind, c.index, app::fast_button(m_cfg.bindings, c.kind));
-        const bool pressed = r.window_active && down && !m_pad_fast[key];
+        const bool pressed = ours_in_front && down && !m_pad_fast[key];
         m_pad_fast[key] = down;
         if (!pressed) continue;
         if (m_menu_open && m_menu_pad == key) continue; // it drives a menu

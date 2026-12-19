@@ -424,7 +424,8 @@ Settings retroarch_settings(const RetroArchSession& s) {
             }
             return o;
         }
-        // The buttons a Game Boy does not have.
+        // The buttons a Game Boy does not have, on the keyboard. A controller keeps its profile's binds on
+        // purpose: Gambatte's extras (R2 holds fast-forward at the app's speed, X/Y turbo A/B, L/R palette).
         for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) {
             if (shoulder_session(s) && (std::string(b) == "l" || std::string(b) == "r")) continue;
             o.push_back({std::string("input_player1_") + b, "nul"});
