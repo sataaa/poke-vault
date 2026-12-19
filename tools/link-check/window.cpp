@@ -8119,15 +8119,16 @@ private:
             mark("subsets", 20);
             {
                 const std::string line = wait_panel("--then-open mark-subsets", "subset 'Safari Zone Long Walk Challenge'", 6);
-                check(line.find("pokered 6 of 14 (2 hardcore)") != std::string::npos &&
+                // Red is 8 of 14 here (the two toasts' unlocks): its subset's two never count with it.
+                check(line.find("pokered 8 of 14 (3 hardcore)") != std::string::npos &&
                           line.find("subset 'Safari Zone Long Walk Challenge' (bonus) 2 of 4 (1 hardcore), 15 of 50 pts, show all, 4 row(s)") != std::string::npos,
-                      th + ": the bonus subset apart (Red still 6 of 14): " + line);
+                      th + ": the bonus subset apart (Red still 8 of 14): " + line);
                 require(capture(w, base + "-subsets-1280x720"), "empty picture");
             }
             mark("subsets-missing", 20);
             {
                 const std::string line = wait_panel("--then-open mark-subsets-missing", "show missing, 2 row(s)", 6);
-                check(line.find("show missing, 2 row(s)") != std::string::npos && line.find("pokered 6 of 14 (2 hardcore), 14 row(s), show all") != std::string::npos,
+                check(line.find("show missing, 2 row(s)") != std::string::npos && line.find("pokered 8 of 14 (3 hardcore), 14 row(s), show all") != std::string::npos,
                       th + ": the subset's own Show (Missing) leaves the game's list as it is: " + line);
                 require(capture(w, base + "-subsets-missing-1280x720"), "empty picture");
             }
