@@ -274,8 +274,10 @@ void HostApp::bc_ask(int game, bool force) {
     // No set for this ROM (the service does not know it): kept for the day like a set, unless Refresh.
     if (!force && held && !held->failed && held->ra_id == 0 && held->unlocks_known && held->set_fetched == today) return;
     // Sets at most once a day (or on Refresh): otherwise only the unlocks are asked.
-    if (!force && held && !held->failed && held->ra_id != 0 && held->set_fetched == today && !held->achievements.empty()) {
+    if (!force && held && !held->failed && held->ra_id != 0 && held->set_fetched == today && !held->achievements.empty() &&
+        held->subsets_known) {
         ask.set = held->achievements;
+        ask.subsets = held->subsets;
         ask.ra_id = held->ra_id;
         ask.title = held->title;
     }

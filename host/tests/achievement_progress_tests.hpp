@@ -193,8 +193,10 @@ inline void test_requests_and_replies() {
     CHECK(cv::read_sets_reply(200, kSetsAnswer, g, &detail) == cv::FetchResult::Ok);
     CHECK(g.ra_id == 515);
     CHECK(g.title == "Pokemon Red Version | Pokemon Blue Version");
-    // Published achievements of the game's own set; no warning entry, no unpublished one, no bonus set.
+    // Published achievements of the game's own set; no warning entry, no unpublished one; the bonus
+    // set is a subset of its own, never in the game's list.
     CHECK(g.achievements.size() == 3);
+    CHECK(g.subsets_known && g.subsets.size() == 1 && g.subsets[0].title == "Bonus" && g.subsets[0].achievements.size() == 1);
     if (g.achievements.size() == 3) {
         CHECK(g.achievements[0].id == 4401 && g.achievements[0].title == "Boulder Badge" && g.achievements[0].description == "Beat Brock");
         CHECK(g.achievements[1].id == 4402 && g.achievements[2].id == 4404 && g.achievements[2].points == 25);
@@ -377,6 +379,138 @@ inline void test_fetch_progress() {
     r = cv::fetch_progress([&](const std::string& f) { return svc(f); }, acc, games);
     CHECK(r.detail.find("Tok42") == std::string::npos);
     CHECK(!r.detail.empty());
+}
+
+// A set list as the service gives it for a game with two bonus subsets (made-up names and ids, the
+// shape of a real answer: the core set's Title is null, each subset has its own GameId and set id).
+inline const char* kSubsetsAnswer = R"({"Success":true,"GameId":515,"Title":"Pokemon Red Version","ConsoleId":4,"ImageIconUrl":"",
+"RichPresenceGameId":515,"RichPresencePatch":"","Warning":"The server does not recognize this client.",
+"Sets":[{"Title":null,"Type":"core","AchievementSetId":1,"GameId":515,"ImageIconUrl":"","Achievements":[
+ {"ID":4401,"Title":"Boulder Badge","Description":"Beat Brock","Flags":3,"Points":10,"BadgeName":"1","Type":"progression"},
+ {"ID":4402,"Title":"Champion","Description":"Beat the Elite Four","Flags":3,"Points":25,"BadgeName":"2","Type":"win_condition"},
+ {"ID":101000001,"Title":"Warning: Unknown Emulator","Description":"x","Flags":3,"Points":0,"BadgeName":"0"}],"Leaderboards":[]},
+ {"Title":"Long Walk Challenge Showcase","Type":"bonus","AchievementSetId":70,"GameId":9001,"ImageIconUrl":"","Achievements":[
+ {"ID":9101,"Title":"First step","Description":"Walk","Flags":3,"Points":5,"BadgeName":"9","Type":null},
+ {"ID":9102,"Title":"Second step","Description":"Walk on","Flags":3,"Points":10,"BadgeName":"10"},
+ {"ID":101000001,"Title":"Warning","Description":"x","Flags":3,"Points":0,"BadgeName":"0"},
+ {"ID":9103,"Title":"Draft","Description":"x","Flags":5,"Points":1,"BadgeName":"11"}],"Leaderboards":[]},
+ {"Title":"Odd Things","Type":"bonus","AchievementSetId":71,"GameId":9002,"ImageIconUrl":"","Achievements":[
+ {"ID":9201,"Title":"Odd one","Description":"x","Flags":3,"Points":3,"BadgeName":"12"}],"Leaderboards":[]},
+ {"Title":"Empty","Type":"specialty","AchievementSetId":72,"GameId":9003,"Achievements":[]}]})";
+
+// Subsets: read beside the game's own set, never counted with it; their unlocks come in the game's
+// own lists; an unlock in the log finds its subset; kept in the view's file.
+inline void test_subsets() {
+    cv::GameProgress g;
+    std::string detail;
+    CHECK(cv::read_sets_reply(200, kSubsetsAnswer, g, &detail) == cv::FetchResult::Ok);
+    CHECK(g.ra_id == 515 && g.achievements.size() == 2 && g.points() == 35);
+    CHECK(g.subsets.size() == 2); // the empty one is left out
+    if (g.subsets.size() == 2) {
+        CHECK(g.subsets[0].title == "Long Walk Challenge Showcase" && g.subsets[0].type == "bonus");
+        CHECK(g.subsets[0].set_id == 70 && g.subsets[0].game_id == 9001);
+        CHECK(g.subsets[0].achievements.size() == 2 && g.subsets[0].points() == 15); // no warning entry, no draft
+        CHECK(g.subsets[1].title == "Odd Things" && g.subsets[1].achievements.size() == 1);
+    }
+    CHECK(detail.find("subset 'Odd Things'") != std::string::npos);
+    CHECK(std::string(cv::subset_kind_word("bonus")) == "Bonus" && std::string(cv::subset_kind_word("CHALLENGE")) == "Challenge" &&
+          std::string(cv::subset_kind_word("x")) == "Subset");
+    // A subset with no title of its own is named by its kind.
+    cv::GameProgress untitled;
+    CHECK(cv::read_sets_reply(200, R"({"Success":true,"GameId":5,"Sets":[{"Type":"core","Achievements":[{"ID":1,"Flags":3,"Points":1}]},
+        {"Type":"challenge","Title":null,"Achievements":[{"ID":2,"Flags":3,"Points":1}]}]})", untitled, &detail) == cv::FetchResult::Ok);
+    CHECK(untitled.subsets.size() == 1 && untitled.subsets[0].title == "Challenge");
+    // An exclusive set loaded alone (no core set): it stands for the game's own list.
+    cv::GameProgress alone;
+    CHECK(cv::read_sets_reply(200, R"({"Success":true,"GameId":6,"Sets":[{"Type":"exclusive","Title":"Solo","Achievements":[{"ID":3,"Flags":3,"Points":1}]}]})",
+                              alone, &detail) == cv::FetchResult::Ok);
+    CHECK(alone.achievements.size() == 1 && alone.subsets.empty());
+
+    // The look: the game's unlock lists carry the subsets' unlocks; no request more.
+    const cv::Account acc{"Red_01", "Tok42"};
+    std::vector<std::string> asked;
+    auto post = [&](const std::string& form) {
+        asked.push_back(form.substr(0, form.find('&')));
+        platform::HttpReply h;
+        h.result = platform::HttpResult::Ok;
+        h.status = 200;
+        if (form.rfind("r=achievementsets", 0) == 0) h.body = kSubsetsAnswer;
+        else if (form.find("&h=1") != std::string::npos) h.body = R"({"Success":true,"UserUnlocks":[4401,9102]})";
+        else h.body = R"({"Success":true,"UserUnlocks":[4401,9101,9102,101000001]})";
+        return h;
+    };
+    auto r = cv::fetch_progress(post, acc, {{"pokered", "3d45c1ee9abd5738df46d2bdda8b57dc"}});
+    CHECK(r.result == cv::FetchResult::Ok && r.games.size() == 1 && asked.size() == 3);
+    if (r.games.size() != 1 || r.games[0].subsets.size() != 2) return;
+    cv::GameProgress red = r.games[0];
+    // The game's own count, points and ribbon leave the subsets out.
+    CHECK(red.unlocked() == 1 && red.unlocked_hardcore() == 1 && red.achievements.size() == 2 && red.points_unlocked() == 10);
+    CHECK(cv::ribbon_of(red) == cv::Ribbon::None);
+    CHECK(red.subsets[0].unlocked() == 2 && red.subsets[0].unlocked_hardcore() == 1 && red.subsets[0].points_unlocked() == 15);
+    CHECK(red.subsets[1].unlocked() == 0);
+    const cv::SubsetTotals tot = cv::subset_totals(red);
+    CHECK(tot.sets == 2 && tot.unlocked == 2 && tot.total == 3 && tot.points_unlocked == 15 && tot.points == 18);
+    // Every subset done does not complete the game.
+    for (auto& sub : red.subsets)
+        for (auto& a : sub.achievements) a.unlocked = a.hardcore = true;
+    CHECK(cv::ribbon_of(red) == cv::Ribbon::None && red.unlocked() == 1);
+    red = r.games[0];
+
+    // An id to its set: the toasts' subset tag.
+    CHECK(cv::subset_of(red, 4401) == nullptr);
+    CHECK(cv::subset_of(red, 9201) == &red.subsets[1]);
+    CHECK(cv::subset_of(red, 12345) == nullptr && cv::find_achievement(red, 12345) == nullptr);
+    CHECK(cv::find_achievement(red, 9201) && cv::find_achievement(red, 9201)->title == "Odd one");
+
+    // An unlock in the log: the subset's achievement turns pending; the game's count stays.
+    std::vector<cv::GameProgress> held{red};
+    CHECK(cv::apply_unlock(held, "pokered", {9201, "Odd one", false}));
+    CHECK(held[0].subsets[1].achievements[0].unlocked && held[0].subsets[1].achievements[0].pending);
+    CHECK(held[0].unlocked() == 1 && held[0].best == cv::Ribbon::None);
+    CHECK(!cv::apply_unlock(held, "pokered", {9201, "Odd one", false})); // the same again
+
+    // Merged: a subset seen for the first time marks nothing new; a new id in a held subset is new.
+    std::vector<cv::GameProgress> view{r.games[0]};
+    view[0].subsets.clear();
+    view[0].set_ids = cv::set_ids_hash(view[0].achievements);
+    cv::GameProgress again = r.games[0];
+    cv::merge_progress(view, {again}, {}, "2026-12-18 10:00");
+    CHECK(view[0].subsets.size() == 2 && view[0].set_added == 0);
+    for (const auto& sub : view[0].subsets)
+        for (const auto& a : sub.achievements) CHECK(!a.is_new);
+    cv::GameProgress grown = r.games[0];
+    cv::Achievement extra;
+    extra.id = 9104;
+    extra.title = "Third step";
+    grown.subsets[0].achievements.push_back(extra);
+    cv::merge_progress(view, {grown}, {}, "2026-12-18 10:05");
+    CHECK(view[0].set_added == 0 && view[0].subsets[0].achievements.back().is_new && !view[0].subsets[0].achievements[0].is_new);
+
+    // Kept in the view's file and read back; a file from before subsets reads with them not known.
+    const fs::path dir = fs::temp_directory_path() / "pv-subsets-test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path file = cv::progress_file(dir);
+    std::string err;
+    CHECK(cv::save_progress(file, held, "2026-12-18 10:00", "Red_01", &err));
+    std::string updated;
+    auto back = cv::load_progress(file, "Red_01", &updated);
+    CHECK(back.size() == 1);
+    if (back.size() == 1) {
+        CHECK(back[0].subsets_known && back[0].subsets.size() == 2 && back[0].achievements.size() == 2);
+        if (back[0].subsets.size() == 2) {
+            CHECK(back[0].subsets[1].title == "Odd Things" && back[0].subsets[1].set_id == 71 && back[0].subsets[1].game_id == 9002);
+            CHECK(back[0].subsets[1].type == "bonus" && back[0].subsets[1].achievements[0].pending);
+        }
+        CHECK(platform::read_text(file).find("Tok42") == std::string::npos);
+    }
+    held[0].subsets_known = false;
+    held[0].subsets.clear();
+    CHECK(cv::save_progress(file, held, "2026-12-18 10:00", "Red_01", &err));
+    CHECK(platform::read_text(file).find("\"subsets\"") == std::string::npos);
+    back = cv::load_progress(file, "Red_01", &updated);
+    CHECK(back.size() == 1 && !back[0].subsets_known);
+    fs::remove_all(dir);
 }
 
 // The answer of a look merged with what the view holds and the unlocks seen meanwhile.

@@ -305,8 +305,12 @@ inline void test_asks() {
     cv::GameProgress held = game("red");
     held.md5 = "m";
     held.set_fetched = "2026-12-17";
+    cv::GameAsk old{"red", "m"};
+    CHECK(cd::ask_for(old, &held, "2026-12-17", false) && old.set.empty()); // kept before subsets were read: the set again
+    held.subsets_known = true;
+    held.subsets.push_back({70, 9001, "Bonus", "bonus", {}});
     cv::GameAsk a{"red", "m"};
-    CHECK(cd::ask_for(a, &held, "2026-12-17", false) && a.set.size() == 6 && a.ra_id == 100);
+    CHECK(cd::ask_for(a, &held, "2026-12-17", false) && a.set.size() == 6 && a.ra_id == 100 && a.subsets.size() == 1);
     cv::GameAsk b{"red", "m"};
     CHECK(cd::ask_for(b, &held, "2026-12-18", false) && b.set.empty()); // read yesterday: the set again
     cv::GameAsk c{"red", "m"};

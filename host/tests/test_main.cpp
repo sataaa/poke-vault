@@ -6348,6 +6348,7 @@ int main(int argc, char** argv) {
         {"achievement_transport_results", achievement_progress_tests::test_transport_results},
         {"achievement_fetch_progress", achievement_progress_tests::test_fetch_progress},
         {"achievement_merge_progress", achievement_progress_tests::test_merge_progress},
+        {"achievement_subsets", achievement_progress_tests::test_subsets},
         {"achievement_progress_asks", achievement_progress_tests::test_progress_asks},
         {"achievement_progress_file", achievement_progress_tests::test_progress_file},
         {"unlock_moment_of", unlock_moments_tests::test_moment_of},
