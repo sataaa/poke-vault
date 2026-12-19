@@ -424,10 +424,16 @@ Settings retroarch_settings(const RetroArchSession& s) {
             }
             return o;
         }
-        // The buttons a Game Boy does not have.
+        // The buttons a Game Boy does not have, on the keyboard and on a controller. The controller's
+        // own profile would bind them, and the cores read some: Gambatte holds RetroArch's
+        // fast-forward while R2 is down (a fast-forward of the app's speed, cable or not), turbo A and B
+        // on X and Y, the palette on L and R. A button number no XInput pad has, and an axis none has,
+        // keep the profile from binding them (as for the DS above).
         for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) {
             if (shoulder_session(s) && (std::string(b) == "l" || std::string(b) == "r")) continue;
             o.push_back({std::string("input_player1_") + b, "nul"});
+            o.push_back({std::string("input_player1_") + b + "_btn", "15"});
+            o.push_back({std::string("input_player1_") + b + "_axis", "+9"});
         }
         return o;
     }
