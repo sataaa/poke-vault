@@ -24,7 +24,7 @@ APP="Json Catalogue Config InputMap SaveLibrary SessionSaves TransferPak Gen1Sav
 LinkRules Pokedex DexPictures RomScan RuntimePins RuntimeInstall FirewallSetup RetroArchConfig CableRelay HostNav WindowFrame
 N64Stage Achievements AchievementProgress Gen3Save Gen3Link DolphinSession ControlLabels ShelfLayout BadgeCase BadgeCache
 PageLayout ToastQueue UnlockMoments PanelKeys ShelfMarks TrainerCard LaunchPlan PokemonRules ToastLayout UnlockDates GameCopies
-SettingsPages SavesPage SaveSummaries SaveFormats Gen45Save NitroFs Collection ThemeFiles Placeholder PlayedLine"
+SettingsPages SavesPage SaveSummaries SaveFormats Gen45Save NitroFs Collection ThemeFiles Placeholder PlayedLine Onboarding"
 PLATFORM="RetroArchCommands Fs Log Sha256 Sha1 Inflate Zip Http Unpack Firewall LinkRelay Dpapi DolphinTool"
 
 cd "$REPO"
