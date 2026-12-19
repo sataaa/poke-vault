@@ -549,6 +549,13 @@ inline void test_hook_key() {
         HookKeyEvent none = over_app('Q', true);
         none.any_game_window = false;
         CHECK(!hook_key(none, s).take && !s.host_held.has('Y'));
+        // ...but the event itself still counts once cleared: a key pressed over the app with no game
+        // window is the app's, and stays so when a game window comes up while it is held.
+        CHECK(s.host_held.has('Q'));
+        HookKeyEvent q_rep = ev('Q', true);
+        q_rep.os_down = true;
+        CHECK(hook_key(q_rep, s).take);
+        CHECK(!hook_key(ev('Q', false), s).take && !s.host_held.has('Q'));
     }
     {
         // A GameCube game: a key of the Game Boy Advance's pad pressed with the TV in front is taken

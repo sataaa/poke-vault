@@ -67,23 +67,32 @@ bool any_game_window() {
 LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
     if (code == HC_ACTION) {
         // The facts of this event; app::hook_key decides (its rules and their order in InputMap.hpp).
+        // Each fact is read only where a rule uses it, so a key the hook has no use for costs little:
+        // the key's own state for a typed key (the held-key rule), the modifiers and the GameCube
+        // pads' keys only for a key that rule could take.
         const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
         const HWND foreground = GetForegroundWindow();
-        const HWND tv = gc_tv_window.load(), gba = gc_gba_window.load();
+        const HWND tv = gc_tv_window.load();
+        auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
         app::HookKeyEvent e;
         e.vk = (int)key->vkCode;
         e.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         e.injected = (key->flags & LLKHF_INJECTED) != 0;
-        e.os_down = (GetAsyncKeyState(e.vk) & 0x8000) != 0;
         e.alt = (key->flags & LLKHF_ALTDOWN) != 0;
-        e.ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-        e.win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
-        e.shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
         e.host_in_front = foreground && foreground == host_window.load();
         e.game_in_front = is_game_window(foreground);
         e.any_game_window = any_game_window();
         e.gc_running = tv != nullptr;
-        if (e.gc_running) {
+        if (!e.injected) e.os_down = down(e.vk);
+        const bool gc_rule = e.gc_running && !e.injected;                       // take_gc_window_key reads Shift
+        const bool host_rule = e.any_game_window && app::host_watches_key(e.vk); // route_host_key reads them all
+        if (gc_rule || host_rule) e.shift = down(VK_SHIFT);
+        if (host_rule) {
+            e.ctrl = down(VK_CONTROL);
+            e.win = down(VK_LWIN) || down(VK_RWIN);
+        }
+        if (gc_rule) {
+            const HWND gba = gc_gba_window.load();
             e.gc_code = app::dinput_key_of_scan(key->scanCode, (key->flags & LLKHF_EXTENDED) != 0);
             e.gc_front = foreground && foreground == gba ? app::GcFront::Gba
                          : foreground && foreground == tv ? app::GcFront::Tv
