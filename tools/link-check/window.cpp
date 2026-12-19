@@ -8468,7 +8468,7 @@ private:
             {
                 const auto v = toast_lines("badges-unlock-9103-soft");
                 const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
-                check(since("badges-unlock-9103-soft").find("subset 'Safari Zone Long Walk Challenge'") != std::string::npos &&
+                check(log_since_start().find("toast queued: 9103 (softcore, with its badge, plain, subset 'Safari Zone Long Walk Challenge')") != std::string::npos &&
                           l.find("all whole") != std::string::npos && l.find("moment plain") != std::string::npos,
                       th + ": a subset's unlock on the Library: its tag, words whole, a plain moment: " + l);
                 require(capture(w, base + "-subset-wide-1280x720"), "empty picture");
@@ -8605,8 +8605,17 @@ private:
                 const std::string from = std::string(m) == "subset-thin" ? "badges-unlock-9103-soft-for-pokered" : "badges-unlock-9104-hard-for-pokered";
                 const auto v = toast_lines(from);
                 const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
-                check(since(from).find("subset 'Safari Zone Long Walk Challenge'") != std::string::npos && l.find("clear of every screen") != std::string::npos &&
-                          (std::string(m) != "subset-thin" || l.find("thin form") != std::string::npos),
+                // The queued line comes just before the step's own line: count it in the whole log (9103 shows twice by now).
+                const bool thin = std::string(m) == "subset-thin";
+                const std::string all = log_since_start();
+                const std::string queued = thin ? "toast queued: 9103 (softcore" : "toast queued: 9104 (hardcore";
+                int tagged = 0;
+                for (size_t at = all.find(queued); at != std::string::npos; at = all.find(queued, at + 1)) {
+                    const size_t eol = all.find('\n', at);
+                    if (all.substr(at, eol == std::string::npos ? std::string::npos : eol - at).find("subset 'Safari Zone Long Walk Challenge'") != std::string::npos) ++tagged;
+                }
+                check(tagged >= (thin ? 2 : 1) && l.find("clear of every screen") != std::string::npos &&
+                          (!thin || l.find("thin form") != std::string::npos),
                       th + ": " + m + ": the subset's unlock with its tag: " + l);
                 picture_with_games(w, base + "-" + m);
             }
