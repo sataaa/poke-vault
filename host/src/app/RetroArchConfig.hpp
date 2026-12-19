@@ -45,6 +45,11 @@ struct RetroArchSession {
     uint16_t command_port = 0;        // 0 when the firewall rule is absent
     uint16_t test_pad_port = 0;       // only for muted checks without achievements
     uint16_t link_port = 0;           // the link cable relay's port for this game (56400-56420), 0 = no cable
+    // Fast-forward's speed (fastforward_ratio, 2..8; 1 = none), used only while the app turns it on.
+    // A game linked for its whole run (the link core) and a Nintendo 64 game with a Transfer Pak
+    // cartridge always get 1. A Game Boy game with a relay port keeps it: the app turns fast-forward
+    // off before a cable connects and refuses it while one is in.
+    int fast_ratio = 1;
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
     bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak
@@ -121,9 +126,14 @@ std::string audio_volume_db(int percent);
 // RetroArch's name of a Windows key, "nul" when it has none.
 std::string retroarch_key_name(int vk_code);
 
+// The fast-forward ratio a session's config gets: its fast_ratio (1..8, anything else 1), or 1 on
+// the link core and for a Nintendo 64 game with a Transfer Pak cartridge.
+int session_fast_ratio(const RetroArchSession& s);
+
 // What in a config would break hardcore or send input from outside: the keys that hold a
 // forbidden value (a network pad, frame delay, swap interval above 1, black frame insertion,
-// fast-forward above 1x, rewind, run-ahead, a state loaded at start). Empty: none.
+// slow motion, rewind, run-ahead, a state loaded at start). Fast-forward is allowed (the
+// RetroAchievements rules permit it in hardcore). Empty: none.
 std::vector<std::string> hardcore_conflicts(const Settings& settings);
 
 // Keys that stay off in a player config: everything that reaches the network or opens another

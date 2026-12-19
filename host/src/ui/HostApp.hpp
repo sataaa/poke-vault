@@ -187,6 +187,7 @@ private:
         bool link_core = false;          // a Game Boy Advance game on the link core: linked, achievements off
         mutable bool badge_logged = false; // host.log has said where its achievements-off badge is
         std::string screen_logged;         // where host.log last said its settled screen is (checks only)
+        mutable bool fast_tag_logged = false; // host.log has said where its fast-forward tag is (while shown)
     };
 
     // One drawn link cable. The relay says which cables exist; this follows it
@@ -209,11 +210,11 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy, ControlsCard };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy, ControlsCard, FastForward };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
-        uint64 target = 0; // CablePartner: handheld serial; Unplug: cable id
+        uint64 target = 0; // CablePartner: handheld serial; Unplug: cable id; FastForward: why it is off (app::FastOff)
         String label;
     };
 
@@ -427,6 +428,16 @@ private:
     void open_handheld_menu(Handheld& h, int pad);
     void close_handheld_menu();
     void handle_pad_menu();
+    // --- fast-forward (HostStage.cpp): the app's own toggle per handheld, by the left stick pressed
+    // in (L3), Ctrl+F or the handheld's menu; never on a cable. The state lives in the session, so
+    // a stop or a restart forgets it.
+    app::FastSide fast_side(const Handheld& h) const;
+    String fast_off_reason(app::FastOff off, bool short_line) const;
+    void toggle_fast(Handheld& h, const char* how);
+    void handle_pad_fast();
+    // Turns fast-forward off in both games before a cable joins them; false when one could not be.
+    bool fast_off_for_cable(uint64 a, uint64 b);
+    void draw_fast_tag(const Handheld& h, const RectF& body, double hs, bool in_frame = false);
     void draw_cart_menu();
     // A top-row cart dragged down onto the stage (HostStage.cpp).
     void begin_cart_drag(int game, const RectF& cart);
@@ -1063,6 +1074,7 @@ private:
     int m_menu_nav = 0;           // this frame's controller step: -1 up, 1 down
     bool m_menu_confirm = false;  // this frame: the controller's A
     std::map<int, bool> m_pad_stick;     // per controller: its menu button is down
+    std::map<int, bool> m_pad_fast;      // per controller: its fast-forward button is down
     double m_menu_t = 0;
 
     // top-row cart menu (and keyboard focus in the top row)

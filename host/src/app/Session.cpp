@@ -291,6 +291,23 @@ bool Session::read_ram(uint32_t address, uint32_t length, std::vector<uint8_t>* 
     return commands && commands->read(address, length, out);
 }
 
+bool Session::set_fast(bool on) {
+    if (m_fast.load() == on) return true;
+    if (on && (m_phase.load() != SessionPhase::Running || m_turn_off.load() || m_fast_ratio.load() <= 1)) return false;
+    std::shared_ptr<platform::RetroArchCommands> commands;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+        commands = m_impl->commands;
+    }
+    if (!commands || !commands->fast_forward()) {
+        PV_LOG("[%s] fast-forward could not be turned %s: the command was not sent", instance_id().c_str(), on ? "on" : "off");
+        return false;
+    }
+    m_fast = on;
+    PV_LOG("[%s] fast-forward %s (%dx)", instance_id().c_str(), on ? "on" : "off", m_fast_ratio.load());
+    return true;
+}
+
 void Session::request_read(uint32_t address, uint32_t length) {
     std::lock_guard<std::mutex> lock(m_read_mutex);
     m_read_wanted = std::make_pair(address, length);
@@ -665,6 +682,7 @@ void Session::runtime_worker() {
     cfg.volume = 100; // Windows applies the live level to this process's audio session.
     cfg.muted = rt.force_mute;
     cfg.controller_index = rt.controller_index;
+    cfg.fast_ratio = m_settings.fast_ratio;
     PV_LOG("[%s] audio: volume %d%%, muted %s", instance.c_str(), m_settings.volume, cfg.muted ? "yes" : "no");
     for (size_t i = 0; i < cfg.keys.size(); i++) cfg.keys[i] = rt.keys[i];
     if (account) {
@@ -852,6 +870,10 @@ void Session::runtime_worker() {
     m_has_frame = true;
     m_no_rule = !commands;
     m_cable_possible = commands && m_settings.cable_after_restart;
+    // Fast-forward needs the command interface; the config's ratio is its speed.
+    m_fast = false;
+    m_fast_ratio = commands ? session_fast_ratio(cfg) : 1;
+    if (m_fast_ratio.load() > 1) PV_LOG("[%s] fast-forward possible at %dx", instance.c_str(), m_fast_ratio.load());
     m_netplay_port = netplay_port.get();
     m_phase = SessionPhase::Running;
     PV_LOG("[%s] running after %.2f s", instance.c_str(), seconds_since_start());
@@ -915,6 +937,8 @@ void Session::runtime_worker() {
 
     // 6. Turn off: RetroArch quits (writing the save), then the save is stored. Killed only after the limit.
     m_phase = SessionPhase::Saving;
+    m_fast = false; // it quits; the next start is at 1x
+    m_fast_ratio = 1;
     // The partner is an empty port from now on; this game's port stays open until it has quit,
     // so its connect never meets a closed port while it saves.
     if (m_settings.relay) m_settings.relay->unplug_game(m_settings.link_id);

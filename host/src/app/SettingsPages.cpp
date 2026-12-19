@@ -28,7 +28,7 @@ std::optional<Category> category_from_id(const std::string& id) {
 Category step(Category c, int dir) { return (Category)std::clamp((int)c + (dir < 0 ? -1 : dir > 0 ? 1 : 0), 0, kCategories - 1); }
 
 const char* setting_id(Setting s) {
-    static const char* names[] = {"profile name", "theme", "UI sounds", "animations", "app volume", "licences",
+    static const char* names[] = {"profile name", "theme", "UI sounds", "animations", "app volume", "fast-forward speed", "licences",
                                   "show controls on screen", "fullscreen picture", "Super Game Boy border", "DS screens",
                                   "controller", "button map", "reset buttons", "light buttons when pressed",
                                   "saves folder", "ROMs folder",
@@ -56,7 +56,7 @@ std::vector<Setting> settings_in(Category c) {
 
 std::vector<Row> rows(Category c) {
     switch (c) {
-    case Category::General: return {Row::ProfileName, Row::Theme, Row::UiSounds, Row::Animations, Row::AppVolume, Row::Licences};
+    case Category::General: return {Row::ProfileName, Row::Theme, Row::UiSounds, Row::Animations, Row::AppVolume, Row::FastSpeed, Row::Licences};
     case Category::Display: return {Row::ShowControls, Row::FullscreenPicture, Row::SgbBorder, Row::DsLayout};
     case Category::Controls: {
         std::vector<Row> r{Row::Controller, Row::LightButtons};
@@ -75,6 +75,7 @@ bool row_takes_sides(Row r) {
     case Row::UiSounds:
     case Row::Animations:
     case Row::AppVolume:
+    case Row::FastSpeed:
     case Row::ShowControls:
     case Row::FullscreenPicture:
     case Row::SgbBorder:
@@ -169,7 +170,7 @@ double pane_height(Category c, const State& s) {
     double h = kRowsTop;
     switch (c) {
     case Category::General:
-        h += 5 * row + 52; // five rows, then the edit hint and Licences
+        h += 6 * row + kNoteH + 52; // six rows (fast-forward's with a note under it), then the edit hint and Licences
         break;
     case Category::Display:
         h += 4 * row + 3 * kNoteH + 2 * kRowGap; // three of them with a note under them

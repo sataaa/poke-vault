@@ -778,6 +778,7 @@ void HostApp::run_frame() {
     handle_global_keys();
     run_then_open();
     handle_pad_menu();
+    handle_pad_fast();
     update_solo();
     update_bc_beside();
 
@@ -1945,7 +1946,7 @@ void HostApp::handle_global_keys() {
     unsigned shortcuts = game_keys;
     {
         const app::KeyMods mods = key_mods();
-        const std::pair<Input, int> keys[] = {{KeyTab, app::vk::Tab}, {KeyF11, app::vk::F11}, {KeyEnter, app::vk::Enter}, {KeyM, app::vk::M}, {KeyA, app::vk::A}};
+        const std::pair<Input, int> keys[] = {{KeyTab, app::vk::Tab}, {KeyF11, app::vk::F11}, {KeyEnter, app::vk::Enter}, {KeyM, app::vk::M}, {KeyA, app::vk::A}, {KeyF, app::vk::F}};
         for (const auto& [k, code] : keys)
             if (k.down())
                 if (const int b = app::host_shortcut(code, mods); b >= 0) shortcuts |= 1u << b;
@@ -1972,6 +1973,10 @@ void HostApp::handle_global_keys() {
         }
     }
     if (!editing && (shortcuts & (1u << app::kHostKeyMute))) toggle_ui_sounds();
+    // Ctrl+F: the focused game's fast-forward on or off (on the stage, nothing over it).
+    if (!editing && (shortcuts & (1u << app::kHostKeyFastForward)) && running() && m_modal == Modal::None && m_tab == Tab::Library &&
+        !m_dex_open && m_focus >= 0 && m_focus < (int)m_hh.size() && m_hh[m_focus]->live())
+        toggle_fast(*m_hh[m_focus], "Ctrl+F");
     // Ctrl+A, and View on a controller that moves the host UI: the achievements panel opens or closes
     // (from one game's fullscreen view, back to the stage first).
     // Not while a Settings capture listens: the key (or button) is the binding being made.

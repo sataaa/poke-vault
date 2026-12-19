@@ -942,6 +942,20 @@ constexpr const char32_t* kEnglish[] = {
     U"Skip for now", // RaStepSkip
     U"You can sign in any time in Settings → RetroAchievements.", // RaStepLater
     U"Signed in as {}", // RaStepSignedIn
+    U"Fast-forward {}×", // FastMenuOn: a game's menu item, turns fast-forward on at that speed
+    U"Normal speed", // FastMenuOff: a game's menu item while it runs fast
+    U"Fast-forward", // FastMenuItem: the item turned off (its reason under it)
+    U"▶▶ {}×", // FastTag: on the handheld while it runs fast
+    U"Fast-forward is off while a link cable is in: linked games run at normal speed.", // FastOffCable
+    U"Not while a cable is in", // FastOffCableShort
+    U"This game runs at normal speed only.", // FastOffGame: a GameCube game, a Transfer Pak cartridge in use
+    U"Normal speed only", // FastOffGameShort
+    U"Fast-forward needs the firewall rule: set it up in Settings → Game runtime & BIOS.", // FastOffRule
+    U"Needs the firewall rule", // FastOffRuleShort
+    U"Fast-forward could not be switched. Try again.", // FastFailed
+    U"Fast-forward speed", // SetFastSpeed
+    U"L3 on a controller or Ctrl+F switches it on and off. For games started from now on.", // SetFastSpeedNote
+    U"Fast", // LegendFast: the legend's fast-forward pair (L3 or Ctrl+F)
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

@@ -134,6 +134,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
         const std::string ds = j["dsLayout"].as_string("auto");
         out->ds_layout = ds == "stacked" || ds == "side" ? ds : "auto"; // missing or unknown: Auto
     }
+    out->fast_speed = fast_speed_from(j["fastForwardSpeed"].as_int(kDefaultFastSpeed));
     out->center_reminder_off = j["centerReminderOff"].as_bool(false);
     out->shelf = clean_shelf_id(j["shelf"].as_string("all")); // any console id of the catalogue; not an id: All
     // A config without a valid profile name sends the player through onboarding again.
@@ -141,6 +142,12 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     if (check_profile_name(out->profile_name, &name) != NameCheck::Ok) return false;
     out->profile_name = name;
     return true;
+}
+
+int fast_speed_from(int stored) {
+    for (int s : kFastSpeeds)
+        if (s == stored) return s;
+    return kDefaultFastSpeed;
 }
 
 bool save_config(const fs::path& file, const Config& c, std::string* err) {
@@ -176,6 +183,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("fullscreenPicture", c.fullscreen_whole ? "whole" : "fit");
     j.set("sgbBorder", c.sgb_border ? "show" : "hide");
     j.set("dsLayout", c.ds_layout);
+    j.set("fastForwardSpeed", fast_speed_from(c.fast_speed));
     j.set("centerReminderOff", c.center_reminder_off);
     j.set("shelf", c.shelf);
     return platform::write_text_atomic(file, j.dump(), err);

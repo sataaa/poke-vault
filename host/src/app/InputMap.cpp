@@ -48,6 +48,7 @@ int shortcut_hold_bit(int c) {
     case vk::Enter: return 18;
     case vk::M: return 19;
     case vk::A: return 20;
+    case vk::F: return 21;
     default: return -1;
     }
 }
@@ -63,6 +64,7 @@ int host_shortcut(int c, const KeyMods& m) {
     if (c == vk::Enter && m.alt && !m.ctrl && !m.shift) return kHostKeyFullscreen;
     if (c == vk::M && m.ctrl && !m.alt && !m.shift) return kHostKeyMute;
     if (c == vk::A && m.ctrl && !m.alt && !m.shift) return kHostKeyAchievements;
+    if (c == vk::F && m.ctrl && !m.alt && !m.shift) return kHostKeyFastForward;
     return -1;
 }
 

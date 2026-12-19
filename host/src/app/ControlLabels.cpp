@@ -192,7 +192,7 @@ const char* pad_part_name(PadPart p) {
 const char* control_name(Control c) {
     static const char* names[] = {"A", "B", "X", "Y", "Z", "L", "R", "Start", "Select", "Up", "Down", "Left", "Right",
                                   "D-pad", "Stick", "C-stick", "C-up", "C-down", "C-left", "C-right", "C",
-                                  "Shake", "Power", "Cursor", "Touch"};
+                                  "Shake", "Power", "Cursor", "Touch", "Fast-forward"};
     const int i = (int)c;
     return i >= 0 && i < (int)(sizeof names / sizeof names[0]) ? names[i] : "?";
 }
@@ -348,6 +348,17 @@ std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCa
         if (want.c == Control::Touch) out.back().key = controller ? w.caps.right_stick + " + " + w.caps.right_trigger : w.mouse;
     }
     return out;
+}
+
+std::optional<LegendPair> fast_forward_pair(bool controller, bool pad_button_free, const LegendWords& w) {
+    if (controller && !pad_button_free) return std::nullopt;
+    LegendPair p;
+    p.control = Control::FastForward;
+    p.button = w.fast;
+    p.key = controller ? "L3" : "Ctrl+F";
+    p.tone = GlyphTone::Grey;
+    p.word = true;
+    return p;
 }
 
 std::string legend_text(const std::vector<LegendPair>& pairs) {

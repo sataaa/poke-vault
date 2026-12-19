@@ -269,6 +269,29 @@ inline void test_show_controls_config() {
     back.show_controls = ControlsShown::Off;
     CHECK(app::load_config(d / "unknown.json", &back, &err) && back.show_controls == ControlsShown::Legend);
     CHECK(app::controls_shown_from("", true, false) == ControlsShown::Off);
+    // Fast-forward's speed: 4x by default (also in a config from before it); 2, 3, 4, 6 and 8 are kept,
+    // anything else reads as 4.
+    {
+        app::Config f;
+        f.profile_name = "Ash";
+        CHECK(f.fast_speed == 4);
+        for (int v : app::kFastSpeeds) {
+            f.fast_speed = v;
+            CHECK(app::save_config(d / "fast.json", f, &err));
+            app::Config fb;
+            CHECK(app::load_config(d / "fast.json", &fb, &err) && fb.fast_speed == v);
+        }
+        app::Config old_fast;
+        old_fast.fast_speed = 8;
+        CHECK(app::load_config(d / "old.json", &old_fast, &err) && old_fast.fast_speed == 4);
+        for (const char* bad : {"5", "1", "0", "-4", "16", "\"8\"", "null"}) {
+            write_file(d / "badfast.json", std::string("{\"version\":1,\"profileName\":\"Ash\",\"fastForwardSpeed\":") + bad + "}");
+            app::Config fb;
+            fb.fast_speed = 2;
+            CHECK_MSG(app::load_config(d / "badfast.json", &fb, &err) && fb.fast_speed == 4, bad);
+        }
+        CHECK(app::fast_speed_from(6) == 6 && app::fast_speed_from(7) == 4);
+    }
     // Light buttons when pressed: its own setting, on by default (also in a config from before it),
     // kept apart from the legend's (Off with the lights on, and the other way round).
     {
@@ -410,6 +433,23 @@ inline void test_legend_per_system() {
                            ControlSet::GameCubeGba, ControlSet::NintendoDs})
         for (bool pad : {false, true})
             for (const app::LegendPair& p : app::legend_pairs(set, app::control_caps(set, none), pad)) CHECK(!p.key.empty() && !p.button.empty());
+    // Fast-forward's pair, after the console's: L3 on a controller, Ctrl+F on the keyboard; none on a
+    // controller whose left stick press the player gave to a Game Boy button.
+    {
+        const auto kb = app::fast_forward_pair(false, true);
+        CHECK(kb && kb->key == "Ctrl+F" && kb->button == "Fast" && kb->word && kb->control == app::Control::FastForward);
+        CHECK(app::fast_forward_pair(false, false).has_value()); // the keyboard keeps Ctrl+F
+        const auto pad = app::fast_forward_pair(true, true);
+        CHECK(pad && pad->key == "L3");
+        CHECK(!app::fast_forward_pair(true, false).has_value());
+        app::LegendWords fw;
+        fw.fast = "早送り";
+        CHECK(app::fast_forward_pair(false, true, fw)->button == "早送り");
+        std::vector<app::LegendPair> line = app::legend_pairs(ControlSet::GameBoy, app::control_caps(ControlSet::GameBoy, k), false);
+        line.push_back(*kb);
+        CHECK(app::legend_text(line) == "(A) X · (B) Z · (START) Enter · (SELECT) Bksp · (✚) Arrows · (Fast) Ctrl+F");
+        CHECK(std::string(app::control_name(app::Control::FastForward)) == "Fast-forward");
+    }
 }
 
 // Two copies of the Trading Card Game: the same buttons and keys in both, the line naming the copy

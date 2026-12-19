@@ -320,8 +320,7 @@ bool RetroArchCommands::screenshot() const {
 }
 
 bool RetroArchCommands::fast_forward() const {
-    if (!m_impl || m_impl->achievements) return false;
-    if (!pad_port()) return false;
+    if (!m_impl || !port()) return false;
     UdpSocket socket;
     return socket.connect_to(port()) && socket.send_text("FAST_FORWARD");
 }

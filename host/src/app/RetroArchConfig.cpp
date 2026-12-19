@@ -18,7 +18,8 @@ namespace {
 std::string win(const fs::path& p) { return platform::path_utf8(fs::path(p).make_preferred()); }
 
 // RetroArch's hotkeys, all unbound: no menu, no quit, no states, no fast-forward, nothing
-// that changes the game behind the host's back or takes F1-F4 and Esc.
+// that changes the game behind the host's back or takes F1-F4 and Esc. Fast-forward is the
+// app's own toggle (its command on the loopback command port), never a RetroArch hotkey.
 const char* const kHotkeys[] = {
     "input_menu_toggle", "input_exit_emulator", "input_toggle_fullscreen", "input_enable_hotkey",
     "input_save_state", "input_load_state", "input_state_slot_increase", "input_state_slot_decrease",
@@ -182,6 +183,11 @@ bool config_value_ok(const std::string& v) {
     return true;
 }
 
+int session_fast_ratio(const RetroArchSession& s) {
+    if (is_link_core(s.core) || (is_n64_core(s.core) && s.transfer_pak)) return 1;
+    return s.fast_ratio >= 1 && s.fast_ratio <= 8 ? s.fast_ratio : 1;
+}
+
 std::vector<std::string> hardcore_conflicts(const Settings& settings) {
     std::vector<std::string> bad;
     for (const auto& [k, v] : settings) {
@@ -191,7 +197,7 @@ std::vector<std::string> hardcore_conflicts(const Settings& settings) {
               k == "cheevos_test_unofficial") && v != "false") ||
             (k == "network_remote_base_port") || (k == "video_frame_delay" && v != "0") ||
             (k == "video_swap_interval" && std::atof(v.c_str()) > 1) || (k == "video_black_frame_insertion" && v != "0") ||
-            ((k == "fastforward_ratio" || k == "slowmotion_ratio") && std::atof(v.c_str()) != 1.0);
+            (k == "slowmotion_ratio" && std::atof(v.c_str()) != 1.0);
         if (conflict) bad.push_back(k);
     }
     return bad;
@@ -336,7 +342,7 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"run_ahead_enabled", "false"},
         {"preemptive_frames_enable", "false"},
         {"rewind_enable", "false"},
-        {"fastforward_ratio", "1.000000"},
+        {"fastforward_ratio", std::to_string(session_fast_ratio(s)) + ".000000"},
         {"slowmotion_ratio", "1.000000"},
         {"cheevos_enable", "false"},
         {"cheevos_hardcore_mode_enable", "false"},

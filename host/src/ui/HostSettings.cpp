@@ -690,6 +690,37 @@ double HostApp::draw_settings_rows(st::Category cat, double x, double y, double 
             if (m_drag_app_volume) m_set_sc.disarm();
             y += row_h + gap;
         }
+        { // Fast-forward speed: 2x, 3x, 4x, 6x or 8x, for games started from now on (L3 or Ctrl+F switches it)
+            const RectF r = row(y, tr(Str::SetFastSpeed), Row::FastSpeed);
+            const double ch = px(48);
+            constexpr int n = (int)std::size(app::kFastSpeeds);
+            int current = 0;
+            for (int i = 0; i < n; i++)
+                if (app::kFastSpeeds[i] == app::fast_speed_from(m_cfg.fast_speed)) current = i;
+            double cx = r.x + r.w - px(24);
+            std::array<RectF, n> at{};
+            std::array<String, n> labels{};
+            for (int i = n - 1; i >= 0; i--) {
+                labels[(size_t)i] = Format(app::kFastSpeeds[i]) + U"×";
+                const double cw = std::max(px(72), text_width(labels[(size_t)i], 20) + px(36));
+                cx -= cw;
+                at[(size_t)i] = RectF{cx, r.center().y - ch / 2, cw, ch};
+                cx -= px(12);
+            }
+            int pick = -1;
+            for (int i = 0; i < n; i++)
+                if (chip(at[(size_t)i], labels[(size_t)i], i == current, focus(Row::FastSpeed) && i == current)) pick = i;
+            if (side(Row::FastSpeed) != 0) pick = std::clamp(current + side(Row::FastSpeed), 0, n - 1);
+            if (focus(Row::FastSpeed) && act(Row::FastSpeed)) pick = (current + 1) % n;
+            if (pick >= 0 && pick != current) {
+                m_cfg.fast_speed = app::kFastSpeeds[pick];
+                PV_LOG("fast-forward speed: %dx, for games started from now on (Settings)", m_cfg.fast_speed);
+                save_config();
+                g_ui.play(Sfx::Tick);
+            }
+            y += row_h + gap;
+            note(tr(Str::SetFastSpeedNote));
+        }
         { // The edit hint, and the licences of OpenSiv3D and the libraries it bundles (they open in the browser).
             const String lic = tr(Str::Licences);
             const RectF lb{x + w - pill_width(lic, 20, 28), y, pill_width(lic, 20, 28), px(52)};

@@ -908,6 +908,20 @@ enum class Str : int {
     RaStepSkip,
     RaStepLater,
     RaStepSignedIn,
+    FastMenuOn,
+    FastMenuOff,
+    FastMenuItem,
+    FastTag,
+    FastOffCable,
+    FastOffCableShort,
+    FastOffGame,
+    FastOffGameShort,
+    FastOffRule,
+    FastOffRuleShort,
+    FastFailed,
+    SetFastSpeed,
+    SetFastSpeedNote,
+    LegendFast,
     Count
 };
 

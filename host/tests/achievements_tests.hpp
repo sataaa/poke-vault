@@ -220,7 +220,7 @@ inline void test_session_config() {
     // The rule sees each forbidden value.
     for (const auto& kv : std::vector<std::pair<std::string, std::string>>{
              {"video_frame_delay", "4"}, {"video_swap_interval", "2"}, {"video_black_frame_insertion", "1"},
-             {"fastforward_ratio", "4.000000"}, {"rewind_enable", "true"}, {"savestate_auto_load", "true"},
+             {"rewind_enable", "true"}, {"savestate_auto_load", "true"},
              {"run_ahead_enabled", "true"}, {"network_remote_enable", "true"}, {"slowmotion_ratio", "3.0"}}) {
         app::Settings bad = b;
         for (auto& [k, v] : bad)
@@ -228,6 +228,18 @@ inline void test_session_config() {
         bool seen = false;
         for (const auto& k : app::hardcore_conflicts(bad)) seen |= k == kv.first;
         CHECK(seen);
+    }
+    // Fast-forward is no conflict (RetroAchievements permits it in hardcore): a session with the
+    // account and a fast-forward speed keeps achievements on.
+    {
+        app::Settings fast = b;
+        for (auto& [k, v] : fast)
+            if (k == "fastforward_ratio") v = "8.000000";
+        CHECK(app::hardcore_conflicts(fast).empty());
+        app::RetroArchSession with = on;
+        with.fast_ratio = 8;
+        CHECK(app::hardcore_conflicts(app::retroarch_settings(with)).empty());
+        CHECK(app::config_value(app::retroarch_cfg(with), "fastforward_ratio") == "8.000000");
     }
     CHECK(cv::session_gets_account(true, false));
     CHECK(!cv::session_gets_account(true, true)); // muted runs never play with the account

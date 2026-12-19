@@ -256,6 +256,7 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.game = g;
     s.use_plan(choice);
     s.sgb_border = m_cfg.sgb_border;
+    s.fast_ratio = app::fast_speed_from(m_cfg.fast_speed); // Settings' speed, for this start (a change reaches the next)
     s.ds_side = g.game.ds() && cart_shape(g.game, false) == app::ScreenShape::DsSide;
     if (g.game.ds()) s.ds_files = ds_system_files();
     if (choice.netplay != app::NetplayRole::None) s.netplay_port = link->port;
@@ -639,6 +640,7 @@ void HostApp::draw_stage() {
         if (h.off_t >= 0) open = 1.0 - off_line;
         const bool audible = app::is_audible(i, m_focus, h.off_t >= 0) && m_cfg.app_volume > 0;
         draw_handheld(h, shells[i], powered, open, audible);
+        draw_fast_tag(h, shells[i], geometry_of(h).unit * 0.62);
         // Where a game in the game runtime shows its own window this frame (see place_game_windows).
         h.screen = handheld_screen(shells[i], h.p, shape_of(h));
         h.screen_open = powered && open >= 1.0;
@@ -1737,6 +1739,15 @@ void HostApp::draw_solo(Handheld& h) {
             PV_LOG("game fullscreen: Game Boy Advance screen at %.0f,%.0f,%.0fx%.0f", gba_scr.x, gba_scr.y, gba_scr.w, gba_scr.h);
     }
 
+    // Fast-forward on: its tag in the black at the page's top right, when the picture leaves room there
+    // (the game's own window covers the picture).
+    if (h.session && h.session->fast() && h.live() && !h.session->turn_off_requested()) {
+        const String label = fill(tr(Str::FastTag), Format(h.session->fast_ratio()));
+        const double ph = px(36), w = status_pill_width(PillIcon::None, label, ph, 18);
+        if (page.x + page.w - (scr.x + scr.w) >= w + px(32) || scr.y - page.y >= ph + px(32))
+            status_pill(Vec2{page.x + page.w - px(16), page.y + px(16) + ph / 2}, true, Tone::Ok, PillIcon::None, label, ph, 18);
+    }
+
     // Its menu beside the picture (it may overlap it: the still shows while the menu is open).
     const bool was_open = m_menu_open;
     if (m_menu_open) {
@@ -1807,10 +1818,19 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
     // after it: Enter on a menu just opened never changes the screen.
     std::vector<MenuEntry> out;
     const MenuEntry screen{MenuItem::Fullscreen, -1, 0, tr(solo() == &h ? Str::LeaveFullscreen : Str::Fullscreen)};
+    // Fast-forward: its speed to turn it on, Normal speed while it runs fast, or turned off with its
+    // reason (a cable, a game that runs at normal speed only, no firewall rule). None while it starts.
+    auto add_fast = [&] {
+        const app::FastOff off = app::fast_off(fast_side(h));
+        if (h.session && h.session->fast()) out.push_back({MenuItem::FastForward, 1, 0, tr(Str::FastMenuOff)});
+        else if (off == app::FastOff::None) out.push_back({MenuItem::FastForward, 0, 0, fill(tr(Str::FastMenuOn), Format(h.session->fast_ratio()))});
+        else if (off != app::FastOff::NotRunning) out.push_back({MenuItem::FastForward, -1, (uint64)off, tr(Str::FastMenuItem)});
+    };
     if (solo() == &h) out.push_back(screen);
     if (is_n64(h.game)) { // its controllers find their ports by themselves
         out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
         if (solo() != &h) out.push_back(screen);
+        add_fast();
         // A GameCube game's Game Boy Advance in port 2: its power switch, off and on again.
         if (gba_restart_offered(h)) out.push_back({MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)});
         out.push_back({MenuItem::Achievements, -1, 0, tr(Str::BcMenuItem)});
@@ -1824,6 +1844,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
             out.push_back({MenuItem::ControllerChoice, (int)i, 0, m_controllers[i].name});
     }
     if (solo() != &h) out.push_back(screen);
+    add_fast();
     // A cable that cannot work is shown turned off and says why (its target: the reason): a Game Boy
     // Advance game without gpSP in the runtime, or a link game running without the firewall rule.
     // A game no other game links with, and that does not link with a copy of itself, has no cable item.
@@ -1952,12 +1973,16 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         const RectF ir{menu.x + pad, y, menu.w - pad * 2, item_h};
         RoundRect rr = ir.rounded(item_h / 2);
         const Feel f = feel(ir);
-        const bool off = e.kind == MenuItem::CableUnavailable; // shown, but it does nothing: hover says why
+        const bool fast_item = e.kind == MenuItem::FastForward;
+        const bool fast_off_item = fast_item && e.index < 0;
+        // Shown, but it does nothing: hover says why.
+        const bool off = e.kind == MenuItem::CableUnavailable || fast_off_item;
         // A turned-off item fades, but not the reason under it: that stays at full contrast.
         std::optional<ScopedColorMul2D> dim;
         if (off) dim.emplace(ColorF{1, kDisabledAlpha * open});
+        const String off_reason = !off ? String() : fast_off_item ? fast_off_reason((app::FastOff)e.target, false) : cable_off_reason(e.target);
         if (off && (f.over || m_menu_item == i))
-            tooltip_offer(tipkey::kNoCable | h.serial, ir, cable_off_reason(e.target), m_menu_item == i && !f.over, 0.4);
+            tooltip_offer((fast_off_item ? tipkey::kNoFast : tipkey::kNoCable) | h.serial, ir, off_reason, m_menu_item == i && !f.over, 0.4);
         if (m_menu_item == i) {
             rr.draw(t.surface_alt);
             focus_ring(rr);
@@ -2003,6 +2028,11 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             padicon.rounded(px(11)).draw(t.ink_muted);
             Circle{padicon.x + px(10), padicon.center().y, px(3)}.draw(t.surface);
             Circle{padicon.x + px(24), padicon.center().y, px(3)}.draw(t.surface);
+        } else if (fast_item) {
+            // Two triangles pointing on: fast-forward.
+            const Vec2 c{tx + px(17), ir.center().y};
+            for (const double dx : {-px(9), px(2)})
+                Triangle{c + Vec2{dx, -px(8)}, c + Vec2{dx + px(10), 0}, c + Vec2{dx, px(8)}}.draw(e.index > 0 ? t.accent : t.ink_muted);
         } else if (e.kind == MenuItem::Unplug || e.kind == MenuItem::Connect || off) {
             cable_icon(Vec2{tx + px(17), ir.center().y}, px(1), t.link_cable);
         } else if (e.kind == MenuItem::CablePartner) {
@@ -2019,18 +2049,19 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             const RectF wr = text_fit(why, 14, 11, Vec2{tx, ir.center().y + px(12)}, ir.x + ir.w - px(12) - tx, t.ink_muted);
             if (log_now) PV_LOG("menu item '%s': '%s' under it at %.0f,%.0f,%.0fx%.0f", e.label.toUTF8().c_str(), why.toUTF8().c_str(), wr.x, wr.y, wr.w, wr.h);
         } else if (off && item_h >= px(46)) { // greyed, its reason on a small line under the label (the tooltip and toast carry it too)
-            const String why = tr(e.target == (uint64)app::CableOff::NeedsLinkCore ? Str::CableOffCoreShort : Str::CableOffRuleShort);
+            const String why = fast_off_item ? fast_off_reason((app::FastOff)e.target, true)
+                                             : tr(e.target == (uint64)app::CableOff::NeedsLinkCore ? Str::CableOffCoreShort : Str::CableOffRuleShort);
             log_label(e.label, text_fit(e.label, 18, 14, Vec2{tx, ir.center().y - px(10)}, ir.x + ir.w - px(12) - tx, t.ink), open);
             dim.reset();
             const RectF wr = text_fit(why, 14, 11, Vec2{tx, ir.center().y + px(12)}, ir.x + ir.w - px(12) - tx, t.ink_muted);
             if (log_now)
                 PV_LOG("menu item '%s' turned off: '%s' under it at %.0f,%.0f,%.0fx%.0f; %s", e.label.toUTF8().c_str(), why.toUTF8().c_str(),
-                       wr.x, wr.y, wr.w, wr.h, cable_off_reason(e.target).toUTF8().c_str());
+                       wr.x, wr.y, wr.w, wr.h, off_reason.toUTF8().c_str());
         } else {
             log_label(e.label, text_fit(e.label, 20, 15, Vec2{tx, ir.center().y}, ir.x + ir.w - px(12) - tx, t.ink), open);
             if (off && log_now)
                 PV_LOG("menu item '%s' turned off (no room for its reason line): %s", e.label.toUTF8().c_str(),
-                       cable_off_reason(e.target).toUTF8().c_str());
+                       off_reason.toUTF8().c_str());
         }
         if (f.over && !off) Cursor::RequestStyle(CursorStyle::Hand);
         if (f.fired) activate = i;
@@ -2120,6 +2151,17 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             connect_cable(h.serial, e.target);
             close_handheld_menu();
             break;
+        case MenuItem::FastForward:
+            if (e.index < 0) { // it says why, and stays open
+                show_toast(fast_off_reason((app::FastOff)e.target, false));
+                g_ui.play(Sfx::Error);
+                PV_LOG("fast-forward item of %s: turned off, %s", h.session ? h.session->instance_id().c_str() : "?",
+                       fast_off_reason((app::FastOff)e.target, false).toUTF8().c_str());
+                break;
+            }
+            close_handheld_menu();
+            toggle_fast(h, "its menu");
+            break;
         }
     }
     // A click outside closes the menu (and is not passed to the handheld).
@@ -2200,6 +2242,129 @@ void HostApp::connect_cable(uint64 a, uint64 b) {
     plug_cable(a, b);
 }
 
+// ---------------------------------------------------------------------------
+// fast-forward
+// ---------------------------------------------------------------------------
+
+app::FastSide HostApp::fast_side(const Handheld& h) const {
+    app::FastSide s;
+    if (!h.session) return s;
+    s.running = h.live() && h.session->phase() == app::SessionPhase::Running && !h.session->turn_off_requested() &&
+                h.restart == Handheld::Restart::None && !h.restarting;
+    s.on_cable = app::cable_of(all_cables(), h.serial) != nullptr;
+    s.link_core = h.link_core;
+    s.gamecube = h.game >= 0 && h.game < (int)m_games.size() && m_games[h.game].game.gamecube();
+    s.pak_cart = is_n64(h.game) && !h.session->paks().empty();
+    s.no_rule = h.session->runs_without_rule();
+    s.ratio = h.session->fast_ratio();
+    return s;
+}
+
+String HostApp::fast_off_reason(app::FastOff off, bool short_line) const {
+    switch (off) {
+    case app::FastOff::OnCable: return tr(short_line ? Str::FastOffCableShort : Str::FastOffCable);
+    case app::FastOff::NoRule: return tr(short_line ? Str::FastOffRuleShort : Str::FastOffRule);
+    case app::FastOff::NotHere: return tr(short_line ? Str::FastOffGameShort : Str::FastOffGame);
+    default: return String();
+    }
+}
+
+void HostApp::toggle_fast(Handheld& h, const char* how) {
+    if (!h.session) return;
+    const std::string who = h.session->instance_id();
+    if (h.session->fast()) { // turning it off is always allowed
+        if (h.session->set_fast(false)) {
+            g_ui.play(Sfx::Tick);
+            PV_LOG("fast-forward of %s off (%s)", who.c_str(), how);
+        } else {
+            show_toast(tr(Str::FastFailed));
+            g_ui.play(Sfx::Error);
+        }
+        return;
+    }
+    const app::FastOff off = app::fast_off(fast_side(h));
+    if (off == app::FastOff::NotRunning) {
+        PV_LOG("fast-forward of %s: not running now, nothing happens (%s)", who.c_str(), how);
+        return;
+    }
+    if (off != app::FastOff::None) { // nothing happens (the menu's greyed item says why)
+        PV_LOG("fast-forward of %s refused (%s): %s", who.c_str(), how, fast_off_reason(off, false).toUTF8().c_str());
+        return;
+    }
+    if (h.session->set_fast(true)) {
+        g_ui.play(Sfx::Tick);
+        PV_LOG("fast-forward of %s on at %dx (%s)", who.c_str(), h.session->fast_ratio(), how);
+    } else {
+        show_toast(tr(Str::FastFailed));
+        g_ui.play(Sfx::Error);
+    }
+}
+
+// The left stick, pressed in, turns fast-forward on and off for the handheld that controller plays
+// (as the right stick opens its menu). Followed in the background too: a press made in another
+// program does nothing here. A button the player gave to the Game Boy never toggles.
+void HostApp::handle_pad_fast() {
+    if (m_hh.empty()) {
+        m_pad_fast.clear();
+        return;
+    }
+    const app::InputRouting r = routing();
+    for (const auto& c : m_controllers) {
+        const int key = app::pad_key(c.kind, c.index);
+        const bool down = controller_button(c.kind, c.index, app::fast_button(m_cfg.bindings, c.kind));
+        const bool pressed = r.window_active && down && !m_pad_fast[key];
+        m_pad_fast[key] = down;
+        if (!pressed) continue;
+        if (m_menu_open && m_menu_pad == key) continue; // it drives a menu
+        if (!r.pads_to_games || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
+        const app::PortPads ports = stadium_ports();
+        const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
+        const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
+        if (target < 0 || target >= (int)m_hh.size()) continue;
+        if (m_solo_serial && target != solo_index()) continue; // one game shown alone: only it
+        toggle_fast(*m_hh[target], "L3");
+    }
+}
+
+bool HostApp::fast_off_for_cable(uint64 a, uint64 b) {
+    bool ok = true;
+    for (uint64 serial : {a, b}) {
+        Handheld* h = handheld_by_serial(serial);
+        if (!h || !h->session || !h->session->fast()) continue;
+        if (h->session->set_fast(false)) PV_LOG("fast-forward of %s off: a cable connects", h->session->instance_id().c_str());
+        else ok = false;
+    }
+    return ok;
+}
+
+// While it runs fast: "▶▶ 4×" on the body's top right edge, above it (a shell, beside its cart,
+// never on the lens), or in the bottom of its frame (`in_frame`: the TV, whose top may meet the top
+// row). `hs`: the tag's scale (physical px per reference px of the pill).
+void HostApp::draw_fast_tag(const Handheld& h, const RectF& body, double hs, bool in_frame) {
+    const bool shown = h.session && h.session->fast() && h.live() && !h.session->turn_off_requested() && !h.restarting;
+    if (!shown) {
+        h.fast_tag_logged = false;
+        return;
+    }
+    const String label = fill(tr(Str::FastTag), Format(h.session->fast_ratio()));
+    double fs = 17 * hs / g_ui.u;
+    double ph = std::max(30 * hs, line_height(fs) + 8 * hs);
+    double right = body.x + body.w - 8 * hs, cy = body.y - 6 * hs - ph / 2;
+    if (in_frame) { // in the frame under the screen: 28 of the TV's 656 units
+        const double frame = body.h * 28 / 656;
+        ph = std::min(ph, frame * 0.8);
+        fs = std::min(fs, (ph - 4 * hs) / std::max(1.0, line_height(fs) / fs));
+        right = body.x + body.w - frame * 1.5;
+        cy = body.y + body.h - frame / 2;
+    }
+    const RectF tag = status_pill(Vec2{right, cy}, true, Tone::Ok, PillIcon::None, label, ph, fs);
+    if (!h.fast_tag_logged && h.settled) {
+        h.fast_tag_logged = true;
+        PV_LOG("%s: fast-forward tag '%s' at %.0f,%.0f,%.0fx%.0f", h.session->instance_id().c_str(), label.toUTF8().c_str(), tag.x, tag.y,
+               tag.w, tag.h);
+    }
+}
+
 app::CableSide HostApp::cable_side(const Handheld& h) const {
     app::CableSide s;
     s.game = h.serial;
@@ -2238,6 +2403,13 @@ bool HostApp::restart_pending() const {
 }
 
 void HostApp::plug_cable(uint64 a, uint64 b) {
+    // Games on a cable run at normal speed: fast-forward goes off in both before the cable joins them.
+    if (!fast_off_for_cable(a, b)) {
+        PV_LOG("the link cable was not connected: fast-forward could not be turned off");
+        show_toast(tr(Str::CableFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
     const uint64 id = m_relay.connect(a, b);
     if (id == 0) { // one of them has just stopped or been joined to another
         PV_LOG("the link cable could not be connected");

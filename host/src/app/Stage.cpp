@@ -699,6 +699,21 @@ int menu_button(const Bindings& b, ControllerKind kind) {
     return std::find(bound.begin(), bound.end(), code) == bound.end() ? code : -1;
 }
 
+int fast_button(const Bindings& b, ControllerKind kind) {
+    const int code = kind == ControllerKind::XInput ? xi::LThumb : 10;
+    const auto& bound = b.pad(kind);
+    return std::find(bound.begin(), bound.end(), code) == bound.end() ? code : -1;
+}
+
+FastOff fast_off(const FastSide& s) {
+    if (!s.running) return FastOff::NotRunning;
+    if (s.on_cable || s.link_core) return FastOff::OnCable;
+    if (s.gamecube || s.pak_cart) return FastOff::NotHere;
+    if (s.no_rule) return FastOff::NoRule;
+    if (s.ratio <= 1) return FastOff::NotHere;
+    return FastOff::None;
+}
+
 StageShell stage_shell(double x, double y, const ShellGeometry& g) {
     return {x, y, g.w, g.h, g.above, g.port_y};
 }

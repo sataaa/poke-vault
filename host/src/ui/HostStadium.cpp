@@ -135,6 +135,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     }
     draw_console(h, l, console_off, powered);
     draw_tv(h, l, tv_off, open);
+    draw_fast_tag(h, RectF{l.tv.x + tv_off.x, l.tv.y, l.tv.w, l.tv.h}, g_ui.u, true);
     // A GameCube game's Game Boy Advance (port 2): its screen beside the TV, where its own window shows.
     RectF gba_body{0, 0, 0, 0};
     if (h.game >= 0 && m_games[h.game].game.gamecube() && h.session && !h.session->paks().empty()) {

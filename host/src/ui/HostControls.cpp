@@ -353,7 +353,15 @@ std::vector<app::LegendPair> HostApp::legend_of(const Handheld& h, app::ControlS
     w.arrows = word(Str::LegendArrows);
     w.touch = word(Str::BtnTouch);
     w.mouse = word(Str::LegendMouse);
-    return app::legend_pairs(set, controls_of(h, set), m_controls_pad, w, [](int vk) { return key_label(vk).toUTF8(); });
+    w.fast = word(Str::LegendFast);
+    std::vector<app::LegendPair> pairs =
+        app::legend_pairs(set, controls_of(h, set), m_controls_pad, w, [](int vk) { return key_label(vk).toUTF8(); });
+    // Fast-forward, for a game that can run fast now (never on a cable, never for a GameCube game).
+    if (app::fast_off(fast_side(h)) == app::FastOff::None || (h.session && h.session->fast())) {
+        const app::ControllerKind kind = h.pad ? h.pad->kind : m_cfg.controller.index >= 0 ? m_cfg.controller.kind : app::ControllerKind::XInput;
+        if (auto p = app::fast_forward_pair(m_controls_pad, app::fast_button(m_cfg.bindings, kind) >= 0, w)) pairs.push_back(*p);
+    }
+    return pairs;
 }
 
 double HostApp::control_lit(const Handheld& h, app::Control c, bool gba) const {
