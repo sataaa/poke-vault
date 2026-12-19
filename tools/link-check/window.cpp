@@ -7769,6 +7769,26 @@ private:
             pads ? "pad" : "no test pad");
     }
 
+    // A bonus subset of the pretend services' Red, as the service sends one beside the game's own set
+    // (a made-up name as long as real ones, its own set and game ids): four achievements, the first
+    // two unlocked in the game's own unlock lists (9102 in hardcore), badges served on this PC.
+    static std::string subset_json(uint16_t port) {
+        struct S { int id; const char* title; const char* desc; int points; };
+        const S list[] = {{9101, "Long Grass Stroll", "Walk through every patch of tall grass on Route 1", 5},
+                          {9102, "Gatekeeper's Friend", "Talk to the warden at the Safari Zone gate", 10},
+                          {9103, "No Bike Allowed", "Reach Fuchsia City without riding the Bicycle", 25},
+                          {9104, "Ten Thousand Steps", "Walk ten thousand steps with one Pok\u00e9mon in the party", 10}};
+        std::string out = R"({"AchievementSetId":70,"GameId":9900,"Title":"Safari Zone Long Walk Challenge","Type":"bonus","ImageIconUrl":"","Achievements":[)";
+        for (size_t i = 0; i < std::size(list); i++) {
+            const std::string badge = std::to_string(90001 + i);
+            out += std::string(i ? "," : "") + R"({"ID":)" + std::to_string(list[i].id) + R"(,"MemAddr":"0=1","Title":")" + list[i].title +
+                   R"(","Description":")" + list[i].desc + R"(","Points":)" + std::to_string(list[i].points) +
+                   R"(,"Author":"","Modified":1,"Created":1,"BadgeName":")" + badge + R"(","Flags":3,"Type":null,"Rarity":30.0,"RarityHardcore":15.0,)"
+                   R"("BadgeURL":"http://127.0.0.1:)" + std::to_string(port) + "/Badge/" + badge + R"(.png","BadgeLockedURL":""})";
+        }
+        return out + R"(],"Leaderboards":[]})";
+    }
+
     // --- RetroAchievements: sign-in against a pretend service on 127.0.0.1, never the real one.
     static std::string random_word(const char* prefix) {
         std::random_device rd;
@@ -7905,7 +7925,7 @@ private:
                          a.rarity, a.rarity / 2, (unsigned)port, badge.c_str(), (unsigned)port, badge.c_str());
                 out += b;
             }
-            return out + R"(],"Leaderboards":[]}]})";
+            return out + R"(],"Leaderboards":[]},)" + subset_json(port) + "]}";
         };
 
         // The library from the ROMs folder.
@@ -7980,9 +8000,9 @@ private:
                     return {200, it->second, "image/png"};
                 }
                 if (r.body.rfind("r=unlocks&", 0) == 0)
-                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009]})"
-                                                                         : (version >= 2 ? R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9015]})"
-                                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010]})")};
+                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009,9102]})"
+                                                                         : (version >= 2 ? R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9015,9101,9102]})"
+                                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9101,9102]})")};
                 if (r.body.rfind("r=achievementsets&", 0) == 0) {
                     if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, set_json(version)};
                     return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
@@ -8015,6 +8035,8 @@ private:
                 L",badges-sort-unlocked,mark-sort-unlocked,wait-5,badges-sort-newest,mark-sort-newest,wait-5,badges-sort-points,mark-sort-points,wait-5"
                 L",badges-sort-rarest,mark-sort-rarest,wait-5,badges-sort-type,mark-sort-type,wait-5,badges-sort-set,badges-sort-menu,mark-sort-menu,wait-5"
                 L",badges-sort-set,badges-expand-9005,mark-expanded,wait-5,badges-expand-0"
+                // The bonus subset under the game's own set: its own count, points and Show.
+                L",badges-scroll-subsets,mark-subsets,wait-6,badges-sub-show-missing,badges-scroll-subsets,mark-subsets-missing,wait-5,badges-sub-show-all"
                 L",mark-set-update,wait-4,badges-refresh,mark-set-updated,wait-8"
                 L",badges-close,saves,badges-open,mark-saves,wait-25,badges-close,library"
                 L",play-pokered,wait-4,play-pokeblue,wait-25,badges-open,mark-stage,wait-25,badges-close,mark-stage-tab,wait-8"
@@ -8092,6 +8114,22 @@ private:
                 mark(m, 20);
                 say("  %s: %s", m, panel_line(std::string("--then-open mark-") + m).c_str());
                 require(capture(w, base + "-" + m + "-1280x720"), "empty picture");
+            }
+            // The subset: its own section, counted apart (Red stays 6 of 14), its own Show.
+            mark("subsets", 20);
+            {
+                const std::string line = wait_panel("--then-open mark-subsets", "subset 'Safari Zone Long Walk Challenge'", 6);
+                check(line.find("pokered 6 of 14 (2 hardcore)") != std::string::npos &&
+                          line.find("subset 'Safari Zone Long Walk Challenge' (bonus) 2 of 4 (1 hardcore), 15 of 50 pts, show all, 4 row(s)") != std::string::npos,
+                      th + ": the bonus subset apart (Red still 6 of 14): " + line);
+                require(capture(w, base + "-subsets-1280x720"), "empty picture");
+            }
+            mark("subsets-missing", 20);
+            {
+                const std::string line = wait_panel("--then-open mark-subsets-missing", "show missing, 2 row(s)", 6);
+                check(line.find("show missing, 2 row(s)") != std::string::npos && line.find("pokered 6 of 14 (2 hardcore), 14 row(s), show all") != std::string::npos,
+                      th + ": the subset's own Show (Missing) leaves the game's list as it is: " + line);
+                require(capture(w, base + "-subsets-missing-1280x720"), "empty picture");
             }
             check(log_since_start().find(", sort set (no dates), ") != std::string::npos && log_since_start().find(", sort newest") == std::string::npos,
                   th + ": Newest first chosen with no times known: kept in set order (greyed)");
@@ -8268,7 +8306,7 @@ private:
                        R"(,"Rarity":40.0,"RarityHardcore":20.0,"BadgeURL":"http://127.0.0.1:)" + std::to_string(port) + "/Badge/" + badge +
                        R"(.png","BadgeLockedURL":""})";
             }
-            return out + R"(],"Leaderboards":[]}]})";
+            return out + R"(],"Leaderboards":[]},)" + subset_json(port) + "]}";
         };
 
         // The library from the ROMs folder.
@@ -8364,8 +8402,8 @@ private:
                     return {200, it->second, "image/png"};
                 }
                 if (r.body.rfind("r=unlocks&", 0) == 0)
-                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009]})"
-                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010]})"};
+                    return {200, r.body.find("&h=1") != std::string::npos ? R"({"Success":true,"GameID":515,"HardcoreMode":true,"UserUnlocks":[9001,9009,9102]})"
+                                                                         : R"({"Success":true,"GameID":515,"HardcoreMode":false,"UserUnlocks":[9001,9002,9003,9006,9009,9010,9101,9102]})"};
                 if (r.body.rfind("r=achievementsets&", 0) == 0) {
                     if (r.body.find("&m=" + red_md5 + "&") != std::string::npos) return {200, set_json()};
                     return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
@@ -8375,7 +8413,9 @@ private:
             port = server.start();
             require(port != 0, "the pretend service could not listen on 127.0.0.1");
             say("pretend service on 127.0.0.1:%u: the set, the unlocks and the badge pictures (nothing goes to the real service)", (unsigned)port);
-            const std::wstring setup = L" --then-open " + wide(tok) + L",select-pokered,ra-mark-signed,badges-open,mark-look,wait-14,badges-close,wait-2";
+            const std::wstring setup = L" --then-open " + wide(tok) + L",select-pokered,ra-mark-signed,badges-open,mark-look,wait-14,badges-close,wait-2"
+                                       // A bonus subset's unlock on the Library: its tag above the title.
+                                       L",toast-hold-1000,badges-unlock-9103-soft,mark-subset-wide,wait-4,toasts-clear,toast-run";
             const std::wstring library =
                 // The badge turning over, on the Library.
                 L",toast-hold-0,badges-unlock-9004-soft,mark-flip-0,wait-3,toast-hold-120,mark-flip-120,wait-3"
@@ -8404,7 +8444,11 @@ private:
                 L",toasts-clear,toast-run,toast-margin-48,badges-lock-9011,toast-hold-1000,badges-unlock-9011-soft-for-pokered,mark-thin,wait-5"
                 // Back on the stage the whole one stops at 1000 ms of its motion for the picture (an unlock
                 // shows only a few seconds and a busy check desktop may take that long to get there).
-                L",toast-margin-off,key-esc,wait-2,mark-back,wait-3,toast-run,picture-whole,mark-end";
+                L",toast-margin-off,key-esc,wait-2,mark-back,wait-3,toast-run,picture-whole"
+                // A subset's unlocks in Emerald's fullscreen margin, then in the 48 px one (thin: its tag cut to the margin).
+                L",wait-3,menu-2,pick-fullscreen,wait-3,toast-hold-1000,badges-unlock-9104-hard-for-pokered,mark-subset-margin,wait-5,toasts-clear,toast-run"
+                L",toast-margin-48,badges-lock-9103-for-pokered,toast-hold-1000,badges-unlock-9103-soft-for-pokered,mark-subset-thin,wait-5"
+                L",toast-margin-off,toasts-clear,key-esc,wait-2,toast-run,mark-end";
             const std::wstring chain = quick ? setup + boot + L",badges-fill-hard-but-9014,badges-unlock-9014-hard,wait-8,toasts-clear,toast-run" + fullscreen
                                              : setup + library + boot + stage + fullscreen;
             const HWND w = start(L" --mute --achievements-server " + wide(server.url()) + chain);
@@ -8417,6 +8461,16 @@ private:
                 for (const auto at = Clock::now(); seconds_since(at) < 20 && line.find("pokered 6 of 14") == std::string::npos; Sleep(250))
                     line = last_line(log_since_start(), "achievements panel: pokered");
                 check(line.find("pokered 6 of 14") != std::string::npos, th + ": Red's list from the pretend service: " + line);
+            }
+            mark("subset-wide", 30);
+            Sleep(300);
+            {
+                const auto v = toast_lines("badges-unlock-9103-soft");
+                const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
+                check(since("badges-unlock-9103-soft").find("subset 'Safari Zone Long Walk Challenge'") != std::string::npos &&
+                          l.find("all whole") != std::string::npos && l.find("moment plain") != std::string::npos,
+                      th + ": a subset's unlock on the Library: its tag, words whole, a plain moment: " + l);
+                require(capture(w, base + "-subset-wide-1280x720"), "empty picture");
             }
             if (!quick) {
             // The turn: grey with its padlock, starting to turn, edge on with colour coming round, in colour.
@@ -8543,6 +8597,18 @@ private:
                 check(tab.find("flag +") != std::string::npos, th + ": the tab counts them: " + tab);
                 picture_with_games(w, base + "-fit-back-1280x720");
             }
+            // A subset's unlocks: the tag in the margin's form, then cut to the thin margin.
+            for (const char* m : {"subset-margin", "subset-thin"}) {
+                mark(m, 60);
+                Sleep(800);
+                const std::string from = std::string(m) == "subset-thin" ? "badges-unlock-9103-soft-for-pokered" : "badges-unlock-9104-hard-for-pokered";
+                const auto v = toast_lines(from);
+                const std::string l = v.empty() ? std::string("(no toast line)") : v.front();
+                check(since(from).find("subset 'Safari Zone Long Walk Challenge'") != std::string::npos && l.find("clear of every screen") != std::string::npos &&
+                          (std::string(m) != "subset-thin" || l.find("thin form") != std::string::npos),
+                      th + ": " + m + ": the subset's unlock with its tag: " + l);
+                picture_with_games(w, base + "-" + m);
+            }
             mark("end", 30);
             close_normally(w, 60);
             server.stop();
@@ -8611,6 +8677,8 @@ private:
         type_chars(w, password + "\r");
         wait_since_start("RetroAchievements: signed in", 20);
         Sleep(800);
+        // Once, after the sign-in: subsets load with the game, and where to choose them (the note's picture).
+        wait_since_start("subsets note shown (once, after the sign-in)", 10);
         require(capture(w, "ra-signed-in-720"), "the signed-in picture is empty");
         runtime_page_fits("signed in");
         const auto reqs = server.requests();
@@ -8630,6 +8698,7 @@ private:
         w = start(L" --open achievement-list --mute --achievements-server " + url);
         wait_since_start("; pokered 2 of 3 (1 hardcore)", 30);
         wait_since_start("; pokeblue no set", 30);
+        require(log_since_start().find("subsets note shown") == std::string::npos, "the subsets note showed again in a later start");
         resize_client(w, 1280, 720);
         Sleep(800);
         require(capture(w, "ra-list-720"), "the Trainer Card picture is empty");
