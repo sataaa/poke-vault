@@ -347,6 +347,81 @@ inline void test_thin_form() {
     CHECK(tq::margin_levels().back().thin);
 }
 
+// A subset's unlock: its tag (its kind, then its name) above the title in the wide and narrow forms,
+// between the badge and the title in the thin one (its name cut there with "…"); the toast keeps room
+// for it, and an unlock of no subset is laid out as before.
+inline void test_subset_tag() {
+    const tl::Measure m = measure();
+    // The tag's parts: the kind on its lighter part, the notch, the name; cut to a width when asked.
+    const tl::Tag t = tl::tag_of("Bonus", "Professor Oak Challenge", 17, 0, m);
+    CHECK(!t.cut && t.kind == "Bonus" && t.name == "Professor Oak Challenge" && t.kind_w > m.width("Bonus", 17) && t.notch > 0);
+    CHECK(std::abs(t.w - (t.kind_w + t.notch + 0.3 * 17 + m.width("Professor Oak Challenge", 17) + t.pad)) < 1e-9);
+    CHECK(t.h > m.line(17));
+    const tl::Tag cut = tl::tag_of("Bonus", "Professor Oak Challenge", 17, 160, m);
+    CHECK(cut.cut && cut.w <= 160 && cut.kind == "Bonus" && cut.name.size() > 3 && cut.name.substr(cut.name.size() - 3) == "\xE2\x80\xA6");
+    const tl::Tag bare = tl::tag_of("Bonus", "Professor Oak Challenge", 17, 60, m); // no room for the kind: the name alone, cut
+    CHECK(bare.cut && bare.kind.empty() && bare.kind_w == 0 && bare.w <= 60 + 1e-9);
+
+    tl::Words w;
+    w.title = "Charmeleon, Ivysaur or Wartortle";
+    w.description = "Evolve your starter";
+    w.bar = true;
+    tl::Shape sh;
+    const tl::Layout plain = tl::lay_out(w, sh, m);
+    CHECK(plain.tag.w == 0);
+    w.tag_kind = "Bonus";
+    w.tag_name = "Professor Oak Challenge";
+    const tl::Layout wide = tl::lay_out(w, sh, m);
+    CHECK(wide.tag.w > 0 && !wide.tag.cut && wide.tag.x == wide.text_x && wide.title.y >= wide.tag.y + wide.tag.h);
+    CHECK(wide.h >= plain.h && wide.tag.y >= 0 && tl::whole(w, wide));
+    CHECK(wide.w >= wide.text_x + wide.tag.w);
+    // A name longer than the column: the column grows to it, up to its most.
+    tl::Words lw = w;
+    lw.tag_name = "A Very Long Subset Name That Goes On Past The Column For Sure Indeed";
+    const tl::Layout lwl = tl::lay_out(lw, sh, m);
+    CHECK(lwl.tag.w <= lwl.text_w + 1e-9 && lwl.tag.cut && !tl::whole(lw, lwl));
+    // Narrow: centred in the column, under the picture, above the title.
+    sh.narrow = true;
+    sh.room = 220;
+    const tl::Layout nl = tl::lay_out(w, sh, m);
+    CHECK(nl.tag.w > 0 && nl.tag.w <= nl.text_w + 1e-9 && nl.tag.y >= nl.pic_y + nl.pic && nl.title.y >= nl.tag.y + nl.tag.h);
+    CHECK(std::abs((nl.tag.x + nl.tag.w / 2) - (nl.text_x + nl.text_w / 2)) < 1e-6);
+    // Thin: between the badge and the title, cut to the margin.
+    sh.narrow = false;
+    sh.thin = true;
+    sh.u = tq::kMinMarginScale;
+    sh.room = 52;
+    const tl::Layout th = tl::lay_out(w, sh, m);
+    CHECK(th.fits && th.tag.w > 0 && th.tag.w <= th.text_w + 1e-9 && th.tag.cut);
+    CHECK(th.tag.y >= th.pic_y + th.pic && th.title.y >= th.tag.y + th.tag.h && th.h >= th.title.y + th.title.h);
+    // Several unlocks folded into one keep the tag only when they are all of one subset.
+    tq::Queue q;
+    auto many = [](int n) { return std::to_string(n) + " unlocked"; };
+    for (int i = 0; i < 5; i++) {
+        tq::Toast x;
+        x.kind = tq::Kind::Unlock;
+        x.message = "u" + std::to_string(i);
+        x.len = 5;
+        x.subset_kind = "Bonus";
+        x.subset_name = "Professor Oak Challenge";
+        q.queue_unlock(x, many);
+    }
+    bool kept_tag = false;
+    for (const auto& x : q.waiting) kept_tag = kept_tag || (x.count > 1 && x.subset_name == "Professor Oak Challenge");
+    for (const auto& x : q.shown) kept_tag = kept_tag || (x.count > 1 && x.subset_name == "Professor Oak Challenge");
+    CHECK(kept_tag);
+    tq::Queue q2;
+    for (int i = 0; i < 5; i++) {
+        tq::Toast x;
+        x.kind = tq::Kind::Unlock;
+        x.message = "u" + std::to_string(i);
+        x.len = 5;
+        if (i % 2) x.subset_kind = "Bonus", x.subset_name = "Odd";
+        q2.queue_unlock(x, many);
+    }
+    for (const auto& x : q2.waiting) CHECK(x.count == 1 || x.subset_name.empty());
+}
+
 // An unlock shown thin in fullscreen is kept for the stage: back there it shows whole as it was
 // (several: the summary); shown thin again it is not kept twice; held as well, never doubled.
 inline void test_thin_kept_for_stage() {

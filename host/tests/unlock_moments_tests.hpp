@@ -82,6 +82,33 @@ inline void test_moment_of() {
     CHECK(std::string(mo::moment_name(Moment::Mastered)) == "mastered");
 }
 
+// A subset's unlock: found in the list (its upgrade is one), and never a moment of the game: its ribbon
+// does not move by it.
+inline void test_subset_moments() {
+    cv::GameProgress g = game();
+    cv::Subset sub;
+    sub.set_id = 70;
+    sub.title = "Professor Oak Challenge";
+    sub.type = "bonus";
+    for (uint32_t i = 0; i < 2; i++) {
+        cv::Achievement a;
+        a.id = 900 + i;
+        a.points = 5;
+        sub.achievements.push_back(a);
+    }
+    g.subsets.push_back(sub);
+    CHECK(mo::before_unlock(&g, 900).listed);
+    CHECK(unlock(g, 900, false) == Moment::Plain);
+    CHECK(unlock(g, 900, true) == Moment::Upgrade);
+    CHECK(unlock(g, 901, true) == Moment::Hardcore); // the whole subset done: no celebration
+    CHECK(bc::ribbon_of(g) == bc::Ribbon::None && g.unlocked() == 0);
+    // The game mastered already: a subset's unlock is plain, the ribbon as it was.
+    cv::GameProgress m = game();
+    for (uint32_t id : {100u, 101u, 102u, 103u, 104u}) unlock(m, id, true);
+    m.subsets.push_back(sub);
+    CHECK(unlock(m, 901, true) == Moment::Hardcore && bc::ribbon_of(m) == bc::Ribbon::Mastered);
+}
+
 inline void test_lengths() {
     CHECK(mo::toast_length(Moment::Plain, 0) == 4.0 && mo::toast_length(Moment::Hardcore, 1) == 4.0);
     CHECK(mo::toast_length(Moment::Plain, 2) == 3.0); // two or more waiting: 3 s each

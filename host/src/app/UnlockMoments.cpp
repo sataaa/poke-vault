@@ -39,12 +39,12 @@ const char* moment_name(Moment m) {
 Before before_unlock(const cheevos::GameProgress* game, uint32_t id) {
     Before b;
     if (!game) return b;
-    for (const cheevos::Achievement& a : game->achievements)
-        if (a.id == id) {
-            b.listed = true;
-            b.unlocked = a.unlocked;
-            b.hardcore = a.hardcore;
-        }
+    // In the game's own set or one of its subsets (whose unlocks never move the game's ribbon).
+    if (const cheevos::Achievement* a = cheevos::find_achievement(*game, id)) {
+        b.listed = true;
+        b.unlocked = a->unlocked;
+        b.hardcore = a->hardcore;
+    }
     if (b.listed) b.ribbon = badges::ribbon_of(*game);
     return b;
 }

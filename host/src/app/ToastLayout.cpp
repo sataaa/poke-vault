@@ -65,6 +65,41 @@ std::vector<std::string> wrap(const std::string& s, double px, double width, con
     return lines;
 }
 
+Tag tag_of(const std::string& kind, const std::string& name, double px, double most, const Measure& m) {
+    Tag t;
+    t.px = px;
+    t.h = m.line(px) + 0.3 * px;
+    t.pad = 0.45 * px;
+    t.notch = 0.32 * t.h;
+    t.kind = kind;
+    t.name = name;
+    auto measure = [&] {
+        const double kw = t.kind.empty() ? 0 : t.pad + m.width(t.kind, px) + 0.25 * px;
+        t.kind_w = kw;
+        t.w = (kw > 0 ? kw + t.notch + 0.3 * px : t.pad) + m.width(t.name, px) + t.pad;
+    };
+    measure();
+    if (most <= 0 || t.w <= most) return t;
+    t.cut = true;
+    const std::vector<std::string> cs = chars_of(name);
+    auto cut_to = [&](size_t n) {
+        t.name.clear();
+        for (size_t i = 0; i < n; i++) t.name += cs[i];
+        while (!t.name.empty() && t.name.back() == ' ') t.name.pop_back();
+        t.name += "\xE2\x80\xA6";
+        measure();
+    };
+    for (bool with_kind : {true, false}) {
+        if (!with_kind) t.kind.clear();
+        for (size_t n = cs.size(); n-- > 1;) {
+            cut_to(n);
+            if (t.w <= most) return t;
+        }
+    }
+    cut_to(1);
+    return t;
+}
+
 namespace {
 
 // One block of words (and a celebration's, crossfading in the same place).
@@ -95,12 +130,18 @@ Layout lay_out(const Words& w, const Shape& s, const Measure& m) {
     const std::string desc = s.terse ? std::string() : w.description;
     l.desc_dropped = s.terse && !w.description.empty();
     const double bar_h = w.bar ? 6 * u : 0;
-    // The blocks stacked in the column: the title, the description, the note line, the bar.
+    const bool tagged = !w.tag_name.empty();
+    // The blocks stacked in the column: a subset's tag, the title, the description, the note line, the bar.
     auto stack_words = [&](double column, double top) {
         l.title = block(w.title, w.title2, title_px, column, m);
         l.desc = block(desc, "", desc_px, column, m);
         l.note = block(w.note, w.note2, small_px, column, m);
         double y = top;
+        if (tagged) {
+            l.tag = tag_of(w.tag_kind, w.tag_name, small_px, column, m);
+            l.tag.y = y;
+            y += l.tag.h + 6 * u;
+        }
         l.title.y = y;
         y += l.title.h;
         if (l.desc.h > 0) {
@@ -124,7 +165,8 @@ Layout lay_out(const Words& w, const Shape& s, const Measure& m) {
     if (!s.narrow && !s.thin) {
         const double frame = (16 + 64 + 18 + 28 + (w.pin ? 40 : 0)) * u;
         double col = std::max({widest({w.title, w.title2}, title_px, m), widest({w.note, w.note2}, small_px, m),
-                               widest({desc}, desc_px, m), (w.burst ? kColumnBurst : kColumnLeast) * u});
+                               widest({desc}, desc_px, m), (w.burst ? kColumnBurst : kColumnLeast) * u,
+                               tagged ? tag_of(w.tag_kind, w.tag_name, small_px, 0, m).w : 0.0});
         col = std::min(col, s.column_most * u);
         if (s.room > 0) col = std::min(col, s.room - frame);
         l.fits = col >= kColumnFloor * u - 1e-6;
@@ -141,6 +183,7 @@ Layout lay_out(const Words& w, const Shape& s, const Measure& m) {
         l.pic_y = 16 * u;
         l.text_x = l.pic_x + l.pic + 18 * u;
         l.text_w = col;
+        l.tag.x = l.text_x;
         l.corner = std::min(24 * u, l.h / 2);
         return l;
     }
@@ -181,6 +224,13 @@ Layout lay_out(const Words& w, const Shape& s, const Measure& m) {
         l.title.lines = two(w.title);
         l.title.lines2 = two(w.title2);
         l.title.y = l.pic_y + l.pic + 6 * u;
+        if (tagged) {
+            // The tag between the badge and the title, cut to the column.
+            l.tag = tag_of(w.tag_kind, w.tag_name, small_px, col, m);
+            l.tag.x = l.text_x + (col - l.tag.w) / 2;
+            l.tag.y = l.pic_y + l.pic + 4 * u;
+            l.title.y = l.tag.y + l.tag.h + 4 * u;
+        }
         l.title.h = l.title.line * (double)std::max(l.title.lines.size(), l.title.lines2.size());
         l.h = l.title.y + l.title.h + pad;
         l.corner = std::min(12 * u, width / 4);
@@ -201,6 +251,7 @@ Layout lay_out(const Words& w, const Shape& s, const Measure& m) {
     l.text_w = col;
     l.centred = true;
     const double content = stack_words(col, l.pic_y + l.pic + 8 * u);
+    l.tag.x = l.text_x + (col - l.tag.w) / 2;
     l.h = l.pic_y + l.pic + 8 * u + content + pad;
     l.corner = std::min(16 * u, width / 4);
     return l;
@@ -208,6 +259,7 @@ Layout lay_out(const Words& w, const Shape& s, const Measure& m) {
 
 bool whole(const Words& w, const Layout& l) {
     if (l.desc_dropped || l.thin) return false;
+    if (!w.tag_name.empty() && (l.tag.w <= 0 || l.tag.cut)) return false;
     // Every character of the words, in order, is in the lines (the spaces where lines broke aside).
     auto letters = [](const std::string& s) {
         std::string out;

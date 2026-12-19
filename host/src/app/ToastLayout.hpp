@@ -36,7 +36,24 @@ constexpr double kNarrowMost = 220, kNarrowLeast = 80;
 // no description (the whole toast shows again back on the stage).
 constexpr double kThinBadgeLeast = 28;
 
+// A subset's tag, as RetroAchievements marks one: a yellow chip, its kind on a lighter part ending in
+// a notch ("Bonus ▸"), then the subset's name. Sizes from the text size `px`; with `most` > 0 the
+// name is cut with "…" to keep the tag that wide, and when even that does not fit the kind is left
+// out (the name alone, cut).
+struct Tag {
+    std::string kind, name; // as drawn (the name possibly cut)
+    bool cut = false;       // the name or the kind was cut or left out
+    double w = 0, h = 0;    // the whole tag
+    double kind_w = 0;      // its lighter part, up to where the notch starts (0: no kind shown)
+    double notch = 0;       // the notch's depth
+    double pad = 0;         // the inner padding at each end
+    double px = 0;          // its text size
+    double x = 0, y = 0;    // in a toast: from its top left
+};
+Tag tag_of(const std::string& kind, const std::string& name, double px, double most, const Measure& m);
+
 struct Words {
+    std::string tag_kind, tag_name; // a subset's tag above the title ("": none)
     std::string title, title2;   // the first line; title2: a celebration's, crossfading in ("": none)
     std::string description;     // wrapped under the title ("": none)
     std::string note, note2;   // the note line (the game); note2: a celebration's ("": none)
@@ -73,6 +90,7 @@ struct Layout {
     double text_x = 0, text_w = 0;        // the words' column
     bool centred = false;                 // lines centred in the column (narrow form)
     Block title, desc, note;
+    Tag tag;                              // a subset's tag (w 0: none)
     double bar_y = -1, bar_h = 0;         // the bar (bar_y < 0: none)
     double corner = 0;                    // the corners' radius
 };

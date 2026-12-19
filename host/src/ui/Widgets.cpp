@@ -1177,6 +1177,50 @@ double two_line_h() { return std::max(px(88), line_height(24) + line_height(20) 
 
 namespace {
 
+// The UI font as the pure layouts measure text (physical px).
+app::toastlayout::Measure font_measure() {
+    app::toastlayout::Measure m;
+    m.width = [](const std::string& t, double size) { return glyphs(Unicode::FromUTF8(t)).region(size).w; };
+    m.line = [](double size) { return g_ui.font().height(size); };
+    return m;
+}
+
+} // namespace
+
+void draw_subset_tag(const app::toastlayout::Tag& tag, const Vec2& at, double alpha) {
+    if (tag.w <= 0 || alpha <= 0) return;
+    const Theme& t = T();
+    const RectF r{at.x + tag.x, at.y + tag.y, tag.w, tag.h};
+    const double rad = std::min(tag.h / 2, tag.px * 0.2);
+    const ColorF fill = with_alpha(t.subset_tag, alpha), ink = with_alpha(t.subset_tag_ink, alpha);
+    r.rounded(rad).draw(fill);
+    double x = r.x + tag.pad;
+    if (tag.kind_w > 0) {
+        // The kind on a lighter part, ending in a notch that points at the name (as the site's tag does).
+        const ColorF light = with_alpha(t.subset_tag.lerp(ColorF{1, 1, 1}, 0.5), alpha);
+        RoundRect{r.x, r.y, tag.kind_w, r.h, rad}.draw(light);
+        RectF{r.x + tag.kind_w - rad, r.y, rad, r.h}.draw(light);
+        Triangle{Vec2{r.x + tag.kind_w, r.y}, Vec2{r.x + tag.kind_w + tag.notch, r.center().y}, Vec2{r.x + tag.kind_w, r.y + r.h}}.draw(light);
+        glyphs(Unicode::FromUTF8(tag.kind)).draw(tag.px, Arg::leftCenter = Vec2{x, r.center().y}, ink);
+        x = r.x + tag.kind_w + tag.notch + 0.3 * tag.px;
+    }
+    glyphs(Unicode::FromUTF8(tag.name)).draw(tag.px, Arg::leftCenter = Vec2{x, r.center().y}, ink);
+}
+
+double subset_tag_width(const String& kind, const String& name, double size) {
+    return app::toastlayout::tag_of(kind.toUTF8(), name.toUTF8(), text_px(size), 0, font_measure()).w;
+}
+
+RectF subset_tag(const Vec2& left_center, const String& kind, const String& name, double size, double max_w, double alpha) {
+    app::toastlayout::Tag tag = app::toastlayout::tag_of(kind.toUTF8(), name.toUTF8(), text_px(size), max_w, font_measure());
+    tag.x = 0;
+    tag.y = 0;
+    draw_subset_tag(tag, Vec2{left_center.x, left_center.y - tag.h / 2}, alpha);
+    return RectF{left_center.x, left_center.y - tag.h / 2, tag.w, tag.h};
+}
+
+namespace {
+
 // The toast words' layout as the font measures them, kept for the frames that ask again (the same
 // words at the same form are laid out once).
 const app::toastlayout::Layout& laid_out(const app::toastlayout::Words& w) {
@@ -1191,7 +1235,7 @@ const app::toastlayout::Layout& laid_out(const app::toastlayout::Words& w) {
     sh.thin = g_toast_form.thin;
     if (g_toast_form.wide_column) sh.column_most = 1e6;
     std::string key;
-    for (const std::string* t : {&w.title, &w.title2, &w.description, &w.note, &w.note2}) key += *t + '\x1f';
+    for (const std::string* t : {&w.title, &w.title2, &w.description, &w.note, &w.note2, &w.tag_kind, &w.tag_name}) key += *t + '\x1f';
     char nums[160];
     snprintf(nums, sizeof nums, "%d%d%d|%.4f|%.4f|%.2f|%d%d%d|%.1f|%.2f", w.bar, w.pin, w.burst, sh.u, sh.display, sh.room, sh.narrow, sh.small_desc,
              sh.thin, sh.column_most, sh.terse ? 1.0 : 0.0);
@@ -1205,10 +1249,7 @@ const app::toastlayout::Layout& laid_out(const app::toastlayout::Words& w) {
     // Emptied at most once a frame, so a layout handed out this frame stays good until the next.
     if (kept.size() > 256 && frame != Scene::FrameCount()) kept.clear();
     frame = Scene::FrameCount();
-    tl::Measure m;
-    m.width = [](const std::string& t, double size) { return glyphs(Unicode::FromUTF8(t)).region(size).w; };
-    m.line = [](double size) { return g_ui.font().height(size); };
-    return kept[key] = tl::lay_out(w, sh, m);
+    return kept[key] = tl::lay_out(w, sh, font_measure());
 }
 
 app::toastlayout::Words words_of(const MomentToast& m) {
@@ -1216,6 +1257,8 @@ app::toastlayout::Words words_of(const MomentToast& m) {
     w.title = m.message.toUTF8();
     w.title2 = m.message2 == m.message ? std::string() : m.message2.toUTF8();
     w.description = m.description.toUTF8();
+    w.tag_kind = m.tag_kind.toUTF8();
+    w.tag_name = m.tag_name.toUTF8();
     w.note = m.detail.toUTF8();
     w.note2 = m.detail2.toUTF8();
     w.bar = m.to > 0;
@@ -1253,6 +1296,7 @@ RectF draw_laid(const app::toastlayout::Layout& l, double alpha, const Vec2& at,
             lines(b.lines2, b, px(6) * (1 - k), with_alpha(c, alpha * k));
         }
     };
+    draw_subset_tag(l.tag, r.pos, alpha);
     block(l.title, th.toast_ink);
     block(l.desc, l.narrow ? th.toast_muted : th.toast_ink); // narrow: the title stands apart in ink
     block(l.note, th.toast_muted);
