@@ -60,22 +60,40 @@ bool gen3_has_clock(const std::string& game_id);
 // What a save says about itself.
 struct SaveSummary {
     bool has_data = false; // the file holds a save (not empty, blank or never saved)
-    bool valid = false;    // it is a Gen 1, Gen 2 or Gen 3 save with good checksums
+    bool valid = false;    // its name and play time were read: a Gen 1 to 5 or Trading Card Game save with good checksums
     bool gen1 = false;     // valid, and of Red, Blue or Yellow
     bool gen3 = false;     // valid, and of a Game Boy Advance game: its species are read, its badges not
-    // A DS game's save (Diamond to White 2) whose Pokédex is whole: only info.owned is read. Its name
-    // and play time are not, so it is not `valid`.
+    // A DS game's save (Diamond to White 2) whose Pokédex is whole: info.owned is read. It is `valid`
+    // too when its trainer (name, play time, badges) is read.
     bool ds_dex = false;
+    // A save of the Trading Card Game: its name and play time are in `info`, its badges are not.
+    // `medals` and `cards` (the album: the cards ever owned) are read instead.
+    bool tcg = false;
+    int medals = 0, cards = 0;
+    // A save of a game the app has no reader for (Pinball, Mystery Dungeon, Ranger, Pokémon mini...):
+    // `has_data`, never `valid`, and nothing to check it against, so it is no unreadable save.
+    bool plain = false;
+    size_t bytes = 0; // the file's size
     gen1::Info info;
 };
 
-// Reads any save file (a backup, a set-aside copy) and what it says.
+// Reads a save file of a game with the save layout `layout` (games.json's key: "gen1",
+// "diamondpearl", "tcg", ...) and what it says. Only that layout's reader is used: a save of
+// another layout is never read as one of its own (a plain battery save may pass Gen 1's one-byte
+// checksum by chance), and a layout without a reader gives `has_data` alone.
+SaveSummary summarize_file(const fs::path& file, const std::string& layout);
+SaveSummary summarize_bytes(std::vector<uint8_t> data, const std::string& layout);
+// The same for a file whose game is not known at all: told from its bytes among the Game Boy, Game
+// Boy Advance and DS games' own layouts.
 SaveSummary summarize_file(const fs::path& file);
-// The same for bytes already read.
 SaveSummary summarize_bytes(std::vector<uint8_t> data);
 // The Trading Card Game's RAM as the game leaves it when it was started but never saved in: it
 // still offers only New Game (the summaries call it no save).
 bool tcg_never_saved(const std::vector<uint8_t>& sram);
+// What a Trading Card Game save says: the player's name, play time, medals and the cards of the
+// album, from the saved game, or from its backup copy when it is not whole (each checked by its byte sum). False, `out`
+// unchanged, when neither copy is whole or a value is one the game never writes.
+bool read_tcg(const std::vector<uint8_t>& sram, SaveSummary* out);
 // The clock file beside a session's working copy (<stem>.rtc), for carts with a clock.
 // In the library the clock is part of the save file itself.
 fs::path rtc_companion(const fs::path& save_file);
@@ -176,6 +194,20 @@ ImportCheck import_size(SaveFormat format, uintmax_t size, std::string* err);
 // Advance clock footer only for a game with a clock, and only when it can be read).
 ImportCheck import_form(SaveFormat format, const std::string& game_id, const std::string& file_name,
                         std::vector<uint8_t>* data, std::string* err);
+// A file imported into a Nintendo 64 game's own save (Stadium, Stadium 2, Snap, Puzzle League: each
+// keeps it in the cartridge's 128 KiB FlashRAM), told by its name and size, as the library keeps
+// it (the FlashRAM in its own byte order):
+//   - the core's .srm (kSrmSize: EEPROM, four Controller Paks, SRAM, FlashRAM), under any name: its FlashRAM.
+// Refused: WrongGame for a file with no FlashRAM in it (.eep, .sra, .mpk) or an .srm whose FlashRAM is
+// still erased; BadChecksum for a FlashRAM file alone (.fla, or any 128 KiB file), which emulators
+// write in different byte orders with nothing in it to tell which; WrongSize for any other size.
+ImportCheck n64_import_form(const std::string& file_name, std::vector<uint8_t>* data, std::string* err);
+// The same check from the name and size alone, before the file is read (Ok: read it).
+ImportCheck n64_import_size(const std::string& file_name, uintmax_t size, std::string* err);
+// A Nintendo 64 game's own save as it is exported: the core's .srm, which the game runtime and
+// other Mupen64Plus builds load as it is.
+bool n64_export_form(const fs::path& file, std::vector<uint8_t>* data, std::string* err);
+
 // A memory card file of one of `disc_ids` ("GC6E01"), checked whole.
 ImportCheck gci_import_check(const std::vector<uint8_t>& gci, const std::vector<std::string>& disc_ids, std::string* err);
 
@@ -184,7 +216,8 @@ ImportCheck gci_import_check(const std::vector<uint8_t>& gci, const std::vector<
 ImportCheck restore_check(SaveFormat format, const fs::path& backup, std::vector<uint8_t>* data, std::string* err);
 // A backup from before the clock was part of the save: the cartridge keeps the clock of `current`.
 void keep_current_clock(SaveFormat format, const std::vector<uint8_t>& current, std::vector<uint8_t>* data);
-// The library's save as it is exported: a Game Boy Advance save as the plain flash.
+// The library's save as it is exported: a Game Boy Advance save as the plain flash, a Nintendo 64
+// game's own save as the core's .srm (n64_export_form).
 bool export_form(SaveFormat format, const fs::path& file, std::vector<uint8_t>* data, std::string* err);
 // Two versions of one save that differ in their clock alone (Gen 2 block or Gen 3 footer).
 // `newer_has_clock` tells whether `newer` carries a clock at all.

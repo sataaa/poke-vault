@@ -10,8 +10,8 @@
 
 namespace pv::app::savespage {
 
-// The games with saves on the page: cartridges (Game Boy, Game Boy Advance, Pokémon mini) and
-// GameCube discs (their memory card file), in shelf order; Stadium keeps its save to itself.
+// The games with saves on the page: cartridges (Game Boy, Game Boy Advance, Pokémon mini, DS, and
+// the Nintendo 64 games with their one save) and GameCube discs (their memory card file), in shelf order.
 std::vector<int> listed(const std::vector<InstalledGame>& games, const std::vector<ConsoleInfo>& consoles);
 // The chips: All, then each console with a listed game, in shelf order. None with one console.
 std::vector<Shelf> chips(const std::vector<InstalledGame>& games, const std::vector<int>& listed);

@@ -31,8 +31,9 @@ public:
 
     // A save of the library, by id (an empty summary for an unknown id or a missing file).
     const SaveSummary& save(const SaveLibrary& library, const std::string& save_id);
-    // Any save file (a backup, a set-aside copy), by path.
-    const SaveSummary& file(const SaveLibrary& library, const std::filesystem::path& path);
+    // Any save file (a backup, a set-aside copy), by path, read by the save layout of its game
+    // (layout_of_game, or a record's own; empty: told from its bytes).
+    const SaveSummary& file(const SaveLibrary& library, const std::filesystem::path& path, const std::string& layout);
     // A GameCube save's memory card file, by save id (nullopt: none readable) or by path.
     const std::optional<dolphin::GciInfo>& gci(const SaveLibrary& library, const std::string& save_id);
     const Gci& gci_file(const SaveLibrary& library, const std::filesystem::path& path);
@@ -74,6 +75,7 @@ private:
         bool unsure = false;
         std::filesystem::file_time_type due{};
         std::optional<SaveSummary> summary;
+        std::string summary_layout; // the layout `summary` was read by
         std::optional<Gci> gci;
         std::optional<std::optional<dolphin::GciInfo>> gci_of_save;
     };
@@ -82,6 +84,7 @@ private:
     Entry& entry(const SaveLibrary& library, const std::filesystem::path& path);
     struct Id {
         std::filesystem::path path;
+        std::string layout;
         uint64_t revision = 0;
         bool known = false;
     };

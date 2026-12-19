@@ -852,7 +852,17 @@ std::string info_value(const std::string& text, const std::string& key) {
 
 SaveSummary SaveLibrary::summarize(const std::string& save_id) const {
     const fs::path p = canonical_path(save_id);
-    return p.empty() ? SaveSummary() : summarize_file(p);
+    if (p.empty()) return SaveSummary();
+    const std::string layout = layout_of_save(save_id);
+    return layout.empty() ? summarize_file(p) : summarize_file(p, layout);
+}
+
+std::string SaveLibrary::layout_of_save(const std::string& save_id) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_saves.find(save_id);
+    if (it == m_saves.end()) return std::string();
+    const std::string now = layout_of_game(it->second.game_id);
+    return now.empty() ? it->second.layout : now;
 }
 
 std::vector<SaveRecord> SaveLibrary::saves_for_game(const std::string& game_id) const {
@@ -999,6 +1009,11 @@ SaveEdit SaveLibrary::import_save(const std::string& game_id, const fs::path& fi
     }
     // Checked before reading: a wrong file may be huge.
     const SaveFormat format = format_for_game(game_id);
+    if (format == SaveFormat::Stadium) {
+        const SaveEdit r = import_own_save(game_id, file, {}, err);
+        if (r == SaveEdit::Ok && new_id) *new_id = cartridge_save(game_id);
+        return r;
+    }
     if (import_size(format, size, err) != ImportCheck::Ok) return SaveEdit::WrongSize;
     bool ok = false;
     std::vector<uint8_t> data = platform::read_bytes(file, &ok);
@@ -1020,8 +1035,9 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
                                       std::string* err, fs::path* backup) {
     if (backup) backup->clear();
     if (refuse_missing_game(game_id, err)) return SaveEdit::WrongGame;
-    if (format_for_game(game_id) != SaveFormat::GameCube) {
-        if (err) *err = game_id + " has no memory card file";
+    const SaveFormat format = format_for_game(game_id);
+    if (format != SaveFormat::GameCube && format != SaveFormat::Stadium) {
+        if (err) *err = game_id + " has no save of its own";
         return SaveEdit::WrongGame;
     }
     std::error_code ec;
@@ -1034,19 +1050,33 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
+    const std::string name = path_utf8(file.filename());
+    auto edit = [](ImportCheck c) {
+        return c == ImportCheck::WrongGame ? SaveEdit::WrongGame : c == ImportCheck::BadChecksum ? SaveEdit::BadChecksum : SaveEdit::WrongSize;
+    };
     // Checked before reading: a wrong file may be huge.
-    if (!gci_size_ok((size_t)size)) {
+    if (format == SaveFormat::GameCube && !gci_size_ok((size_t)size)) {
         if (err) *err = std::to_string(size) + " bytes: no GameCube memory card file";
         return SaveEdit::WrongSize;
     }
+    if (format == SaveFormat::Stadium) {
+        if (const ImportCheck c = n64_import_size(name, size, err); c != ImportCheck::Ok) return edit(c);
+    }
     bool ok = false;
-    const std::vector<uint8_t> data = platform::read_bytes(file, &ok);
+    std::vector<uint8_t> data = platform::read_bytes(file, &ok);
     if (!ok) {
         if (err) *err = "cannot read " + path_utf8(file);
         return SaveEdit::Unreadable;
     }
-    if (const ImportCheck c = gci_import_check(data, disc_ids, err); c != ImportCheck::Ok)
-        return c == ImportCheck::WrongGame ? SaveEdit::WrongGame : SaveEdit::WrongSize;
+    const ImportCheck c = format == SaveFormat::GameCube ? gci_import_check(data, disc_ids, err) : n64_import_form(name, &data, err);
+    if (c != ImportCheck::Ok) return edit(c);
+    return replace_own_save(game_id, data, file, err, backup);
+}
+
+SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::vector<uint8_t>& data, const fs::path& file,
+                                       std::string* err, fs::path* backup) {
+    std::error_code ec;
+    bool ok = false;
     std::lock_guard<std::mutex> lock(m_mutex);
     auto cart = m_cartridges.find(game_id);
     if (cart == m_cartridges.end()) {
@@ -1061,7 +1091,7 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
     // The bytes it had become its newest backup first, so the import can be undone from Backups.
     std::vector<uint8_t> old;
     bool had = false;
-    fs::path made_backup;
+    fs::path made_backup, newest_backup;
     if (fs::is_regular_file(p, ec)) {
         old = platform::read_bytes(p, &ok);
         if (!ok) {
@@ -1070,9 +1100,10 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
         }
         had = true;
         if (!old.empty()) {
-            if (!backup_bytes_locked(save_id, old, err)) return SaveEdit::WriteFailed;
+            // Only a backup made here is taken away again: the newest one may hold these bytes already.
+            if (!backup_bytes_locked(save_id, old, err, &made_backup)) return SaveEdit::WriteFailed;
             const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
-            if (!have.empty()) made_backup = have.back().path;
+            if (!have.empty()) newest_backup = have.back().path;
         }
     }
     if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
@@ -1085,13 +1116,13 @@ SaveEdit SaveLibrary::import_own_save(const std::string& game_id, const fs::path
         if (had) platform::write_file_atomic(p, old.data(), old.size(), &undo);
         else fs::remove(p, ec);
         if (!made_backup.empty()) fs::remove(made_backup, ec);
-        PV_LOG("import of a memory card file into %s undone: the library could not be written (%s)", game_id.c_str(),
+        PV_LOG("import of a save into %s undone: the library could not be written (%s)", game_id.c_str(),
                err ? err->c_str() : "");
         return SaveEdit::WriteFailed;
     }
-    if (backup) *backup = made_backup;
+    if (backup) *backup = newest_backup;
     touch();
-    PV_LOG("memory card file of %s imported from %s (%zu bytes)", game_id.c_str(), path_utf8(file).c_str(), data.size());
+    PV_LOG("own save of %s imported from %s (%zu bytes kept)", game_id.c_str(), path_utf8(file).c_str(), data.size());
     return SaveEdit::Ok;
 }
 
@@ -1224,7 +1255,9 @@ bool SaveLibrary::swap_undoable(const std::string& game_id, const std::string& n
 // backups
 // ---------------------------------------------------------------------------
 
-bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err) {
+bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
+                                      fs::path* created) {
+    if (created) created->clear();
     const fs::path dir = backups_dir_locked(save_id);
     std::vector<BackupFile> have = scan_backups(dir);
     if (!have.empty()) {
@@ -1242,6 +1275,7 @@ bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vec
     if (!have.empty() && !(have.back().name < name)) name = BackupName{have.back().name.stamp, have.back().name.k + 1};
     const fs::path target = dir / path_from_utf8(backup_file_name(name));
     if (!platform::write_file_atomic(target, data.data(), data.size(), err)) return false;
+    if (created) *created = target;
     have.push_back(BackupFile{name, target});
     std::error_code ec;
     while ((int)have.size() > kBackupsKept) {

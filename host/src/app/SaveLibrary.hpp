@@ -151,6 +151,9 @@ public:
     bool has_save_data(const std::string& save_id) const;
     // Reads the canonical save and what it says (name, badges, play time).
     SaveSummary summarize(const std::string& save_id) const;
+    // The save layout a save is read by: its game's, or the one its record kept when the catalogue
+    // no longer has the game (empty: neither is known).
+    std::string layout_of_save(const std::string& save_id) const;
     // Changes every time a save file, a record or a cartridge changes, so the
     // UI knows when to read the saves again.
     uint64_t revision() const { return m_revision.load(); }
@@ -175,12 +178,15 @@ public:
     // the clock block emulators append (44 or 48 bytes, stored as 48); for Gen 3
     // 128 KiB, or 128 KiB and mGBA's 16-byte clock footer (kept for Ruby,
     // Sapphire and Emerald, dropped for FireRed and LeafGreen). Nothing is
-    // created when it is refused.
+    // created when it is refused. A Nintendo 64 game has one save of its own: the file replaces it,
+    // as import_own_save does, and `new_id` is that save.
     SaveEdit import_save(const std::string& game_id, const fs::path& file, std::string* new_id, std::string* err);
-    // A GameCube game's memory card file (.gci) replaces the game's own save: it must be a whole
+    // A file replaces a game's own save. A GameCube game's memory card file (.gci) must be a whole
     // file (its block count matches its length) whose game code and maker are those of one of
-    // `disc_ids` ("GC6E01"). Refused while the save is in use. The bytes it had become its newest
-    // backup first (`backup`: that file, empty when it had none). Nothing changes when it is refused.
+    // `disc_ids` ("GC6E01"). A Nintendo 64 game's must be the core's .srm or a FlashRAM file
+    // (n64_import_form: WrongSize, WrongGame or BadChecksum with the reason otherwise; `disc_ids`
+    // unused). Refused while the save is in use. The bytes it had become its newest backup first
+    // (`backup`: that file, empty when it had none). Nothing changes when it is refused.
     SaveEdit import_own_save(const std::string& game_id, const fs::path& file, const std::vector<std::string>& disc_ids,
                              std::string* err, fs::path* backup = nullptr);
     // Writes the canonical bytes to `dest`. Allowed while the save is in use. A Gen 3 save is
@@ -300,7 +306,13 @@ private:
     WorkingCopy working_copy(const SaveRecord& r, const fs::path& working, CopyPurpose purpose, bool pak_port) const;
     std::string next_id_locked(const std::string& game_id) const;
     bool in_cartridge_locked(const std::string& save_id) const;
-    bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err);
+    // The import of `data` (checked) as the game's own save, its bytes before kept as a backup.
+    SaveEdit replace_own_save(const std::string& game_id, const std::vector<uint8_t>& data, const fs::path& file,
+                              std::string* err, fs::path* backup);
+    // `created`, when given: the backup file this call wrote, or empty when `data` was the newest one
+    // already (or only its clock changed), so an undo takes away only a file it made.
+    bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
+                             fs::path* created = nullptr);
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,
                              std::string* err, bool linked = false);

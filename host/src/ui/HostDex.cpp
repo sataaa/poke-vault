@@ -764,8 +764,8 @@ void HostApp::draw_dex_card(const RectF& device, bool live) {
         if (s.unsaved) unsaved_ring(Vec2{lx + px(22), y}, px(6.5), game_color(s.game_id));
         else game_dot(Vec2{lx + px(22), y}, px(7), s.game_id);
         const app::SaveSummary sum = summary(s.save_id);
-        // A DS save is read for its Pokédex only: its game names it (it has no name or play time read).
-        String line = sum.ds_dex ? dex_game_name(s.game_id) : dex_game_name(s.game_id) + U" · " + save_name(sum);
+        // A DS save whose trainer could not be read is named by its game alone.
+        String line = sum.ds_dex && !sum.valid ? dex_game_name(s.game_id) : dex_game_name(s.game_id) + U" · " + save_name(sum);
         if (sum.valid) line += U" · " + save_meta(sum, false);
         if (s.unsaved) line += U" · " + tr(Str::DexUnsaved);
         text_fit(line, 19, 14, Vec2{lx + px(42), y}, lw - px(54), t.ink);

@@ -50,7 +50,7 @@ inline void test_catalogue() {
     struct Want {
         const char *id, *system, *console, *core, *save, *md5;
     } wants[] = {
-        {"poketcg", "gb", "gbc", "gambatte", "battery", "219b2cc64e5a052003015d4bd4c622cd"},
+        {"poketcg", "gb", "gbc", "gambatte", "tcg", "219b2cc64e5a052003015d4bd4c622cd"},
         {"poketcg2", "gb", "gbc", "gambatte", "battery", "b881fe7a48a4d6deb2e41ffd930712fd"},
         {"pokepinball", "gb", "gbc", "gambatte", "battery", "fbe20570c2e52c937a9395024069ba3c"},
         {"pokepuzzlechallenge", "gb", "gbc", "gambatte", "battery", "f9ec4cc3c9df3887dc731ccf53663ffb"},

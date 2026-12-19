@@ -487,6 +487,90 @@ inline void test_import_table() {
     CHECK(lib.import_own_save("pokered", dir / "card.gci", discs, &err) == app::SaveEdit::WrongGame);
 }
 
+// A Nintendo 64 game's own save from a file: the core's .srm replaces it (the one before kept in
+// Backups) and goes out as the .srm again; a file with no FlashRAM in it, a FlashRAM file alone (its
+// byte order differs between emulators), or one of another size is refused with nothing changed.
+inline void test_n64_import() {
+    const app::DataPaths paths{fresh_dir("formats-n64-import")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokestadium"), fake_game("pokesnap"), fake_game("pokered")});
+    const fs::path dir = paths.root / "in";
+    fs::create_directories(dir);
+    const std::vector<uint8_t> flash = pattern(n64::kFlashSize, 9); // the library's form
+    const std::vector<uint8_t> srm = n64::srm_from_flash(flash);
+    const std::vector<uint8_t> cart(srm.begin() + n64::kFlashOffset, srm.end()); // the FlashRAM as the cartridge holds it
+    const std::string own = lib.cartridge_save("pokestadium");
+    CHECK(!own.empty());
+
+    write_bytes(dir / "Pokemon Stadium (USA).srm", srm);
+    CHECK(lib.import_save("pokestadium", dir / "Pokemon Stadium (USA).srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(id == own && platform::read_bytes(lib.canonical_path(own)) == flash);
+    CHECK(lib.record(own)->imported_from == "Pokemon Stadium (USA).srm");
+    // Out as the .srm, which goes back in unchanged.
+    CHECK(lib.export_save(own, dir / "out.srm", &err) == app::SaveEdit::Ok && platform::read_bytes(dir / "out.srm") == srm);
+    CHECK(lib.import_save("pokestadium", dir / "out.srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash);
+
+    // Another game, in any case of the name; the one before is a backup.
+    const std::vector<uint8_t> flash2 = pattern(n64::kFlashSize, 4);
+    const std::vector<uint8_t> srm2 = n64::srm_from_flash(flash2);
+    write_bytes(dir / "snap.SRM", srm2);
+    fs::path backup;
+    CHECK(lib.import_own_save("pokesnap", dir / "snap.SRM", {}, &err, &backup) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(lib.cartridge_save("pokesnap"))) == flash2 && backup.empty());
+    write_bytes(dir / "snap2.srm", srm);
+    CHECK(lib.import_own_save("pokesnap", dir / "snap2.srm", {}, &err, &backup) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(lib.cartridge_save("pokesnap"))) == flash);
+    CHECK(!backup.empty() && platform::read_bytes(backup) == flash2);
+    // Data beside the FlashRAM in an .srm, which the game never writes: only the FlashRAM is kept.
+    std::vector<uint8_t> busy = srm2;
+    busy[0x10] = 0x12;
+    write_bytes(dir / "busy.srm", busy);
+    CHECK(lib.import_save("pokesnap", dir / "busy.srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(lib.cartridge_save("pokesnap"))) == flash2);
+
+    // Refused, the save as it was.
+    struct Refused {
+        std::string name;
+        std::vector<uint8_t> bytes;
+        app::SaveEdit want;
+    };
+    std::vector<uint8_t> outside = n64::srm_from_flash({});
+    outside[0x20] = 0x42; // saved in EEPROM only
+    const std::vector<Refused> refused = {
+        {"game.eep", std::vector<uint8_t>(0x800, 0x11), app::SaveEdit::WrongGame},
+        {"game.sra", std::vector<uint8_t>(0x8000, 0x11), app::SaveEdit::WrongGame},
+        {"game.mpk", std::vector<uint8_t>(0x8000, 0x11), app::SaveEdit::WrongGame},
+        {"erased.srm", n64::srm_from_flash({}), app::SaveEdit::WrongGame},
+        {"outside.srm", outside, app::SaveEdit::WrongGame},
+        {"cart.fla", cart, app::SaveEdit::BadChecksum},
+        {"CART.FLA", cart, app::SaveEdit::BadChecksum},
+        {"short.fla", std::vector<uint8_t>(0x10000, 1), app::SaveEdit::BadChecksum},
+        {"flash.sav", flash2, app::SaveEdit::BadChecksum},
+        {"flash.bin", cart, app::SaveEdit::BadChecksum},
+        {"short.srm", std::vector<uint8_t>(srm.begin(), srm.end() - 4), app::SaveEdit::WrongSize},
+        {"odd.sav", std::vector<uint8_t>(0x8000, 1), app::SaveEdit::WrongSize},
+    };
+    for (const Refused& r : refused) {
+        write_bytes(dir / r.name, r.bytes);
+        CHECK_MSG(lib.import_save("pokestadium", dir / r.name, &id, &err) == r.want, r.name + ": " + err);
+        CHECK_MSG(!err.empty(), r.name);
+        CHECK_MSG(platform::read_bytes(lib.canonical_path(own)) == flash, r.name);
+    }
+    // Another name for the core's save is the core's save.
+    write_bytes(dir / "copy.sav", srm2);
+    CHECK(lib.import_save("pokestadium", dir / "copy.sav", &id, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash2);
+    // While the game runs, nothing changes.
+    CHECK(lib.acquire(own, "s-1", paths.root / "w.srm"));
+    CHECK(lib.import_save("pokestadium", dir / "Pokemon Stadium (USA).srm", &id, &err) == app::SaveEdit::Locked);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash2);
+    // A Game Boy game takes no .srm of a Nintendo 64 game.
+    CHECK(lib.import_save("pokered", dir / "Pokemon Stadium (USA).srm", &id, &err) == app::SaveEdit::WrongSize);
+}
+
 // A set-aside copy kept as a new save: a Game Boy Advance one only whole, with the clock of now;
 // any other with the clock set aside beside it.
 inline void test_set_aside_table() {
@@ -571,6 +655,249 @@ inline void test_quarantine_table() {
         CHECK_MSG(!got.empty() && platform::read_bytes(got) == a.kept, what + ": bytes");
         CHECK_MSG(bytes_or_none(lib.canonical_path(id)) == a.before, what + ": the library's save");
     }
+}
+
+// A Trading Card Game save, made up: its signature, a player's name, the card collection and the
+// saved game in the first bank, sealed by its byte sum, and its backup copy in the third.
+inline std::vector<uint8_t> tcg_save(int medals, int hours, int minutes, int owned_cards) {
+    std::vector<uint8_t> ram(0x8000, 0);
+    ram[0] = 0x04, ram[1] = 0x21, ram[2] = 0x05;
+    const uint8_t name[] = {0x03, 0x3C, 0x03, 0x64, 0x03, 0x8E, 0x03, 0x6C, 0x62}; // "Mark2"
+    std::copy(std::begin(name), std::end(name), ram.begin() + 0x10);
+    for (size_t bank : {(size_t)0, (size_t)0x4000}) {
+        for (size_t id = 0; id < 0x100; id++) ram[bank + 0x100 + id] = id >= 1 && (int)id <= owned_cards ? (uint8_t)(id % 3) : 0x80;
+        uint8_t* b = &ram[bank + 0x1800];
+        b[0] = 0x08, b[1] = 0x00, b[2] = 0xB3, b[3] = 0x00;
+        b[8] = (uint8_t)medals, b[9] = 4, b[10] = 30, b[11] = 15, b[12] = (uint8_t)minutes, b[13] = (uint8_t)hours, b[14] = (uint8_t)(hours >> 8);
+        for (size_t i = 15; i < 0xB3 + 8; i++) b[i] = (uint8_t)(i * 5);
+        uint16_t sum = 0;
+        for (size_t i = 0; i < 0xB3; i++) sum = (uint16_t)(sum + b[8 + i]);
+        b[4] = (uint8_t)sum, b[5] = (uint8_t)(sum >> 8);
+    }
+    return ram;
+}
+
+inline void test_tcg_read() {
+    auto ram = tcg_save(5, 300, 7, 200);
+    app::SaveSummary s;
+    CHECK(app::read_tcg(ram, &s));
+    CHECK(s.tcg && s.medals == 5 && s.cards == 200 && s.info.hours == 300 && s.info.minutes == 7 && s.info.seconds == 15);
+    CHECK(s.info.name == "Mark2");
+    const app::SaveSummary sum = app::summarize_bytes(ram, "tcg");
+    CHECK(sum.has_data && sum.valid && sum.tcg && sum.info.name == "Mark2" && sum.cards == 200 && !sum.gen1);
+    // The first copy damaged: the backup copy is read, with its own card collection.
+    ram[0x1800 + 0x40] ^= 1;
+    ram[0x4100 + 201] = 1;
+    CHECK(app::read_tcg(ram, &s) && s.cards == 201);
+    // Both damaged: a save that cannot be read; a value the game never writes is none read either.
+    ram[0x5800 + 0x40] ^= 1;
+    app::SaveSummary none;
+    CHECK(!app::read_tcg(ram, &none) && !none.tcg);
+    const app::SaveSummary broken = app::summarize_bytes(ram, "tcg");
+    CHECK(broken.has_data && !broken.valid);
+    CHECK(!app::read_tcg(tcg_save(9, 1, 2, 3), &none));
+    CHECK(!app::read_tcg(tcg_save(1, 1, 60, 3), &none));
+    // The clock stops at 999 hours: more is none read.
+    CHECK(app::read_tcg(tcg_save(1, 999, 59, 3), &s) && s.info.hours == 999);
+    CHECK(!app::read_tcg(tcg_save(1, 1000, 0, 3), &none));
+    // Read from the backup copy, the name (kept once, in the first bank) is shown only when whole.
+    ram = tcg_save(5, 300, 7, 200);
+    ram[0x1800 + 0x40] ^= 1;
+    CHECK(app::read_tcg(ram, &s) && s.info.name == "Mark2" && s.info.hours == 300);
+    ram[0x13] = 0x07; // a letter code outside the game's table
+    s = app::SaveSummary{};
+    CHECK(app::read_tcg(ram, &s) && s.info.name.empty() && s.info.hours == 300 && s.medals == 5);
+    ram[0x10] = 0x00; // no name at all
+    s = app::SaveSummary{};
+    CHECK(app::read_tcg(ram, &s) && s.info.name.empty());
+    // The first copy whole, the same odd byte is shown as "?", as the game's own copy is read.
+    ram = tcg_save(5, 300, 7, 200);
+    ram[0x13] = 0x07;
+    CHECK(app::read_tcg(ram, &s) && s.info.name == "M?rk2");
+    // A character outside the game's table is "?"; a name stops at 00.
+    ram = tcg_save(0, 0, 1, 0);
+    ram[0x10] = 0x03, ram[0x11] = 0x30, ram[0x12] = 0x07, ram[0x13] = 0x70, ram[0x14] = 0x60, ram[0x15] = 0x00, ram[0x16] = 0x03;
+    CHECK(app::read_tcg(ram, &s) && s.info.name == "A? 0");
+    // Not its signature or size: not read.
+    ram[1] = 0x22;
+    CHECK(!app::read_tcg(ram, &none));
+    CHECK(!app::read_tcg(std::vector<uint8_t>(0x2000, 0), &none));
+    // Started but never saved: no save, by this layout as by any.
+    std::vector<uint8_t> fresh(0x8000, 0);
+    fresh[0] = 0x04, fresh[1] = 0x21, fresh[2] = 0x05, fresh[0x100] = 0x80;
+    CHECK(!app::summarize_bytes(fresh, "tcg").has_data);
+    // The second game's saves are not read as the first's.
+    const app::SaveSummary two = app::summarize_bytes(tcg_save(5, 300, 7, 200), "battery");
+    CHECK(two.has_data && !two.valid && !two.tcg);
+}
+
+// The core's .srm against fixed bytes, not against the code's own conversion: EEPROM (0x800), four
+// Controller Paks (0x8000 each), SRAM (0x8000), then the FlashRAM (0x20000), 296,960 bytes. The
+// library keeps the FlashRAM with each 32-bit word's bytes reversed, as real saves show: the core's
+// 7F 01 45 4B at 0x815C of a Stadium FlashRAM is 4B 45 01 7F in the library's copy of the same save.
+inline void test_n64_byte_order() {
+    CHECK(n64::kSrmSize == 296960 && n64::kFlashSize == 0x20000);
+    CHECK(n64::kFlashOffset == 0x800 + 4 * 0x8000 + 0x8000 && n64::kFlashOffset == 0x28800);
+    std::vector<uint8_t> srm(296960, 0x00);
+    std::fill(srm.begin() + 0x28800, srm.end(), 0xFF);
+    const uint8_t first[] = {0x01, 0x02, 0x03, 0x04}, last[] = {0xA1, 0xB2, 0xC3, 0xD4}, mid[] = {0x7F, 0x01, 0x45, 0x4B};
+    std::copy(std::begin(first), std::end(first), srm.begin() + 0x28800);
+    std::copy(std::begin(mid), std::end(mid), srm.begin() + 0x28800 + 0x815C);
+    std::copy(std::begin(last), std::end(last), srm.end() - 4);
+    std::vector<uint8_t> flash;
+    CHECK(n64::flash_from_srm(srm, &flash) && flash.size() == 0x20000);
+    CHECK(flash[0] == 0x04 && flash[1] == 0x03 && flash[2] == 0x02 && flash[3] == 0x01 && flash[4] == 0xFF);
+    CHECK(flash[0x815C] == 0x4B && flash[0x815D] == 0x45 && flash[0x815E] == 0x01 && flash[0x815F] == 0x7F);
+    CHECK(flash[0x1FFFC] == 0xD4 && flash[0x1FFFD] == 0xC3 && flash[0x1FFFE] == 0xB2 && flash[0x1FFFF] == 0xA1);
+    // The import takes that form, and the export puts the bytes back where the core has them.
+    std::string err;
+    std::vector<uint8_t> in = srm;
+    CHECK(app::n64_import_form("Pokemon Stadium (USA).srm", &in, &err) == app::ImportCheck::Ok && in == flash);
+    const std::vector<uint8_t> out = n64::srm_from_flash(flash);
+    CHECK(out.size() == 296960 && std::equal(std::begin(first), std::end(first), out.begin() + 0x28800));
+    CHECK(std::equal(std::begin(last), std::end(last), out.end() - 4));
+}
+
+// An import undone (the library cannot be written) takes away only a backup it made: when the save
+// it replaced was the newest backup already, that backup stays.
+inline void test_own_import_undo_keeps_backup() {
+    const app::DataPaths paths{fresh_dir("formats-own-undo")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokestadium")});
+    const std::string own = lib.cartridge_save("pokestadium");
+    const fs::path dir = paths.root / "in";
+    fs::create_directories(dir);
+    const std::vector<uint8_t> flash1 = pattern(n64::kFlashSize, 1), flash2 = pattern(n64::kFlashSize, 2);
+    write_bytes(dir / "one.srm", n64::srm_from_flash(flash1));
+    write_bytes(dir / "two.srm", n64::srm_from_flash(flash2));
+    CHECK(lib.import_save("pokestadium", dir / "one.srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(lib.backup_before_session(own, &err) && lib.list_backups(own).size() == 1); // the save is the newest backup
+    fs::path tmp = paths.library();
+    tmp += ".tmp";
+    fs::create_directories(tmp); // library.json's temporary name taken by a folder: it cannot be written
+    fs::path backup;
+    CHECK(lib.import_own_save("pokestadium", dir / "two.srm", {}, &err, &backup) == app::SaveEdit::WriteFailed);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash1);
+    auto kept = lib.list_backups(own);
+    CHECK(kept.size() == 1 && platform::read_bytes(kept.back().path) == flash1);
+    // A backup made by the import is taken away again.
+    fs::remove_all(tmp);
+    CHECK(lib.import_own_save("pokestadium", dir / "two.srm", {}, &err, &backup) == app::SaveEdit::Ok);
+    fs::create_directories(tmp);
+    CHECK(lib.import_own_save("pokestadium", dir / "one.srm", {}, &err, &backup) == app::SaveEdit::WriteFailed);
+    kept = lib.list_backups(own);
+    CHECK(kept.size() == 1 && platform::read_bytes(kept.back().path) == flash1);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash2);
+    fs::remove_all(tmp);
+}
+
+// Each Game Boy Color and Game Boy Advance layout reads a save of its own: trainer, play time and,
+// on the Game Boy Color, badges.
+inline void test_summary_by_layout_reads() {
+    for (bool crystal : {false, true}) {
+        const std::vector<uint8_t> gold = make_gen2(crystal);
+        const char* own = crystal ? "crystal" : "goldsilver";
+        const app::SaveSummary s = app::summarize_bytes(gold, own);
+        CHECK_MSG(s.has_data && s.valid && !s.gen1 && !s.gen3 && !s.plain && s.info.name == "GOLD" && s.info.badges == 11 &&
+                      s.info.hours == 258 && s.info.minutes == 7 && s.info.seconds == 9,
+                  own);
+        CHECK_MSG(!app::summarize_bytes(gold, crystal ? "goldsilver" : "crystal").valid, own);
+        CHECK_MSG(!app::summarize_bytes(gold, "gen1").valid, own);
+    }
+    const std::pair<gen3::Layout, const char*> kinds[] = {{gen3::Layout::RubySapphire, "rubysapphire"},
+                                                          {gen3::Layout::Emerald, "emerald"},
+                                                          {gen3::Layout::FireRedLeafGreen, "fireredleafgreen"}};
+    for (const auto& [l, key] : kinds) {
+        const std::vector<uint8_t> f = gen3_tests::make_flash(l, "MAY", 12, 34, 56);
+        const app::SaveSummary s = app::summarize_bytes(f, key);
+        CHECK_MSG(s.has_data && s.valid && s.gen3 && !s.gen1 && !s.plain && s.info.name == "MAY" && s.info.hours == 12 &&
+                      s.info.minutes == 34 && s.info.seconds == 56,
+                  key);
+        for (const auto& [other, other_key] : kinds)
+            if (other != l) CHECK_MSG(!app::summarize_bytes(f, other_key).valid, std::string(key) + " as " + other_key);
+        CHECK_MSG(!app::summarize_bytes(f, "goldsilver").valid, key);
+    }
+}
+
+// A save is read by its game's layout, never told from its bytes: a plain 32 KiB battery save that
+// passes Gen 1's checksum shows no trainer; a Gen 2 save is no Red save.
+inline void test_summary_by_layout() {
+    const std::vector<uint8_t> red = make_sram(kRed, 0x03, 4, 5, 6);
+    CHECK(app::summarize_bytes(red).valid); // told from its bytes, as for a game not known
+    const app::SaveSummary as_red = app::summarize_bytes(red, "gen1");
+    CHECK(as_red.valid && as_red.gen1 && as_red.info.name == "RED" && as_red.info.badges == 2);
+    for (const char* layout : {"battery", "tcg", "stadium", "n64flash", "gamecube", "diamondpearl", "goldsilver", "crystal", "emerald"}) {
+        const app::SaveSummary s = app::summarize_bytes(red, layout);
+        CHECK_MSG(s.has_data && !s.valid && !s.gen1 && !s.gen3 && s.info.name.empty() && s.info.badges == 0, layout);
+        // A layout with no reader holds a plain save of its size; one with a reader that fails it is unreadable.
+        const bool no_reader = std::string(layout) == "battery" || std::string(layout) == "stadium" ||
+                               std::string(layout) == "n64flash" || std::string(layout) == "gamecube";
+        CHECK_MSG(s.plain == no_reader && (!no_reader || s.bytes == red.size()), layout);
+    }
+    CHECK(!as_red.plain && !app::summarize_bytes(red).plain);
+    CHECK(!app::summarize_bytes(std::vector<uint8_t>(0x8000, 0xFF), "battery").plain);
+    // Blank bytes are no save, whatever the layout.
+    for (const char* layout : {"battery", "gen1", "n64flash", "blackwhite"}) {
+        CHECK_MSG(!app::summarize_bytes(std::vector<uint8_t>(0x8000, 0xFF), layout).has_data, layout);
+        CHECK_MSG(!app::summarize_bytes(std::vector<uint8_t>(0x2000, 0x00), layout).has_data, layout);
+    }
+    CHECK(app::summarize_bytes(std::vector<uint8_t>{1, 2, 3}, "battery").has_data);
+    // The library reads a save by its game's layout.
+    const fs::path d = fresh_dir("summary_by_layout");
+    app::DataPaths paths(d);
+    app::SaveLibrary lib(paths);
+    std::string err;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokepinballrs"), fake_game("pokered")});
+    const fs::path file = d / "plain.sav";
+    write_bytes(file, red);
+    std::string pin, r;
+    CHECK(lib.import_save("pokepinballrs", file, &pin, &err) == app::SaveEdit::Ok);
+    CHECK(lib.import_save("pokered", file, &r, &err) == app::SaveEdit::Ok);
+    CHECK(lib.layout_of_save(pin) == "battery" && lib.layout_of_save(r) == "gen1");
+    CHECK(lib.summarize(pin).has_data && !lib.summarize(pin).valid && lib.summarize(pin).plain);
+    CHECK(lib.summarize(r).valid && lib.summarize(r).info.name == "RED");
+    app::SaveSummaries cache;
+    CHECK(cache.save(lib, pin).has_data && !cache.save(lib, pin).valid);
+    CHECK(cache.save(lib, r).valid);
+    // A copy of the file: read by the layout asked for.
+    CHECK(!cache.file(lib, file, "battery").valid && cache.file(lib, file, "gen1").valid && cache.file(lib, file, "").valid);
+}
+
+// Battery saves are taken in at any size from one byte to the cap, byte for byte (a DS .dsv with its
+// footer too), and go out as they came.
+inline void test_battery_import_any_size() {
+    const fs::path d = fresh_dir("battery_import");
+    app::DataPaths paths(d);
+    app::SaveLibrary lib(paths);
+    std::string err;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokepinball"), fake_game("pokediamond"), fake_game("pokepartymini")});
+    struct Case {
+        const char* game;
+        size_t size;
+    };
+    for (const Case& c : {Case{"pokepinball", 0x2000}, Case{"pokepinball", 1}, Case{"pokepartymini", 0x2000},
+                          Case{"pokediamond", 0x80000}, Case{"pokediamond", 0x80000 + 122}, Case{"pokediamond", 0x7A},
+                          Case{"pokediamond", (size_t)app::kMaxBatteryImport}}) {
+        std::vector<uint8_t> bytes(c.size);
+        for (size_t i = 0; i < bytes.size(); i++) bytes[i] = (uint8_t)(i * 13 + 1);
+        const fs::path in = d / "in.sav", out = d / "out.sav";
+        write_bytes(in, bytes);
+        std::string id;
+        const std::string what = std::string(c.game) + " " + std::to_string(c.size);
+        CHECK_MSG(lib.import_save(c.game, in, &id, &err) == app::SaveEdit::Ok, what + ": " + err);
+        CHECK_MSG(platform::read_bytes(lib.canonical_path(id)) == bytes, what);
+        CHECK_MSG(lib.export_save(id, out, &err) == app::SaveEdit::Ok && platform::read_bytes(out) == bytes, what);
+    }
+    const fs::path empty = d / "empty.sav", huge = d / "huge.sav";
+    write_bytes(empty, {});
+    write_bytes(huge, std::vector<uint8_t>((size_t)app::kMaxBatteryImport + 1, 1));
+    std::string id;
+    CHECK(lib.import_save("pokepinball", empty, &id, &err) == app::SaveEdit::WrongSize);
+    CHECK(lib.import_save("pokediamond", huge, &id, &err) == app::SaveEdit::WrongSize);
 }
 
 // The Trading Card Game started but never saved in: its RAM formatted at the start (made-up bytes

@@ -153,6 +153,177 @@ inline void test_gen5_owned_flags() {
     CHECK(!app::summarize_bytes(blank_save()).has_data);
 }
 
+// --- the trainer: name, play time and badges
+
+// Gen 4: the trainer's place in the general block (as real saves hold it), the copy sealed again.
+inline void gen4_trainer(std::vector<uint8_t>& s, gen45::Layout l, size_t half, const std::vector<uint16_t>& name, uint8_t badges,
+                         uint8_t kanto, uint16_t hours, uint8_t minutes, uint8_t seconds) {
+    const gen45::Geometry g = gen45::geometry(l);
+    const size_t at = half, n = l == gen45::Layout::Platinum ? 0x68 : 0x64;
+    for (size_t i = 0; i < 8; i++) le16(s, at + n + 2 * i, i < name.size() ? name[i] : i == name.size() ? 0xFFFF : 0);
+    s[at + n + 0x1A] = badges;
+    if (l == gen45::Layout::HeartGoldSoulSilver) s[at + 0x83] = kanto;
+    le16(s, at + n + 0x22, hours);
+    s[at + n + 0x24] = minutes;
+    s[at + n + 0x25] = seconds;
+    le16(s, at + g.block - 2, gen45::crc16(&s[at], g.block - g.footer));
+}
+
+// Gen 5: the trainer block (name, play time) and the block with the badges, each with its CRC-16,
+// in the first copy or the second.
+inline void gen5_trainer(std::vector<uint8_t>& s, gen45::Layout l, bool second, const std::u16string& name, uint8_t badges,
+                         uint16_t hours, uint8_t minutes, uint8_t seconds) {
+    const bool b2 = l == gen45::Layout::Black2White2;
+    const size_t copy = second ? gen45::geometry(l).backup : 0;
+    const size_t t = 0x19400 + copy, ts = b2 ? 0xB0 : 0x68, m = (b2 ? 0x21100 : 0x21200) + copy, ms = b2 ? 0xF0 : 0xEC;
+    std::fill(s.begin() + t, s.begin() + t + ts, 0);
+    for (size_t i = 0; i < 8; i++) le16(s, t + 4 + 2 * i, i < name.size() ? name[i] : i == name.size() ? 0xFFFF : 0);
+    le16(s, t + 0x24, hours);
+    s[t + 0x26] = minutes;
+    s[t + 0x27] = seconds;
+    le16(s, t + ts + 2, gen45::crc16(&s[t], ts));
+    std::fill(s.begin() + m, s.begin() + m + ms, 0);
+    s[m + 4] = badges;
+    le16(s, m + ms + 2, gen45::crc16(&s[m], ms));
+}
+
+// Gen 4's own characters: 0x121.. the digits, 0x12B.. A to Z, 0x145.. a to z, 0x1DE the space
+// (anything else here: 0x0001, which the table does not read).
+inline std::vector<uint16_t> gen4_text(const std::string& ascii) {
+    std::vector<uint16_t> out;
+    for (char c : ascii)
+        out.push_back(c >= '0' && c <= '9' ? (uint16_t)(0x121 + (c - '0')) : c >= 'A' && c <= 'Z' ? (uint16_t)(0x12B + (c - 'A'))
+                      : c >= 'a' && c <= 'z' ? (uint16_t)(0x145 + (c - 'a')) : c == ' ' ? (uint16_t)0x1DE : (uint16_t)0x0001);
+    return out;
+}
+
+inline void test_gen4_trainer() {
+    g_test = "ds dex: gen4 trainer";
+    CHECK(gen45::gen4_char(0x121) == "0" && gen45::gen4_char(0x12A) == "9" && gen45::gen4_char(0x12B) == "A" &&
+          gen45::gen4_char(0x144) == "Z" && gen45::gen4_char(0x145) == "a" && gen45::gen4_char(0x15E) == "z");
+    CHECK(gen45::gen4_char(0x1DE) == " ");
+    CHECK(gen45::gen4_char(0x0001) == "?" && gen45::gen4_char(0x1DD) == "?" && gen45::gen4_char(0x15F) == "?");
+    const std::pair<gen45::Layout, const char*> kinds[] = {{gen45::Layout::DiamondPearl, "diamondpearl"},
+                                                           {gen45::Layout::Platinum, "platinum"},
+                                                           {gen45::Layout::HeartGoldSoulSilver, "heartgoldsoulsilver"}};
+    for (const auto& [l, key] : kinds) {
+        const bool hgss = l == gen45::Layout::HeartGoldSoulSilver;
+        auto s = blank_save();
+        gen4_copy(s, l, 0, 7, {25});
+        gen4_trainer(s, l, 0, gen4_text("Lucas2"), 0xFF, 0x0F, 123, 45, 6);
+        app::gen1::Info info;
+        CHECK(gen45::read_trainer(s, l, &info));
+        CHECK_MSG(info.name == "Lucas2" && info.hours == 123 && info.minutes == 45 && info.seconds == 6, key);
+        CHECK_MSG(info.badges == (hgss ? 12 : 8), key);
+        // The newer copy is read, as its Pokédex is; a newer one damaged gives way.
+        gen4_copy(s, l, 0x40000, 8, {25, 26});
+        gen4_trainer(s, l, 0x40000, gen4_text("Dawn"), 0x03, 0, 124, 0, 0);
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "Dawn" && info.hours == 124 && info.badges == 2);
+        s[0x40000 + 0x200] ^= 1;
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "Lucas2");
+        // A full name has no end mark; a character outside the table is "?", never a guess.
+        gen4_trainer(s, l, 0, {0x12B, 0x12C, 0x12D, 0x12E, 0x12F, 0x130, 0x131, 0x01DD}, 0, 0, 1, 2, 3);
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "ABCDEFG?");
+        gen4_trainer(s, l, 0, gen4_text("Al Bo"), 0, 0, 1, 2, 3);
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "Al Bo");
+        // The clock stops at 999:59: more is no trainer read right.
+        gen4_trainer(s, l, 0, gen4_text("Lucas"), 0, 0, 999, 59, 59);
+        CHECK(gen45::read_trainer(s, l, &info) && info.hours == 999);
+        gen4_trainer(s, l, 0, gen4_text("Lucas"), 0, 0, 1000, 0, 0);
+        CHECK(!gen45::read_trainer(s, l, &info));
+        // A play time no game shows is no trainer.
+        gen4_trainer(s, l, 0, gen4_text("Lucas"), 0, 0, 1, 60, 0);
+        CHECK(!gen45::read_trainer(s, l, &info));
+        // The summary of a game of this layout reads it; of another DS layout, it does not.
+        gen4_trainer(s, l, 0, gen4_text("Lucas"), 0x01, 0, 9, 8, 7);
+        const app::SaveSummary sum = app::summarize_bytes(s, key);
+        CHECK_MSG(sum.valid && sum.ds_dex && sum.info.name == "Lucas" && sum.info.badges == 1 && sum.info.hours == 9 &&
+                      sum.info.owned == flags({25}),
+                  key);
+        const app::SaveSummary other = app::summarize_bytes(s, hgss ? "platinum" : "heartgoldsoulsilver");
+        CHECK(other.has_data && !other.valid && !other.ds_dex);
+        // No whole copy: nothing is read.
+        s[0x100] ^= 1;
+        CHECK(!gen45::read_trainer(s, l, &info));
+        const app::SaveSummary broken = app::summarize_bytes(s, key);
+        CHECK(broken.has_data && !broken.valid && !broken.ds_dex);
+    }
+    CHECK(!app::summarize_bytes(blank_save(), "diamondpearl").has_data);
+}
+
+inline void test_gen5_trainer() {
+    g_test = "ds dex: gen5 trainer";
+    const std::pair<gen45::Layout, const char*> kinds[] = {{gen45::Layout::BlackWhite, "blackwhite"},
+                                                           {gen45::Layout::Black2White2, "black2white2"}};
+    for (const auto& [l, key] : kinds) {
+        auto s = blank_save();
+        gen5_copy(s, l, false, {495});
+        gen5_trainer(s, l, false, u"Hilda", 0x7F, 210, 9, 59);
+        app::gen1::Info info;
+        CHECK_MSG(gen45::read_trainer(s, l, &info), key);
+        CHECK(info.name == "Hilda" && info.badges == 7 && info.hours == 210 && info.minutes == 9 && info.seconds == 59);
+        // UTF-16: any letter, a Japanese name too (UTF-8 out); a lone surrogate half is "?".
+        gen5_trainer(s, l, false, u"\u30C8\u30A6\u30E4", 0, 1, 2, 3);
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "\xE3\x83\x88\xE3\x82\xA6\xE3\x83\xA4");
+        gen5_trainer(s, l, false, std::u16string(1, (char16_t)0xD800) + u"A", 0, 1, 2, 3);
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "?A");
+        // Controls (C0, DEL, C1), direction and format marks and noncharacters are "?" too.
+        for (const char16_t bad : {(char16_t)0x0007, (char16_t)0x007F, (char16_t)0x0085, (char16_t)0x009F, (char16_t)0x200E,
+                                   (char16_t)0x200F, (char16_t)0x202A, (char16_t)0x202E, (char16_t)0x2066, (char16_t)0x2069,
+                                   (char16_t)0xFFFE}) {
+            gen5_trainer(s, l, false, u"A" + std::u16string(1, bad) + u"B", 0, 1, 2, 3);
+            CHECK_MSG(gen45::read_trainer(s, l, &info) && info.name == "A?B", std::to_string((int)bad));
+        }
+        gen5_trainer(s, l, false, u"\u00E9\u00A0\u2010", 0, 1, 2, 3); // e acute, no-break space, hyphen: shown
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "\xC3\xA9\xC2\xA0\xE2\x80\x90");
+        // The clock stops at 999:59.
+        gen5_trainer(s, l, false, u"Max", 0, 999, 59, 59);
+        CHECK(gen45::read_trainer(s, l, &info) && info.hours == 999);
+        gen5_trainer(s, l, false, u"Max", 0, 1000, 0, 0);
+        CHECK(!gen45::read_trainer(s, l, &info));
+        // The first copy's badge block damaged: the second copy is read whole, never half of each.
+        gen5_trainer(s, l, false, u"First", 0x01, 1, 0, 0);
+        gen5_trainer(s, l, true, u"Second", 0x03, 2, 0, 0);
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "First");
+        s[(l == gen45::Layout::Black2White2 ? 0x21100 : 0x21200) + 8] ^= 1;
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "Second" && info.badges == 2 && info.hours == 2);
+        const app::SaveSummary sum = app::summarize_bytes(s, key);
+        CHECK(sum.valid && sum.ds_dex && sum.info.name == "Second" && sum.info.owned == flags({495}));
+        // Both damaged: nothing, though the Pokédex is still read.
+        s[0x19400 + gen45::geometry(l).backup + 6] ^= 1;
+        CHECK(!gen45::read_trainer(s, l, &info));
+        const app::SaveSummary dex_only = app::summarize_bytes(s, key);
+        CHECK(dex_only.has_data && dex_only.ds_dex && !dex_only.valid);
+    }
+    // Black and White's blocks are not Black 2 and White 2's.
+    auto s = blank_save();
+    gen5_copy(s, gen45::Layout::BlackWhite, false, {495});
+    gen5_trainer(s, gen45::Layout::BlackWhite, false, u"N", 0, 1, 0, 0);
+    app::gen1::Info info;
+    CHECK(!gen45::read_trainer(s, gen45::Layout::Black2White2, &info));
+    CHECK(!app::summarize_bytes(s, "black2white2").valid);
+}
+
+// A save shorter than a DS cartridge's 512 KiB gives no trainer, from either generation.
+inline void test_trainer_short_save() {
+    g_test = "ds dex: trainer of a short save";
+    auto four = blank_save();
+    gen4_copy(four, gen45::Layout::DiamondPearl, 0, 7, {25});
+    gen4_trainer(four, gen45::Layout::DiamondPearl, 0, gen4_text("Lucas"), 0x01, 0, 1, 2, 3);
+    auto five = blank_save();
+    gen5_copy(five, gen45::Layout::BlackWhite, false, {495});
+    gen5_trainer(five, gen45::Layout::BlackWhite, false, u"Hilda", 0x01, 1, 2, 3);
+    app::gen1::Info info;
+    CHECK(gen45::read_trainer(four, gen45::Layout::DiamondPearl, &info) && gen45::read_trainer(five, gen45::Layout::BlackWhite, &info));
+    four.resize(four.size() - 1);
+    five.resize(0x20000);
+    info = app::gen1::Info{};
+    CHECK(!gen45::read_trainer(four, gen45::Layout::DiamondPearl, &info) && info.name.empty());
+    CHECK(!gen45::read_trainer(five, gen45::Layout::BlackWhite, &info) && info.name.empty());
+    CHECK(!gen45::read_trainer({}, gen45::Layout::Platinum, &info));
+    CHECK(!app::summarize_bytes(four, "diamondpearl").valid && !app::summarize_bytes(five, "blackwhite").valid);
+}
+
 // --- the size rule and the names
 
 inline app::InstalledGame game(const std::string& id) {

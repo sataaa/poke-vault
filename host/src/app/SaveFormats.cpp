@@ -71,7 +71,7 @@ SaveFormat layout_format(const std::string& layout) {
         {"crystal", SaveFormat::Crystal},   {"stadium", SaveFormat::Stadium}, {"n64flash", SaveFormat::Stadium},
         {"rubysapphire", SaveFormat::RubySapphire}, {"emerald", SaveFormat::Emerald},
         {"fireredleafgreen", SaveFormat::FireRedLeafGreen}, {"gamecube", SaveFormat::GameCube},
-        {"battery", SaveFormat::Battery},   {"none", SaveFormat::Unknown},
+        {"battery", SaveFormat::Battery},   {"tcg", SaveFormat::Battery},     {"none", SaveFormat::Unknown},
         // The DS games with a Pokédex: their save is kept as the core writes it; only its Pokédex is read.
         {"diamondpearl", SaveFormat::Battery}, {"platinum", SaveFormat::Battery}, {"heartgoldsoulsilver", SaveFormat::Battery},
         {"blackwhite", SaveFormat::Battery},   {"black2white2", SaveFormat::Battery}};
@@ -177,6 +177,144 @@ SaveSummary summarize_bytes(std::vector<uint8_t> data) {
     case SaveFormat::Crystal: s.valid = gen2::parse(sram, &s.info); break;
     default: break;
     }
+    return s;
+}
+
+namespace {
+
+// The Trading Card Game's characters in a name: a letter is two bytes (0x03, then its code), a digit
+// or a space one. A byte of none of them shows as "?".
+std::string tcg_name(const uint8_t* p, size_t size) {
+    std::string out;
+    for (size_t i = 0; i < size && p[i] != 0x00; i++) {
+        const uint8_t c = p[i];
+        if (c >= 0x60 && c <= 0x69) out += (char)('0' + (c - 0x60));
+        else if (c == 0x70) out += ' ';
+        else if (c == 0x03 && i + 1 < size) {
+            static const char kLow[] = "abdefhijklnopqstuvwxyz"; // 0x64.., with g, c, m and r apart
+            const uint8_t l = p[++i];
+            if (l >= 0x30 && l <= 0x49) out += (char)('A' + (l - 0x30));
+            else if (l >= 0x64 && l <= 0x79) out += kLow[l - 0x64];
+            else if (l == 0x4A) out += 'g';
+            else if (l == 0x4B) out += 'c';
+            else if (l == 0x4C) out += 'm';
+            else if (l == 0x8E) out += 'r';
+            else out += '?';
+        } else {
+            out += '?';
+        }
+    }
+    return out;
+}
+
+// A whole copy of the Trading Card Game's saved game at `at`: 08 00, the byte count and the 16-bit
+// sum of the bytes after its 8-byte header.
+bool tcg_whole(const std::vector<uint8_t>& s, size_t at) {
+    constexpr size_t kBlockSize = 0x100;
+    if (s[at] != 0x08 || s[at + 1] != 0x00) return false;
+    const size_t count = (size_t)(s[at + 2] | s[at + 3] << 8);
+    if (count == 0 || count > kBlockSize - 8) return false;
+    uint16_t sum = 0;
+    for (size_t i = 0; i < count; i++) sum = (uint16_t)(sum + s[at + 8 + i]);
+    return sum == (uint16_t)(s[at + 4] | s[at + 5] << 8);
+}
+
+} // namespace
+
+bool read_tcg(const std::vector<uint8_t>& s, SaveSummary* out) {
+    // The saved game is in the first bank at 0x1800, its backup copy in the third at 0x5800, each
+    // beside the card collection it was saved with (one byte per card, 0x100 and 0x4100).
+    constexpr size_t kCards = 228;
+    if (s.size() != 0x8000 || s[0] != 0x04 || s[1] != 0x21 || s[2] != 0x05) return false;
+    size_t bank = 0;
+    if (!tcg_whole(s, 0x1800)) {
+        if (!tcg_whole(s, 0x5800)) return false;
+        bank = 0x4000;
+    }
+    const uint8_t* b = &s[bank + 0x1808];
+    // The medals, the map, then the play time: 1/60 s, seconds, minutes, hours (16 bits).
+    const int medals = b[0], frames = b[2], seconds = b[3], minutes = b[4], hours = b[5] | b[6] << 8;
+    if (medals > 8 || frames > 59 || seconds > 59 || minutes > 59 || hours > 999) return false;
+    int cards = 0;
+    for (size_t id = 1; id <= kCards; id++)
+        if (!(s[bank + 0x100 + id] & 0x80)) cards++; // the high bit: never owned
+    out->tcg = true;
+    out->medals = medals;
+    out->cards = cards;
+    // The name is kept once, in the first bank, beside the saved game that was not whole: read with
+    // the backup copy it is shown only when every character of it is one the game writes.
+    out->info.name = tcg_name(&s[0x10], 16);
+    if (bank != 0 && (out->info.name.empty() || out->info.name.find('?') != std::string::npos)) out->info.name.clear();
+    out->info.hours = hours;
+    out->info.minutes = minutes;
+    out->info.seconds = seconds;
+    return true;
+}
+
+SaveSummary summarize_file(const fs::path& p, const std::string& layout) {
+    SaveSummary s;
+    std::error_code ec;
+    if (p.empty() || !fs::is_regular_file(p, ec) || fs::file_size(p, ec) == 0) return s;
+    bool ok = false;
+    std::vector<uint8_t> data = platform::read_bytes(p, &ok);
+    if (!ok || data.empty()) return s;
+    return summarize_bytes(std::move(data), layout);
+}
+
+namespace {
+gen45::Layout ds_layout(const std::string& layout) {
+    if (layout == "diamondpearl") return gen45::Layout::DiamondPearl;
+    if (layout == "platinum") return gen45::Layout::Platinum;
+    if (layout == "heartgoldsoulsilver") return gen45::Layout::HeartGoldSoulSilver;
+    if (layout == "blackwhite") return gen45::Layout::BlackWhite;
+    if (layout == "black2white2") return gen45::Layout::Black2White2;
+    return gen45::Layout::None;
+}
+
+bool all_same(const std::vector<uint8_t>& d) {
+    return std::all_of(d.begin(), d.end(), [&](uint8_t b) { return b == d.front(); });
+}
+} // namespace
+
+SaveSummary summarize_bytes(std::vector<uint8_t> data, const std::string& layout) {
+    SaveSummary s;
+    if (data.empty()) return s;
+    const SaveFormat want = layout_format(layout);
+    // A Game Boy or Game Boy Advance game of Gen 1 to 3: its own reader, and only for a save of its
+    // own format (a Gen 2 save is no Red save).
+    if (want == SaveFormat::Gen1 || gen2_clock_format(want) || is_gen3_format(want)) {
+        const SaveFormat found = detect_format(data);
+        s = summarize_bytes(std::move(data));
+        if (found != want || s.ds_dex) {
+            const bool had = s.has_data;
+            s = SaveSummary{};
+            s.has_data = had;
+        }
+        return s;
+    }
+    if (const gen45::Layout ds = ds_layout(layout); ds != gen45::Layout::None) {
+        gen1::OwnedSet owned;
+        if (gen45::read(data, &owned) == ds) {
+            s.has_data = s.ds_dex = true;
+            s.info.owned = owned;
+            s.valid = gen45::read_trainer(data, ds, &s.info);
+            return s;
+        }
+        // A blank cartridge is no save; anything else is one that cannot be read.
+        s.has_data = !all_same(data);
+        return s;
+    }
+    if (layout == "tcg") {
+        if (tcg_never_saved(data) || all_same(data)) return s;
+        s.has_data = true;
+        s.valid = read_tcg(data, &s);
+        return s;
+    }
+    // A layout with no reader: only whether anything was saved (the Trading Card Game's RAM formatted
+    // but never saved in is no save, as for any game told from its bytes).
+    s.has_data = !all_same(data) && !tcg_never_saved(data);
+    s.plain = s.has_data;
+    s.bytes = data.size();
     return s;
 }
 
@@ -572,6 +710,62 @@ ImportCheck import_form(SaveFormat format, const std::string& game_id, const std
     return ImportCheck::Ok;
 }
 
+namespace {
+std::string lower_extension(const std::string& file_name) {
+    std::string ext = path_utf8(fs::path(platform::path_from_utf8(file_name)).extension());
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    return ext;
+}
+} // namespace
+
+ImportCheck n64_import_size(const std::string& file_name, uintmax_t size, std::string* err) {
+    const std::string ext = lower_extension(file_name);
+    if (ext == ".eep" || ext == ".sra" || ext == ".mpk") {
+        if (err) *err = file_name + ": the game keeps its save in its FlashRAM, and a " + ext + " file holds none of it";
+        return ImportCheck::WrongGame;
+    }
+    if (ext == ".srm") {
+        if (size == n64::kSrmSize) return ImportCheck::Ok;
+        if (err) *err = std::to_string(size) + " bytes, the core's .srm has " + std::to_string(n64::kSrmSize);
+        return ImportCheck::WrongSize;
+    }
+    // A FlashRAM file alone (an emulator's .fla, 128 KiB): emulators write it in different byte orders,
+    // and nothing in it tells which, so it is refused rather than read in the wrong one.
+    if (ext == ".fla" || size == n64::kFlashSize) {
+        if (err) *err = file_name + ": a FlashRAM file alone, whose byte order differs between emulators and cannot be told";
+        return ImportCheck::BadChecksum;
+    }
+    if (size == n64::kSrmSize) return ImportCheck::Ok; // the core's save under another name
+    if (err) *err = std::to_string(size) + " bytes, the core's .srm has " + std::to_string(n64::kSrmSize);
+    return ImportCheck::WrongSize;
+}
+
+ImportCheck n64_import_form(const std::string& file_name, std::vector<uint8_t>* data, std::string* err) {
+    if (const ImportCheck c = n64_import_size(file_name, data->size(), err); c != ImportCheck::Ok) return c;
+    std::vector<uint8_t> srm = std::move(*data);
+    const bool erased = std::all_of(srm.begin() + n64::kFlashOffset, srm.end(), [](uint8_t b) { return b == 0xFF; });
+    if (erased) {
+        if (err)
+            *err = file_name + (n64::saved_outside_flash(srm) ? ": saved outside the FlashRAM (EEPROM, SRAM or Controller Pak), which the game does not use"
+                                                              : ": its FlashRAM is still erased, so it holds no save");
+        return ImportCheck::WrongGame;
+    }
+    // Only the FlashRAM is kept: the game writes nothing else.
+    if (!std::equal(srm.begin(), srm.begin() + n64::kFlashOffset, n64::srm_from_flash({}).begin()))
+        PV_LOG("import %s: its EEPROM, SRAM or Controller Paks hold data, which the game does not use: only its FlashRAM is kept",
+               file_name.c_str());
+    return n64::flash_from_srm(srm, data) ? ImportCheck::Ok : ImportCheck::WrongSize;
+}
+
+bool n64_export_form(const fs::path& file, std::vector<uint8_t>* data, std::string* err) {
+    if (data->size() != n64::kFlashSize) {
+        if (err) *err = path_utf8(file) + " has " + std::to_string(data->size()) + " bytes, not a FlashRAM";
+        return false;
+    }
+    *data = n64::srm_from_flash(*data);
+    return true;
+}
+
 ImportCheck gci_import_check(const std::vector<uint8_t>& gci, const std::vector<std::string>& disc_ids, std::string* err) {
     if (!gci_blocks_ok(gci)) {
         if (err) *err = "its block count does not match its length";
@@ -611,7 +805,9 @@ void keep_current_clock(SaveFormat format, const std::vector<uint8_t>& current, 
 }
 
 bool export_form(SaveFormat format, const fs::path& file, std::vector<uint8_t>* data, std::string* err) {
-    // A Game Boy Advance save goes out as the plain flash, which every emulator and save tool reads.
+    // A Nintendo 64 game's own save goes out as the core's .srm; a Game Boy Advance save as the plain
+    // flash, which every emulator and save tool reads.
+    if (format == SaveFormat::Stadium) return n64_export_form(file, data, err);
     if (!is_gen3_format(format)) return true;
     std::vector<uint8_t> flash, footer;
     if (!gen3::split(*data, &flash, &footer)) {

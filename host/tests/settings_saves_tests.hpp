@@ -144,20 +144,20 @@ inline void test_saves_chips_and_headers() {
         CHECK(l.rows.size() == 3 && !l.rows[0].header);
         CHECK(l.height == 3 * sp::kCartH + 2 * sp::kGap);
     }
-    // Several consoles: All and each console with saves, in shelf order; Stadium holds none here.
+    // Several consoles: All and each console with saves, in shelf order; Stadium with its one save too.
     const auto games = some_games({"pokecolosseum", "pokered", "pokestadium", "pokegold", "pokefirered", "pokeblue", "poketcg", "poketcg"});
     const auto listed = sp::listed(games, consoles);
-    CHECK(std::find(listed.begin(), listed.end(), 2) == listed.end()); // Stadium
-    CHECK(listed.size() == 7);
+    CHECK(std::find(listed.begin(), listed.end(), 2) != listed.end()); // Stadium
+    CHECK(listed.size() == 8);
     const auto chips = sp::chips(games, listed);
-    CHECK((chips == std::vector<app::Shelf>{"all", "gb", "gbc", "gba", "gc"}));
+    CHECK((chips == std::vector<app::Shelf>{"all", "gb", "gbc", "gba", "n64", "gc"}));
     // Under All: a header before each console's games.
     const sp::List all = sp::lay_out(games, listed, "all");
     int headers = 0;
     for (const auto& r : all.rows) headers += r.header ? 1 : 0;
-    CHECK(headers == 4);
+    CHECK(headers == 5);
     CHECK(all.rows.front().header && all.rows.front().console == "gb");
-    CHECK(sp::games_of(all).size() == 7);
+    CHECK(sp::games_of(all).size() == 8);
     // Both copies of the Trading Card Game are listed (each holds its own save).
     int tcg = 0;
     for (int i : sp::games_of(all)) tcg += games[(size_t)i].game.id == "poketcg" ? 1 : 0;
@@ -176,9 +176,9 @@ inline void test_saves_chips_and_headers() {
     const auto span = sp::view_span(all, first_gbc);
     const auto row = all.rows[(size_t)sp::row_of(all, first_gbc)];
     CHECK(span.first < row.y && span.second == row.y + row.h);
-    CHECK(sp::view_span(all, 2) == std::make_pair(0.0, 0.0)); // Stadium: not listed
+    CHECK(sp::view_span(all, 2) != std::make_pair(0.0, 0.0)); // Stadium: listed
     // The chip shown: the chosen one while it has games, else All; a game under another chip shows All.
-    CHECK(sp::shown_chip("gba", chips) == "gba" && sp::shown_chip("n64", chips) == "all" && sp::shown_chip("gba", {}) == "all");
+    CHECK(sp::shown_chip("gba", chips) == "gba" && sp::shown_chip("mini", chips) == "all" && sp::shown_chip("gba", {}) == "all");
     CHECK(sp::chip_for("gbc", games, first_gbc) == "gbc");
     CHECK(sp::chip_for("gba", games, first_gbc) == "all");
     // LB and RB step through the chips round the row, from the one shown (All when it has none).
@@ -186,7 +186,7 @@ inline void test_saves_chips_and_headers() {
     CHECK(sp::step_chip("all", chips, -1) == chips.back());
     CHECK(sp::step_chip(chips.back(), chips, 1) == "all");
     CHECK(sp::step_chip(chips[1], chips, -1) == "all");
-    CHECK(sp::step_chip("n64", chips, 1) == chips[1]);
+    CHECK(sp::step_chip("mini", chips, 1) == chips[1]);
     CHECK(sp::step_chip("gba", {}, 1) == "all");
 }
 

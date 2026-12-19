@@ -91,6 +91,7 @@ const fs::path& SaveSummaries::path_of(const SaveLibrary& library, const std::st
     const uint64_t rev = library.revision();
     if (!id.known || id.revision != rev) {
         id.path = library.canonical_path(save_id); // a save moved to another folder moves with it
+        id.layout = library.layout_of_save(save_id);
         id.revision = rev;
         id.known = true;
     }
@@ -98,14 +99,17 @@ const fs::path& SaveSummaries::path_of(const SaveLibrary& library, const std::st
 }
 
 const SaveSummary& SaveSummaries::save(const SaveLibrary& library, const std::string& save_id) {
-    return file(library, path_of(library, save_id));
+    const fs::path& path = path_of(library, save_id);
+    return file(library, path, m_ids[save_id].layout);
 }
 
-const SaveSummary& SaveSummaries::file(const SaveLibrary& library, const fs::path& path) {
+const SaveSummary& SaveSummaries::file(const SaveLibrary& library, const fs::path& path, const std::string& layout) {
     static const SaveSummary none;
     if (path.empty()) return none;
     Entry& e = entry(library, path);
+    if (e.summary && e.summary_layout != layout) e.summary.reset();
     if (!e.summary) {
+        e.summary_layout = layout;
         // As summarize_file: nothing there or an empty file is no save, and is not read.
         if (!e.stamp.there || e.stamp.size == 0) {
             e.summary = SaveSummary{};
@@ -113,7 +117,7 @@ const SaveSummary& SaveSummaries::file(const SaveLibrary& library, const fs::pat
             bool ok = false;
             std::vector<uint8_t> bytes = platform::read_bytes(path, &ok);
             ok = ok && !bytes.empty();
-            e.summary = ok ? summarize_bytes(std::move(bytes)) : SaveSummary{};
+            e.summary = !ok ? SaveSummary{} : layout.empty() ? summarize_bytes(std::move(bytes)) : summarize_bytes(std::move(bytes), layout);
             read_done(e, ok);
         }
     }

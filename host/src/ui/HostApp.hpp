@@ -764,7 +764,7 @@ private:
     void draw_tooltips();
     // What a save says about itself, read again only when the library changes.
     const app::SaveSummary& summary(const std::string& save_id) const;
-    const app::SaveSummary& file_summary(const std::filesystem::path& file);
+    const app::SaveSummary& file_summary(const std::filesystem::path& file, const std::string& game_id);
     String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
     String save_meta(const app::SaveSummary& s, bool badges) const;
     String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"
@@ -773,6 +773,11 @@ private:
     void draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
                       const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
     void import_gci(int game_index, const std::filesystem::path& file);
+    void draw_n64_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
+                      const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
+    void import_n64(int game_index, const std::filesystem::path& file);
+    String plain_meta(const app::SaveSummary& s) const; // "32 KiB saved"
+    String n64_line(const app::SaveSummary& s) const; // "Saved" or "No save yet", in the list and Backups
     void export_gci(const std::string& save_id, std::filesystem::path file);
     String gci_line(const std::string& save_id) const;
     String gci_file_line(const std::filesystem::path& file) const;      // a backup's                   // "Memory card file · 3 blocks"
