@@ -72,4 +72,12 @@ bool dolphin_remove_folder(bool scrubbed, bool keep) { return scrubbed && !keep;
 
 bool dolphin_achievements_ended(bool had_account, bool scrubbed, bool removed) { return had_account && (!scrubbed || !removed); }
 
+bool gba_restart_ask_stands(bool game_on_stage, bool turning_off, bool has_gba) { return game_on_stage && !turning_off && has_gba; }
+
+GbaRestartStep gba_restart_step(bool game_on_stage, bool turning_off, bool dialog_open, double shown_s, double waited_s) {
+    if (!game_on_stage || turning_off) return GbaRestartStep::Drop;
+    if (!dialog_open && shown_s >= kGbaRestartSettleS) return GbaRestartStep::Restart;
+    return waited_s > kGbaRestartWaitS ? GbaRestartStep::Drop : GbaRestartStep::Wait;
+}
+
 } // namespace pv::app

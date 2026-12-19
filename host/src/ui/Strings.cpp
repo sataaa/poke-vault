@@ -631,6 +631,8 @@ constexpr const char32_t* kEnglish[] = {
     U"▶ Start",
     U"Restart the Game Boy Advance",
     U"The Game Boy Advance turns off and on again",
+    U"Restart the Game Boy Advance?",
+    U"{0} keeps running. The Game Boy Advance in port 2 turns off and on again, back at its last save.",
     U"Memory card file",
     U"No memory card file yet · the game makes one when you save",
     U"1 block",
@@ -909,6 +911,7 @@ static_assert(names_one(Str::RestartSetAside), "set-aside name");
 static_assert(names_two(Str::CopyName) && names_one(Str::CopyTitle) && names_one(Str::CopyConnect) && names_one(Str::CopyIntro), "second copy names");
 static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
+static_assert(names_one(Str::GbaRestartLead), "Game Boy Advance restart names");
 static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3StartLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");
 
 const std::array<String, (size_t)Str::Count>& english() {

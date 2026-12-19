@@ -124,7 +124,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy, GbaRestart };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -681,6 +681,9 @@ private:
     void clear_center_reminder();
     void draw_center_reminder(double scale);
     void restart_gba(Handheld& h);
+    void ask_gba_restart(Handheld& h); // "Restart the Game Boy Advance?" first (Cancel focused)
+    void draw_gba_restart_modal(double scale);
+    void poll_gba_restart(); // each frame: the restart answered in the dialog, once its window is back
     void draw_relink_modal(double scale);
     void draw_sgb_offer_modal(double scale);
     String handheld_names(const std::vector<uint64>& serials, Str one, Str two) const;
@@ -909,6 +912,10 @@ private:
     bool m_catch_pass = false;           // the next link goes ahead without asking again
     std::set<std::string> m_catch_told;  // saves whose player said Link anyway this run
     uint64 m_unplug_ask = 0;            // the link the unplug dialog asks about
+    uint64 m_gba_restart_ask = 0;       // the GameCube game whose Game Boy Advance the restart dialog asks about
+    uint64 m_gba_restart_due = 0;       // Restart answered: its Game Boy Advance restarts once its window is back
+    double m_gba_restart_since = 0;     // when it was answered (g_ui.clock)
+    double m_gba_restart_shown = -1;    // since when its window is shown again (-1: not shown)
     std::vector<uint64> m_link_returns; // partners of an ended link still to start again on mGBA
     mutable const void* m_link_core_key = nullptr; // have_link_core()'s cache: the runtime it looked at,
     mutable double m_link_core_at = -1;            // when,

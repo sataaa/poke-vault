@@ -713,6 +713,7 @@ void HostApp::run_frame() {
     poll_runtime();
     poll_firewall();
     poll_achievements();
+    poll_gba_restart();
     poll_badge_case();
     if (m_set_message_t >= 0) m_set_message_t += dt;
     m_cart_menu_t += dt;
@@ -961,6 +962,11 @@ void HostApp::run_then_open(bool setup) {
             PV_LOG("--then-open %s: started from the picker with %zu cart(s) in port 2", tab.c_str(), carts.size());
             start_gamecube_from_picker(gi, std::move(carts));
         }
+    } else if (test && tab == "gba-restart-ask") {
+        // The menu's Restart the Game Boy Advance, as a player picks it: its dialog first.
+        Handheld* gc = stadium();
+        if (gc && gc->session && gc->session->gba_window_shown()) ask_gba_restart(*gc);
+        else PV_LOG("--then-open gba-restart-ask: no Game Boy Advance on the stage");
     } else if (test && tab == "gba-restart") {
         Handheld* gc = stadium();
         if (gc && gc->session && gc->session->gba_window_shown()) restart_gba(*gc);
@@ -1948,7 +1954,7 @@ void HostApp::handle_global_keys() {
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
             m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn ||
-            m_modal == Modal::CenterNote || m_modal == Modal::SecondCopy) { // Esc = Cancel
+            m_modal == Modal::CenterNote || m_modal == Modal::SecondCopy || m_modal == Modal::GbaRestart) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
@@ -1956,6 +1962,7 @@ void HostApp::handle_global_keys() {
             if (m_modal == Modal::BoxWarn) PV_LOG("Pokémon Box warning answered: Cancel (Esc)");
             if (m_modal == Modal::CenterNote) PV_LOG("Pokémon Center reminder answered: Cancel (Esc)");
             if (m_modal == Modal::SecondCopy) PV_LOG("second copy: Cancel (Esc)");
+            if (m_modal == Modal::GbaRestart) PV_LOG("Game Boy Advance restart dialog answered: Cancel (Esc)");
             clear_box_warning();
             clear_center_reminder();
             if (m_modal == Modal::SgbOffer) decline_sgb_offer(" (Esc)");
@@ -3513,6 +3520,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::SgbOffer) return draw_sgb_offer_modal(scale);
     if (m_modal == Modal::Gen3Link) return draw_gen3_link_modal(scale);
     if (m_modal == Modal::Gen3Unplug) return draw_gen3_unplug_modal(scale);
+    if (m_modal == Modal::GbaRestart) return draw_gba_restart_modal(scale);
     if (m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn) return draw_catch_warn_modal(scale);
     if (m_modal == Modal::CenterNote) return draw_center_reminder(scale);
     if (m_modal == Modal::SecondCopy) return draw_second_copy_modal(scale);

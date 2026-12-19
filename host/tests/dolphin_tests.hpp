@@ -10,6 +10,7 @@
 #include "app/DolphinSession.hpp"
 #include "app/Gen3Save.hpp"
 #include "app/RomScan.hpp"
+#include "app/HostNav.hpp"
 #include "app/SessionPolicy.hpp"
 #include "app/SessionSaves.hpp"
 #include "app/Stage.hpp"
@@ -696,6 +697,21 @@ inline void test_dolphin_endings() {
     CHECK(app::dolphin_remove_folder(true, false) && !app::dolphin_remove_folder(false, false) && !app::dolphin_remove_folder(true, true));
     CHECK(app::dolphin_achievements_ended(true, false, true) && app::dolphin_achievements_ended(true, true, false));
     CHECK(!app::dolphin_achievements_ended(true, true, true) && !app::dolphin_achievements_ended(false, false, false));
+    // "Restart the Game Boy Advance?" closes once its game left, turns off or shows no Game Boy Advance.
+    CHECK(app::gba_restart_ask_stands(true, false, true));
+    CHECK(!app::gba_restart_ask_stands(false, false, true) && !app::gba_restart_ask_stands(true, true, true) &&
+          !app::gba_restart_ask_stands(true, false, false));
+    // After Restart: once no dialog covers the stage and the window is back; dropped when the game
+    // leaves or turns off, or the window does not come back in time.
+    using S = app::GbaRestartStep;
+    const double settled = app::kGbaRestartSettleS;
+    CHECK(app::gba_restart_step(true, false, false, settled, 0.6) == S::Restart);
+    CHECK(app::gba_restart_step(true, false, true, settled, 0.6) == S::Wait && app::gba_restart_step(true, false, false, -1, 0.1) == S::Wait);
+    CHECK(app::gba_restart_step(true, false, false, 0.0, 0.1) == S::Wait); // just shown again: not yet
+    CHECK(app::gba_restart_step(true, false, false, -1, app::kGbaRestartWaitS + 0.1) == S::Drop);
+    CHECK(app::gba_restart_step(false, false, false, settled, 0) == S::Drop && app::gba_restart_step(true, true, false, settled, 0) == S::Drop);
+    // It opens on Cancel: the restart loses anything not saved.
+    CHECK(app::nav::footer_first_focus(true) == 0 && app::nav::footer_first_focus(false) != 0);
 }
 
 inline void test_box_warning_and_gba_place() {

@@ -1929,7 +1929,7 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             close_handheld_menu();
             g_ui.play(Sfx::Tick);
             break;
-        case MenuItem::GbaRestart: restart_gba(h); break;
+        case MenuItem::GbaRestart: ask_gba_restart(h); break;
         case MenuItem::SecondCopy:
             close_handheld_menu();
             open_second_copy(h, "its menu");

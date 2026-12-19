@@ -71,6 +71,17 @@ bool dolphin_remove_folder(bool scrubbed, bool keep);
 // Achievements end (the note says so) when the account could not be scrubbed or the folder that
 // held it could not be removed.
 bool dolphin_achievements_ended(bool had_account, bool scrubbed, bool removed);
+// "Restart the Game Boy Advance?" stays open only while the game it asks about is still on the
+// stage, not turning off, with a Game Boy Advance in port 2; otherwise it closes unanswered.
+bool gba_restart_ask_stands(bool game_on_stage, bool turning_off, bool has_gba);
+// After Restart: the Game Boy Advance's window is put away while a dialog covers the stage, and its
+// reset key reaches it only once it is shown again and has settled (brought to the front at once it
+// refuses). Each frame: wait for that (a dialog still open, the window not back yet or back for less
+// than kGbaRestartSettleS; `shown_s` < 0: not shown), restart then, or drop it (the game left or
+// turns off, or the window did not come back within kGbaRestartWaitS).
+enum class GbaRestartStep { Wait, Restart, Drop };
+constexpr double kGbaRestartWaitS = 5.0, kGbaRestartSettleS = 0.5;
+GbaRestartStep gba_restart_step(bool game_on_stage, bool turning_off, bool dialog_open, double shown_s, double waited_s);
 
 // A game turned off to start again on the other core (for the cable, or back to the Super Game
 // Boy) starts again only after a clean turn off (its save stored, or turned off before it ran):
