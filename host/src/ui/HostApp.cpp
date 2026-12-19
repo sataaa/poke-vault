@@ -974,8 +974,11 @@ void HostApp::run_then_open(bool setup) {
     } else if (test && tab == "gba-restart-ask") {
         // The menu's Restart the Game Boy Advance, as a player picks it: its dialog first.
         Handheld* gc = stadium();
-        if (gc && gc->session && gc->session->gba_window_shown()) ask_gba_restart(*gc);
+        if (gc && gba_restart_offered(*gc)) ask_gba_restart(*gc);
         else PV_LOG("--then-open gba-restart-ask: no Game Boy Advance on the stage");
+    } else if (test && tab == "gba-restart-button") {
+        // The restart button on the Game Boy Advance's label, as a click on it presses it.
+        press_gba_restart_button("--then-open gba-restart-button");
     } else if (test && tab == "gba-restart") {
         Handheld* gc = stadium();
         if (gc && gc->session && gc->session->gba_window_shown()) restart_gba(*gc);
@@ -2158,10 +2161,12 @@ void HostApp::handle_global_keys() {
             return;
         }
         const bool mark = sign_in_mark() != app::cheevos::SignInMark::None;
-        if (nav_left()) m_tab_focus = app::nav::tab_stop(m_tab_focus, -1, mark, m_dex_parts.tab_stop);
-        if (nav_right()) m_tab_focus = app::nav::tab_stop(m_tab_focus, 1, mark, m_dex_parts.tab_stop);
+        const bool gba = m_tab == Tab::Library && gba_restart_button_shown();
+        if (nav_left()) m_tab_focus = app::nav::tab_stop(m_tab_focus, -1, mark, m_dex_parts.tab_stop, gba);
+        if (nav_right()) m_tab_focus = app::nav::tab_stop(m_tab_focus, 1, mark, m_dex_parts.tab_stop, gba);
         if (nav_enter() || key_space()) {
-            if (m_tab_focus == 3) open_dex();
+            if (m_tab_focus == app::nav::kTabStopGba) press_gba_restart_button(pad_pressed(app::nav::Button::Confirm) ? "controller" : "keys");
+            else if (m_tab_focus == 3) open_dex();
             else if (m_tab_focus == app::nav::kTabStopMark) open_sign_in_mark();
             else if (m_tab_focus == app::nav::kTabStopProfile) open_trainer_card("the profile badge (keys)", m_profile_rect);
             else switch_tab((Tab)m_tab_focus);

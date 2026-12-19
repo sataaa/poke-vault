@@ -694,6 +694,13 @@ private:
     void draw_center_reminder(double scale);
     void restart_gba(Handheld& h);
     void ask_gba_restart(Handheld& h); // "Restart the Game Boy Advance?" first (Cancel focused)
+    // The TV's menu offers that restart, and the stage shows its button: its Game Boy Advance window shows.
+    static bool gba_restart_offered(const Handheld& h);
+    // The round restart button at the right end of the Game Boy Advance's label (`r`); `live`: it
+    // takes the pointer (the stage stands still and nothing is open over it).
+    void draw_gba_restart_button(Handheld& h, const RectF& r, bool live);
+    bool gba_restart_button_shown() const; // drawn on the last frame: the top bar's keys reach it
+    void press_gba_restart_button(const char* how); // its click, its keys and its check step: the menu item's dialog
     void draw_gba_restart_modal(double scale);
     void poll_gba_restart(); // each frame: the restart answered in the dialog, once its window is back
     bool app_or_game_in_front(const Handheld& h) const; // the app's window, or this game's TV or Game Boy Advance
@@ -932,6 +939,8 @@ private:
     bool m_catch_pass = false;           // the next link goes ahead without asking again
     std::set<std::string> m_catch_told;  // saves whose player said Link anyway this run
     uint64 m_unplug_ask = 0;            // the link the unplug dialog asks about
+    uint64 m_gba_button_serial = 0;      // the game whose Game Boy Advance restart button was drawn last
+    int32 m_gba_button_frame = -2;       // the frame it was drawn on
     uint64 m_gba_restart_ask = 0;       // the GameCube game whose Game Boy Advance the restart dialog asks about
     uint64 m_gba_restart_due = 0;       // Restart answered: its Game Boy Advance restarts once its window is back
     double m_gba_restart_since = 0;     // when it was answered (g_ui.clock)

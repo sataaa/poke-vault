@@ -807,6 +807,39 @@ inline void test_box_warning_and_gba_place() {
         else CHECK(p.body.x >= lay.tv.x + lay.tv.w || p.body.y >= lay.tv.y + lay.tv.h);
         if (p.label) CHECK(p.label_y > 0 && p.label_y < p.body.y);
     }
+    // Its restart button: always there, inside the page, clear of the screen, the TV and the label's
+    // text; at the right end of the label, a little above the shell; as wide as the label leaves.
+    auto meets = [](const StageRect& a, const StageRect& b) {
+        return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    };
+    const TvLayout small = tv_layout(1280, 720, 124 * 2.0 / 3); // the smallest page, and one maximised
+    const TvLayout big = tv_layout(1920, 1000, 124 * 0.926);
+    const StageRect gs = gba_beside_tv(small, 1280, 720, 24 * 2.0 / 3), gb = gba_beside_tv(big, 1920, 1000, 24 * 0.926);
+    for (const auto& [lay, scr, w, h, least] :
+         {std::tuple{l, g, 1920.0, 1040.0, 33.0}, std::tuple{narrow, n, 1280.0, 680.0, 24.0}, std::tuple{tiny, t, 900.0, 680.0, 24.0},
+          std::tuple{small, gs, 1280.0, 720.0, 24.0}, std::tuple{big, gb, 1920.0, 1000.0, 33.0}}) {
+        const GbaShellPlace p = gba_shell_place(scr, lay, w, h, least);
+        const double k = scr.w / 240;
+        const StageRect b = p.button;
+        CHECK(b.w > 0 && b.w == b.h && b.w >= std::round(20 * k) && inside(b, 0, 0, w, h));
+        CHECK(!meets(b, scr));
+        const bool on_tv = scr.x < lay.tv.x + lay.tv.w && scr.y < lay.tv.y + lay.tv.h;
+        if (!on_tv) CHECK(!meets(b, lay.tv));
+        else CHECK(inside(b, p.body.x, p.body.y, p.body.w, p.body.h)); // in the shell's band, on the TV's screen
+        if (p.label) {
+            CHECK(b.y + b.h < p.body.y && b.x + b.w <= p.body.x + p.body.w + 1e-9);
+            CHECK(std::abs((b.y + b.h / 2) - p.label_y) <= 2 * k); // on the label's line
+            CHECK(p.label_room >= 120 * k && p.label_x + p.label_room / 2 < b.x && p.label_x - p.label_room / 2 >= p.body.x - 1e-9);
+        }
+    }
+    {
+        const GbaShellPlace p = gba_shell_place(gs, small, 1280, 720, 24);
+        CHECK(p.label && gs.w == 240 && p.button.w == 24 && p.button.x + 24 == p.body.x + p.body.w);
+        const GbaShellPlace q = gba_shell_place(gb, big, 1920, 1000, 33);
+        CHECK(q.label && gb.w == 480 && q.button.w == 40 && q.button.x + 40 == q.body.x + q.body.w);
+        const GbaShellPlace r = gba_shell_place(gb, big, 1920, 1000, 200); // asked too large: 26 times the scale
+        CHECK(r.button.w == 52 && r.button.y >= 0 && r.button.y + 52 < r.body.y);
+    }
     // A screen pressed against the page's edge: the bands there shrink to nothing.
     const StageRect edge{1920 - 480, 1040 - 320, 480, 320};
     const GbaShellPlace e = gba_shell_place(edge, l, 1920, 1040);

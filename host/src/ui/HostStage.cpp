@@ -1812,7 +1812,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
         out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
         if (solo() != &h) out.push_back(screen);
         // A GameCube game's Game Boy Advance in port 2: its power switch, off and on again.
-        if (h.session && h.session->gba_window_shown()) out.push_back({MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)});
+        if (gba_restart_offered(h)) out.push_back({MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)});
         out.push_back({MenuItem::Achievements, -1, 0, tr(Str::BcMenuItem)});
         out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
         return out;
