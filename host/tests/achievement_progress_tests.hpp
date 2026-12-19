@@ -6,6 +6,7 @@
 #pragma once
 
 #include <chrono>
+#include <optional>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -13,6 +14,7 @@
 
 #include "app/AchievementProgress.hpp"
 #include "app/Catalogue.hpp"
+#include "app/TrainerCard.hpp"
 #include "fake_account_server.hpp"
 
 namespace achievement_progress_tests {
@@ -511,6 +513,52 @@ inline void test_subsets() {
     back = cv::load_progress(file, "Red_01", &updated);
     CHECK(back.size() == 1 && !back[0].subsets_known);
     fs::remove_all(dir);
+
+    // Seen in the panel: the NEW tags go from the subsets' rows as from the game's own.
+    {
+        cv::GameProgress g;
+        g.game = "pokered";
+        g.ra_id = 724;
+        cv::Achievement a;
+        a.id = 1;
+        a.is_new = true;
+        g.achievements.push_back(a);
+        cv::Subset sub;
+        sub.title = "Bonus Run";
+        cv::Achievement b;
+        b.id = 2;
+        b.is_new = true;
+        sub.achievements.push_back(b);
+        b.id = 3;
+        b.is_new = false;
+        sub.achievements.push_back(b);
+        g.subsets.push_back(sub);
+        g.set_added = 1;
+        CHECK(cv::mark_seen(g));
+        CHECK(!g.achievements[0].is_new && !g.subsets[0].achievements[0].is_new && !g.subsets[0].achievements[1].is_new && g.set_added == 0);
+        CHECK(!cv::mark_seen(g)); // nothing left to see
+        g.subsets[0].achievements[1].is_new = true; // only a subset's row new: still cleared
+        CHECK(cv::mark_seen(g) && !g.subsets[0].achievements[1].is_new);
+    }
+    // Subsets chosen on the site: the set lists it may change are read again at the next ask.
+    {
+        CHECK(cv::sets_changed_by(cv::kSettingsPageUrl) == std::optional<uint32_t>(0u));
+        CHECK(cv::sets_changed_by(cv::game_page_url(724)) == std::optional<uint32_t>(724u));
+        CHECK(!cv::sets_changed_by("https://retroachievements.org/createaccount.php"));
+        CHECK(!cv::sets_changed_by("https://retroachievements.org/game/"));
+        CHECK(!cv::sets_changed_by("https://retroachievements.org/game/12x"));
+        CHECK(!cv::sets_changed_by("https://retroachievements.org/game/0"));
+        CHECK(!cv::sets_changed_by("https://retroachievements.org/game/99999999999"));
+        std::vector<cv::GameProgress> h(3);
+        h[0].game = "pokered", h[0].ra_id = 724, h[0].set_fetched = "2026-12-19";
+        h[1].game = "pokeblue", h[1].ra_id = 1234, h[1].set_fetched = "2026-12-19";
+        h[2].game = "pokeyellow", h[2].ra_id = 724, h[2].set_fetched = ""; // not read yet
+        CHECK(cv::forget_set_day(h, 724) == 1 && h[0].set_fetched.empty() && h[1].set_fetched == "2026-12-19");
+        cv::GameAsk ask;
+        ask.md5 = h[0].md5;
+        CHECK(app::card::ask_for(ask, &h[0], "2026-12-19", false) && ask.set.empty()); // the set asked again
+        CHECK(cv::forget_set_day(h, 0) == 1 && h[1].set_fetched.empty());
+    }
 }
 
 // The answer of a look merged with what the view holds and the unlocks seen meanwhile.

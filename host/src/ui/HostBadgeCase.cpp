@@ -232,9 +232,7 @@ void HostApp::bc_seen(int game) {
     if (game < 0 || game >= (int)m_games.size()) return;
     for (GameProgress& g : m_rp) {
         if (g.game != m_games[game].game.id) continue;
-        for (Achievement& a : g.achievements)
-            if (a.is_new) a.is_new = false, m_bc_seen_dirty = true;
-        if (g.set_added > 0) g.set_added = 0, m_bc_seen_dirty = true;
+        if (app::cheevos::mark_seen(g)) m_bc_seen_dirty = true; // its subsets' rows too
     }
 }
 

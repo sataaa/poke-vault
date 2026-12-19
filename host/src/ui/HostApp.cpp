@@ -1895,6 +1895,13 @@ void HostApp::open_error(const std::string& game_id, const app::SessionOutcome& 
 
 void HostApp::open_ra_page(const std::string& url, const char* why) {
     g_ui.play(Sfx::Tick);
+    // Subsets chosen there change the set lists: the next panel or Trainer Card ask reads them again.
+    if (const auto ra_id = app::cheevos::sets_changed_by(url)) {
+        const int n = app::cheevos::forget_set_day(m_rp, *ra_id);
+        for (const app::cheevos::GameProgress& g : m_rp)
+            if (*ra_id == 0 || g.ra_id == *ra_id) m_rp_asked_at.erase(g.game);
+        PV_LOG("set lists to read again at the next ask: %d (%s)", n, *ra_id == 0 ? "every game" : "that game");
+    }
     if (m_opts.mute) { // a check never opens a browser
         PV_LOG("RetroAchievements page not opened (a muted run): %s, from %s", url.c_str(), why);
         return;

@@ -357,6 +357,37 @@ const char* subset_kind_word(const std::string& type) {
     return "Subset";
 }
 
+bool mark_seen(GameProgress& g) {
+    bool changed = false;
+    for (Achievement& a : g.achievements)
+        if (a.is_new) a.is_new = false, changed = true;
+    for (Subset& s : g.subsets)
+        for (Achievement& a : s.achievements)
+            if (a.is_new) a.is_new = false, changed = true;
+    if (g.set_added > 0) g.set_added = 0, changed = true;
+    return changed;
+}
+
+int forget_set_day(std::vector<GameProgress>& held, uint32_t ra_id) {
+    int n = 0;
+    for (GameProgress& g : held)
+        if ((ra_id == 0 || g.ra_id == ra_id) && !g.set_fetched.empty()) g.set_fetched.clear(), n++;
+    return n;
+}
+
+std::optional<uint32_t> sets_changed_by(const std::string& url) {
+    if (url == kSettingsPageUrl) return 0u;
+    const std::string game = "https://retroachievements.org/game/";
+    if (url.rfind(game, 0) != 0 || url.size() == game.size()) return std::nullopt;
+    uint32_t id = 0;
+    for (size_t i = game.size(); i < url.size(); i++) {
+        if (url[i] < '0' || url[i] > '9' || id > 400000000u) return std::nullopt;
+        id = id * 10 + (uint32_t)(url[i] - '0');
+    }
+    if (id == 0) return std::nullopt;
+    return id;
+}
+
 SubsetTotals subset_totals(const GameProgress& g) {
     SubsetTotals t;
     for (const Subset& s : g.subsets) {

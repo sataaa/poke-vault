@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -160,6 +161,15 @@ struct SubsetTotals {
     uint32_t points_unlocked = 0, points = 0;
 };
 SubsetTotals subset_totals(const GameProgress& g);
+// The NEW tags and the set-update chip of a game as seen: in its own set and in every subset.
+// True when anything changed.
+bool mark_seen(GameProgress& g);
+// After the player chose subsets on the site, the set lists held may be out of date: the day they were
+// read is forgotten, so the next ask reads the set again (`ra_id` 0: every game's). Returns how many.
+int forget_set_day(std::vector<GameProgress>& held, uint32_t ra_id);
+// Which held set lists a page of the site may change: its settings page every game's (0), a game's page
+// that game's id, any other page none.
+std::optional<uint32_t> sets_changed_by(const std::string& url);
 
 enum class FetchResult {
     Ok,
