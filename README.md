@@ -125,7 +125,6 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 - **Play stays off.** The game runtime is not installed yet, or it lacks a core that game needs: **Settings → Game runtime & BIOS** downloads it, or **Update** adds the core. See [Game runtime](docs/guide.md#game-runtime).
 - **A game is missing from the shelf.** Its dump is not in the ROMs folder, or it is not one of the dumps listed under [ROMs](#roms): look under **Not recognised**. Its saves are kept and come back with it.
 - **No link cable.** The firewall step was skipped: **Settings → Game runtime & BIOS** shows the rule with **Fix**. See [Firewall rule](docs/guide.md#firewall-rule).
-- **Windows 10 cannot unpack the game runtime.** Its `tar.exe` cannot open `.7z` files; use **I have the files in a folder** with an unpacked RetroArch.
 - **A game stopped unexpectedly.** Its working copy is set aside, never stored over your save; **Set-aside copies** in the **Saves** tab can keep it as a new save. See [Saves](docs/guide.md#saves).
 
 ## FAQ

@@ -55,7 +55,7 @@ enum class RuntimeError {
     FileGone,         // the server no longer has the pinned file (404, or a different size)
     Mismatch,         // a file's SHA-256 differs from its pin
     DiskFull,         // `need_mb` more are needed
-    Unpack,           // Windows could not unpack an archive
+    Unpack,           // an archive could not be unpacked
     FolderIncomplete, // the chosen folder lacks a part (`part`)
     Write,            // a file could not be written or moved
     Server,           // the server answered with an error

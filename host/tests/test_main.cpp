@@ -2734,6 +2734,7 @@ static void test_json() {
 }
 
 #include "runtime_tests.hpp"
+#include "unpack_tests.hpp"
 #include "firewall_tests.hpp"
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
@@ -6213,8 +6214,12 @@ int main(int argc, char** argv) {
         {"runtime_unpack_failure_and_swap", test_runtime_unpack_failure_and_swap},
 #ifdef _WIN32
         {"runtime_http_loopback", test_runtime_http_loopback},
-        {"runtime_tar_unpack", test_runtime_tar_unpack},
 #endif
+        {"unpack_7z_tree", unpack_tests::test_tree},
+        {"unpack_7z_filters", unpack_tests::test_filters},
+        {"unpack_7z_unsafe_paths", unpack_tests::test_unsafe_paths},
+        {"unpack_7z_damaged", unpack_tests::test_damaged},
+        {"unpack_7z_cancel_and_time", unpack_tests::test_cancel_and_time},
         {"runtime_real_folder", test_runtime_real_folder},
         {"runtime_real_download", test_runtime_real_download},
         {"press_release", interaction_tests::test_press_release},
