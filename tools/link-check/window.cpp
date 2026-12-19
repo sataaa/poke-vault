@@ -8771,8 +8771,8 @@ private:
         const fs::path account = app::cheevos::account_file(paths.root);
 
         // 1. The card: a wrong password, then the right one, typed as keys type them.
-        // At 20 s, well after the sign-in: A on the subsets note's Open RetroAchievements (a muted run opens no browser).
-        HWND w = start(L" --open sign-in --mute --achievements-server " + url + L" --sign-in-user " + wide(user) + L" --then-open wait-20,pad-1-a");
+        // At 20 s, well after the sign-in: right to the subsets note's Open RetroAchievements, then A (a muted run opens no browser).
+        HWND w = start(L" --open sign-in --mute --achievements-server " + url + L" --sign-in-user " + wide(user) + L" --then-open wait-20,pad-1-right,pad-1-a");
         wait_since_start("RetroAchievements: sign-in card opened", 20);
         resize_client(w, 1280, 720);
         Sleep(800);
