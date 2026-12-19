@@ -1177,16 +1177,22 @@ void Session::dolphin_worker() {
         // Dolphin has read its settings: the account leaves them, and again after each write of them.
         std::optional<dolphin::AccountWatch> account_watch;
         if (!token.empty()) account_watch.emplace(cfg.user);
-        bool watch_failed = false;
+        bool watch_failed = false, watch_told_still = false;
         auto watch_account = [&] {
             if (!account_watch) return;
             std::string watch_err;
-            const dolphin::AccountWatch::Look look = account_watch->look(&watch_err);
+            const int64_t now = steady_ms();
+            const dolphin::AccountWatch::Look look = account_watch->look(now, &watch_err);
             if (look == dolphin::AccountWatch::Look::Scrubbed)
                 PV_LOG("[%s] session config scrubbed%s", instance.c_str(), account_watch->scrubs() > 1 ? " again (Dolphin wrote it back)" : "");
             if (look == dolphin::AccountWatch::Look::Failed && !watch_failed)
-                PV_LOG("[%s] session config not scrubbed yet (%s): tried again", instance.c_str(), watch_err.c_str());
+                PV_LOG("[%s] session config not scrubbed yet (%s): tried again, more slowly", instance.c_str(), watch_err.c_str());
+            if (look == dolphin::AccountWatch::Look::Failed && !watch_told_still && account_watch->failing_ms(now) >= 5000) {
+                watch_told_still = true;
+                PV_LOG("[%s] session config still not scrubbed after 5 s; tried again, and scrubbed when Dolphin ends", instance.c_str());
+            }
             watch_failed = look == dolphin::AccountWatch::Look::Failed;
+            if (!watch_failed) watch_told_still = false;
         };
         watch_account();
         // 4. Running: Dolphin ending by itself is the player closing it (exit code 0) or a crash.
