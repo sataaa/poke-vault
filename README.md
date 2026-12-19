@@ -42,7 +42,7 @@ Early development. The downloads are beta versions.
 
 You need a Windows 10 or 11 PC (64-bit), about 1 GB of free disk space, and your own dumps of the games. No compiler and no other program is needed.
 
-**[Download the newest build](https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip)** (a zip, with its [SHA-256](https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip.sha256)). It is built every night that something changed. Versioned pre-releases are on the [Releases page](https://github.com/sataaa/poke-vault/releases).
+**[Download the newest version](https://github.com/sataaa/poke-vault/releases/latest/download/PokeVault-windows-x64.zip)** (a zip, with its [SHA-256](https://github.com/sataaa/poke-vault/releases/latest/download/PokeVault-windows-x64.zip.sha256)). The [nightly build](https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip) has the newest changes, built every night that something changed. Every version is on the [Releases page](https://github.com/sataaa/poke-vault/releases).
 
 Unpack the zip into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `themes\` (the Poké Ball and Ultra Ball themes, one folder each), `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
 
