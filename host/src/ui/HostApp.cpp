@@ -1526,6 +1526,19 @@ void HostApp::run_then_open(bool setup) {
             m_opts.then_open_at = g_ui.clock + 0.5;
         }
     }
+    else if (tab.rfind("import-n64-", 0) == 0 && test) {
+        // A file chosen in a Nintendo 64 game's Import .srm dialog ("import-n64-pokestadium=D:\in\a.srm"):
+        // what the dialog's Open does, on that game's saves.
+        const size_t eq = tab.find('=');
+        const int gi = eq == std::string::npos ? -1 : game_index(tab.substr(11, eq - 11));
+        if (gi >= 0 && m_games[gi].game.n64()) {
+            open_saves_on(gi);
+            PV_LOG("--then-open %s: importing", tab.c_str());
+            import_n64(gi, platform::path_from_utf8(tab.substr(eq + 1)));
+        } else {
+            PV_LOG("--then-open %s: no such Nintendo 64 game", tab.c_str());
+        }
+    }
     else if (tab.rfind("manage-", 0) == 0 && test) {
         // A cart's saves, as its Manage save does: the Saves tab on that cart, its row brought into view.
         if (const int gi = game_index(tab.substr(7)); gi >= 0) {
@@ -3102,7 +3115,8 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
             if (nav_enter()) start_game(m_selected);
         } else {
             // The card's stops: the achievements line, Manage save (no Manage save on Stadium), Play.
-            const bool sel_gb = m_games[m_selected].game.handheld();
+            // Manage save is on the card of a handheld cartridge and of a Nintendo 64 game (its own save).
+            const bool sel_gb = m_games[m_selected].game.handheld() || m_games[m_selected].game.n64();
             const bool line = app::marks::has_line(detail_line());
             const int before = m_detail_focus;
             m_detail_focus = app::nav::detail_focus_step(m_detail_focus, nav_left(), nav_right(), nav_up(), sel_gb, line);
@@ -3379,12 +3393,13 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     const double pw = pill_width(play, 32, 64);
     const RectF play_r{card.x + card.w - px(40) - pw, card.y + card.h - px(34 + 88), pw, px(88)};
     const String manage = tr(Str::ManageSave);
+    const bool has_manage = gb || g.game.n64(); // a Nintendo 64 game's own save is on the Saves page too
     const double mw = pill_width(manage, 24, 40);
     const RectF manage_r{play_r.x - px(16) - mw, play_r.center().y - px(34), mw, px(68)};
     // The achievements line under the text, left of the buttons: a click, or Enter on it, opens the panel.
     {
         const double line_y = card.y + px(gb ? 34 + 48 + 40 + 50 : 34 + 52 + 50);
-        const double line_end = (gb ? manage_r.x : play_r.x) - px(24);
+        const double line_end = (has_manage ? manage_r.x : play_r.x) - px(24);
         if (!app::dump_has_achievements(g)) {
             // A version RetroAchievements has no set for: it plays, and the card says so.
             status_pill(Vec2{tx, line_y}, false, Tone::Off, PillIcon::StarCrossed, tr(Str::PlayNoAchievementsVersion), px(40), 18);
@@ -3395,7 +3410,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // A DS game: no wireless trading or battles with another game yet; the card says so once, not at every start.
     if (g.game.ds())
         status_pill(Vec2{tx, card.y + card.h + px(30)}, false, Tone::Off, PillIcon::None, tr(Str::DsNoTrading), px(40), 18);
-    if (gb && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
+    if (has_manage && pill_button(manage_r, manage, ButtonKind::Secondary, keys && m_detail_focus == 0)) open_saves_on(m_selected);
     const String blocked = cart_block_reason(m_selected);
     if (pill_button(play_r, play, ButtonKind::Primary, keys && m_detail_focus == 1, blocked.isEmpty(), 32)) start_game(m_selected);
     // A disabled Play says why, on hover and on focus.
