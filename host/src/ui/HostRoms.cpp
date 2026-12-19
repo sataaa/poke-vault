@@ -2,6 +2,7 @@
 // card, the setup step, a scan's rising count and Cancel, the quiet "Not recognised (n)" list,
 // a folder that goes away, new cartridges dropping onto the shelf, and a folder dropped onto
 // the window.
+#include "../app/Onboarding.hpp"
 #include "../platform/DolphinTool.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
@@ -356,7 +357,7 @@ void HostApp::handle_dropped_files() {
     const std::string folder = path_utf8(p.lexically_normal());
     PV_LOG("folder dropped onto the window: %s", folder.c_str());
     if (m_onboarding) {
-        if (m_onboard_step == 2) choose_roms_folder(folder);
+        if (app::onboard::step_at(m_onboard_step) == app::onboard::Step::Roms) choose_roms_folder(folder);
         return;
     }
     if (m_modal != Modal::None) return;
@@ -684,3 +685,4 @@ String HostApp::cart_block_reason(int game) const {
 }
 
 } // namespace pv::ui
+

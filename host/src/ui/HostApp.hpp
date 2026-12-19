@@ -461,6 +461,7 @@ private:
         double font;
         bool toggle = false; // drawn as a switch showing `on`
         bool on = false;
+        bool link = false;   // drawn as a link (accent text, underlined when focused or hovered)
     };
     void init_runtime();
     void poll_runtime();
@@ -496,6 +497,8 @@ private:
     void achievements_page_press(int id);
     void open_sign_in();
     void draw_sign_in_modal(double scale);
+    void draw_achievements_step(const RectF& body, const RectF& primary_slot, bool keys, bool* leave); // the first run's
+    String m_onb_ra_line; // the achievements step: the last failed sign-in's line, kept after the card closes
     void sign_out();
     void clear_sign_in_card(); // the job dropped and the password cleared: the card is gone
     std::optional<app::SessionAccount> session_account() const; // what a game started now plays with
@@ -759,7 +762,7 @@ private:
     app::nav::Gate pad_gate() const;
     bool inject_pad(const std::string& what); // --then-open pad-<slot>-<button> (checks): false if not taken by the host UI
     void run_then_open(bool setup = false);   // the next --then-open step, when its time has come (setup: only the setup's steps)
-    static constexpr int kOnboardRuntimeStep = 1; // setup steps: Name, Game runtime, ROMs folder, Firewall
+    static constexpr int kOnboardRuntimeStep = 1; // setup steps: Name, Game runtime, ROMs folder, Achievements, Firewall
     // --pick-folder (checks): true when the dialog is answered by the list; `dir` is then the answer, or empty
     // when the list has none for that dialog (as Cancel).
     bool test_folder_answer(const char* purpose, std::filesystem::path& dir);
@@ -1235,7 +1238,7 @@ private:
     bool m_fw_press_continue = false; // --open setup-firewall-continue: press Continue once shown
 
     // onboarding
-    int m_onboard_step = 0;   // 0 name, 1 game runtime, 2 ROMs folder, 3 firewall
+    int m_onboard_step = 0;   // app::onboard::Step: name, game runtime, ROMs folder, achievements, firewall
     int m_onboard_dir = 1;    // the card came in from the right (1) or the left (-1)
     double m_step_t = 1;      // time since the step changed
     int m_step_focus = 0;

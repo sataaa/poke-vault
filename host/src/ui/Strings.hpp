@@ -902,6 +902,12 @@ enum class Str : int {
     RaSubsetsGotIt,
     RaSubsetsRow,
     TcSubsetsLine,
+    RaStepTitle,
+    RaStepBody,
+    RaStepCreate,
+    RaStepSkip,
+    RaStepLater,
+    RaStepSignedIn,
     Count
 };
 

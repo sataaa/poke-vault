@@ -936,6 +936,12 @@ constexpr const char32_t* kEnglish[] = {
     U"Got it", // RaSubsetsGotIt
     U"Bonus subsets load with the game", // RaSubsetsRow: Settings, with the button to choose them on the site
     U"Subsets: {0} / {1} unlocked · {2} pts", // TcSubsetsLine: the Trainer Card, apart from the games' counts
+    U"Achievements", // RaStepTitle: the first run's RetroAchievements step
+    U"Unlock achievements as you play your Pokémon games, with a free RetroAchievements account. Every badge you earn shows in the Badge Case and on your Trainer Card.", // RaStepBody
+    U"Create a free account", // RaStepCreate: the site's sign-up page in the browser
+    U"Skip for now", // RaStepSkip
+    U"You can sign in any time in Settings → RetroAchievements.", // RaStepLater
+    U"Signed in as {}", // RaStepSignedIn
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 

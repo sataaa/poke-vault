@@ -4,6 +4,7 @@
 
 #include <chrono>
 
+#include "../app/Onboarding.hpp"
 #include "../app/PageLayout.hpp"
 
 #include "../app/Catalogue.hpp"
@@ -377,9 +378,8 @@ void HostApp::init() {
     const bool have_profile = app::load_config(m_paths.config(), &m_cfg, &err);
     if (!err.empty()) PV_LOG("%s (defaults used)", err.c_str());
     // A profile that has not been through the setup steps yet starts at the game runtime step.
-    const bool open_firewall = have_profile && m_opts.open.rfind("setup-firewall", 0) == 0;
-    m_onboarding = !have_profile || !m_cfg.setup_done || m_opts.open == "setup-runtime" || open_firewall;
-    m_onboard_step = open_firewall ? 3 : have_profile ? 1 : 0;
+    m_onboarding = !have_profile || !m_cfg.setup_done || (have_profile && app::onboard::opens_setup(m_opts.open));
+    m_onboard_step = app::onboard::start_step(have_profile, m_opts.open);
     m_fw_press_continue = m_opts.open == "setup-firewall-continue";
     if (have_profile) m_name_input = u8(m_cfg.profile_name);
     init_runtime();
@@ -753,6 +753,7 @@ void HostApp::run_frame() {
         draw_onboarding();
         lay_out_toasts();
         draw_toast();
+        if (m_modal == Modal::SignIn) draw_modal(); // the achievements step's sign-in card
         draw_tooltips();
         return;
     }
