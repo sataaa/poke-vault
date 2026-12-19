@@ -29,11 +29,10 @@ git checkout e0fdc9d
 
 ## Unfinished work
 
-The `recomp-edition` branch holds one more commit made on the recompilation path:
-`7e392f6` (2026-12-11), "wip: Stadium 2 build and launch, shared N64 libraries
-(paused, unfinished)". It was never merged. The `recomp-edition-wip` tag keeps it
-reachable if the branch is deleted:
+One more commit on the recompilation path was never merged: `7e392f6` (2026-12-11),
+"wip: Stadium 2 build and launch, shared N64 libraries (paused, unfinished)". The
+`recomp-edition-wip` tag keeps it in the repository:
 
 ```
-git checkout recomp-edition-wip
+git checkout 7e392f6
 ```
