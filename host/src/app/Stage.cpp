@@ -651,6 +651,20 @@ std::vector<int> surviving_assignments(const std::vector<int>& assigned, const s
     return out;
 }
 
+bool page_has_keys(const KeyScene& s) { return !s.dialog && !s.dex_open && !(s.bc_open && (s.bc_keys || s.bc_overlay)); }
+
+bool game_has_keyboard(const KeyScene& s) {
+    return s.focus_live && s.library && s.content && page_has_keys(s) && !s.volume_open && !s.menu_open && !s.cart_menu &&
+           !s.cable_menu;
+}
+
+bool keyboard_to_focus(const KeyScene& s) {
+    const bool pad_menu = s.menu_open && s.menu_by_pad && s.library && s.content && page_has_keys(s);
+    return game_has_keyboard(s) || pad_menu;
+}
+
+bool pads_to_games(const KeyScene& s) { return s.library && page_has_keys(s); }
+
 int pad_target(const InputRouting& r, int pad) {
     if (pad < 0) return -1;
     const int n = (int)r.live.size();

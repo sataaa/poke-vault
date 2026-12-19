@@ -256,6 +256,34 @@ struct InputRouting {
     int menu_pad = -1;              // the controller that has a handheld menu open
 };
 
+// --- who has the keys
+//
+// The app's state as the keys see it; the UI fills it in each frame.
+struct KeyScene {
+    bool dialog = false;     // a dialog is open
+    bool dex_open = false;   // the Pokédex is open
+    bool bc_open = false;    // the achievements panel is open
+    bool bc_keys = false;    // it has the keys (beside the games)
+    bool bc_overlay = false; // it is open over the page
+    bool library = false;    // the Library tab is shown (the stage, while games run)
+    bool content = false;    // the keyboard is on the page, not on the tabs, the top row or the title strip
+    bool focus_live = false; // the focused handheld is booting or running
+    bool volume_open = false;     // a game's volume slider is open
+    bool menu_open = false;       // a handheld's menu is open
+    bool menu_by_pad = false;     // that menu was opened with a controller
+    bool cart_menu = false;       // a cart's menu is open
+    bool cable_menu = false;      // the cable menu is open
+};
+// The page (and the stage) has the keys: no dialog, no Pokédex, no achievements panel that takes them.
+bool page_has_keys(const KeyScene& s);
+// The focused game gets the keyboard: it is live, the stage is shown with the keys on it, and
+// nothing of the app over it uses them (a volume slider, a menu).
+bool game_has_keyboard(const KeyScene& s);
+// The keyboard goes to the focused game (game_has_keyboard), or to a handheld menu opened with a
+// controller on the stage. Controllers may play their games whenever the stage has the keys.
+bool keyboard_to_focus(const KeyScene& s);
+bool pads_to_games(const KeyScene& s);
+
 // Which assignments survive: each handheld's own controller key (or -1), with
 // any controller that is no longer connected dropped (-1).
 std::vector<int> surviving_assignments(const std::vector<int>& assigned, const std::vector<int>& connected);

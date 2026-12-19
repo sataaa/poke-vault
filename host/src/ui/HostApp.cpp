@@ -45,33 +45,15 @@ std::array<std::atomic<HWND>, app::kMaxHandhelds> gba_windows{}; // a GameCube g
 std::atomic<HWND> host_window{nullptr};
 std::atomic<unsigned> host_key_presses{0};
 std::atomic<bool> host_close_key{false};
-unsigned held_host_keys = 0; // only the hook thread uses it
-app::HostHeldKeys host_held_keys; // keys pressed over the app's window, until released: only the hook thread uses it
-std::array<std::atomic<uint64_t>, 4> host_held_seen{}; // a copy of them for the frame (the buttons they work stay unlit)
+app::HookKeyState hook_keys; // what the hook keeps between key events: only the hook thread uses it
+std::array<std::atomic<uint64_t>, 4> host_held_seen{}; // a copy of its keys held from the app, for the frame (the buttons they work stay unlit)
 
-// Nothing held from the app any more (the hook starts, or no game window is left to keep keys from).
-void clear_host_held() {
-    host_held_keys.clear();
-    for (auto& w : host_held_seen) w.store(0);
-}
 // The running GameCube game's windows and each pad's keys (one GameCube game runs at a time, alone).
 std::atomic<HWND> gc_tv_window{nullptr}, gc_gba_window{nullptr};
 std::array<std::atomic<uint64_t>, 4> gc_tv_keys{}, gc_gba_keys{};
 std::atomic<int> gc_menu_keys_taken{0}, gc_pad_keys_taken{0}; // counted for the log and the checks
-bool gc_f10_held = false; // only the hook thread uses it
 
 app::KeyBits load_bits(const std::array<std::atomic<uint64_t>, 4>& a) { return {a[0].load(), a[1].load(), a[2].load(), a[3].load()}; }
-
-// A key on its way to one of the GameCube game's windows: taken (true) per app::take_gc_window_key.
-bool take_gc_key(int code, bool down, bool shift, HWND foreground) {
-    const HWND tv = gc_tv_window.load(), gba = gc_gba_window.load();
-    const app::GcFront front = foreground && foreground == gba ? app::GcFront::Gba
-                               : foreground && foreground == tv ? app::GcFront::Tv
-                                                                : app::GcFront::None;
-    if (!app::take_gc_window_key(code, down, shift, front, load_bits(gc_tv_keys), load_bits(gc_gba_keys), gc_f10_held)) return false;
-    if (down) (code == app::kDikApps || code == app::kDikF10 ? gc_menu_keys_taken : gc_pad_keys_taken)++;
-    return true;
-}
 
 bool is_game_window(HWND w) {
     return w && (std::any_of(game_windows.begin(), game_windows.end(), [w](const auto& g) { return g.load() == w; }) ||
@@ -84,51 +66,47 @@ bool any_game_window() {
 
 LRESULT CALLBACK host_keyboard_hook(int code, WPARAM message, LPARAM data) {
     if (code == HC_ACTION) {
+        // The facts of this event; app::hook_key decides (its rules and their order in InputMap.hpp).
+        // Each fact is read only where a rule uses it, so a key the hook has no use for costs little:
+        // the key's own state for a typed key (the held-key rule), the modifiers and the GameCube
+        // pads' keys only for a key that rule could take.
         const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
-        // A key pressed over the app's own window (Enter answering a dialog, or starting a game) is
-        // kept from a game window that comes to the front while it is held. Every key the hook sees
-        // goes through it first, the releases the branches below swallow too; injected keys (the
-        // host's own) always go on.
-        // With no game window nothing stays held from before: only this event counts (a key held on
-        // keeps its bit by its repeats, so a game window that comes up meanwhile still gets none).
-        if (!any_game_window()) clear_host_held();
-        bool host_held = false;
-        if (!(key->flags & LLKHF_INJECTED)) {
-            const HWND foreground = GetForegroundWindow();
-            const int vk = (int)key->vkCode;
-            host_held = app::take_host_held_key(vk, message == WM_KEYDOWN || message == WM_SYSKEYDOWN, (GetAsyncKeyState(vk) & 0x8000) != 0,
-                                                foreground && foreground == host_window.load(), is_game_window(foreground), host_held_keys);
-            for (size_t i = 0; i < host_held_seen.size(); i++) host_held_seen[i].store(host_held_keys.bits[i]);
+        const HWND foreground = GetForegroundWindow();
+        const HWND tv = gc_tv_window.load();
+        auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+        app::HookKeyEvent e;
+        e.vk = (int)key->vkCode;
+        e.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        e.injected = (key->flags & LLKHF_INJECTED) != 0;
+        e.alt = (key->flags & LLKHF_ALTDOWN) != 0;
+        e.host_in_front = foreground && foreground == host_window.load();
+        e.game_in_front = is_game_window(foreground);
+        e.any_game_window = any_game_window();
+        e.gc_running = tv != nullptr;
+        if (!e.injected) e.os_down = down(e.vk);
+        const bool gc_rule = e.gc_running && !e.injected;                       // take_gc_window_key reads Shift
+        const bool host_rule = e.any_game_window && app::host_watches_key(e.vk); // route_host_key reads them all
+        if (gc_rule || host_rule) e.shift = down(VK_SHIFT);
+        if (host_rule) {
+            e.ctrl = down(VK_CONTROL);
+            e.win = down(VK_LWIN) || down(VK_RWIN);
         }
-        if (host_held) return 1;
-        // A GameCube game's windows: each pad's keys kept from the other window, matched by the key
-        // Dolphin reads (scan code and extended flag). Injected keys (the host's own Game Boy Advance
-        // reset key among them) always go on.
-        if (gc_tv_window.load() && !(key->flags & LLKHF_INJECTED) &&
-            take_gc_key(app::dinput_key_of_scan(key->scanCode, (key->flags & LLKHF_EXTENDED) != 0),
-                        message == WM_KEYDOWN || message == WM_SYSKEYDOWN, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0, GetForegroundWindow()))
-            return 1;
-        // With no game window there is nothing to take keys from: every key goes on at once, and
-        // nothing stays held for a later game window.
-        if (!any_game_window()) {
-            held_host_keys = 0;
-        } else if (app::host_watches_key((int)key->vkCode)) {
-            const HWND foreground = GetForegroundWindow();
-            app::HostKeyEvent e;
-            e.vk = (int)key->vkCode;
-            e.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
-            e.alt = (key->flags & LLKHF_ALTDOWN) != 0;
-            e.ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-            e.win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
-            e.shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-            e.game_in_front = is_game_window(foreground);
-            e.host_in_front = foreground && foreground == host_window.load();
-            unsigned pressed = 0;
-            const app::HostKeyRoute route = app::route_host_key(e, held_host_keys, pressed);
-            if (pressed) host_key_presses.fetch_or(pressed);
-            if (route == app::HostKeyRoute::Close) host_close_key = true;
-            if (route != app::HostKeyRoute::Pass) return 1;
+        if (gc_rule) {
+            const HWND gba = gc_gba_window.load();
+            e.gc_code = app::dinput_key_of_scan(key->scanCode, (key->flags & LLKHF_EXTENDED) != 0);
+            e.gc_front = foreground && foreground == gba ? app::GcFront::Gba
+                         : foreground && foreground == tv ? app::GcFront::Tv
+                                                          : app::GcFront::None;
+            e.gc_tv_keys = load_bits(gc_tv_keys);
+            e.gc_gba_keys = load_bits(gc_gba_keys);
         }
+        const app::HookKeyResult r = app::hook_key(e, hook_keys);
+        for (size_t i = 0; i < host_held_seen.size(); i++) host_held_seen[i].store(hook_keys.host_held.bits[i]);
+        if (r.gc == app::HookGcTake::Menu) gc_menu_keys_taken++;
+        if (r.gc == app::HookGcTake::Pad) gc_pad_keys_taken++;
+        if (r.pressed) host_key_presses.fetch_or(r.pressed);
+        if (r.close) host_close_key = true;
+        if (r.take) return 1;
     }
     return CallNextHookEx(nullptr, code, message, data);
 }
@@ -210,8 +188,9 @@ void HostApp::start_key_hook() {
         MSG msg;
         PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE); // its queue exists before anyone posts to it
         m_key_thread_id = GetCurrentThreadId();
-        held_host_keys = 0;
-        clear_host_held();
+        hook_keys.held = 0;
+        hook_keys.host_held.clear();
+        for (auto& w : host_held_seen) w.store(0);
         const HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, host_keyboard_hook, GetModuleHandleW(nullptr), 0);
         ready.set_value(hook != nullptr);
         if (!hook) return;
@@ -647,11 +626,22 @@ double HostApp::content_bottom() const {
     return app::page::content_bottom(page_h(), g_ui.u, g_ui.display, hint_band_reserved());
 }
 
-// Whether the focused game gets the keyboard: the stage is shown and no host UI uses the keys.
-bool HostApp::game_has_keyboard() const {
-    if (m_focus < 0 || m_focus >= (int)m_hh.size() || !m_hh[m_focus]->live()) return false;
-    return m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys() && !m_volume_serial && !m_menu_open && m_cart_menu < 0 &&
-           m_cable_menu == 0;
+app::KeyScene HostApp::key_scene() const {
+    app::KeyScene s;
+    s.dialog = m_modal != Modal::None;
+    s.dex_open = m_dex_open;
+    s.bc_open = m_bc_open;
+    s.bc_keys = m_bc_keys;
+    s.bc_overlay = m_bc_open && bc_overlay();
+    s.library = m_tab == Tab::Library;
+    s.content = m_zone == Zone::Content;
+    s.focus_live = m_focus >= 0 && m_focus < (int)m_hh.size() && m_hh[m_focus]->live();
+    s.volume_open = m_volume_serial != 0;
+    s.menu_open = m_menu_open;
+    s.menu_by_pad = m_menu_pad >= 0;
+    s.cart_menu = m_cart_menu >= 0;
+    s.cable_menu = m_cable_menu != 0;
+    return s;
 }
 
 // ---------------------------------------------------------------------------
@@ -2306,7 +2296,7 @@ void HostApp::update_control_lights(double dt) {
     // whole press, even once a game window is in front; it lights from its next press.
     app::HostHeldKeys from_host;
     for (size_t i = 0; i < host_held_seen.size(); i++) from_host.bits[i] = host_held_seen[i].load();
-    auto held = [&from_host](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0 && !from_host.has(vk); };
+    auto held = [&from_host](int vk) { return app::game_sees_key(vk, (GetAsyncKeyState(vk) & 0x8000) != 0, from_host); };
     if (m_light_test > 0) m_light_test = std::max(0.0, m_light_test - dt);
     // What each XInput controller holds, and the game it plays.
     std::vector<std::pair<int, app::PadHeld>> pads; // (handheld index, held)
@@ -2406,11 +2396,11 @@ app::InputRouting HostApp::routing() const {
     // Neither the keyboard nor a controller drives a game while the window is in the background.
     r.window_active = Window::GetState().focused;
     // A menu opened with a controller takes the keyboard and that controller only.
-    const bool pad_menu = m_menu_open && m_menu_pad >= 0 && m_tab == Tab::Library && m_zone == Zone::Content && page_has_keys();
-    r.keyboard_to_focus = game_has_keyboard() || pad_menu;
+    const app::KeyScene keys = key_scene();
+    r.keyboard_to_focus = app::keyboard_to_focus(keys);
     // The same rule decides which controllers move the host UI (pad_gate): never both. An open
     // dialog takes every controller there and none plays here.
-    r.pads_to_games = m_tab == Tab::Library && page_has_keys();
+    r.pads_to_games = app::pads_to_games(keys);
     r.focus = m_focus;
     r.settings_pad = app::pad_key(m_cfg.controller.kind, m_cfg.controller.index);
     r.menu_pad = m_menu_open ? m_menu_pad : -1;

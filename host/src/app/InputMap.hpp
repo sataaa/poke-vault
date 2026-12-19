@@ -128,6 +128,48 @@ constexpr int kDikApps = 0xDD, kDikF10 = 0x44;
 bool take_gc_window_key(int code, bool down, bool shift, GcFront front, const KeyBits& tv_keys, const KeyBits& gba_keys,
                         bool& f10_held);
 
+// Whether a running game counts a key as held (its drawn button lights): Windows has it down and it
+// is not still held from a press over the app's own window (take_host_held_key).
+bool game_sees_key(int vk_code, bool os_down, const HostHeldKeys& held);
+
+// --- the keyboard hook: one key event, every rule above in their order
+//
+// 1. With no game window nothing stays held from the app (only this event counts).
+// 2. A key held from a press over the app (take_host_held_key) sees every event first, even those
+//    a later rule swallows; injected keys (the host's own) skip it and rule 3.
+// 3. A running GameCube game: each pad's keys kept from its other window (take_gc_window_key).
+// 4. With no game window every key goes on, and no host key stays held for a later one.
+// 5. Otherwise F1-F4, Esc and the host's shortcuts (route_host_key).
+// No allocation and no logging: it runs on the hook's own thread.
+struct HookKeyEvent {
+    int vk = 0;               // virtual-key code
+    bool down = false;        // a press (or a repeat); false: a release
+    bool injected = false;    // sent by a program (the host's own keys), not typed
+    bool os_down = false;     // Windows had the key down before this event
+    bool ctrl = false, alt = false, win = false, shift = false;
+    bool host_in_front = false; // the app's own window has the keyboard
+    bool game_in_front = false; // a game window has it
+    bool any_game_window = false; // some game window exists
+    bool gc_running = false;  // a GameCube game's TV window exists
+    int gc_code = -1;         // the key's DirectInput code (dinput_key_of_scan)
+    GcFront gc_front = GcFront::None;
+    KeyBits gc_tv_keys{}, gc_gba_keys{};
+};
+// What the hook keeps between events (only its own thread touches it).
+struct HookKeyState {
+    unsigned held = 0;        // route_host_key's keys taken and not released
+    HostHeldKeys host_held;   // take_host_held_key's keys
+    bool gc_f10_held = false; // take_gc_window_key's Shift+F10
+};
+enum class HookGcTake { None, Menu, Pad }; // a GameCube window's key taken on its press: a menu key or a pad's
+struct HookKeyResult {
+    bool take = false;        // swallow the event
+    unsigned pressed = 0;     // host key bits pressed (route_host_key)
+    bool close = false;       // Alt+F4 over a game window: close the app
+    HookGcTake gc = HookGcTake::None;
+};
+HookKeyResult hook_key(const HookKeyEvent& e, HookKeyState& s);
+
 enum class ControllerKind { XInput, Generic };
 
 struct Bindings {

@@ -804,8 +804,9 @@ private:
     void draw_dex_tiles(const RectF& view, const Rect& clip, bool at_rest);
     double dex_max_scroll() const;
     // No dialog or Pokédex over the page, so the page (or the focused game) may use the keyboard.
-    bool page_has_keys() const { return m_modal == Modal::None && !m_dex_open && !(m_bc_open && (m_bc_keys || bc_overlay())); }
-    bool game_has_keyboard() const;
+    app::KeyScene key_scene() const; // the app's state as the keys see it (app::page_has_keys...)
+    bool page_has_keys() const { return app::page_has_keys(key_scene()); }
+    bool game_has_keyboard() const { return app::game_has_keyboard(key_scene()); }
     bool running() const { return !m_hh.empty(); }
     // -1 when that cart is not playing; with two copies of it, the focused live one, else any live
     // one, else one turning off.
