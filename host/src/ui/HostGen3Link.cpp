@@ -806,7 +806,7 @@ bool HostApp::pak_carts_now(std::vector<app::PakCart>* carts, const char* what) 
 
 void HostApp::ask_gba_restart(Handheld& h) {
     close_handheld_menu();
-    if (!h.session || !h.session->gba_window_shown()) return;
+    if (!gba_restart_offered(h)) return;
     if (m_modal != Modal::None) {
         PV_LOG("Game Boy Advance restart dialog not opened: another dialog is open");
         show_toast(tr(Str::RelinkBusy));

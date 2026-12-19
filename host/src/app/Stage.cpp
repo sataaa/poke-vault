@@ -552,7 +552,7 @@ StageRect gba_beside_tv(const TvLayout& l, double window_w, int window_h, double
     return {l.screen.x + l.screen.w - w - margin, l.screen.y + l.screen.h - h - margin, w, h};
 }
 
-GbaShellPlace gba_shell_place(const StageRect& s, const TvLayout& l, double page_w, double page_h) {
+GbaShellPlace gba_shell_place(const StageRect& s, const TvLayout& l, double page_w, double page_h, double min_button) {
     GbaShellPlace out;
     if (s.w <= 0 || s.h <= 0) return out;
     const double k = s.w / 240;
@@ -578,6 +578,25 @@ GbaShellPlace gba_shell_place(const StageRect& s, const TvLayout& l, double page
     out.label = !on_tv && y - half >= by && y + half <= out.body.y + 2 * k;
     out.label_x = s.x + s.w / 2;
     out.label_y = y;
+    // The restart button, at the right end of the label, its bottom a little above the shell.
+    const double d = std::round(std::clamp(min_button, 20 * k, 26 * k));
+    const double body_r = out.body.x + out.body.w;
+    if (out.label) {
+        const double cy = std::max(by + d / 2, std::min(y, out.body.y - k - d / 2));
+        out.button = {std::round(body_r - d), std::round(cy - d / 2), d, d};
+        const double reach = std::min(out.label_x - out.body.x, out.button.x - 6 * k - out.label_x); // each side of its centre
+        out.label_room = std::max(0.0, 2 * reach);
+        return out;
+    }
+    // No label: in the shell's taller band (inside the shell), else left of the shell at its top.
+    const double band = std::max(top, bottom);
+    if (band >= 12 * k) {
+        const double bd = std::min(d, std::round(band - 2 * k));
+        const double cy = top >= bottom ? s.y - top / 2 : s.y + s.h + bottom / 2;
+        out.button = {std::round(body_r - right - 4 * k - bd), std::round(cy - bd / 2), bd, bd};
+    } else {
+        out.button = {std::round(std::max(bx, out.body.x - 4 * k - d)), out.body.y, d, d};
+    }
     return out;
 }
 

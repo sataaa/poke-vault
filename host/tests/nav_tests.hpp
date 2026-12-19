@@ -410,6 +410,13 @@ inline void test_tab_stops() {
     CHECK(tab_stop(kTabStopProfile, -1, true) == kTabStopMark && tab_stop(kTabStopMark, -1, true) == 2);
     // The mark gone while focused: Left goes to Settings, Right to the profile.
     CHECK(tab_stop(kTabStopMark, -1, false) == 2 && tab_stop(kTabStopMark, 1, false) == kTabStopProfile);
+    // The Game Boy Advance's restart button on the stage: the last stop while it shows.
+    using app::nav::kTabStopGba;
+    CHECK(tab_stop(3, 1, false, true, true) == kTabStopGba && tab_stop(kTabStopGba, 1, false, true, true) == kTabStopGba);
+    CHECK(tab_stop(kTabStopGba, -1, false, true, true) == 3 && tab_stop(kTabStopProfile, 1, true, false, true) == kTabStopGba);
+    CHECK(tab_stop(kTabStopGba, -1, true, false, true) == kTabStopProfile && tab_stop(3, 1, false, true, false) == 3);
+    // It went while focused: the last stop left, either way.
+    CHECK(tab_stop(kTabStopGba, -1, false, true, false) == 3 && tab_stop(kTabStopGba, 1, false, false, false) == kTabStopProfile);
 }
 
 // Ctrl+Tab and Ctrl+Shift+Tab go round the running games.

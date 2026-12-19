@@ -9,12 +9,14 @@
 
 #include "../app/Catalogue.hpp"
 #include "../app/DolphinSession.hpp"
+#include "../app/HostNav.hpp"
 #include "../app/InputMap.hpp"
 #include "../app/Placeholder.hpp"
 #include "../app/Stage.hpp"
 #include "../platform/Log.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
+#include "TipKeys.hpp"
 
 namespace pv::ui {
 
@@ -29,6 +31,16 @@ constexpr double kLeave = 0.18;    // console and TV leave
 
 String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 ColorF times_alpha(const ColorF& c, double k) { return ColorF{c.r, c.g, c.b, c.a * k}; }
+
+// A restart mark: a ring open at the upper left, its arrowhead going round clockwise.
+void restart_arrow(const Vec2& c, double r, double lw, const ColorF& ink) {
+    Circle{c, r}.drawArc(50_deg, 250_deg, lw / 2, lw / 2, ink); // angles from 12 o'clock, clockwise
+    const double a = Math::ToRadians(300.0);
+    const Vec2 out{std::sin(a), -std::cos(a)}, along{std::cos(a), std::sin(a)};
+    const Vec2 p = c + out * r;
+    const double hs = lw * 1.7;
+    Triangle{p + along * hs * 1.1, p - along * hs * 0.4 + out * hs, p - along * hs * 0.4 - out * hs}.draw(ink);
+}
 
 } // namespace
 
@@ -131,7 +143,7 @@ void HostApp::draw_stadium_stage(Handheld& h) {
         const Theme& t = T();
         const double k = scr.w / 240;
         // Wide bands above and below, thin at the sides; inside the page, never over the TV.
-        const app::GbaShellPlace place = app::gba_shell_place(g, l, W, H);
+        const app::GbaShellPlace place = app::gba_shell_place(g, l, W, H, px(36));
         const RectF body{place.body.x + tv_off.x, place.body.y, place.body.w, place.body.h};
         body.rounded(10 * k).drawShadow(Vec2{0, 8 * k}, 24 * k, 0, t.shadow);
         body.rounded(10 * k).draw(t.gba_shell);
@@ -149,7 +161,22 @@ void HostApp::draw_stadium_stage(Handheld& h) {
             const ScopedRenderStates2D rs{SamplerState::ClampNearest};
             h.gba_placeholder.resized(scr.w, scr.h).draw(scr.pos);
         }
-        if (place.label) text_center(tr(Str::GbaPortName), std::max(12.0, 11 * k / g_ui.u), Vec2{place.label_x + tv_off.x, place.label_y}, t.ink_muted);
+        if (place.label) {
+            // Centred over the screen, left of the restart button: smaller where the room is short.
+            const String name = tr(Str::GbaPortName);
+            const double room = place.label_room;
+            double size = std::max(12.0, 11 * k / g_ui.u);
+            while (size > 12.0 && text_width(name, size) > room) size = std::max(12.0, size * 0.94);
+            const double tw = std::min(text_width(name, size), room);
+            text_fit(name, size, 12.0, Vec2{place.label_x + tv_off.x - tw / 2, place.label_y}, room, t.ink_muted);
+        }
+        if (gba_restart_offered(h) && h.off_t < 0) {
+            const RectF br{place.button.x + tv_off.x, place.button.y, place.button.w, place.button.h};
+            const bool still = tv_off.x == 0 && console_off.y == 0 && powered && open >= 1.0;
+            const bool clear = m_modal == Modal::None && !m_menu_open && m_cart_menu < 0 && m_cable_menu == 0 && !m_volume_serial &&
+                               m_drag_cart < 0 && !m_dex_open;
+            draw_gba_restart_button(h, br, still && clear);
+        }
         h.gba_screen = scr;
         gba_body = body; // with its label above it
         if (place.label) gba_body = RectF{body.x, std::min(body.y, place.label_y - 14 * k), body.w, body.y + body.h - std::min(body.y, place.label_y - 14 * k)};
@@ -172,6 +199,49 @@ void HostApp::draw_stadium_stage(Handheld& h) {
         Cursor::RequestStyle(CursorStyle::Hand);
         if (!cart_menu_click && feel(0x57AD1ull << 44, true).fired) click_running_game(m_focus, kTvIn + kPowerOn);
     }
+}
+
+bool HostApp::gba_restart_offered(const Handheld& h) { return h.session && h.session->gba_window_shown(); }
+
+bool HostApp::gba_restart_button_shown() const { return m_gba_button_frame >= Scene::FrameCount() - 1; }
+
+// A small round button as the stage's others (the speakers, the quick mute): the page's surface,
+// the shared hover and pressed looks, the focus ring from the top bar's keys, its tip on hover or focus.
+void HostApp::draw_gba_restart_button(Handheld& h, const RectF& r, bool live) {
+    const Theme& t = T();
+    m_gba_button_serial = h.serial;
+    m_gba_button_frame = Scene::FrameCount();
+    const uint64 key = tipkey::kGbaRestart | h.serial;
+    const bool over = live && r.mouseOver() && !g_ui.mouse_consumed;
+    if (live) note_clickable(r);
+    const Feel f = feel(key, over, live);
+    const RoundRect rr = r.rounded(r.h / 2);
+    const bool focused = m_zone == Zone::Tabs && m_tab_focus == app::nav::kTabStopGba && page_has_keys();
+    {
+        const Transformer2D squeeze{press_squeeze(f, r.center())};
+        rr.drawShadow(Vec2{0, r.h * 0.08}, r.h * 0.3, 0, t.shadow);
+        rr.draw(t.surface);
+        rr.drawFrame(std::max(1.0, r.h / 20), 0, with_alpha(t.ink, 0.28));
+        draw_feel(rr, f, false);
+        restart_arrow(r.center(), r.h * 0.26, std::max(1.5, r.h * 0.09), t.ink);
+    }
+    if (focused) focus_ring(rr, t.surface);
+    if (over) {
+        Cursor::RequestStyle(CursorStyle::Hand);
+        g_ui.mouse_consumed = true;
+    }
+    if (over || focused) tooltip_offer(key, r, tr(Str::GbaRestart), focused && !f.over);
+    if (f.fired) press_gba_restart_button("its button");
+}
+
+void HostApp::press_gba_restart_button(const char* how) {
+    Handheld* h = handheld_by_serial(m_gba_button_serial);
+    if (!h || !gba_restart_button_shown() || !gba_restart_offered(*h)) {
+        PV_LOG("Game Boy Advance restart button (%s): not on the stage", how);
+        return;
+    }
+    PV_LOG("%s: Game Boy Advance restart button pressed (%s)", h->session->instance_id().c_str(), how);
+    ask_gba_restart(*h);
 }
 
 void HostApp::draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& offset, double open) {

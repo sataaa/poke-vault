@@ -20,6 +20,7 @@ constexpr uint64_t kBadgeCtl = 0xAB29ull << 48;  // | the achievements panel's c
 constexpr uint64_t kSummaryToast = 0xAB2Aull << 48; // the toast summing up unlocks held in fullscreen; also its press key
 constexpr uint64_t kDexTile = 0xAB2Bull << 48;   // | the species number: its tile in the Pokédex
 constexpr uint64_t kDexSection = 0xAB2Cull << 48; // | the generation: its jump chip
+constexpr uint64_t kGbaRestart = 0xAB2Dull << 48; // | the handheld's serial: the Game Boy Advance's restart button; also its press key
 
 constexpr bool same_kind(uint64_t a, uint64_t b) { return (a >> 48) == (b >> 48); }
 

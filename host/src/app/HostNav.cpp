@@ -299,11 +299,13 @@ int next_game(const std::vector<bool>& live, int focus, int dir) {
     return -1;
 }
 
-int tab_stop(int focus, int dir, bool mark, bool dex) {
+int tab_stop(int focus, int dir, bool mark, bool dex, bool gba) {
     std::vector<int> order{0, 1, 2};
     if (mark) order.push_back(kTabStopMark);
     order.push_back(kTabStopProfile);
     if (dex) order.push_back(3);
+    if (focus == kTabStopGba && !gba) return order.back(); // the button went: the last stop left
+    if (gba) order.push_back(kTabStopGba);
     int at = 0;
     for (int i = 0; i < (int)order.size(); i++)
         if (order[i] == focus) at = i;

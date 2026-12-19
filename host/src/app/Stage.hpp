@@ -206,12 +206,18 @@ StageRect gba_beside_tv(const TvLayout& l, double window_w, int window_h, double
 // thin at the sides) and its label above, kept inside the area the screen is in: the page beside
 // or below the TV, never over the TV, or the TV's screen in the last case. Bands shrink where
 // there is no room; the label is left out when it does not fit above the shell.
+// Its restart button: a round button (`button`, the circle's box) at the right end of the label,
+// clear of the shell; without a label, at the right end of the shell's taller band. Never left out:
+// the label's text shrinks to `label_room` instead. `min_button`: the diameter it would rather not
+// go under (from 20 to 26 times the screen's scale).
 struct GbaShellPlace {
     StageRect body;
     bool label = false;
     double label_x = 0, label_y = 0; // the label's center
+    double label_room = 0;           // the width the label's text may take, centred on label_x
+    StageRect button;
 };
-GbaShellPlace gba_shell_place(const StageRect& screen, const TvLayout& l, double page_w, double page_h);
+GbaShellPlace gba_shell_place(const StageRect& screen, const TvLayout& l, double page_w, double page_h, double min_button = 0);
 // The Game Boy Advance screen of a GameCube game shown alone on the page (its TV picture `tv`):
 // in the lower right corner of the black beside the picture at the largest whole multiple of
 // 240 x 160 that fits there (at most half the page's height), else as large as fits there when
