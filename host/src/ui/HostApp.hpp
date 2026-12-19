@@ -916,6 +916,9 @@ private:
     uint64 m_gba_restart_due = 0;       // Restart answered: its Game Boy Advance restarts once its window is back
     double m_gba_restart_since = 0;     // when it was answered (g_ui.clock)
     double m_gba_restart_shown = -1;    // since when its window is shown again (-1: not shown)
+    uint64 m_gba_reset_told = 0;        // a restart asked of this game: its toast waits for the outcome
+    int m_gba_reset_sent = 0, m_gba_reset_failed = 0; // its counts when asked
+    double m_gba_reset_at = 0;
     std::vector<uint64> m_link_returns; // partners of an ended link still to start again on mGBA
     mutable const void* m_link_core_key = nullptr; // have_link_core()'s cache: the runtime it looked at,
     mutable double m_link_core_at = -1;            // when,

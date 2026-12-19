@@ -82,6 +82,13 @@ bool gba_restart_ask_stands(bool game_on_stage, bool turning_off, bool has_gba);
 enum class GbaRestartStep { Wait, Restart, Drop };
 constexpr double kGbaRestartWaitS = 5.0, kGbaRestartSettleS = 0.5;
 GbaRestartStep gba_restart_step(bool game_on_stage, bool turning_off, bool dialog_open, double shown_s, double waited_s);
+// What the player is told of a Game Boy Advance restart: nothing yet while its reset key is still
+// on its way, that it turns off and on again once the key was sent, that it could not be restarted
+// when it was not (or nothing came back within kGbaResetNoteWaitS). Counts as before the restart
+// and now.
+enum class GbaResetNote { Wait, Restarted, Failed };
+constexpr double kGbaResetNoteWaitS = 3.0;
+GbaResetNote gba_reset_note(int sent_before, int sent_now, int failed_before, int failed_now, double waited_s);
 
 // A game turned off to start again on the other core (for the cable, or back to the Super Game
 // Boy) starts again only after a clean turn off (its save stored, or turned off before it ran):

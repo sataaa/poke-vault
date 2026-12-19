@@ -853,12 +853,32 @@ void HostApp::draw_gba_restart_modal(double scale) {
     if (answer != A::Confirm) return;
     m_modal = Modal::None;
     PV_LOG("Game Boy Advance restart dialog answered: Restart");
+    // The dialog closes: the keys (and the foreground, which only the app in front can give) go to
+    // the Game Boy Advance window as it comes back, so its reset key finds it already in front.
+    h->keys_on_gba = true;
+    m_pending_game_focus = h->serial;
     m_gba_restart_due = h->serial; // once its window is back from under the dialog
     m_gba_restart_since = g_ui.clock;
     m_gba_restart_shown = -1;
 }
 
 void HostApp::poll_gba_restart() {
+    if (m_gba_reset_told) {
+        const Handheld* t = handheld_by_serial(m_gba_reset_told);
+        if (!t || !t->session) {
+            m_gba_reset_told = 0;
+        } else {
+            const app::GbaResetNote note = app::gba_reset_note(m_gba_reset_sent, t->session->gba_resets_sent(), m_gba_reset_failed,
+                                                               t->session->gba_resets_failed(), g_ui.clock - m_gba_reset_at);
+            if (note != app::GbaResetNote::Wait) {
+                m_gba_reset_told = 0;
+                const bool done = note == app::GbaResetNote::Restarted;
+                show_toast(tr(done ? Str::GbaRestarted : Str::GbaRestartFailed));
+                g_ui.play(done ? Sfx::Tick : Sfx::Error);
+                if (!done) PV_LOG("%s: Game Boy Advance restart failed: told", t->session->instance_id().c_str());
+            }
+        }
+    }
     if (!m_gba_restart_due) return;
     Handheld* h = handheld_by_serial(m_gba_restart_due);
     const bool on_stage = h && h->live() && h->session;
@@ -877,9 +897,12 @@ void HostApp::restart_gba(Handheld& h) {
     close_handheld_menu();
     if (!h.session || !h.session->gba_window_shown()) return;
     h.keys_on_gba = true; // the reset leaves its window in front
+    // Told once its reset key went or could not go (poll_gba_restart).
+    m_gba_reset_told = h.serial;
+    m_gba_reset_sent = h.session->gba_resets_sent();
+    m_gba_reset_failed = h.session->gba_resets_failed();
+    m_gba_reset_at = g_ui.clock;
     h.session->reset_gba();
-    show_toast(tr(Str::GbaRestarted));
-    g_ui.play(Sfx::Tick);
     PV_LOG("%s: Restart the Game Boy Advance", h.session->instance_id().c_str());
 }
 

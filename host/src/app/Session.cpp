@@ -191,6 +191,16 @@ void Session::reset_gba() {
     if (m_impl->dolphin) m_impl->dolphin->reset_gba();
 }
 
+int Session::gba_resets_sent() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->dolphin ? m_impl->dolphin->gba_resets() : 0;
+}
+
+int Session::gba_resets_failed() const {
+    std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
+    return m_impl->dolphin ? m_impl->dolphin->gba_reset_fails() : 0;
+}
+
 void* Session::game_window() const {
     std::lock_guard<std::mutex> lock(m_impl->proc_mutex);
     if (m_impl->dolphin) return m_impl->dolphin->window();

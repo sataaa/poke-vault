@@ -710,6 +710,12 @@ inline void test_dolphin_endings() {
     CHECK(app::gba_restart_step(true, false, false, 0.0, 0.1) == S::Wait); // just shown again: not yet
     CHECK(app::gba_restart_step(true, false, false, -1, app::kGbaRestartWaitS + 0.1) == S::Drop);
     CHECK(app::gba_restart_step(false, false, false, settled, 0) == S::Drop && app::gba_restart_step(true, true, false, settled, 0) == S::Drop);
+    // The toast after a restart: only once its reset key was sent; a failure (or no answer in time) says so.
+    using N = app::GbaResetNote;
+    CHECK(app::gba_reset_note(2, 2, 1, 1, 0.2) == N::Wait);
+    CHECK(app::gba_reset_note(2, 3, 1, 1, 0.2) == N::Restarted);
+    CHECK(app::gba_reset_note(2, 2, 1, 2, 0.2) == N::Failed);
+    CHECK(app::gba_reset_note(0, 0, 0, 0, app::kGbaResetNoteWaitS + 0.1) == N::Failed);
     // It opens on Cancel: the restart loses anything not saved.
     CHECK(app::nav::footer_first_focus(true) == 0 && app::nav::footer_first_focus(false) != 0);
 }

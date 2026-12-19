@@ -91,6 +91,7 @@ public:
     // front and presses the key Dolphin's own "GBA Core/Reset" hotkey is bound to in the session.
     void reset_gba() { m_reset_gba = true; }
     int gba_resets() const { return m_gba_resets.load(); }
+    int gba_reset_fails() const { return m_gba_reset_fails.load(); } // asked, but its reset key was not sent
 
     // Gives the windows back and asks Dolphin to stop (WM_CLOSE to the render window: the game
     // stops, the memory card and the Game Boy Advance save are written, Dolphin exits). While
@@ -126,7 +127,7 @@ private:
     std::atomic<HWND> m_hwnd{NULL}, m_gba{NULL}, m_cover{NULL};
     std::atomic<bool> m_ready{false}, m_shown{false}, m_gba_shown{false}, m_close_requested{false};
     std::atomic<int> m_audio{-1};
-    std::atomic<int> m_menus_blocked{0}, m_gba_clicks{0}, m_gba_resets{0};
+    std::atomic<int> m_menus_blocked{0}, m_gba_clicks{0}, m_gba_resets{0}, m_gba_reset_fails{0};
     std::atomic<bool> m_reset_gba{false};
     int64_t m_spawn_ms = 0, m_running_ms = 0, m_last_find_ms = 0;
 

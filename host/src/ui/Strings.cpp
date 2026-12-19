@@ -633,6 +633,7 @@ constexpr const char32_t* kEnglish[] = {
     U"The Game Boy Advance turns off and on again",
     U"Restart the Game Boy Advance?",
     U"{0} keeps running. The Game Boy Advance in port 2 turns off and on again, back at its last save.",
+    U"The Game Boy Advance could not be restarted. Try again.",
     U"Memory card file",
     U"No memory card file yet · the game makes one when you save",
     U"1 block",

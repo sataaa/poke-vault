@@ -607,6 +607,7 @@ enum class Str : int {
     GbaRestarted,
     GbaRestartTitle,
     GbaRestartLead,
+    GbaRestartFailed,
     SvGciName,
     SvGciNone,
     SvGciBlocksOne,

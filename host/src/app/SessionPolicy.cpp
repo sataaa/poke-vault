@@ -74,6 +74,12 @@ bool dolphin_achievements_ended(bool had_account, bool scrubbed, bool removed) {
 
 bool gba_restart_ask_stands(bool game_on_stage, bool turning_off, bool has_gba) { return game_on_stage && !turning_off && has_gba; }
 
+GbaResetNote gba_reset_note(int sent_before, int sent_now, int failed_before, int failed_now, double waited_s) {
+    if (sent_now > sent_before) return GbaResetNote::Restarted;
+    if (failed_now > failed_before || waited_s > kGbaResetNoteWaitS) return GbaResetNote::Failed;
+    return GbaResetNote::Wait;
+}
+
 GbaRestartStep gba_restart_step(bool game_on_stage, bool turning_off, bool dialog_open, double shown_s, double waited_s) {
     if (!game_on_stage || turning_off) return GbaRestartStep::Drop;
     if (!dialog_open && shown_s >= kGbaRestartSettleS) return GbaRestartStep::Restart;
