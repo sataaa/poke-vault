@@ -1088,7 +1088,7 @@ SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::ve
     // The bytes it had become its newest backup first, so the import can be undone from Backups.
     std::vector<uint8_t> old;
     bool had = false;
-    fs::path made_backup;
+    fs::path made_backup, newest_backup;
     if (fs::is_regular_file(p, ec)) {
         old = platform::read_bytes(p, &ok);
         if (!ok) {
@@ -1097,9 +1097,10 @@ SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::ve
         }
         had = true;
         if (!old.empty()) {
-            if (!backup_bytes_locked(save_id, old, err)) return SaveEdit::WriteFailed;
+            // Only a backup made here is taken away again: the newest one may hold these bytes already.
+            if (!backup_bytes_locked(save_id, old, err, &made_backup)) return SaveEdit::WriteFailed;
             const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
-            if (!have.empty()) made_backup = have.back().path;
+            if (!have.empty()) newest_backup = have.back().path;
         }
     }
     if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
@@ -1116,7 +1117,7 @@ SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::ve
                err ? err->c_str() : "");
         return SaveEdit::WriteFailed;
     }
-    if (backup) *backup = made_backup;
+    if (backup) *backup = newest_backup;
     touch();
     PV_LOG("own save of %s imported from %s (%zu bytes kept)", game_id.c_str(), path_utf8(file).c_str(), data.size());
     return SaveEdit::Ok;
@@ -1251,7 +1252,9 @@ bool SaveLibrary::swap_undoable(const std::string& game_id, const std::string& n
 // backups
 // ---------------------------------------------------------------------------
 
-bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err) {
+bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
+                                      fs::path* created) {
+    if (created) created->clear();
     const fs::path dir = backups_dir_locked(save_id);
     std::vector<BackupFile> have = scan_backups(dir);
     if (!have.empty()) {
@@ -1269,6 +1272,7 @@ bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vec
     if (!have.empty() && !(have.back().name < name)) name = BackupName{have.back().name.stamp, have.back().name.k + 1};
     const fs::path target = dir / path_from_utf8(backup_file_name(name));
     if (!platform::write_file_atomic(target, data.data(), data.size(), err)) return false;
+    if (created) *created = target;
     have.push_back(BackupFile{name, target});
     std::error_code ec;
     while ((int)have.size() > kBackupsKept) {

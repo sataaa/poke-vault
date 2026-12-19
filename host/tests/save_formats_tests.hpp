@@ -697,6 +697,23 @@ inline void test_tcg_read() {
     CHECK(broken.has_data && !broken.valid);
     CHECK(!app::read_tcg(tcg_save(9, 1, 2, 3), &none));
     CHECK(!app::read_tcg(tcg_save(1, 1, 60, 3), &none));
+    // The clock stops at 999 hours: more is none read.
+    CHECK(app::read_tcg(tcg_save(1, 999, 59, 3), &s) && s.info.hours == 999);
+    CHECK(!app::read_tcg(tcg_save(1, 1000, 0, 3), &none));
+    // Read from the backup copy, the name (kept once, in the first bank) is shown only when whole.
+    ram = tcg_save(5, 300, 7, 200);
+    ram[0x1800 + 0x40] ^= 1;
+    CHECK(app::read_tcg(ram, &s) && s.info.name == "Mark2" && s.info.hours == 300);
+    ram[0x13] = 0x07; // a letter code outside the game's table
+    s = app::SaveSummary{};
+    CHECK(app::read_tcg(ram, &s) && s.info.name.empty() && s.info.hours == 300 && s.medals == 5);
+    ram[0x10] = 0x00; // no name at all
+    s = app::SaveSummary{};
+    CHECK(app::read_tcg(ram, &s) && s.info.name.empty());
+    // The first copy whole, the same odd byte is shown as "?", as the game's own copy is read.
+    ram = tcg_save(5, 300, 7, 200);
+    ram[0x13] = 0x07;
+    CHECK(app::read_tcg(ram, &s) && s.info.name == "M?rk2");
     // A character outside the game's table is "?"; a name stops at 00.
     ram = tcg_save(0, 0, 1, 0);
     ram[0x10] = 0x03, ram[0x11] = 0x30, ram[0x12] = 0x07, ram[0x13] = 0x70, ram[0x14] = 0x60, ram[0x15] = 0x00, ram[0x16] = 0x03;
@@ -712,6 +729,96 @@ inline void test_tcg_read() {
     // The second game's saves are not read as the first's.
     const app::SaveSummary two = app::summarize_bytes(tcg_save(5, 300, 7, 200), "battery");
     CHECK(two.has_data && !two.valid && !two.tcg);
+}
+
+// The core's .srm against fixed bytes, not against the code's own conversion: EEPROM (0x800), four
+// Controller Paks (0x8000 each), SRAM (0x8000), then the FlashRAM (0x20000), 296,960 bytes. The
+// library keeps the FlashRAM with each 32-bit word's bytes reversed, as real saves show: the core's
+// 7F 01 45 4B at 0x815C of a Stadium FlashRAM is 4B 45 01 7F in the library's copy of the same save.
+inline void test_n64_byte_order() {
+    CHECK(n64::kSrmSize == 296960 && n64::kFlashSize == 0x20000);
+    CHECK(n64::kFlashOffset == 0x800 + 4 * 0x8000 + 0x8000 && n64::kFlashOffset == 0x28800);
+    std::vector<uint8_t> srm(296960, 0x00);
+    std::fill(srm.begin() + 0x28800, srm.end(), 0xFF);
+    const uint8_t first[] = {0x01, 0x02, 0x03, 0x04}, last[] = {0xA1, 0xB2, 0xC3, 0xD4}, mid[] = {0x7F, 0x01, 0x45, 0x4B};
+    std::copy(std::begin(first), std::end(first), srm.begin() + 0x28800);
+    std::copy(std::begin(mid), std::end(mid), srm.begin() + 0x28800 + 0x815C);
+    std::copy(std::begin(last), std::end(last), srm.end() - 4);
+    std::vector<uint8_t> flash;
+    CHECK(n64::flash_from_srm(srm, &flash) && flash.size() == 0x20000);
+    CHECK(flash[0] == 0x04 && flash[1] == 0x03 && flash[2] == 0x02 && flash[3] == 0x01 && flash[4] == 0xFF);
+    CHECK(flash[0x815C] == 0x4B && flash[0x815D] == 0x45 && flash[0x815E] == 0x01 && flash[0x815F] == 0x7F);
+    CHECK(flash[0x1FFFC] == 0xD4 && flash[0x1FFFD] == 0xC3 && flash[0x1FFFE] == 0xB2 && flash[0x1FFFF] == 0xA1);
+    // The import takes that form, and the export puts the bytes back where the core has them.
+    std::string err;
+    std::vector<uint8_t> in = srm;
+    CHECK(app::n64_import_form("Pokemon Stadium (USA).srm", &in, &err) == app::ImportCheck::Ok && in == flash);
+    const std::vector<uint8_t> out = n64::srm_from_flash(flash);
+    CHECK(out.size() == 296960 && std::equal(std::begin(first), std::end(first), out.begin() + 0x28800));
+    CHECK(std::equal(std::begin(last), std::end(last), out.end() - 4));
+}
+
+// An import undone (the library cannot be written) takes away only a backup it made: when the save
+// it replaced was the newest backup already, that backup stays.
+inline void test_own_import_undo_keeps_backup() {
+    const app::DataPaths paths{fresh_dir("formats-own-undo")};
+    app::SaveLibrary lib(paths);
+    std::string err, id;
+    CHECK(lib.load(&err).empty());
+    lib.set_installed({fake_game("pokestadium")});
+    const std::string own = lib.cartridge_save("pokestadium");
+    const fs::path dir = paths.root / "in";
+    fs::create_directories(dir);
+    const std::vector<uint8_t> flash1 = pattern(n64::kFlashSize, 1), flash2 = pattern(n64::kFlashSize, 2);
+    write_bytes(dir / "one.srm", n64::srm_from_flash(flash1));
+    write_bytes(dir / "two.srm", n64::srm_from_flash(flash2));
+    CHECK(lib.import_save("pokestadium", dir / "one.srm", &id, &err) == app::SaveEdit::Ok);
+    CHECK(lib.backup_before_session(own, &err) && lib.list_backups(own).size() == 1); // the save is the newest backup
+    fs::path tmp = paths.library();
+    tmp += ".tmp";
+    fs::create_directories(tmp); // library.json's temporary name taken by a folder: it cannot be written
+    fs::path backup;
+    CHECK(lib.import_own_save("pokestadium", dir / "two.srm", {}, &err, &backup) == app::SaveEdit::WriteFailed);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash1);
+    auto kept = lib.list_backups(own);
+    CHECK(kept.size() == 1 && platform::read_bytes(kept.back().path) == flash1);
+    // A backup made by the import is taken away again.
+    fs::remove_all(tmp);
+    CHECK(lib.import_own_save("pokestadium", dir / "two.srm", {}, &err, &backup) == app::SaveEdit::Ok);
+    fs::create_directories(tmp);
+    CHECK(lib.import_own_save("pokestadium", dir / "one.srm", {}, &err, &backup) == app::SaveEdit::WriteFailed);
+    kept = lib.list_backups(own);
+    CHECK(kept.size() == 1 && platform::read_bytes(kept.back().path) == flash1);
+    CHECK(platform::read_bytes(lib.canonical_path(own)) == flash2);
+    fs::remove_all(tmp);
+}
+
+// Each Game Boy Color and Game Boy Advance layout reads a save of its own: trainer, play time and,
+// on the Game Boy Color, badges.
+inline void test_summary_by_layout_reads() {
+    for (bool crystal : {false, true}) {
+        const std::vector<uint8_t> gold = make_gen2(crystal);
+        const char* own = crystal ? "crystal" : "goldsilver";
+        const app::SaveSummary s = app::summarize_bytes(gold, own);
+        CHECK_MSG(s.has_data && s.valid && !s.gen1 && !s.gen3 && !s.plain && s.info.name == "GOLD" && s.info.badges == 11 &&
+                      s.info.hours == 258 && s.info.minutes == 7 && s.info.seconds == 9,
+                  own);
+        CHECK_MSG(!app::summarize_bytes(gold, crystal ? "goldsilver" : "crystal").valid, own);
+        CHECK_MSG(!app::summarize_bytes(gold, "gen1").valid, own);
+    }
+    const std::pair<gen3::Layout, const char*> kinds[] = {{gen3::Layout::RubySapphire, "rubysapphire"},
+                                                          {gen3::Layout::Emerald, "emerald"},
+                                                          {gen3::Layout::FireRedLeafGreen, "fireredleafgreen"}};
+    for (const auto& [l, key] : kinds) {
+        const std::vector<uint8_t> f = gen3_tests::make_flash(l, "MAY", 12, 34, 56);
+        const app::SaveSummary s = app::summarize_bytes(f, key);
+        CHECK_MSG(s.has_data && s.valid && s.gen3 && !s.gen1 && !s.plain && s.info.name == "MAY" && s.info.hours == 12 &&
+                      s.info.minutes == 34 && s.info.seconds == 56,
+                  key);
+        for (const auto& [other, other_key] : kinds)
+            if (other != l) CHECK_MSG(!app::summarize_bytes(f, other_key).valid, std::string(key) + " as " + other_key);
+        CHECK_MSG(!app::summarize_bytes(f, "goldsilver").valid, key);
+    }
 }
 
 // A save is read by its game's layout, never told from its bytes: a plain 32 KiB battery save that

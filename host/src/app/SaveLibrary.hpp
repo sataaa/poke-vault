@@ -309,7 +309,10 @@ private:
     // The import of `data` (checked) as the game's own save, its bytes before kept as a backup.
     SaveEdit replace_own_save(const std::string& game_id, const std::vector<uint8_t>& data, const fs::path& file,
                               std::string* err, fs::path* backup);
-    bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err);
+    // `created`, when given: the backup file this call wrote, or empty when `data` was the newest one
+    // already (or only its clock changed), so an undo takes away only a file it made.
+    bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
+                             fs::path* created = nullptr);
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,
                              std::string* err, bool linked = false);
