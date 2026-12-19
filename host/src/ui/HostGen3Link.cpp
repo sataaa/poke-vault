@@ -853,13 +853,10 @@ void HostApp::draw_gba_restart_modal(double scale) {
     if (answer != A::Confirm) return;
     m_modal = Modal::None;
     PV_LOG("Game Boy Advance restart dialog answered: Restart");
-    // The dialog closes: the keys (and the foreground, which only the app in front can give) go to
-    // the Game Boy Advance window as it comes back, so its reset key finds it already in front.
-    h->keys_on_gba = true;
-    m_pending_game_focus = h->serial;
-    m_gba_restart_due = h->serial; // once its window is back from under the dialog
+    m_gba_restart_due = h->serial; // once its window is back from under the dialog (poll_gba_restart)
     m_gba_restart_since = g_ui.clock;
     m_gba_restart_shown = -1;
+    m_gba_restart_was_shown = false;
 }
 
 void HostApp::poll_gba_restart() {
@@ -882,13 +879,38 @@ void HostApp::poll_gba_restart() {
     if (!m_gba_restart_due) return;
     Handheld* h = handheld_by_serial(m_gba_restart_due);
     const bool on_stage = h && h->live() && h->session;
-    if (!(on_stage && h->session->gba_window_shown() && m_modal == Modal::None)) m_gba_restart_shown = -1;
-    else if (m_gba_restart_shown < 0) m_gba_restart_shown = g_ui.clock;
-    switch (app::gba_restart_step(on_stage, on_stage && h->session->turn_off_requested(), m_modal != Modal::None,
-                                  m_gba_restart_shown < 0 ? -1.0 : g_ui.clock - m_gba_restart_shown, g_ui.clock - m_gba_restart_since)) {
+    if (!(on_stage && h->session->gba_window_shown() && m_modal == Modal::None)) {
+        m_gba_restart_shown = -1;
+    } else if (m_gba_restart_shown < 0) {
+        // Back from under the dialog: the keys go to it now (focus_game_or_host gives it the
+        // foreground while the app is in front), as the reset leaves it in front anyway.
+        m_gba_restart_shown = g_ui.clock;
+        m_gba_restart_was_shown = true;
+        h->keys_on_gba = true;
+        m_pending_game_focus = h->serial;
+    }
+    app::GbaRestartWait w;
+    w.game_on_stage = on_stage;
+    w.turning_off = on_stage && h->session->turn_off_requested();
+    w.dialog_open = m_modal != Modal::None;
+    w.shown_s = m_gba_restart_shown < 0 ? -1.0 : g_ui.clock - m_gba_restart_shown;
+    w.was_shown = m_gba_restart_was_shown;
+    w.ours_in_front = on_stage && app_or_game_in_front(*h);
+    w.waited_s = g_ui.clock - m_gba_restart_since;
+    switch (app::gba_restart_step(w)) {
     case app::GbaRestartStep::Wait: return;
     case app::GbaRestartStep::Restart: restart_gba(*h); break;
-    case app::GbaRestartStep::Drop: PV_LOG("Game Boy Advance not restarted: its game left, turns off or its window did not come back"); break;
+    case app::GbaRestartStep::Drop:
+        PV_LOG("Game Boy Advance not restarted: %s", !on_stage || w.turning_off ? "its game left or turns off"
+                                                     : w.dialog_open                ? "another dialog opened"
+                                                     : w.was_shown && w.shown_s < 0 ? "its window went again"
+                                                     : !w.ours_in_front && w.shown_s >= 0 ? "another program stayed in front"
+                                                                                          : "its window did not come back");
+        if (on_stage && !w.turning_off) {
+            show_toast(tr(Str::GbaRestartFailed));
+            g_ui.play(Sfx::Error);
+        }
+        break;
     }
     m_gba_restart_due = 0;
 }

@@ -80,10 +80,11 @@ GbaResetNote gba_reset_note(int sent_before, int sent_now, int failed_before, in
     return GbaResetNote::Wait;
 }
 
-GbaRestartStep gba_restart_step(bool game_on_stage, bool turning_off, bool dialog_open, double shown_s, double waited_s) {
-    if (!game_on_stage || turning_off) return GbaRestartStep::Drop;
-    if (!dialog_open && shown_s >= kGbaRestartSettleS) return GbaRestartStep::Restart;
-    return waited_s > kGbaRestartWaitS ? GbaRestartStep::Drop : GbaRestartStep::Wait;
+GbaRestartStep gba_restart_step(const GbaRestartWait& w) {
+    if (!w.game_on_stage || w.turning_off || w.dialog_open) return GbaRestartStep::Drop;
+    if (w.was_shown && w.shown_s < 0) return GbaRestartStep::Drop; // its window went again
+    if (w.shown_s >= kGbaRestartSettleS && w.ours_in_front) return GbaRestartStep::Restart;
+    return w.waited_s > kGbaRestartWaitS ? GbaRestartStep::Drop : GbaRestartStep::Wait;
 }
 
 } // namespace pv::app

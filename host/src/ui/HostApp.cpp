@@ -368,6 +368,13 @@ void HostApp::focus_game_or_host() {
                            m_pending_game_focus != h->serial;
 }
 
+bool HostApp::app_or_game_in_front(const Handheld& h) const {
+    const HWND front = GetForegroundWindow();
+    if (!front) return false;
+    if (front == static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND())) return true;
+    return h.session && (front == static_cast<HWND>(h.session->game_window()) || front == static_cast<HWND>(h.session->gba_window()));
+}
+
 app::frame::Front HostApp::front_now() const {
     void* front = nullptr;
     const unsigned long pid = platform::frame::foreground_process(&front);

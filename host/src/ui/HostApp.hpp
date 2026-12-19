@@ -684,6 +684,7 @@ private:
     void ask_gba_restart(Handheld& h); // "Restart the Game Boy Advance?" first (Cancel focused)
     void draw_gba_restart_modal(double scale);
     void poll_gba_restart(); // each frame: the restart answered in the dialog, once its window is back
+    bool app_or_game_in_front(const Handheld& h) const; // the app's window, or this game's TV or Game Boy Advance
     void draw_relink_modal(double scale);
     void draw_sgb_offer_modal(double scale);
     String handheld_names(const std::vector<uint64>& serials, Str one, Str two) const;
@@ -916,6 +917,7 @@ private:
     uint64 m_gba_restart_due = 0;       // Restart answered: its Game Boy Advance restarts once its window is back
     double m_gba_restart_since = 0;     // when it was answered (g_ui.clock)
     double m_gba_restart_shown = -1;    // since when its window is shown again (-1: not shown)
+    bool m_gba_restart_was_shown = false; // it had come back since Restart
     uint64 m_gba_reset_told = 0;        // a restart asked of this game: its toast waits for the outcome
     int m_gba_reset_sent = 0, m_gba_reset_failed = 0; // its counts when asked
     double m_gba_reset_at = 0;
