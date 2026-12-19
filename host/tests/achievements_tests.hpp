@@ -26,6 +26,7 @@
 
 #include "app/Achievements.hpp"
 #include "app/Config.hpp"
+#include "app/Onboarding.hpp"
 #include "app/RetroArchConfig.hpp"
 #include "platform/Http.hpp"
 #include "platform/Log.hpp"
@@ -439,6 +440,51 @@ inline void test_subsets_note() {
     c.subsets_note_shown = true; // shown once: kept, so the next sign-in does not show it again
     CHECK(app::save_config(d / "config.json", c, &err));
     CHECK(app::load_config(d / "config.json", &back, &err) && back.subsets_note_shown && !cv::subsets_note_due(true, back.subsets_note_shown));
+}
+
+// The first run's steps: the RetroAchievements step after the ROMs folder, then the firewall; its
+// sign-in optional (Skip always there until signed in), and Next once the account is there.
+inline void test_onboarding_steps() {
+    namespace ob = app::onboard;
+    CHECK(ob::kSteps == 5);
+    CHECK(ob::step_at(0) == ob::Step::Name && ob::step_at(1) == ob::Step::Runtime && ob::step_at(2) == ob::Step::Roms &&
+          ob::step_at(3) == ob::Step::Achievements && ob::step_at(4) == ob::Step::Firewall);
+    CHECK(ob::step_at(-3) == ob::Step::Name && ob::step_at(9) == ob::Step::Firewall);
+    for (int i = 0; i < ob::kSteps; i++) CHECK(ob::index_of(ob::step_at(i)) == i);
+    CHECK(ob::next_step(ob::index_of(ob::Step::Roms)) == ob::index_of(ob::Step::Achievements));
+    CHECK(ob::next_step(ob::index_of(ob::Step::Achievements)) == ob::index_of(ob::Step::Firewall));
+    CHECK(ob::next_step(ob::index_of(ob::Step::Firewall)) == -1); // the last: the steps are done
+    CHECK(ob::back_step(ob::index_of(ob::Step::Achievements)) == ob::index_of(ob::Step::Roms));
+    CHECK(ob::back_step(ob::index_of(ob::Step::Firewall)) == ob::index_of(ob::Step::Achievements));
+    CHECK(ob::back_step(0) == 0);
+    CHECK(ob::start_step(false, "setup-achievements") == 0); // no profile: the name first, whatever is asked
+    CHECK(ob::start_step(true, "") == ob::index_of(ob::Step::Runtime));
+    CHECK(ob::start_step(true, "setup-runtime") == ob::index_of(ob::Step::Runtime));
+    CHECK(ob::start_step(true, "setup-achievements") == ob::index_of(ob::Step::Achievements));
+    CHECK(ob::start_step(true, "setup-firewall") == ob::index_of(ob::Step::Firewall));
+    CHECK(ob::start_step(true, "setup-firewall-continue") == ob::index_of(ob::Step::Firewall));
+    CHECK(ob::opens_setup("setup-achievements") && ob::opens_setup("setup-firewall-continue") && !ob::opens_setup("settings"));
+
+    using V = ob::RaView;
+    using P = ob::RaPress;
+    using A = ob::RaAction;
+    CHECK(ob::ra_view(false, false, false) == V::Pitch);
+    CHECK(ob::ra_view(false, true, false) == V::SigningIn && ob::ra_view(false, true, true) == V::SigningIn);
+    CHECK(ob::ra_view(false, false, true) == V::Failed);
+    CHECK(ob::ra_view(true, false, true) == V::SignedIn && ob::ra_view(true, true, false) == V::SignedIn);
+    for (V v : {V::Pitch, V::SigningIn, V::Failed}) {
+        CHECK(ob::ra_primary(v) == ob::RaPrimary::SignIn);
+        CHECK(ob::ra_skip_shown(v));
+        CHECK(ob::ra_action(v, P::Skip) == A::Leave); // never blocks the first run, offline or not
+    }
+    CHECK(ob::ra_primary(V::SignedIn) == ob::RaPrimary::Next && !ob::ra_skip_shown(V::SignedIn));
+    CHECK(ob::ra_action(V::Pitch, P::Primary) == A::OpenSignIn);
+    CHECK(ob::ra_action(V::Failed, P::Primary) == A::OpenSignIn); // try again
+    CHECK(ob::ra_action(V::SigningIn, P::Primary) == A::None);
+    CHECK(ob::ra_action(V::SignedIn, P::Primary) == A::Leave);
+    CHECK(ob::ra_action(V::Pitch, P::CreateAccount) == A::OpenCreatePage && ob::ra_action(V::Failed, P::CreateAccount) == A::OpenCreatePage);
+    CHECK(ob::ra_action(V::SignedIn, P::CreateAccount) == A::None && ob::ra_action(V::SignedIn, P::Skip) == A::None);
+    CHECK(std::string(ob::kCreateAccountUrl) == "https://retroachievements.org/createaccount.php");
 }
 
 inline void test_hardcore_setting() {

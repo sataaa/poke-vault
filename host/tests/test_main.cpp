@@ -6339,6 +6339,7 @@ int main(int argc, char** argv) {
         {"achievements_account_file", achievements_tests::test_account_file},
         {"achievements_hardcore_setting", achievements_tests::test_hardcore_setting},
         {"achievements_subsets_note", achievements_tests::test_subsets_note},
+        {"onboarding_steps", achievements_tests::test_onboarding_steps},
 #ifdef _WIN32
         {"achievements_sign_in_loopback", achievements_tests::test_sign_in_loopback},
 #endif
