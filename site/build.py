@@ -16,6 +16,7 @@ import shutil
 REPO_URL = "https://github.com/sataaa/poke-vault"
 BASE_URL = "https://sataaa.github.io/poke-vault/"
 DISCORD = "https://discord.gg/ysXzuw8jU"
+LATEST = REPO_URL + "/releases/latest/download/PokeVault-windows-x64.zip"
 SNAPSHOT = REPO_URL + "/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip"
 
 # (picture, heading, text): the features, each with its picture in both themes.
@@ -111,7 +112,7 @@ def main():
     page = (here / "index.html").read_text(encoding="utf-8")
     for key, value in {
         "{{FEATURES}}": "\n".join(cards), "{{GAMES}}": games_html(repo / "protocol" / "games.json"), "{{FAQ}}": faq,
-        "{{BASE}}": base, "{{REPO}}": REPO_URL, "{{DISCORD}}": DISCORD, "{{SNAPSHOT_ZIP}}": SNAPSHOT,
+        "{{BASE}}": base, "{{REPO}}": REPO_URL, "{{DISCORD}}": DISCORD, "{{LATEST_ZIP}}": LATEST, "{{LATEST_SHA}}": LATEST + ".sha256", "{{SNAPSHOT_ZIP}}": SNAPSHOT,
         "{{SNAPSHOT_SHA}}": SNAPSHOT + ".sha256", "{{BUILD_DATE}}": datetime.date.today().isoformat(),
     }.items():
         page = page.replace(key, value)
