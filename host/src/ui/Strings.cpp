@@ -370,7 +370,7 @@ constexpr const char32_t* kEnglish[] = {
     U"The server no longer has one of the files ({}). A folder that holds it works instead.",
     U"A file was not what Poke Vault expects ({}), so nothing was installed.",
     U"There isn't enough free space. About {} MB more are needed.",
-    U"Windows couldn't unpack the game runtime. A folder with the files already unpacked works instead.",
+    U"Poke Vault couldn't unpack the game runtime. Try again, or use a folder with the files already unpacked.",
     U"That folder doesn't hold everything Poke Vault needs ({} is missing).",
     U"Poke Vault couldn't write the game runtime into its folder.",
     U"The download server had a problem. Please try again a little later.",

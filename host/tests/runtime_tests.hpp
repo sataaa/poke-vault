@@ -1,6 +1,7 @@
 // Tests of the game runtime setup: the pins, SHA-256, and the install model with a fake
 // server and a fake unpacker (every row of its edge cases), plus, on Windows, the real HTTP
-// client against a server on 127.0.0.1 and the real unpacker. Included by test_main.cpp.
+// client against a server on 127.0.0.1. The real unpacker has unpack_tests.hpp. Included by
+// test_main.cpp.
 //
 // Optional, with real files: host_tests ... <folder holding RetroArch.7z and RetroArch_cores.7z>
 // <work folder> installs the pinned runtime from that folder into the work folder (no network).
@@ -690,7 +691,7 @@ static void test_runtime_unpack_failure_and_swap() {
     auto again = fx.make();
     CHECK(again->status().state == RuntimeState::Ready);
     CHECK(fx.installed("retroarch.exe") == "EXE-1");
-    // Windows cannot unpack (Windows 10's tar has no 7z): a clear error, the old install untouched.
+    // An archive that cannot be unpacked: a clear error, the old install untouched.
     rt::Fixture fy("rt-unpack-2");
     auto q = std::make_unique<RuntimeInstall>(fy.pins, fy.paths, [&] {
         RuntimeInstall::Hooks h;
@@ -810,48 +811,6 @@ static void test_runtime_http_loopback() {
     // Nobody listens: offline.
     CHECK(platform::http_get("http://127.0.0.1:1/x", 0, {}, [](const void*, size_t) { return true; }, cancel).result ==
           platform::HttpResult::Offline);
-}
-
-static void test_runtime_tar_unpack() {
-    const fs::path dir = fresh_dir("rt-tar");
-    write_file(dir / "src/Top/cores/a.dll", "AAA");
-    write_file(dir / "src/Top/cores/b.dll", "BBB");
-    write_file(dir / "src/Top/readme.txt", "R");
-    wchar_t sys[MAX_PATH] = {};
-    GetSystemDirectoryW(sys, MAX_PATH);
-    const std::wstring cmd = L"\"" + (fs::path(sys) / L"tar.exe").wstring() + L"\" -a -c -f \"" + (dir / "t.zip").wstring() + L"\" -C \"" +
-                             (dir / "src").wstring() + L"\" Top";
-    STARTUPINFOW si = {sizeof si};
-    PROCESS_INFORMATION pi = {};
-    std::wstring c = cmd;
-    CHECK(CreateProcessW(NULL, c.data(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi));
-    // A hard limit: a tar.exe that hangs is ended, never left behind.
-    if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_TIMEOUT) {
-        printf("  FAIL tar.exe did not pack the test archive within 30 s; ended\n");
-        g_failed++;
-        TerminateProcess(pi.hProcess, 1);
-        WaitForSingleObject(pi.hProcess, 5000);
-    }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    std::atomic<bool> cancel{false};
-    int ticks = 0;
-    fs::create_directories(dir / "out");
-    auto u = platform::unpack_archive(dir / "t.zip", dir / "out", 1, {"Top/cores/b.dll"}, cancel, [&] { ticks++; });
-    CHECK(u.ok);
-    CHECK(platform::read_text(dir / "out/cores/b.dll") == "BBB");
-    CHECK(!fs::exists(dir / "out/cores/a.dll"));
-    CHECK(!fs::exists(dir / "out/readme.txt"));
-    fs::create_directories(dir / "all");
-    u = platform::unpack_archive(dir / "t.zip", dir / "all", 1, {}, cancel);
-    CHECK(u.ok && platform::read_text(dir / "all/readme.txt") == "R");
-    // The time limit: with none left, tar.exe is ended and the unpacking fails.
-    fs::create_directories(dir / "late");
-    u = platform::unpack_archive(dir / "t.zip", dir / "late", 1, {}, cancel, {}, 0);
-    CHECK(!u.ok && u.timed_out && !u.cancelled && u.detail.find("did not finish") != std::string::npos);
-    write_file(dir / "broken.7z", "not an archive");
-    u = platform::unpack_archive(dir / "broken.7z", dir / "all", 1, {}, cancel);
-    CHECK(!u.ok && !u.detail.empty());
 }
 #endif
 

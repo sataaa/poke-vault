@@ -31,6 +31,10 @@ glyphs Kosugi Maru lacks)
   Free to use, modify and redistribute, with or without modification.
   https://mplusfonts.github.io
 
+LZMA SDK 26.06 by Igor Pavlov, its 7z decoder (statically linked)
+  Public domain. https://www.7-zip.org/sdk.html
+  "LZMA SDK is written and placed in the public domain by Igor Pavlov."
+
 Kosugi Maru (assets\fonts\KosugiMaru-Regular.ttf)
   Apache License 2.0, see assets\fonts\LICENSE-KosugiMaru.txt
   From https://github.com/google/fonts (apache/kosugimaru)

@@ -63,6 +63,8 @@ stage_project() {
     sync "$REPO/host/themes/" "$PROJ/themes/"
     sync "$REPO/tools/link-check/" "$PROJ/link-check/"
     sync "$REPO/tools/firewall-check/" "$PROJ/firewall-check/"
+    mkdir -p "$PROJ/third_party/lzma-sdk"
+    sync "$REPO/third_party/lzma-sdk/C/" "$PROJ/third_party/lzma-sdk/C/"
     rm -f "$PROJ/protocol/pvproto.h" # older versions had the games' protocol there
     sync "$REPO/protocol/games.json" "$REPO/protocol/runtime.json" "$PROJ/protocol/"
     sync "$TPL/stdafx.h" "$TPL/stdafx.cpp" "$PROJ/"

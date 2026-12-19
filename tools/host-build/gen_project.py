@@ -7,8 +7,9 @@
   PokeVault.vcxproj   template project, our sources, /utf-8, include paths
   App/Resource.rc     the engine resources the host needs (rc paths are relative to App/)
   App/icon.ico        the app's icon: the logo's cartridge with a vault dial (tools/logo/logo.py)
-  pvcore.vcxproj      src/app and src/platform as one static library, compiled once for
-                      the tests and the tools
+  pvcore.vcxproj      src/app and src/platform (and the LZMA SDK's 7z decoder, C files from
+                      third_party/lzma-sdk/C) as one static library, compiled once for the
+                      tests and the tools
   host_tests.vcxproj, pv-firewall.vcxproj, firewall-check.vcxproj, link-check.vcxproj
                       console programs on top of pvcore
   all.proj            builds the projects named in $(Projects) (joined by +) in parallel
@@ -26,6 +27,10 @@ PROJECT_GUID = "7E1D5A52-6C1B-4C1E-9B0F-5056B5A11E01"
 # so <windows.h> never meets the Siv3D names.
 PLAIN_DIRS = ("platform", "app")
 
+# The LZMA SDK's 7z decoder (C, compiled as C): staged beside src/ by steps.sh.
+LZMA_DIR = "third_party/lzma-sdk/C"
+LZMA_INC = "$(ProjectDir)" + LZMA_DIR.replace("/", "\\")
+
 
 def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
     text = template.read_text(encoding="utf-8-sig")
@@ -39,6 +44,7 @@ def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
         "<AdditionalOptions>/Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>",
         "<AdditionalOptions>/Zc:__cplusplus /utf-8 %(AdditionalOptions)</AdditionalOptions>\n"
         "      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)protocol;"
+        f"{LZMA_INC};"
         "%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>",
     )
     if text.count("/utf-8") != 2:
@@ -57,6 +63,13 @@ def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
             )
         else:
             items.append(f'    <ClCompile Include="{rel}" />')
+    for rel in lzma_sources(proj):
+        items.append(
+            f'    <ClCompile Include="{rel}">\n'
+            "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n"
+            "      <ForcedIncludeFiles></ForcedIncludeFiles>\n"
+            "    </ClCompile>"
+        )
     items.append(
         '    <ClCompile Include="stdafx.cpp">\n'
         "      <PrecompiledHeader>Create</PrecompiledHeader>\n"
@@ -91,7 +104,7 @@ def plain_vcxproj(name: str, kind: str, sources, includes=(), refs=()) -> str:
     refs_xml = "\n".join(
         f'    <ProjectReference Include="{r}.vcxproj"><Project>{{{guid_for(r)}}}</Project></ProjectReference>'
         for r in refs)
-    inc = ";".join(["$(ProjectDir)src", "$(ProjectDir)protocol", *[f"$(ProjectDir){i}" for i in includes]])
+    inc = ";".join(["$(ProjectDir)src", "$(ProjectDir)protocol", LZMA_INC, *[f"$(ProjectDir){i}" for i in includes]])
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
@@ -166,8 +179,15 @@ def rel_sources(proj: pathlib.Path, folder: str):
     return [s.relative_to(proj).as_posix().replace("/", "\\") for s in sorted((proj / folder).glob("*.cpp"))]
 
 
+def lzma_sources(proj: pathlib.Path):
+    found = [s.relative_to(proj).as_posix().replace("/", "\\") for s in sorted((proj / LZMA_DIR).glob("*.c"))]
+    if not found:
+        sys.exit(f"gen_project: no LZMA SDK sources in {proj / LZMA_DIR}")
+    return found
+
+
 def gen_plain_projects(proj: pathlib.Path) -> None:
-    core = rel_sources(proj, "src/app") + rel_sources(proj, "src/platform")
+    core = rel_sources(proj, "src/app") + rel_sources(proj, "src/platform") + lzma_sources(proj)
     write_if_changed(proj / "pvcore.vcxproj", plain_vcxproj("pvcore", "StaticLibrary", core))
     write_if_changed(proj / "host_tests.vcxproj",
                      plain_vcxproj("host_tests", "Application", ["tests\\test_main.cpp"], refs=["pvcore"]))

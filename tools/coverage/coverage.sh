@@ -2,8 +2,9 @@
 # coverage.sh OUT_DIR -- line coverage of the host's unit tests, built and run on Linux.
 #
 # Builds the unit tests with g++ --coverage (each file of the list below, the ones that build on
-# Linux, into its own object under OUT_DIR.work), runs them on protocol/games.json, reads the
-# counts with gcov's JSON output and writes with report.py:
+# Linux, into its own object under OUT_DIR.work; the LZMA SDK's C files with gcc, not measured),
+# runs them on protocol/games.json, reads the counts with gcov's JSON output and writes with
+# report.py:
 #   OUT_DIR/index.html       the files with their line coverage, each linked to its own page
 #   OUT_DIR/coverage.json    a shields.io endpoint badge ("coverage 63%")
 #   OUT_DIR/checks.json      a shields.io endpoint badge with the number of unit checks
@@ -15,6 +16,7 @@ REPO="$(cd "$HERE/../.." && pwd)"
 OUT="$(realpath -m "$1")"
 WORK="$OUT.work" # beside it, so OUT_DIR holds the report alone
 CXX="${CXX:-g++}"
+CC="${CC:-gcc}"
 GCOV="${GCOV:-gcov}"
 
 # The app and platform files the Linux unit tests build (the others need Windows).
@@ -38,12 +40,20 @@ pids=()
 for s in "${sources[@]}"; do
     o="$WORK/obj/$(echo "$s" | tr '/' '_').o"
     objects+=("$o")
-    "$CXX" -std=c++20 -O0 -g --coverage -Ihost/src -Iprotocol -c "$s" -o "$o" &
+    "$CXX" -std=c++20 -O0 -g --coverage -Ihost/src -Iprotocol -Ithird_party/lzma-sdk/C -c "$s" -o "$o" &
     pids+=($!)
     if (( ${#pids[@]} >= $(nproc) )); then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
 done
 for p in "${pids[@]}"; do wait "$p"; done
-"$CXX" --coverage "${objects[@]}" -lpthread -o "$WORK/host_tests"
+# The LZMA SDK's 7z decoder (vendored, unchanged): built as C, left out of the measure.
+mkdir -p "$WORK/lzma"
+lzma_objects=()
+for s in third_party/lzma-sdk/C/*.c; do
+    o="$WORK/lzma/$(basename "$s" .c).o"
+    "$CC" -O2 -c "$s" -o "$o"
+    lzma_objects+=("$o")
+done
+"$CXX" --coverage "${objects[@]}" "${lzma_objects[@]}" -lpthread -o "$WORK/host_tests"
 
 # The tests keep their files in TMPDIR.
 TMPDIR="$WORK/tmp" "$WORK/host_tests" protocol/games.json > "$WORK/tests.log" 2>&1 || { tail -30 "$WORK/tests.log" >&2; exit 1; }
