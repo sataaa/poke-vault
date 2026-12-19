@@ -234,14 +234,17 @@ bool read_tcg(const std::vector<uint8_t>& s, SaveSummary* out) {
     const uint8_t* b = &s[bank + 0x1808];
     // The medals, the map, then the play time: 1/60 s, seconds, minutes, hours (16 bits).
     const int medals = b[0], frames = b[2], seconds = b[3], minutes = b[4], hours = b[5] | b[6] << 8;
-    if (medals > 8 || frames > 59 || seconds > 59 || minutes > 59) return false;
+    if (medals > 8 || frames > 59 || seconds > 59 || minutes > 59 || hours > 999) return false;
     int cards = 0;
     for (size_t id = 1; id <= kCards; id++)
         if (!(s[bank + 0x100 + id] & 0x80)) cards++; // the high bit: never owned
     out->tcg = true;
     out->medals = medals;
     out->cards = cards;
+    // The name is kept once, in the first bank, beside the saved game that was not whole: read with
+    // the backup copy it is shown only when every character of it is one the game writes.
     out->info.name = tcg_name(&s[0x10], 16);
+    if (bank != 0 && (out->info.name.empty() || out->info.name.find('?') != std::string::npos)) out->info.name.clear();
     out->info.hours = hours;
     out->info.minutes = minutes;
     out->info.seconds = seconds;

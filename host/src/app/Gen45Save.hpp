@@ -44,8 +44,9 @@ Layout read(const std::vector<uint8_t>& save, gen1::OwnedSet* owned);
 // The trainer of a save of `layout`: name (UTF-8), badges (HeartGold and SoulSilver: Johto's and
 // Kanto's, 0 to 16) and play time, from the copy read() takes its Pokédex from in Gen 4, and from
 // the first copy whose two blocks are whole in Gen 5. False, `out` unchanged, when none is whole.
-// Gen 4 names use the game's own characters: the digits and the letters A to Z and a to z are
-// read, any other character shows as "?".
+// Gen 4 names use the game's own characters: the digits, the letters A to Z and a to z and the
+// space are read, any other character shows as "?". Gen 5 names are UTF-16, with controls,
+// direction marks and noncharacters shown as "?". A play time past 999:59 is none read.
 bool read_trainer(const std::vector<uint8_t>& save, Layout layout, gen1::Info* out);
 // One Gen 4 character as UTF-8 ("?" for one not read).
 std::string gen4_char(uint16_t c);

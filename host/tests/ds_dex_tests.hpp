@@ -187,12 +187,13 @@ inline void gen5_trainer(std::vector<uint8_t>& s, gen45::Layout l, bool second, 
     le16(s, m + ms + 2, gen45::crc16(&s[m], ms));
 }
 
-// Gen 4's own characters: 0x121.. the digits, 0x12B.. A to Z, 0x145.. a to z.
+// Gen 4's own characters: 0x121.. the digits, 0x12B.. A to Z, 0x145.. a to z, 0x1DE the space
+// (anything else here: 0x0001, which the table does not read).
 inline std::vector<uint16_t> gen4_text(const std::string& ascii) {
     std::vector<uint16_t> out;
     for (char c : ascii)
         out.push_back(c >= '0' && c <= '9' ? (uint16_t)(0x121 + (c - '0')) : c >= 'A' && c <= 'Z' ? (uint16_t)(0x12B + (c - 'A'))
-                      : c >= 'a' && c <= 'z' ? (uint16_t)(0x145 + (c - 'a')) : (uint16_t)0x1DE);
+                      : c >= 'a' && c <= 'z' ? (uint16_t)(0x145 + (c - 'a')) : c == ' ' ? (uint16_t)0x1DE : (uint16_t)0x0001);
     return out;
 }
 
@@ -200,7 +201,8 @@ inline void test_gen4_trainer() {
     g_test = "ds dex: gen4 trainer";
     CHECK(gen45::gen4_char(0x121) == "0" && gen45::gen4_char(0x12A) == "9" && gen45::gen4_char(0x12B) == "A" &&
           gen45::gen4_char(0x144) == "Z" && gen45::gen4_char(0x145) == "a" && gen45::gen4_char(0x15E) == "z");
-    CHECK(gen45::gen4_char(0x0001) == "?" && gen45::gen4_char(0x1DE) == "?" && gen45::gen4_char(0x15F) == "?");
+    CHECK(gen45::gen4_char(0x1DE) == " ");
+    CHECK(gen45::gen4_char(0x0001) == "?" && gen45::gen4_char(0x1DD) == "?" && gen45::gen4_char(0x15F) == "?");
     const std::pair<gen45::Layout, const char*> kinds[] = {{gen45::Layout::DiamondPearl, "diamondpearl"},
                                                            {gen45::Layout::Platinum, "platinum"},
                                                            {gen45::Layout::HeartGoldSoulSilver, "heartgoldsoulsilver"}};
@@ -220,8 +222,15 @@ inline void test_gen4_trainer() {
         s[0x40000 + 0x200] ^= 1;
         CHECK(gen45::read_trainer(s, l, &info) && info.name == "Lucas2");
         // A full name has no end mark; a character outside the table is "?", never a guess.
-        gen4_trainer(s, l, 0, {0x12B, 0x12C, 0x12D, 0x12E, 0x12F, 0x130, 0x131, 0x01DE}, 0, 0, 1, 2, 3);
+        gen4_trainer(s, l, 0, {0x12B, 0x12C, 0x12D, 0x12E, 0x12F, 0x130, 0x131, 0x01DD}, 0, 0, 1, 2, 3);
         CHECK(gen45::read_trainer(s, l, &info) && info.name == "ABCDEFG?");
+        gen4_trainer(s, l, 0, gen4_text("Al Bo"), 0, 0, 1, 2, 3);
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "Al Bo");
+        // The clock stops at 999:59: more is no trainer read right.
+        gen4_trainer(s, l, 0, gen4_text("Lucas"), 0, 0, 999, 59, 59);
+        CHECK(gen45::read_trainer(s, l, &info) && info.hours == 999);
+        gen4_trainer(s, l, 0, gen4_text("Lucas"), 0, 0, 1000, 0, 0);
+        CHECK(!gen45::read_trainer(s, l, &info));
         // A play time no game shows is no trainer.
         gen4_trainer(s, l, 0, gen4_text("Lucas"), 0, 0, 1, 60, 0);
         CHECK(!gen45::read_trainer(s, l, &info));
@@ -258,6 +267,20 @@ inline void test_gen5_trainer() {
         CHECK(gen45::read_trainer(s, l, &info) && info.name == "\xE3\x83\x88\xE3\x82\xA6\xE3\x83\xA4");
         gen5_trainer(s, l, false, std::u16string(1, (char16_t)0xD800) + u"A", 0, 1, 2, 3);
         CHECK(gen45::read_trainer(s, l, &info) && info.name == "?A");
+        // Controls (C0, DEL, C1), direction and format marks and noncharacters are "?" too.
+        for (const char16_t bad : {(char16_t)0x0007, (char16_t)0x007F, (char16_t)0x0085, (char16_t)0x009F, (char16_t)0x200E,
+                                   (char16_t)0x200F, (char16_t)0x202A, (char16_t)0x202E, (char16_t)0x2066, (char16_t)0x2069,
+                                   (char16_t)0xFFFE}) {
+            gen5_trainer(s, l, false, u"A" + std::u16string(1, bad) + u"B", 0, 1, 2, 3);
+            CHECK_MSG(gen45::read_trainer(s, l, &info) && info.name == "A?B", std::to_string((int)bad));
+        }
+        gen5_trainer(s, l, false, u"\u00E9\u00A0\u2010", 0, 1, 2, 3); // e acute, no-break space, hyphen: shown
+        CHECK(gen45::read_trainer(s, l, &info) && info.name == "\xC3\xA9\xC2\xA0\xE2\x80\x90");
+        // The clock stops at 999:59.
+        gen5_trainer(s, l, false, u"Max", 0, 999, 59, 59);
+        CHECK(gen45::read_trainer(s, l, &info) && info.hours == 999);
+        gen5_trainer(s, l, false, u"Max", 0, 1000, 0, 0);
+        CHECK(!gen45::read_trainer(s, l, &info));
         // The first copy's badge block damaged: the second copy is read whole, never half of each.
         gen5_trainer(s, l, false, u"First", 0x01, 1, 0, 0);
         gen5_trainer(s, l, true, u"Second", 0x03, 2, 0, 0);
@@ -279,6 +302,26 @@ inline void test_gen5_trainer() {
     app::gen1::Info info;
     CHECK(!gen45::read_trainer(s, gen45::Layout::Black2White2, &info));
     CHECK(!app::summarize_bytes(s, "black2white2").valid);
+}
+
+// A save shorter than a DS cartridge's 512 KiB gives no trainer, from either generation.
+inline void test_trainer_short_save() {
+    g_test = "ds dex: trainer of a short save";
+    auto four = blank_save();
+    gen4_copy(four, gen45::Layout::DiamondPearl, 0, 7, {25});
+    gen4_trainer(four, gen45::Layout::DiamondPearl, 0, gen4_text("Lucas"), 0x01, 0, 1, 2, 3);
+    auto five = blank_save();
+    gen5_copy(five, gen45::Layout::BlackWhite, false, {495});
+    gen5_trainer(five, gen45::Layout::BlackWhite, false, u"Hilda", 0x01, 1, 2, 3);
+    app::gen1::Info info;
+    CHECK(gen45::read_trainer(four, gen45::Layout::DiamondPearl, &info) && gen45::read_trainer(five, gen45::Layout::BlackWhite, &info));
+    four.resize(four.size() - 1);
+    five.resize(0x20000);
+    info = app::gen1::Info{};
+    CHECK(!gen45::read_trainer(four, gen45::Layout::DiamondPearl, &info) && info.name.empty());
+    CHECK(!gen45::read_trainer(five, gen45::Layout::BlackWhite, &info) && info.name.empty());
+    CHECK(!gen45::read_trainer({}, gen45::Layout::Platinum, &info));
+    CHECK(!app::summarize_bytes(four, "diamondpearl").valid && !app::summarize_bytes(five, "blackwhite").valid);
 }
 
 // --- the size rule and the names

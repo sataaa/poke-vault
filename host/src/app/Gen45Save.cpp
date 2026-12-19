@@ -111,6 +111,15 @@ void put_utf8(std::string* out, uint32_t c) {
     }
 }
 
+// A character of a Gen 5 name the app shows as it is: not a control (C0, DEL, C1), a surrogate
+// half, a direction or format mark that would turn the text around, or a noncharacter.
+bool gen5_shown(uint16_t c) {
+    if (c < 0x20 || (c >= 0x7F && c <= 0x9F)) return false;
+    if (c >= 0xD800 && c <= 0xDFFF) return false;
+    if (c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)) return false;
+    return c != 0xFFFE && c != 0xFFFF;
+}
+
 // A whole Gen 5 block at `at` of `size` bytes.
 bool gen5_whole(const std::vector<uint8_t>& s, size_t at, size_t size) {
     return at + size + 4 <= s.size() && crc16(&s[at], size) == u16(&s[at + size + 2]);
@@ -156,6 +165,7 @@ std::string gen4_char(uint16_t c) {
     if (c >= 0x121 && c <= 0x12A) return std::string(1, (char)('0' + (c - 0x121)));
     if (c >= 0x12B && c <= 0x144) return std::string(1, (char)('A' + (c - 0x12B)));
     if (c >= 0x145 && c <= 0x15E) return std::string(1, (char)('a' + (c - 0x145)));
+    if (c == 0x1DE) return " ";
     return "?";
 }
 
@@ -187,7 +197,7 @@ bool read_trainer(const std::vector<uint8_t>& save, Layout layout, gen1::Info* o
                 const uint16_t c = u16(&save[t + 4 + 2 * i]);
                 if (c == 0xFFFF) break;
                 // A lone half of a surrogate pair, or a control character, is shown as "?".
-                put_utf8(&info.name, (c < 0x20 || (c >= 0xD800 && c <= 0xDFFF)) ? '?' : c);
+                put_utf8(&info.name, gen5_shown(c) ? c : '?');
             }
             info.badges = bits(save[m + 4]);
             info.hours = u16(&save[t + 0x24]);
@@ -198,8 +208,8 @@ bool read_trainer(const std::vector<uint8_t>& save, Layout layout, gen1::Info* o
         }
         if (!found) return false;
     }
-    // A play time no game shows is no trainer read right.
-    if (info.minutes > 59 || info.seconds > 59) return false;
+    // A play time no game shows is no trainer read right (the clock stops at 999:59).
+    if (info.hours > 999 || info.minutes > 59 || info.seconds > 59) return false;
     *out = std::move(info);
     return true;
 }

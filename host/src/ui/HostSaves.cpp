@@ -84,7 +84,9 @@ String HostApp::save_name(const app::SaveSummary& s) const {
     if (!s.has_data) return tr(Str::SvEmptySave);
     if (s.plain) return tr(Str::SvPlainName);
     if (!s.valid) return tr(Str::SvUnreadable);
-    return s.info.name.empty() ? tr(Str::SvEmptySave) : u8(s.info.name);
+    // A Trading Card Game save read from its backup copy, its name not whole: a saved game with no name.
+    if (s.info.name.empty()) return tr(s.tcg ? Str::SvPlainName : Str::SvEmptySave);
+    return u8(s.info.name);
 }
 
 // A valid save's play time and, when asked and read, its badges (a Game Boy Advance save's are not;
