@@ -107,6 +107,10 @@
 //                token only in the request bodies) and shows Red's list at 1280x720; an unlock line written into
 //                the running game's log comes up as a toast clear of every screen and marks the list; Sign out
 //                removes the view's file
+//   setup-ra     the first run's RetroAchievements step against a pretend sign-in service on 127.0.0.1 (never the
+//                real one), both themes at 1280x720, by controller presses: signed out; Sign in with a wrong password,
+//                the card closed with B and the error kept on the step; signed in (the name and the subsets note)
+//                and Next; then a fresh profile: Create a free account (no browser in a muted run) and Skip for now
 //   unlock-moments the unlock toasts' moments from a pretend service on 127.0.0.1 (never the real one), both themes:
 //                the badge turning over at 0, 120, 240 and 360 ms, the light across a hardcore frame, a softcore
 //                unlock earned again in hardcore, the game beaten, several at once on the Library at 1280x720; Red on
@@ -284,7 +288,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|setup-ra|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -352,6 +356,7 @@ public:
             else if (o.what == "n64-interrupt") n64_interrupt();
             else if (o.what == "n64-2") n64_2();
             else if (o.what == "achievements") achievements();
+            else if (o.what == "setup-ra") setup_ra();
             else if (o.what == "badge-case") badge_case();
             else if (o.what == "unlock-moments") unlock_moments();
             else if (o.what == "journey") journey();
@@ -8628,6 +8633,89 @@ private:
         say("PASS window unlock-moments");
     }
 
+    // The first run's RetroAchievements step, by controller presses, signed in only at a pretend service.
+    void setup_ra() {
+        const std::string user = "TesterRA", password = random_word("Pw"), wrong = random_word("Wr"), token = random_word("Tk");
+        fake_account::Server server([&](const fake_account::Request& r) -> fake_account::Answer {
+            if (r.method == "POST" && r.body == app::cheevos::login_form(user, password))
+                return {200, "{\"Success\":true,\"User\":\"" + user + "\",\"Token\":\"" + token + "\",\"Score\":0,\"SoftcoreScore\":0}"};
+            if (r.body.rfind("r=login2&", 0) == 0)
+                return {401, R"({"Success":false,"Error":"Invalid User/Password combination. Please try again","Code":"invalid_credentials"})"};
+            return {404, R"({"Success":false,"Status":404,"Code":"not_found","Error":"Unknown game."})"};
+        });
+        const uint16_t port = server.start();
+        require(port != 0, "the pretend sign-in service could not listen on 127.0.0.1");
+        say("pretend sign-in service on 127.0.0.1:%u (nothing goes to the real service)", (unsigned)port);
+        const std::wstring url = wide(server.url());
+        int failures = 0;
+        auto check = [&](bool ok, const std::string& what) {
+            say("  %s %s", ok ? "ok  " : "FAIL", what.c_str());
+            if (!ok) failures++;
+        };
+        auto profile = [&](const char* theme) {
+            std::error_code ec;
+            fs::remove_all(paths.root, ec);
+            fs::create_directories(paths.root);
+            std::ofstream(paths.config(), std::ios::binary)
+                << "{\"version\":1,\"profileName\":\"Tester\",\"setupDone\":false,\"theme\":\"" << theme
+                << "\",\"uiSounds\":false,\"uiVolume\":0,\"gameVolume\":0,\"stadiumVolume\":0,\"animations\":false}";
+        };
+        for (const char* theme : {"pokeball", "ultraball"}) {
+            const std::string th = std::string(theme) == "pokeball" ? "light" : "dark";
+            // 1. Signed out; a wrong password (the card closed with B, its line kept); then signed in, and Next.
+            profile(theme);
+            HWND w = start(L" --open setup-achievements --mute --firewall-stub missing,decline --achievements-server " + url + L" --sign-in-user " + wide(user) +
+                           L" --then-open wait-5,pad-1-a,wait-8,pad-1-b,wait-5,pad-1-a,wait-10,pad-1-a");
+            resize_client(w, 1280, 720);
+            Sleep(3000);
+            require(capture(w, "setup-ra-" + th + "-signed-out-1280x720"), "the signed-out picture is empty");
+            check(log_since_start().find("sign-in card opened") == std::string::npos, th + ": the step shows by itself (no card yet)");
+            wait_since_start("RetroAchievements: sign-in card opened", 1, 20);
+            Sleep(400);
+            type_chars(w, wrong + "\r");
+            wait_since_start("RetroAchievements: sign-in failed (1)", 1, 20); // WrongPassword
+            wait_since_start("RetroAchievements: sign-in card closed", 1, 20); // B
+            Sleep(700);
+            require(capture(w, "setup-ra-" + th + "-failed-1280x720"), "the failed picture is empty");
+            check(log_since_start().find("setup steps done") == std::string::npos && log_since_start().find("achievements step:") == std::string::npos,
+                  th + ": a wrong password leaves the step as it was (Skip still there)");
+            wait_since_start("RetroAchievements: sign-in card opened", 2, 20);
+            Sleep(400);
+            type_chars(w, password + "\r");
+            wait_since_start("RetroAchievements: signed in", 1, 20);
+            wait_since_start("subsets note shown (once, on the achievements step)", 1, 10);
+            Sleep(900);
+            require(capture(w, "setup-ra-" + th + "-signed-in-1280x720"), "the signed-in picture is empty");
+            check(log_since_start().find("subsets note shown (once, after the sign-in)") == std::string::npos,
+                  th + ": the subsets note shows in the step, not as a dialog over it");
+            wait_since_start("achievements step: Next (signed in)", 1, 20);
+            check(text_of(paths.config()).find("\"subsetsNoteShown\":true") != std::string::npos, th + ": the note counts as shown");
+            check(text_of(paths.host_log()).find(password) == std::string::npos && text_of(paths.config()).find(password) == std::string::npos,
+                  th + ": the password is in no log and no config");
+            close_normally(w, 30);
+
+            // 2. A fresh profile: Create a free account (a muted run opens no browser), then Skip for now, by the controller.
+            profile(theme);
+            w = start(L" --open setup-achievements --mute --firewall-stub missing,decline --achievements-server " + url +
+                      L" --then-open wait-5,pad-1-down,pad-1-a,wait-2,pad-1-down,pad-1-a");
+            resize_client(w, 1280, 720);
+            wait_since_start("RetroAchievements page not opened (a muted run): https://retroachievements.org/createaccount.php", 1, 20);
+            wait_since_start("achievements step: skipped for now", 1, 20);
+            Sleep(800);
+            require(capture(w, "setup-ra-" + th + "-skipped-1280x720"), "the picture after Skip is empty");
+            check(log_since_start().find("signing in") == std::string::npos, th + ": Skip for now asks nothing of the service");
+            close_normally(w, 30);
+            check(text_of(paths.config()).find("\"setupDone\":true") == std::string::npos, th + ": Skip leads on to the next step (setup not done yet)");
+        }
+        int sign_ins = 0;
+        for (const auto& r : server.requests()) sign_ins += r.body.rfind("r=login2&", 0) == 0;
+        check(sign_ins == 4, std::to_string(sign_ins) + " sign-in requests to the pretend service (2 in each theme)");
+        server.stop();
+        if (failures) throw Failure(std::to_string(failures) + " check(s) failed (see above)");
+        say("PASS window setup-ra: the achievements step signed out, after a wrong password, signed in (name and subsets "
+            "note) and Next; Create a free account and Skip for now by the controller; both themes at 1280x720");
+    }
+
     void achievements() {
         m_own_appdata = true;
         // A profile that knows the ROMs, with Red's cartridge holding --save-a.
@@ -10021,7 +10109,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "script")
+        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "setup-ra" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "script")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
