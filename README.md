@@ -119,7 +119,7 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 
 ## RetroAchievements
 
-[RetroAchievements](https://retroachievements.org/) is off until you sign in, in **Settings → RetroAchievements**. Hardcore is the default. Your password is never stored: only an encrypted sign-in token, readable by your Windows account alone. Unlocks show as a toast, and **Achievements** shows your progress per game. See [RetroAchievements](docs/guide.md#retroachievements).
+[RetroAchievements](https://retroachievements.org/) is off until you sign in, on the first start or later in **Settings → RetroAchievements**. Hardcore is the default. Your password is never stored: only an encrypted sign-in token, readable by your Windows account alone. Unlocks show as a toast, and **Achievements** shows your progress per game. See [RetroAchievements](docs/guide.md#retroachievements).
 
 ## Troubleshooting
 
@@ -146,6 +146,7 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 - [Player's guide](docs/guide.md): every screen, key and button.
 - [Building and testing](docs/building.md): building from source, the release build and the checks.
 - [Host build](tools/host-build/README.md): the build's steps, options and pinned versions.
+- [History](docs/history.md): how the project moved from recompiled games to RetroArch, and the commits to look at.
 - [Unit test coverage](https://sataaa.github.io/poke-vault/coverage/), measured by the nightly build.
 - [Third-party notices](tools/host-build/THIRD-PARTY-NOTICES.txt).
 - [Discord](https://discord.gg/ysXzuw8jU): questions, help and your shelves.
