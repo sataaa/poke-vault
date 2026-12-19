@@ -824,6 +824,7 @@ void HostApp::run_frame() {
     draw_badge_case();
     g_ui.mouse_consumed = modal || m_dex_open || m_dex_k > 0;
     draw_badge_case_tab();
+    draw_solo_fly(); // the fullscreen view's picture going back onto its handheld, over the stage and its tabs
     // The hint bar starts right of the achievements tab while it shows.
     g_ui.hint_left = bc_tab_shown() && m_bc_k <= 0 ? bc_tab_rect().x + bc_tab_rect().w + px(16) : -1;
 

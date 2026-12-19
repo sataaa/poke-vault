@@ -104,6 +104,121 @@ inline PageBlend page_blend(double t, int dir, bool animations) {
     return b;
 }
 
+// One game fullscreen: on enter its picture grows from its handheld's screen to the fullscreen
+// picture, on leave it shrinks back onto the screen (kSoloMove, eased in and out); a switch to
+// another game cross-fades the two pictures (kSoloSwitch). The game's own window shows only once it
+// is over. Cuts with Animations off, and when either end has no size (nowhere to grow from).
+inline constexpr double kSoloMove = kDevice;   // 0.200
+inline constexpr double kSoloSwitch = kStep;   // 0.180
+struct Box {
+    double x = 0, y = 0, w = 0, h = 0;
+};
+struct SoloFly {
+    bool active = false; // false: over, the picture at `to` (its window may show)
+    Box rect;            // where the picture is drawn now
+    double k = 1;        // eased progress, 0 at `from`, 1 at `to`
+};
+inline SoloFly solo_fly(const Box& from, const Box& to, double t, bool animations) {
+    SoloFly f;
+    f.rect = to;
+    const double d = move_time(kSoloMove, animations);
+    if (d <= 0 || t >= d || from.w <= 0 || from.h <= 0 || to.w <= 0 || to.h <= 0) return f;
+    f.active = true;
+    f.k = ease_in_out(t / d);
+    f.rect = Box{from.x + (to.x - from.x) * f.k, from.y + (to.y - from.y) * f.k, from.w + (to.w - from.w) * f.k,
+                 from.h + (to.h - from.h) * f.k};
+    return f;
+}
+// The switch: the new game's picture fades in over the old one's. Where both pictures take the same
+// place the old one stays whole beneath (no dip in brightness, as page_blend); else it fades out.
+struct SoloSwitch {
+    bool active = false; // false: only the new picture, its window may show
+    double new_alpha = 1, old_alpha = 0;
+};
+inline SoloSwitch solo_switch(double t, bool animations, bool same_place) {
+    SoloSwitch s;
+    const double d = move_time(kSoloSwitch, animations);
+    if (d <= 0 || t >= d) return s;
+    s.active = true;
+    s.new_alpha = ease_in_out(t / d);
+    s.old_alpha = same_place ? 1.0 : 1 - s.new_alpha;
+    return s;
+}
+// A picture's place on a page that changed size meanwhile (the window went fullscreen, or back): its
+// centre keeps its place in the page, its size grows or shrinks by one factor (its shape stays).
+inline Box box_on_page(const Box& b, double from_w, double from_h, double to_w, double to_h) {
+    if (from_w <= 0 || from_h <= 0) return {};
+    const double sx = to_w / from_w, sy = to_h / from_h, k = std::min(sx, sy);
+    const double cx = (b.x + b.w / 2) * sx, cy = (b.y + b.h / 2) * sy, w = b.w * k, h = b.h * k;
+    return Box{cx - w / 2, cy - h / 2, w, h};
+}
+
+// The view's motion from frame to frame: which game's picture moves and how, for how long so far,
+// and where from. Plain, so the tests drive it with made-up time; the UI draws what it says.
+enum class SoloKind { None, Enter, Leave, Switch };
+inline const char* solo_kind_name(SoloKind k) {
+    return k == SoloKind::Enter ? "enter" : k == SoloKind::Leave ? "leave" : k == SoloKind::Switch ? "switch" : "none";
+}
+inline constexpr double kSoloFrameMost = 1.0 / 30; // a slow frame (the window turning fullscreen) moves it no further
+inline constexpr double kSoloFailsafe = 1.0;       // past its time and still not ended where it is drawn: it ends anyway
+struct SoloMotion {
+    SoloKind kind = SoloKind::None;
+    uint64_t serial = 0;     // the game whose picture moves (on a switch: the new one)
+    uint64_t old_serial = 0; // on a switch: the game shown before
+    double t = 0;            // seconds of motion so far
+    int frames = 0;          // frames so far (host.log says how many when it ends)
+    Box from;                // where the picture starts, on a page of from_w x from_h
+    double from_w = 0, from_h = 0;
+    Box drawn;               // where it was last drawn, on a page of drawn_w x drawn_h
+    double drawn_w = 0, drawn_h = 0;
+    bool have_drawn = false;
+
+    bool active() const { return kind != SoloKind::None; }
+    // This game's window waits unseen: its picture is the one moving (or, on a switch, fading out).
+    bool hides(uint64_t s) const { return active() && s != 0 && (s == serial || (kind == SoloKind::Switch && s == old_serial)); }
+    // Where the picture starts on a page of this size (the window may have changed size meanwhile).
+    Box start_on(double page_w, double page_h) const { return box_on_page(from, from_w, from_h, page_w, page_h); }
+
+    struct Begun {
+        bool started = false;    // false: a cut (Animations off, or no page laid out yet)
+        bool turns_back = false; // it starts where the motion before left this game's picture
+        SoloKind replaced = SoloKind::None; // the motion it ended, with how far that one got
+        int replaced_frames = 0;
+        double replaced_t = 0;
+    };
+    // A motion of `k` begins for game `s` (`old` the game shown before, on a switch), its picture now
+    // at `screen` on a page of page_w x page_h. Any motion under way ends; one of the same game that
+    // was drawn hands over where it left the picture, so a motion that turns back never jumps.
+    Begun begin(SoloKind k, uint64_t s, uint64_t old, const Box& screen, double page_w, double page_h, bool animations) {
+        Begun b;
+        b.replaced = kind, b.replaced_frames = frames, b.replaced_t = t;
+        const SoloMotion was = *this;
+        *this = {};
+        if (!animations || page_w <= 0 || page_h <= 0 || k == SoloKind::None) return b;
+        kind = k, serial = s, old_serial = old;
+        b.started = true;
+        b.turns_back = was.active() && was.have_drawn && was.serial == s;
+        if (b.turns_back) from = was.drawn, from_w = was.drawn_w, from_h = was.drawn_h;
+        else from = screen, from_w = page_w, from_h = page_h;
+        return b;
+    }
+    void drew(const Box& r, double page_w, double page_h) {
+        if (!active()) return;
+        drawn = r, drawn_w = page_w, drawn_h = page_h, have_drawn = true;
+    }
+    // One frame on. False when it has run past its time by kSoloFailsafe without being ended where it
+    // is drawn (its game is no longer drawn): then it ends here.
+    bool step(double dt) {
+        if (!active()) return true;
+        t += std::min(std::max(dt, 0.0), kSoloFrameMost);
+        frames++;
+        if (t <= std::max(kSoloMove, kSoloSwitch) + kSoloFailsafe) return true;
+        *this = {};
+        return false;
+    }
+    void end() { *this = {}; }
+};
+
 } // namespace pv::ui::motion
 
 namespace pv::ui::ix {

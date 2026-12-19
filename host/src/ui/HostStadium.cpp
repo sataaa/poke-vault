@@ -203,7 +203,7 @@ void HostApp::draw_tv(const Handheld& h, const app::TvLayout& l, const Vec2& off
     if (open > 0) {
         const double oh = std::max(scr.h * ease_out(open), 2.0 * k);
         const RectF band{scr.x, scr.center().y - oh / 2, scr.w, oh};
-        if (h.have_frame) {
+        if (h.have_frame && !solo_hides_screen(h)) {
             const Rect old = Graphics2D::GetScissorRect();
             const ScopedRenderStates2D rs{SamplerState::ClampLinear, RasterizerState::SolidCullNoneScissor};
             Graphics2D::SetScissorRect(band.asRect());
