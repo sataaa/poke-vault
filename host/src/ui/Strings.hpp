@@ -886,10 +886,28 @@ enum class Str : int {
     SetDsBiosPartArm7,
     SetDsBiosPartArm9,
     SetDsBiosPartFirmware,
+    SubsetKindBonus,
+    SubsetKindChallenge,
+    SubsetKindSpecialty,
+    SubsetKindExclusive,
+    SubsetKindOther,
+    BcSubsetCount,
+    BcChooseSubsets,
+    BcChooseSubsetsTip,
+    BcSubsetShowTip,
+    RaSubsetsNoteKicker,
+    RaSubsetsNoteTitle,
+    RaSubsetsNote,
+    RaSubsetsOpen,
+    RaSubsetsGotIt,
+    RaSubsetsRow,
+    TcSubsetsLine,
     Count
 };
 
 const String& tr(Str id);
+// A subset's kind as its tag names it ("bonus" -> Bonus; another kind: Subset).
+Str subset_kind_str(const std::string& type);
 // `pattern` with {0}, {1}... (or {} for the first) replaced in one pass: text put in is never read
 // again for placeholders.
 String format_str(const String& pattern, std::initializer_list<String> args);

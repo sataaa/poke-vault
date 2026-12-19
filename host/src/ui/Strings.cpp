@@ -920,6 +920,22 @@ constexpr const char32_t* kEnglish[] = {
     U"the ARM7 BIOS", // SetDsBiosPartArm7
     U"the ARM9 BIOS", // SetDsBiosPartArm9
     U"the firmware", // SetDsBiosPartFirmware
+    U"Bonus", // SubsetKindBonus: a subset's kind on its tag, as RetroAchievements names it
+    U"Challenge", // SubsetKindChallenge
+    U"Specialty", // SubsetKindSpecialty
+    U"Exclusive", // SubsetKindExclusive
+    U"Subset", // SubsetKindOther
+    U"{0} / {1} · {2} / {3} pts", // BcSubsetCount: a subset section's unlocked of all, then its points
+    U"Choose subsets", // BcChooseSubsets: opens the game's page on RetroAchievements
+    U"Opens this game's page on RetroAchievements in your browser: its Subset Configuration button picks the sets RetroArch loads.", // BcChooseSubsetsTip
+    U"This subset's list: All, Missing or Unlocked (Enter steps through them).", // BcSubsetShowTip
+    U"RetroAchievements", // RaSubsetsNoteKicker
+    U"Subsets load with the game", // RaSubsetsNoteTitle
+    U"Bonus subsets are on for your account: RetroArch loads them with the game. Choose them on RetroAchievements.", // RaSubsetsNote
+    U"Open RetroAchievements", // RaSubsetsOpen: the account's settings page in the browser
+    U"Got it", // RaSubsetsGotIt
+    U"Bonus subsets load with the game", // RaSubsetsRow: Settings, with the button to choose them on the site
+    U"Subsets: {0} / {1} unlocked · {2} pts", // TcSubsetsLine: the Trainer Card, apart from the games' counts
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
@@ -991,6 +1007,16 @@ String last_played_line(const std::string& at) {
 
 String play_time(int hours, int minutes) {
     return Unicode::FromUTF8(app::played::time(hours, minutes, tr(Str::SvPlayTime).toUTF8(), tr(Str::SvPlayTimeMinutes).toUTF8()));
+}
+
+Str subset_kind_str(const std::string& type) {
+    std::string t;
+    for (char c : type) t += (char)std::tolower((unsigned char)c);
+    if (t == "bonus") return Str::SubsetKindBonus;
+    if (t == "challenge") return Str::SubsetKindChallenge;
+    if (t == "specialty") return Str::SubsetKindSpecialty;
+    if (t == "exclusive") return Str::SubsetKindExclusive;
+    return Str::SubsetKindOther;
 }
 
 } // namespace pv::ui

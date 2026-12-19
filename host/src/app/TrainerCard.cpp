@@ -185,6 +185,10 @@ Totals totals(const std::vector<Owned>& games) {
         t.beaten += r >= Ribbon::Beaten ? 1 : 0;
         t.completed += r >= Ribbon::Completed ? 1 : 0;
         t.mastered += r == Ribbon::Mastered ? 1 : 0;
+        const cheevos::SubsetTotals st = cheevos::subset_totals(*o.p);
+        t.subset_unlocked += st.unlocked;
+        t.subset_total += st.total;
+        t.subset_points += st.points_unlocked;
     }
     return t;
 }

@@ -608,7 +608,14 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
                            int& pressed, bool& jump_next, int next, bc::Sort& sort, const std::vector<bc::Sort>& sorts, bool& close) {
     (void)close;
     const bool keys = bc_panel_keys() && Scene::FrameCount() != m_keys_used_frame && m_bc_k >= 1;
-    auto is_row = [&](int i) { return i >= 0 && i < (int)rows.size() && rows[(size_t)i].index >= 0; };
+    // A subset's header (its own Show) and Choose subsets take the focus like a row.
+    auto is_row = [&](int i) {
+        return i >= 0 && i < (int)rows.size() && (rows[(size_t)i].index >= 0 || rows[(size_t)i].group == "subset" || rows[(size_t)i].group == "choose");
+    };
+    auto set_of = [&](int i) -> uint32_t {
+        const int k = i >= 0 && i < (int)rows.size() ? rows[(size_t)i].set : 0;
+        return k > 0 && k <= (int)m_bc_list_sets.size() ? m_bc_list_sets[(size_t)k - 1] : 0;
+    };
     auto first_row = [&] {
         for (int i = 0; i < (int)rows.size(); i++)
             if (is_row(i)) return i;
@@ -637,6 +644,11 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
         if (std::abs(want - off) > 0.5) m_bc_sc.s.jump(want / px(1));
     };
     auto step_show = [&](int d) {
+        // In a subset's section: that subset's own Show.
+        if (const uint32_t set = m_bc_zone == BcZone::List ? set_of(m_bc_row) : 0) {
+            bc_step_sub_show(set, d);
+            return;
+        }
         m_bc_show = (bc::Show)(((int)m_bc_show + d + 3) % 3);
         g_ui.play(Sfx::Tick);
     };
@@ -743,7 +755,11 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
                 }
             used = true;
         }
-        if ((nav_enter() || key_space()) && is_row(m_bc_row)) {
+        if ((nav_enter() || key_space()) && is_row(m_bc_row) && rows[(size_t)m_bc_row].index < 0) {
+            if (rows[(size_t)m_bc_row].group == "subset") bc_step_sub_show(set_of(m_bc_row), 1);
+            else open_ra_page(app::cheevos::game_page_url(m_bc_list_ra_id), "the achievements panel's Choose subsets (Enter)");
+            used = true;
+        } else if ((nav_enter() || key_space()) && is_row(m_bc_row)) {
             const uint32_t id = g.achievements[(size_t)rows[(size_t)m_bc_row].index].id;
             m_bc_expanded = m_bc_expanded == id ? 0 : id;
             g_ui.play(Sfx::Tick);
@@ -792,6 +808,68 @@ void HostApp::bc_list_keys(const GameProgress& g, const std::vector<bc::Entry>& 
     }
     if (used) m_keys_used_frame = Scene::FrameCount();
     follow(used || jump_next);
+}
+
+bc::Show HostApp::bc_sub_show(uint32_t set_id) const {
+    const auto it = m_bc_sub_show.find(set_id);
+    return it == m_bc_sub_show.end() ? bc::Show::All : it->second;
+}
+
+void HostApp::bc_step_sub_show(uint32_t set_id, int d) {
+    if (set_id == 0) return;
+    m_bc_sub_show[set_id] = (bc::Show)(((int)bc_sub_show(set_id) + d + 3) % 3);
+    g_ui.play(Sfx::Tick);
+}
+
+void HostApp::draw_bc_subset_header(const app::cheevos::Subset& sub, const RectF& r, double pad, int row, bool pointer) {
+    const Theme& t = T();
+    const bool focused = row == m_bc_row && m_bc_zone == BcZone::List && bc_panel_keys();
+    RectF{r.x + pad, r.y + px(6), r.w - 2 * pad, px(1)}.draw(with_alpha(t.ink_muted, 0.3));
+    // Its tag (its kind and name, as the site marks a subset), then its count and points on the right.
+    const int n = (int)sub.achievements.size(), got = sub.unlocked(), hc = sub.unlocked_hardcore();
+    const String count = format_str(tr(Str::BcSubsetCount), {Format(got), Format(n), Format(sub.points_unlocked()), Format(sub.points())});
+    const double l1 = r.y + px(14) + line_height(16) / 2 + px(4);
+    const double cw = text_width(count, 16);
+    text_right_center(count, 16, Vec2{r.x + r.w - pad, l1}, t.ink_muted);
+    subset_tag(Vec2{r.x + pad, l1}, tr(subset_kind_str(sub.type)), u8(sub.title), 16, r.w - 2 * pad - cw - px(14));
+    // Its own Show: All · Missing · Unlocked, small; then a bar of its progress (gold hardcore, silver softcore).
+    const double ch = px(32), y2 = r.y + r.h - px(10) - ch;
+    const Str words[3] = {Str::BcShowAll, Str::BcShowMissing, Str::BcShowUnlocked};
+    const bc::Show show = bc_sub_show(sub.set_id);
+    double x = r.x + pad, total_w = 0;
+    for (Str w : words) total_w += text_width(tr(w), 15) + px(22);
+    const RectF whole{x, y2, total_w, ch};
+    whole.rounded(ch / 2).draw(t.surface_alt);
+    for (int i = 0; i < 3; i++) {
+        const String w = tr(words[i]);
+        const RectF sr{x, y2, text_width(w, 15) + px(22), ch};
+        const bool on = (int)show == i;
+        const Feel f = feel(pointer ? sr : RectF{});
+        if (on) sr.rounded(ch / 2).draw(t.accent);
+        draw_feel(sr.rounded(ch / 2), f, on);
+        text_center(w, 15, sr.center(), on ? t.accent_ink : t.ink);
+        if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+        if (f.fired) {
+            m_bc_sub_show[sub.set_id] = (bc::Show)i;
+            m_bc_row = row;
+            m_bc_zone = BcZone::List;
+            m_bc_keys = true;
+            g_ui.play(Sfx::Tick);
+        }
+        x += sr.w;
+    }
+    const double bx = whole.x + whole.w + px(16), bw = r.x + r.w - pad - bx;
+    if (bw > px(24) && n > 0) {
+        const RectF bar{bx, y2 + ch / 2 - px(4), bw, px(8)};
+        bar.rounded(px(4)).draw(t.surface_alt.lerp(t.ink_muted, 0.12));
+        if (got > 0) RectF{bar.x, bar.y, bar.w * got / n, bar.h}.rounded(px(4)).draw(t.medal_silver);
+        if (hc > 0) RectF{bar.x, bar.y, bar.w * hc / n, bar.h}.rounded(px(4)).draw(t.medal_gold);
+    }
+    if (focused) {
+        const RectF fr{r.x + px(8), r.y + px(10), r.w - px(16), r.h - px(12)};
+        focus_ring(fr.rounded(px(14)));
+        tooltip_offer(key_of(fr), fr, tr(Str::BcSubsetShowTip), true);
+    }
 }
 
 void HostApp::draw_bc_sort_menu(const std::vector<bc::Sort>& sorts, bc::Sort sort, const app::dates::GameDates* d) {
@@ -1247,7 +1325,37 @@ void HostApp::draw_badge_case() {
 
     // --- the list
     const std::string today = platform::timestamp_human().substr(0, 10);
-    const std::vector<bc::Entry> rows = bc::list_rows(*p, m_bc_show, m_bc_types, sort, today, bd);
+    // The game's own set, then each subset under a header of its own (its tag, its count and points,
+    // its own Show), then the link to choose them on the site. The rows' indices go into `lp`: the
+    // game's own achievements, then each subset's in turn (never counted with the game's).
+    const bool subs = !p->subsets.empty();
+    GameProgress joined;
+    if (subs) {
+        joined.achievements = p->achievements;
+        for (const auto& sub : p->subsets) joined.achievements.insert(joined.achievements.end(), sub.achievements.begin(), sub.achievements.end());
+    }
+    const GameProgress& lp = subs ? joined : *p;
+    std::vector<bc::Entry> rows = bc::list_rows(*p, m_bc_show, m_bc_types, sort, today, bd);
+    if (subs) {
+        if (rows.empty()) rows.push_back({-1, "empty", 0});
+        int offset = (int)p->achievements.size();
+        for (size_t k = 0; k < p->subsets.size(); k++) {
+            const auto& sub = p->subsets[k];
+            GameProgress sg;
+            sg.achievements = sub.achievements;
+            rows.push_back({-1, "subset", (int)k + 1});
+            std::vector<bc::Entry> its = bc::list_rows(sg, bc_sub_show(sub.set_id), bc::has_types(sg) ? m_bc_types : 0, sort, today, bd);
+            if (its.empty()) rows.push_back({-1, "empty", (int)k + 1});
+            for (bc::Entry e : its) {
+                if (e.index >= 0) e.index += offset;
+                e.set = (int)k + 1;
+                rows.push_back(std::move(e));
+            }
+            offset += (int)sub.achievements.size();
+        }
+        rows.push_back({-1, "choose", (int)p->subsets.size()});
+    }
+    const double sub_h = std::max(px(96), line_height(16) * 2 + px(44));
     const double list_y = row2.y + row2.h + px(6);
     const RectF view{body.x, list_y, body.w - px(14), body.y + body.h - list_y - px(8)};
     const double header_h = std::max(px(34), line_height(17) + px(12));
@@ -1256,10 +1364,10 @@ void HostApp::draw_badge_case() {
     std::vector<double> ys(rows.size() + 1, 0.0);
     std::vector<String> extra(rows.size());
     for (size_t i = 0; i < rows.size(); i++) {
-        double h = rows[i].index < 0 ? header_h : L.row;
-        if (rows[i].index >= 0 && p->achievements[(size_t)rows[i].index].id == m_bc_expanded) {
+        double h = rows[i].index < 0 ? (rows[i].group == "subset" ? sub_h : rows[i].group == "choose" ? header_h + px(10) : header_h) : L.row;
+        if (rows[i].index >= 0 && lp.achievements[(size_t)rows[i].index].id == m_bc_expanded) {
             // The open row: the whole description, when and how it was unlocked, its type, its rarity.
-            const Achievement& a = p->achievements[(size_t)rows[i].index];
+            const Achievement& a = lp.achievements[(size_t)rows[i].index];
             String lines = u8(a.description);
             const String mode = tr(a.hardcore ? Str::BcHardcore : Str::BcSoftcore);
             if (a.unlocked) {
@@ -1290,21 +1398,32 @@ void HostApp::draw_badge_case() {
     if (slide >= 1) m_bc_slide_from.clear();
     m_bc_row_y.clear();
     for (size_t i = 0; i < rows.size(); i++)
-        if (rows[i].index >= 0) m_bc_row_y[p->achievements[(size_t)rows[i].index].id] = ys[i];
+        if (rows[i].index >= 0) m_bc_row_y[lp.achievements[(size_t)rows[i].index].id] = ys[i];
     for (auto it = m_bc_turn.begin(); it != m_bc_turn.end();)
         it = g_ui.clock - it->second.at > 2.0 ? m_bc_turn.erase(it) : std::next(it);
     const double max_ref = std::max(0.0, (ys.back() - view.h) / px(1));
     if (m_bc_expand_scroll) { // opened at an achievement: its row focused and in view
         m_bc_expand_scroll = false;
         for (size_t i = 0; i < rows.size(); i++)
-            if (rows[i].index >= 0 && p->achievements[(size_t)rows[i].index].id == m_bc_expanded) {
+            if (rows[i].index >= 0 && lp.achievements[(size_t)rows[i].index].id == m_bc_expanded) {
                 m_bc_row = (int)i;
                 m_bc_sc.s.jump(std::min(max_ref, std::max(0.0, ys[i] / px(1) - 12)));
             }
     }
+    if (m_bc_scroll_subsets) { // checks: the first subset's header at the top of the list
+        m_bc_scroll_subsets = false;
+        for (size_t i = 0; i < rows.size(); i++)
+            if (rows[i].group == "subset") {
+                m_bc_sc.s.jump(std::min(max_ref, std::max(0.0, ys[i] / px(1))));
+                break;
+            }
+    }
     // Keys before drawing: the row moves and the list follows it.
     bool close = false;
-    bc_list_keys(*p, rows, ys, view, pressed, jump_next, next, sort, sorts, close);
+    m_bc_list_sets.clear();
+    for (const auto& sub : p->subsets) m_bc_list_sets.push_back(sub.set_id);
+    m_bc_list_ra_id = p->ra_id;
+    bc_list_keys(lp, rows, ys, view, pressed, jump_next, next, sort, sorts, close);
     if (!m_bc_open) {
         done();
         return;
@@ -1319,10 +1438,41 @@ void HostApp::draw_badge_case() {
             double y = view.y + ys[i] - off;
             const double h = ys[i + 1] - ys[i];
             if (rows[i].index >= 0 && slide < 1)
-                if (const auto from = m_bc_slide_from.find(p->achievements[(size_t)rows[i].index].id); from != m_bc_slide_from.end())
+                if (const auto from = m_bc_slide_from.find(lp.achievements[(size_t)rows[i].index].id); from != m_bc_slide_from.end())
                     y = view.y + from->second + (ys[i] - from->second) * slide - off;
             if (y > view.y + view.h * 2 || y + h < view.y) continue;
             const bool in_view = y < view.y + view.h && y + h > view.y;
+            if (rows[i].index < 0 && rows[i].group == "subset") {
+                if (!in_view) continue;
+                draw_bc_subset_header(p->subsets[(size_t)rows[i].set - 1], RectF{view.x, y, view.w, h}, pad, (int)i, over_panel && !m_bc_sort_open);
+                continue;
+            }
+            if (rows[i].index < 0 && rows[i].group == "choose") {
+                if (!in_view) continue;
+                // Choose subsets: the game's page on the site, where its Subset Configuration button is.
+                const String link = tr(Str::BcChooseSubsets) + U" ↗";
+                const double lw = text_width(link, 17);
+                const RectF lr{view.x + pad, y + px(8), lw + px(12), h - px(12)};
+                const Feel f = feel(over_panel && !m_bc_sort_open ? lr : RectF{});
+                const bool focused = (int)i == m_bc_row && m_bc_zone == BcZone::List && bc_panel_keys();
+                text_left_center(link, 17, Vec2{lr.x + px(6), lr.center().y}, t.accent_text);
+                if (f.over || focused) RectF{lr.x + px(6), lr.center().y + line_height(17) / 2 - px(2), lw, px(1.5)}.draw(t.accent_text);
+                if (focused) focus_ring(lr.rounded(px(10)));
+                if (f.over || focused) {
+                    if (f.over) Cursor::RequestStyle(CursorStyle::Hand);
+                    tooltip_offer(key_of(lr), lr, tr(Str::BcChooseSubsetsTip), !f.over);
+                }
+                if (f.fired) {
+                    m_bc_row = (int)i;
+                    m_bc_zone = BcZone::List;
+                    open_ra_page(app::cheevos::game_page_url(p->ra_id), "the achievements panel's Choose subsets");
+                }
+                continue;
+            }
+            if (rows[i].index < 0 && rows[i].group == "empty") {
+                if (in_view) text_left_center(tr(Str::BcEmptyFilter), 16, Vec2{view.x + pad, y + h * 0.55}, t.ink_muted);
+                continue;
+            }
             if (rows[i].index < 0) {
                 if (!in_view) continue;
                 const std::string& g = rows[i].group;
@@ -1340,7 +1490,7 @@ void HostApp::draw_badge_case() {
                 RectF{view.x + pad + lw + px(12), y + h * 0.6, view.w - 2 * pad - lw - px(12), px(1)}.draw(with_alpha(t.ink_muted, 0.3));
                 continue;
             }
-            const Achievement& a = p->achievements[(size_t)rows[i].index];
+            const Achievement& a = lp.achievements[(size_t)rows[i].index];
             (in_view ? wanted : ahead).push_back(rows[i].index);
             if (!in_view) continue;
             const RectF rr{view.x + px(8), y + px(2), view.w - px(16), h - px(4)};
@@ -1398,7 +1548,7 @@ void HostApp::draw_badge_case() {
     edge_fades(view, Axis::Y, m_bc_sc.offset(), max_ref, t.surface);
     if (max_ref > 0) scrollbar(RectF{view.x + view.w, view.y + px(4), px(8), view.h - px(8)}, m_bc_sc, view.h / px(1), live);
     wanted.insert(wanted.end(), ahead.begin(), ahead.end());
-    bc_want_pictures(*p, wanted);
+    bc_want_pictures(lp, wanted);
     if (m_bc_sort_open) draw_bc_sort_menu(sorts, sort, bd);
 
     // For the checks: what the panel shows, once each time it changes.
@@ -1408,16 +1558,29 @@ void HostApp::draw_badge_case() {
         for (const Achievement& a : p->achievements) frames[(int)bc::frame_of(a)]++;
         int pictures = 0;
         for (int i : wanted)
-            if (bc_picture(p->achievements[(size_t)i], false)) pictures++;
-        char b[520];
+            if (bc_picture(lp.achievements[(size_t)i], false)) pictures++;
+        char b[1400];
+        // Each subset apart: its name, kind, count and what its own Show shows.
+        size_t own_rows = 0; // the game's own set's rows (the subsets' are said apart)
+        for (const auto& e : rows) own_rows += e.set == 0 && e.group != "empty" ? 1 : 0;
+        std::string subs_said;
+        for (const auto& sub : p->subsets) {
+            const bc::Show ss = bc_sub_show(sub.set_id);
+            int rows_of = 0;
+            for (const auto& e : rows) rows_of += e.index >= 0 && e.set > 0 && p->subsets[(size_t)e.set - 1].set_id == sub.set_id ? 1 : 0;
+            subs_said += ", subset '" + sub.title + "' (" + sub.type + ") " + std::to_string(sub.unlocked()) + " of " +
+                         std::to_string(sub.achievements.size()) + " (" + std::to_string(sub.unlocked_hardcore()) + " hardcore), " +
+                         std::to_string(sub.points_unlocked()) + " of " + std::to_string(sub.points()) + " pts, show " + show_names[(int)ss] + ", " +
+                         std::to_string(rows_of) + " row(s)";
+        }
         snprintf(b, sizeof b,
                  "%s %d of %d (%d hardcore), %zu row(s), show %s, types %u, sort %s%s, ribbon %d, next %d, frames locked %d softcore %d "
                  "hardcore %d pending %d, set update %d, %s, %d of %zu badge picture(s), panel %.0fx%.0f, badges %.0f px, rows %.0f px, "
-                 "title %.1f px, text %.1f px%s%s",
-                 m_games[game].game.id.c_str(), got, n, hc, rows.size(), show_names[(int)m_bc_show], m_bc_types, bc::sort_id(sort),
+                 "title %.1f px, text %.1f px%s%s%s",
+                 m_games[game].game.id.c_str(), got, n, hc, own_rows, show_names[(int)m_bc_show], m_bc_types, bc::sort_id(sort),
                  app::dates::has_dates(bd) ? " (dates of this run)" : " (no dates)", (int)ribbon,
                  next, frames[0], frames[1], frames[2], frames[3] + frames[4], p->set_added, m_bc_offline ? "offline" : "online", pictures,
-                 wanted.size(), panel.w, panel.h, L.badge, L.row, L.title_px, L.desc_px, docked ? ", docked" : ", over the page",
+                 wanted.size(), panel.w, panel.h, L.badge, L.row, L.title_px, L.desc_px, subs_said.c_str(), docked ? ", docked" : ", over the page",
                  m_bc_expanded ? ", a row open" : "");
         said = b;
     }

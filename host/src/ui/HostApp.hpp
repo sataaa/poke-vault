@@ -488,7 +488,7 @@ private:
     // The Firewall rule row of the Game runtime page and the lines under it; returns the next y.
     double draw_firewall_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
     // RetroAchievements (HostAchievements.cpp)
-    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803, kRaShelf = 804;
+    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803, kRaShelf = 804, kRaSubsets = 805;
     void init_achievements();
     void poll_achievements();
     // The RetroAchievements category's settings from y; returns the y below them.
@@ -575,6 +575,10 @@ private:
                       const RectF& view, int& pressed, bool& jump_next, int next, app::badges::Sort& sort,
                       const std::vector<app::badges::Sort>& sorts, bool& close);
     void draw_bc_sort_menu(const std::vector<app::badges::Sort>& sorts, app::badges::Sort sort, const app::dates::GameDates* d);
+    // A subset's header in the panel's list (its tag, count, points, bar and its own Show); `row` its place in the list.
+    void draw_bc_subset_header(const app::cheevos::Subset& sub, const RectF& r, double pad, int row, bool pointer);
+    app::badges::Show bc_sub_show(uint32_t set_id) const; // a subset's own Show (All until changed; this run only)
+    void bc_step_sub_show(uint32_t set_id, int d);
     void bc_log(const std::string& said);
     app::cheevos::Achievement* bc_achievement(int game, int index);
     void draw_modal();
@@ -736,6 +740,8 @@ private:
     void open_cart_menu(int game);
     void open_error(const std::string& game_id, const app::SessionOutcome& o);
     void open_notice(const String& kicker, const String& title, const String& body);
+    // A RetroAchievements page in the browser (a muted run only says it would): `why` for host.log.
+    void open_ra_page(const std::string& url, const char* why);
     void move_saves_to(const std::filesystem::path& target);
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
     String outcome_details(const app::SessionOutcome& o) const;
@@ -1085,6 +1091,8 @@ private:
     std::string m_midsave_instance; // ... and its session then (a restart replaces the session)
     String m_err_title, m_err_body, m_err_details;
     String m_note_kicker, m_note_title, m_note_body;
+    std::string m_note_link; // the notice's page to open ("": only OK), with its button's words
+    String m_note_link_label, m_note_ok_label;
     bool m_err_long = false; // the text needs more lines
     bool m_err_expanded = false;
     int m_modal_focus = 0;
@@ -1315,6 +1323,10 @@ private:
     int m_bc_row = 0, m_bc_ctl = 0;             // the focused row (in the shown rows), the focused control
     uint32_t m_bc_expanded = 0;                 // the open row's achievement (0 none)
     app::badges::Show m_bc_show = app::badges::Show::All;
+    std::map<uint32_t, app::badges::Show> m_bc_sub_show; // each subset's own Show, by its set id
+    std::vector<uint32_t> m_bc_list_sets;                // the list's subsets' set ids, in order (for the keys)
+    uint32_t m_bc_list_ra_id = 0;                        // the listed game's id on the service (Choose subsets)
+    bool m_bc_scroll_subsets = false;                    // --then-open badges-scroll-subsets: the list from its first subset
     unsigned m_bc_types = 0;                    // the type toggles that are on
     bool m_bc_sort_open = false;
     int m_bc_sort_focus = 0;

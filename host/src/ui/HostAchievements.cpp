@@ -256,6 +256,16 @@ void HostApp::poll_achievements() {
             show_toast(tr(Str::RaSignedIn).replaced(U"{}", u8(m_ra->user)), true);
             g_ui.play(Sfx::Chime);
             m_rt_focus = kRaSignOut;
+            if (app::cheevos::subsets_note_due(true, m_cfg.subsets_note_shown)) {
+                // Once: subsets load with the game, and where to choose them.
+                m_cfg.subsets_note_shown = true;
+                save_config();
+                open_notice(tr(Str::RaSubsetsNoteKicker), tr(Str::RaSubsetsNoteTitle), tr(Str::RaSubsetsNote));
+                m_note_link = app::cheevos::kSettingsPageUrl;
+                m_note_link_label = tr(Str::RaSubsetsOpen);
+                m_note_ok_label = tr(Str::RaSubsetsGotIt);
+                PV_LOG("subsets note shown (once, after the sign-in)");
+            }
             return;
         }
     }
@@ -359,6 +369,12 @@ double HostApp::draw_achievements_pane(double x0, double y, double cw, std::vect
         button(r.x + r.w - px(24), r, tr(Str::SetOpen), kRaList, m_ra.has_value());
         y += row_h + gap;
     }
+    // Subsets: RetroArch loads the bonus sets the account has on; they are chosen on the site.
+    {
+        const RectF r = row(tr(Str::RaSubsetsRow));
+        button(r.x + r.w - px(24), r, tr(Str::RaSubsetsOpen), kRaSubsets, true);
+        y += row_h + gap;
+    }
     return y;
 }
 
@@ -367,6 +383,7 @@ void HostApp::achievements_page_press(int id) {
     case kRaSignIn: open_sign_in(); break;
     case kRaSignOut: sign_out(); break;
     case kRaList: open_trainer_card("Settings", RectF{}); break;
+    case kRaSubsets: open_ra_page(app::cheevos::kSettingsPageUrl, "Settings"); return;
     case kRaShelf:
         m_cfg.achievements_on_shelf = !m_cfg.achievements_on_shelf;
         save_config();
@@ -488,7 +505,7 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     // or more games run (asked as the unlock comes in). No points and no mode: the badge's silver or
     // gold frame says the mode.
     const String detail = m_hh.size() >= 2 ? title : String();
-    std::string badge, badge_url, description;
+    std::string badge, badge_url, description, subset_kind, subset_name;
     int of = 0, total = 0;
     app::badges::Ribbon after = app::badges::Ribbon::None;
     for (const auto& g : m_rp)
@@ -496,13 +513,20 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
             of = g.unlocked();
             total = (int)g.achievements.size();
             after = app::badges::ribbon_of(g);
-            for (const auto& a : g.achievements)
-                if (a.id == u.id) {
-                    badge = a.badge;
-                    badge_url = app::badges::badge_url(a, m_opts.mute && !m_opts.achievements_server.empty());
-                    description = a.description;
-                }
+            if (const app::cheevos::Achievement* a = app::cheevos::find_achievement(g, u.id)) {
+                badge = a->badge;
+                badge_url = app::badges::badge_url(*a, m_opts.mute && !m_opts.achievements_server.empty());
+                description = a->description;
+            }
+            // An unlock of a subset: its tag on the toast, and the subset's own count on the bar (never the game's).
+            if (const app::cheevos::Subset* sub = app::cheevos::subset_of(g, u.id)) {
+                subset_kind = tr(subset_kind_str(sub->type)).toUTF8();
+                subset_name = sub->title;
+                of = sub->unlocked();
+                total = (int)sub->achievements.size();
+            }
         }
+    // A subset's unlock never celebrates the game: the game's ribbon does not move by it.
     const mo::Moment moment = mo::moment_of(before, u.hardcore, after);
     // A game beaten, completed or mastered: its mark lands on the shelf the next time the Library shows.
     if (moment == mo::Moment::Beaten || moment == mo::Moment::Completed || moment == mo::Moment::Mastered)
@@ -518,6 +542,8 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     tt.moment = (int)moment;
     tt.celebration = mo::celebrates(moment);
     tt.game = game;
+    tt.subset_kind = subset_kind;
+    tt.subset_name = subset_name;
     if (moment == mo::Moment::Upgrade) {
         tt.detail = format_str(tr(Str::BcToastUpgrade), {title}).toUTF8();
         tt.of = tt.total = 0; // the count does not move
@@ -540,8 +566,8 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
         m_bc_slide_from = m_bc_row_y;
         PV_LOG("achievements panel: the row of %u turns over in place (%s)", (unsigned)u.id, m_bc_beside ? "beside the games" : "open");
     }
-    PV_LOG("achievement toast queued: %u (%s%s, %s)", (unsigned)u.id, u.hardcore ? "hardcore" : "softcore", badge.empty() ? "" : ", with its badge",
-           mo::moment_name(moment));
+    PV_LOG("achievement toast queued: %u (%s%s, %s%s%s%s)", (unsigned)u.id, u.hardcore ? "hardcore" : "softcore", badge.empty() ? "" : ", with its badge",
+           mo::moment_name(moment), subset_name.empty() ? "" : ", subset '", subset_name.c_str(), subset_name.empty() ? "" : "'");
     return changed;
 }
 

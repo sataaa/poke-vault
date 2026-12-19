@@ -420,6 +420,27 @@ inline void test_account_file() {
 }
 
 // Hardcore is the default (a first start and an older config file); casual is kept.
+// The note after a sign-in that subsets load with the game: once (kept in the config), only after a
+// sign-in that worked; the pages it and the panel open on the site (the game's own id).
+inline void test_subsets_note() {
+    CHECK(cv::subsets_note_due(true, false));
+    CHECK(!cv::subsets_note_due(true, true));
+    CHECK(!cv::subsets_note_due(false, false));
+    CHECK(std::string(cv::kSettingsPageUrl) == "https://retroachievements.org/settings");
+    CHECK(cv::game_page_url(724) == "https://retroachievements.org/game/724");
+    const fs::path d = fresh_dir("subsets-note");
+    std::string err;
+    app::Config c;
+    c.profile_name = "Ash";
+    CHECK(!c.subsets_note_shown);
+    CHECK(app::save_config(d / "config.json", c, &err));
+    app::Config back;
+    CHECK(app::load_config(d / "config.json", &back, &err) && !back.subsets_note_shown);
+    c.subsets_note_shown = true; // shown once: kept, so the next sign-in does not show it again
+    CHECK(app::save_config(d / "config.json", c, &err));
+    CHECK(app::load_config(d / "config.json", &back, &err) && back.subsets_note_shown && !cv::subsets_note_due(true, back.subsets_note_shown));
+}
+
 inline void test_hardcore_setting() {
     const fs::path d = g_tmp_root / "ra-config";
     std::error_code ec;
