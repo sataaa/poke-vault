@@ -1,6 +1,7 @@
 #include "Widgets.hpp"
 
 #include "app/PageLayout.hpp"
+#include "app/WindowFrame.hpp"
 #include "app/Stage.hpp"
 
 #include "../platform/Win32Util.hpp"
@@ -163,14 +164,20 @@ void draw_texture_pattern(const RectF& area, const ColorF& stroke) {
 // left the engine's 2D batching in a state where the first glyphs of labels drawn later in the
 // frame, after shapes, came out as solid boxes in the text colour. It is drawn once into a
 // picture instead, and again only when the size, the scale or the colours change.
+// The picture grows in steps and never shrinks, so dragging the window's edge does not make a new
+// one on every frame; the pattern starts at its top-left corner, so only the area's part is drawn.
 void draw_background(const RectF& area) {
     const Size size{(int)std::ceil(area.w), (int)std::ceil(area.h)};
     if (size.x <= 0 || size.y <= 0) return;
     auto& b = g_ui.background;
-    if (!b || b->picture.size() != size || b->u != g_ui.u || b->bg != T().bg || b->stroke != T().texture) {
-        if (!b || b->picture.size() != size) {
+    const Size have = b ? b->picture.size() : Size{0, 0};
+    const app::frame::Size want = app::frame::texture_size(size.x, size.y, have.x, have.y, false);
+    const bool bigger = !b || want.w != have.x || want.h != have.y;
+    if (bigger || b->u != g_ui.u || b->bg != T().bg || b->stroke != T().texture) {
+        if (bigger) {
             b = std::make_unique<Ui::BackgroundPicture>();
-            b->picture = MSRenderTexture{size};
+            b->picture = MSRenderTexture{Size{want.w, want.h}};
+            PV_LOG("window background picture made at %dx%d for %dx%d", want.w, want.h, size.x, size.y);
         }
         b->u = g_ui.u;
         b->bg = T().bg;
@@ -178,12 +185,12 @@ void draw_background(const RectF& area) {
         {
             const ScopedRenderTarget2D target{b->picture.clear(T().bg)};
             const Transformer2D origin{Mat3x2::Identity(), TransformCursor::No, Transformer2D::Target::SetLocal};
-            draw_texture_pattern(RectF{size}, T().texture);
+            draw_texture_pattern(RectF{b->picture.size()}, T().texture);
         }
         Graphics2D::Flush();
         b->picture.resolve();
     }
-    b->picture.draw(area.pos);
+    b->picture(0, 0, size).draw(area.pos);
 }
 
 void selection_ring(const RoundRect& r) {
