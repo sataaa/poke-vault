@@ -173,8 +173,8 @@ public:
     }
 
     static bool at_trade_screen2(const std::array<std::string, 18>& s) {
-        // Both parties listed (own above, the friend's below) and CANCEL under them.
-        return s[16].compare(2, 6, "CANCEL") == 0 && s[1].find_first_not_of("# >") != std::string::npos &&
+        // Both parties listed (own above, the friend's below) and CANCEL under them (Crystal: in the corner).
+        return (s[16].compare(2, 6, "CANCEL") == 0 || s[17].compare(10, 6, "CANCEL") == 0) && s[1].find_first_not_of("# >") != std::string::npos &&
                s[9].find_first_not_of("# >") != std::string::npos;
     }
     static bool any_text(const std::array<std::string, 18>& s) {
@@ -340,11 +340,10 @@ public:
         bool chosen = false;
         wait2(180, "the second floor after CANCEL", [&] {
             const auto s = screen();
-            if ((map_is(kPokecenter2F) || (chosen && map_is(kTradeCenter2))) && still() && !text_box(s) &&
-                s[16].compare(2, 6, "CANCEL") != 0)
-                return true;
-            if (s[16].compare(2, 6, "CANCEL") == 0) {
-                if (s[16][1] == '>') {
+            const bool left = s[16].compare(2, 6, "CANCEL") == 0, corner = s[17].compare(10, 6, "CANCEL") == 0; // (corner: Crystal)
+            if ((map_is(kPokecenter2F) || (chosen && map_is(kTradeCenter2))) && still() && !text_box(s) && !left && !corner) return true;
+            if (left || corner) {
+                if ((left ? s[16][1] : s[17][9]) == '>') {
                     tap(kA);
                     chosen = true;
                 } else if (!chosen) {

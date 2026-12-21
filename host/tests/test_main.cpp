@@ -2773,6 +2773,10 @@ static void test_event_box() {
         CHECK(ok);
         if (!ok) printf("    event_box_tests.hpp:%d\n", line);
     });
+    event_box_tests::run_second([](bool ok, int line) {
+        CHECK(ok);
+        if (!ok) printf("    event_box_tests.hpp:%d\n", line);
+    });
     event_box_tests::run_gifts(pv::platform::read_text(games_json_path), fresh_dir("event-gifts"), [](bool ok, int line) {
         CHECK(ok);
         if (!ok) printf("    event_box_tests.hpp:%d\n", line);

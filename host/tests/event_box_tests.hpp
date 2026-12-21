@@ -33,7 +33,7 @@ struct Player {
     std::shared_ptr<ev::EventBox> box;
     uint64_t cable = 0;
     double t = 1;
-    explicit Player(const ev::Gen1Gift& g) : box(std::make_shared<ev::EventBox>(g)) {
+    explicit Player(const ev::Gift& g) : box(std::make_shared<ev::EventBox>(g)) {
         relay.add_game(1);
         relay.connected(1, 11);
         relay.add_device(2, box);
@@ -79,25 +79,25 @@ struct Player {
 
 inline void run(const std::function<void(bool, int)>& check) {
 #define EB_CHECK(x) check((x), __LINE__)
-    ev::Gen1Gift g;
+    ev::Gift g;
     std::string err;
     const auto file = made_up_file();
-    EB_CHECK(ev::parse_pk1(file, &g, &err) && g.species == 0x99 && g.data[12] == 0xFE && g.trainer[1] == 0x81 && g.nickname[2] == 0x84);
+    EB_CHECK(ev::parse_gift(file, {}, &g, &err) && g.species == 0x99 && g.data[12] == 0xFE && g.trainer[1] == 0x81 && g.nickname[2] == 0x84);
     auto refused = [&](size_t at, uint8_t v) {
         auto f = file;
         f[at] = v;
-        ev::Gen1Gift none;
+        ev::Gift none;
         std::string why;
-        return !ev::parse_pk1(f, &none, &why) && !why.empty() && none.species == 0;
+        return !ev::parse_gift(f, {}, &none, &why) && !why.empty() && none.species == 0;
     };
     EB_CHECK(refused(0, 2) && refused(1, 0x15) && refused(2, 0) && refused(3 + 33, 0) && refused(3 + 33, 101));
     EB_CHECK(refused(47, 0x50) && refused(48, 0xFE) && refused(58, 0x50) && refused(59, 0x4F));
     auto cut_short = file;
     cut_short.pop_back();
-    EB_CHECK(!ev::parse_pk1(cut_short, &g, &err) && !ev::parse_pk1({}, &g, nullptr));
+    EB_CHECK(!ev::parse_gift(cut_short, {}, &g, &err) && !ev::parse_gift({}, {}, &g, nullptr));
     auto endless = file;
     std::fill(endless.begin() + 47, endless.begin() + 58, (uint8_t)0x80);
-    EB_CHECK(!ev::parse_pk1(endless, &g, &err));
+    EB_CHECK(!ev::parse_gift(endless, {}, &g, &err));
 
     // A whole visit.
     Player p(g);
@@ -164,16 +164,90 @@ inline void run(const std::function<void(bool, int)>& check) {
              n.relay.cables(n.t + 100)[0].waiting_for == 0);
 }
 
+// The second generation: its file, the stats it leaves out, and a whole visit as Gold sends it. The
+// Pokémon here is made up.
+inline void run_second(const std::function<void(bool, int)>& check) {
+#define EB_CHECK(x) check((x), __LINE__)
+    std::vector<uint8_t> f(73, 0x50);
+    std::fill(f.begin() + 3, f.begin() + 51, (uint8_t)0);
+    f[0] = 1, f[1] = f[3] = 0x99, f[2] = 0xFF;
+    f[3 + 2] = 33, f[3 + 6] = 0x12, f[3 + 7] = 0xFE; // the trainer's number, with a byte that cannot be sent
+    f[3 + 11] = 0x27, f[3 + 12] = 0x10;              // 10000 of HP experience
+    f[3 + 21] = 0xFA, f[3 + 22] = 0xAA, f[3 + 31] = 50;
+    f[51] = 0x80, f[55] = 0xFE; // a leftover after the name's end
+    f[62] = 0x82;
+    const ev::BaseStats base{100, 80, 60, 40, 20, 10};
+    ev::Gift g;
+    std::string err;
+    EB_CHECK(!ev::parse_gift(f, {}, &g, &err) && !err.empty()); // no stats, and nothing to work them out from
+    EB_CHECK(ev::parse_gift(f, base, &g, &err) && g.generation == 2 && g.data.size() == 48 && g.trainer[4] == 0x50);
+    auto stat = [&](size_t i) { return g.data[34 + 2 * i] << 8 | g.data[35 + 2 * i]; };
+    // DVs 15, 10, 10, 10 and so 8 for HP; the root of 10000 is 100. HP now and at most, then the five.
+    EB_CHECK(stat(0) == 180 && stat(1) == 180 && stat(2) == 100 && stat(3) == 75 && stat(4) == 55 && stat(5) == 35 && stat(6) == 25);
+    auto with = f;
+    with[3 + 34] = with[3 + 36] = 0, with[3 + 35] = 7, with[3 + 37] = 9;
+    EB_CHECK(ev::parse_gift(with, base, &g, &err) && stat(0) == 7 && stat(1) == 9 && stat(2) == 0); // its own stats stay
+    auto egg = f;
+    egg[1] = 0xFD;
+    EB_CHECK(ev::parse_gift(egg, base, &g, &err) && g.species == 0xFD && g.data[0] == 0x99 && stat(0) == 0 && stat(1) == 180);
+    egg[1] = 0x98;
+    EB_CHECK(!ev::parse_gift(egg, base, &g, &err));
+
+    EB_CHECK(ev::parse_gift(f, base, &g, &err));
+    Player p(g);
+    auto choose = [&](uint8_t kind, uint8_t n) {
+        int got = -1;
+        for (int i = 0; i < 12; i++) got = p.send(kind | n);
+        for (int i = 0; i < 10; i++) p.send(0);
+        return got;
+    };
+    auto to_table = [&] { return choose(0x70, 5) == 0x75 && choose(0x70, 6) == 0x76; };
+    std::vector<uint8_t> party, patch, mail;
+    auto cross = [&] {
+        p.block(ev::EventBox::kRandom);
+        party = p.block(ev::EventBox::kParty2);
+        patch = p.block(ev::EventBox::kPatch2);
+        mail.clear();
+        bool preamble = true;
+        for (int i = 0; i < 6; i++) preamble = p.send(0x20) == 0x20 && preamble;
+        for (int i = 0; i < 384; i++) mail.push_back((uint8_t)p.send(i < 200 ? 0x7F : 0)); // text, as a real message has
+        return preamble;
+    };
+    EB_CHECK(p.send(1) == 2 && p.send(0) == 0 && choose(0x60, 1) == 0x61); // not a first-generation game
+    EB_CHECK(p.send(0xD1) == 0xD1 && p.send(0xD2) == 0xD1);                // the Trade Center only
+    for (int i = 0; i < 4; i++) p.send(0);
+    EB_CHECK(to_table() && cross());
+    EB_CHECK(party.size() == 444 && party[0] == 0x80 && party[11] == 1 && party[12] == 0x99 && party[13] == 0xFF);
+    // The trainer's number twice, each with its FE sent as FF and listed; the list's two ends.
+    EB_CHECK(party[19] == 0x12 && party[20] == 0xFF && party[21] == 0x99 && party[21 + 7] == 0xFF);
+    EB_CHECK(patch[6] == 0 && patch[7] == 2 && patch[8] == 10 && patch[9] == 0xFF && patch[10] == 0xFF && patch[11] == 0);
+    EB_CHECK(party[309] == 0x80 && party[375] == 0x82 && party[320] == 0x50 && party[443] == 0);
+    EB_CHECK(std::all_of(mail.begin(), mail.begin() + 282, [](uint8_t c) { return c == 0; }) && mail[282] == 0xFF && mail[283] == 0);
+    EB_CHECK(p.box->stage() == ev::BoxStage::Choosing);
+    // Not after all, then the trade. It has the gift when it comes back after saving, not before.
+    EB_CHECK(choose(0x70, 1) == 0x70 && choose(0x70, 1) == 0x72 && p.box->stage() == ev::BoxStage::Choosing);
+    EB_CHECK(choose(0x70, 0) == 0x70 && choose(0x70, 2) == 0x72 && p.box->agreed());
+    EB_CHECK(choose(0x70, 2) == 0x72 && p.box->agreed() && !p.box->given()); // a Celebi in it: both have to say so
+    EB_CHECK(to_table() && p.box->given() && p.box->stage() == ev::BoxStage::Done);
+    // A second one is refused; the way out, and the next visit too.
+    EB_CHECK(cross() && choose(0x70, 0) == 0x70 && choose(0x70, 2) == 0x71 && choose(0x70, 0x0F) == 0x7F);
+    EB_CHECK(to_table() && cross() && choose(0x70, 0) == 0x70 && choose(0x70, 2) == 0x71 && !p.box->agreed());
+}
+
 // The list of gifts, and the mark a save keeps. `games_json`: the app's own games.json.
 inline void run_gifts(const std::string& games_json, const std::filesystem::path& dir, const std::function<void(bool, int)>& check) {
+#define EB_CHECK(x) check((x), __LINE__)
     EB_CHECK(ev::url_path("a b/Pok\xC3\xA9 (1).pk1") == "a%20b/Pok%C3%A9%20%281%29.pk1");
     const auto shipped = ev::parse_event_gifts(games_json);
-    EB_CHECK(shipped.size() == 2 && shipped[0].species == 151 && shipped[0].trainer == "MARIO" && shipped[1].species == 25);
+    EB_CHECK(shipped.size() == 32 && shipped[0].species == 151 && shipped[0].trainer == "MARIO" && shipped[1].species == 25);
     for (const auto& g : shipped) {
-        EB_CHECK(g.url.rfind("https://raw.githubusercontent.com/", 0) == 0 && g.url.find(' ') == std::string::npos && g.size == 69);
+        EB_CHECK(g.url.rfind("https://raw.githubusercontent.com/", 0) == 0 && g.url.find(' ') == std::string::npos);
+        const bool second = g.games.front() == "pokegold"; // whose files may leave the stats out
+        EB_CHECK(g.size == (second ? 73u : 69u) && std::all_of(g.base.begin(), g.base.end(), [&](int b) { return second ? b > 0 && b < 256 : b == 0; }));
         EB_CHECK(!g.name.empty() && !g.event.empty());
     }
-    EB_CHECK(ev::gifts_for(shipped, "pokeyellow").size() == 2 && ev::gifts_for(shipped, "pokegold").empty());
+    EB_CHECK(ev::gifts_for(shipped, "pokeyellow").size() == 2 && ev::gifts_for(shipped, "pokegold").size() == 30 &&
+             ev::gifts_for(shipped, "pokecrystal").size() == 30 && ev::gifts_for(shipped, "pokefirered").empty());
 
     const std::string sha = pv::platform::sha256_hex("abc", 3);
     auto list = [&](const std::string& source, const std::string& gifts) {
