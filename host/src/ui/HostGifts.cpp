@@ -454,7 +454,7 @@ void HostApp::draw_gift_boxes() {
         text_fit(u8(b.gift.trainer), 16, 14, Vec2{nx, sy}, body.x + body.w - inset - nx, ColorF{0.96});
         const String said = format_str(tr(stage_text(stage)), {u8(b.gift.name)});
         if (b.caption)
-            text_box(said, 16, RectF{b.rect.x, body.y + body.h + px(8), b.rect.w, b.rect.y + b.rect.h - body.y - body.h - px(8)}, t.ink);
+            text_box(said, 16, RectF{b.rect.x, body.y + body.h + px(8), b.rect.w, b.rect.y + b.rect.h - body.y - body.h - px(8)}, t.ink, true);
         // Its cable's menu, as a click on the cable.
         const bool free_mouse = page_has_keys() && m_cable_menu == 0 && !g_ui.mouse_consumed && !m_menu_open && m_cart_menu < 0 && cable->out_t < 0;
         if (free_mouse && body.mouseOver()) {

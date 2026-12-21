@@ -580,6 +580,7 @@ constexpr const char32_t* kEnglish[] = {
     U"The link needs the firewall rule from setup. Set it up in Settings → Game runtime & BIOS.",
     U"Achievements off",
     U"{0}: trading Pokémon in can stop this save's catch-'em-all achievement from ever unlocking.",
+    U"{0}: owning any Pokémon the game can't give you itself, such as Mew, locks almost every achievement of this save for good.",
     U"{0}: Pokémon received while linked do not count toward the catch-'em-all achievement, and can stop it from unlocking.",
     U"Link anyway?",
     U"Link anyway",
@@ -1004,7 +1005,7 @@ static_assert(names_one(Str::SgbOfferLeadOne) && names_two(Str::SgbOfferLeadTwo)
 static_assert(names_one(Str::RelinkFailed) && names_two(Str::RelinkFailedTwo), "restart failure names");
 static_assert(names_one(Str::RestartSetAside), "set-aside name");
 static_assert(names_two(Str::CopyName) && names_one(Str::CopyTitle) && names_one(Str::CopyConnect) && names_one(Str::CopyIntro), "second copy names");
-static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
+static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchTradeLocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
 static_assert(names_one(Str::GiftTitle) && names_two(Str::GiftRowMeta) && names_one(Str::GiftRestart) && names_one(Str::GiftBoxName) && names_one(Str::GiftBoxDone) &&
                   names_two(Str::GiftDoneToast) && names_one(Str::GiftStopLead), "event gift names");

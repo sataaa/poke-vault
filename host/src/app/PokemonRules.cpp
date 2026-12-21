@@ -13,6 +13,8 @@ int catch_em_all_target(const std::string& id) {
 
 bool trade_blocks_catch_em_all(const std::string& id) { return id == "pokeblue" || id == "pokesilver" || id == "pokeleafgreen"; }
 
+bool trade_locks_achievements(const std::string& id) { return id == "pokeblue"; }
+
 CatchWarning catch_em_all_warning(const std::string& id, int owned, bool signed_in) {
     if (!signed_in) return CatchWarning::None;
     if (trade_blocks_catch_em_all(id)) return CatchWarning::TradeBlocks;

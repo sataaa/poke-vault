@@ -14,6 +14,7 @@
 #include "../app/Catalogue.hpp"
 #include "../app/DolphinSession.hpp"
 #include "../app/Gen3Save.hpp"
+#include "../app/PokemonRules.hpp"
 #include "../app/SessionPolicy.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
@@ -560,7 +561,7 @@ std::vector<String> HostApp::catch_warnings(const std::vector<std::pair<std::str
         const app::LaunchWarning w = app::plan_launch(def, request, launch_settings(), facts).warning;
         if (w != app::LaunchWarning::CatchTradeBlocks && w != app::LaunchWarning::CatchNotCounted) continue;
         const String name = index >= 0 ? Unicode::FromUTF8(app::cart_label(def.title).name) : Unicode::FromUTF8(game);
-        lines.push_back(format_str(tr(w == app::LaunchWarning::CatchTradeBlocks ? Str::CatchTradeBlocks : Str::CatchNotCounted), {name}));
+        lines.push_back(format_str(tr(w != app::LaunchWarning::CatchTradeBlocks ? Str::CatchNotCounted : app::trade_locks_achievements(game) ? Str::CatchTradeLocks : Str::CatchTradeBlocks), {name}));
     }
     return lines;
 }

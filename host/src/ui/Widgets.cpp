@@ -127,7 +127,7 @@ RectF dialog_card(double width, const std::vector<DialogLine>& lines, double W, 
     return RectF{r.x, r.y, r.w, r.h};
 }
 
-void text_box(const String& s, double size, const RectF& area, const ColorF& color) {
+void text_box(const String& s, double size, const RectF& area, const ColorF& color, bool centred) {
     const double line_h = line_height(size);
     const Array<String> lines = wrap_lines(s, size, area.w);
     const size_t max_lines = std::max<size_t>(1, (size_t)(area.h / line_h));
@@ -137,7 +137,8 @@ void text_box(const String& s, double size, const RectF& area, const ColorF& col
             while (!l.isEmpty() && text_width(l + U"…", size) > area.w) l.pop_back();
             l += U"…";
         }
-        glyphs(l).draw(text_px(size), Vec2{area.x, area.y + i * line_h}, color);
+        const double in = centred ? std::max(0.0, (area.w - text_width(l, size)) / 2) : 0.0;
+        glyphs(l).draw(text_px(size), Vec2{area.x + in, area.y + i * line_h}, color);
     }
 }
 

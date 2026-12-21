@@ -555,6 +555,7 @@ enum class Str : int {
     Gen3NoBlockRule,
     Gen3AchievementsOff,
     CatchTradeBlocks,
+    CatchTradeLocks,
     CatchNotCounted,
     CatchWarnTitle,
     CatchWarnGo,

@@ -2022,6 +2022,14 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             Circle{c, px(11)}.draw(t.medal_silver);
             Circle{c, px(11)}.drawFrame(px(1.5), t.medal_silver_edge);
             Shape2D::Star(px(6.5), c).draw(t.medal_silver_edge);
+        } else if (e.kind == MenuItem::EventGift) {
+            // A present: a box, its lid, and a ribbon with its bow.
+            const Vec2 c{tx + px(17), ir.center().y};
+            RectF{c.x - px(9), c.y - px(2), px(18), px(12)}.rounded(px(2)).drawFrame(px(1.6), 0, t.ink_muted);
+            RectF{c.x - px(11), c.y - px(6), px(22), px(5)}.rounded(px(1.5)).draw(t.ink_muted);
+            RectF{c.x - px(1.5), c.y - px(6), px(3), px(16)}.draw(t.accent);
+            Circle{c + Vec2{-px(4), -px(9)}, px(3)}.drawFrame(px(1.6), 0, t.accent);
+            Circle{c + Vec2{px(4), -px(9)}, px(3)}.drawFrame(px(1.6), 0, t.accent);
         } else if (e.kind == MenuItem::GbaRestart) {
             // A power switch: a ring open at the top with a bar through the gap.
             const Vec2 c{tx + px(17), ir.center().y};
