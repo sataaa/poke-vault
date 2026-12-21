@@ -37,6 +37,8 @@ std::vector<EventGift> parse_event_gifts(const std::string& text) {
         g.event = e["event"].as_string("");
         for (const Json& game : e["games"].items())
             if (game.is_string()) g.games.push_back(game.as_string());
+        const auto& base = e["base"].items();
+        for (size_t i = 0; i < g.base.size() && base.size() == g.base.size(); i++) g.base[i] = (int)base[i].as_number(0);
         const std::string path = e["path"].as_string("");
         g.url = source + url_path(path);
         g.sha256 = e["sha256"].as_string("");

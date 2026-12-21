@@ -662,7 +662,7 @@ private:
     struct GiftPending { // its game starts again on Gambatte first
         uint64 game = 0;
         app::events::EventGift gift;
-        app::events::Gen1Gift mon;
+        app::events::Gift mon;
         double since = 0;
     };
     struct GiftBox {
@@ -684,6 +684,7 @@ private:
     };
     std::vector<app::events::EventGift> m_gifts; // games.json's list
     GiftAsk m_gift_ask;
+    ScrollArea m_gift_sc; // its list
     std::future<GiftFetch> m_gift_fetch;
     std::shared_ptr<std::atomic<bool>> m_gift_cancel; // of the download under way
     std::pair<std::string, bool> m_gift_ready;        // whether a gift's file is here (looked at once)

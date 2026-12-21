@@ -966,6 +966,7 @@ constexpr const char32_t* kEnglish[] = {
     U"A save can get each event Pokémon once.", // GiftWarnOnce
     U"{0} starts again for the cable: anything you haven't saved in the game is lost.", // GiftRestart
     U"Then, in any Pokémon Center: talk to the receptionist at the Cable Club, choose TRADE CENTER and use the table.", // GiftHow
+    U"Then, upstairs in any Pokémon Center: talk to the receptionist of the TRADE CENTER and use the table. She lets you in once Professor Elm has the Mystery Egg.", // GiftHowUpstairs: Gold, Silver, Crystal
     U"Download and connect", // GiftDownload
     U"Connect", // GiftConnect: its file is already here
     U"Downloading…", // GiftDownloading
@@ -979,6 +980,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Trading… leave the cable in", // GiftBoxTrading
     U"{0} is in your game", // GiftBoxDone
     U"{0} is in {1} now, and the game has saved. Turn it off and on to leave the Trade Center.", // GiftDoneToast: the room has no way out
+    U"{0} is in {1} now, and the game has saved. Choose CANCEL to leave the table.", // GiftDoneUpstairsToast
     U"The trade isn't finished", // GiftStopTitle
     U"{0} hasn't saved the trade yet. Stopping now can leave it stuck, and the trade may not count.", // GiftStopLead
     U"Keep trading", // GiftStopKeep
@@ -1008,7 +1010,7 @@ static_assert(names_two(Str::CopyName) && names_one(Str::CopyTitle) && names_one
 static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchTradeLocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
 static_assert(names_one(Str::GiftTitle) && names_two(Str::GiftRowMeta) && names_one(Str::GiftRestart) && names_one(Str::GiftBoxName) && names_one(Str::GiftBoxDone) &&
-                  names_two(Str::GiftDoneToast) && names_one(Str::GiftStopLead), "event gift names");
+                  names_two(Str::GiftDoneToast) && names_two(Str::GiftDoneUpstairsToast) && names_one(Str::GiftStopLead), "event gift names");
 static_assert(names_one(Str::GbaRestartLead), "Game Boy Advance restart names");
 static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3StartLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");
 

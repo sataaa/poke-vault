@@ -1,5 +1,5 @@
-// Event gifts: a Pokémon that was given out at one of Nintendo's events, traded to a running Red,
-// Blue or Yellow by a box at the other end of the link cable (app/EventBox). The game's menu offers
+// Event gifts: a Pokémon that was given out at one of Nintendo's events, traded to a running Game
+// Boy game by a box at the other end of the link cable (app/EventBox). The game's menu offers
 // it; the dialog lists the gifts, says what the trade costs and downloads the one picked; the box
 // then stands beside its game with the Pokémon's picture and a light that blinks with the bytes
 // that cross. A gift is marked on its save once the save with it is stored: one of each per save.
@@ -24,6 +24,9 @@ String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 constexpr double kGiftRestartTimeout = 90.0; // seconds for the game to run on Gambatte after the yes
 constexpr uint64 kGiftBoxKey = 0xE7B0ull << 48; // press keys of the boxes
 constexpr double kLampOn = 0.05, kLampOff = 0.05; // the light's shortest blink, as a drive's
+
+// The second generation's Trade Center is upstairs, and has a way out.
+bool second_generation(const ev::EventGift& g) { return g.size == 73; }
 
 app::StageRect stage_of(const RectF& r) { return {r.x, r.y, r.w, r.h}; }
 
@@ -51,7 +54,7 @@ bool HostApp::gifts_offered(const Handheld& h) const {
 }
 
 std::filesystem::path HostApp::gift_file(const ev::EventGift& gift) const {
-    return m_paths.root / "event-gifts" / platform::path_from_utf8(gift.id + ".pk1");
+    return m_paths.root / "event-gifts" / platform::path_from_utf8(gift.id + (second_generation(gift) ? ".pk2" : ".pk1"));
 }
 
 void HostApp::open_event_gifts(const Handheld& h, const char* how) {
@@ -76,6 +79,7 @@ void HostApp::open_event_gifts(const Handheld& h, const char* how) {
     for (int i = 0; i < (int)q.rows.size() && q.row < 0; i++)
         if (!m_library->has_gift(save, q.rows[(size_t)i].id)) q.row = i;
     m_gift_ask = std::move(q);
+    m_gift_sc.s.jump(0);
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
@@ -104,12 +108,16 @@ void HostApp::draw_event_gift_modal(double scale) {
     // What the trade costs, then how it is done.
     std::vector<DialogLine> lines{{tr(Str::GiftWarnLost), 22, t.ink, 0}, {tr(Str::GiftWarnOnce), 22, t.ink, 6}};
     if (h->sgb) lines.push_back({format_str(tr(Str::GiftRestart), {handheld_name(h->serial)}), 22, t.ink, 6});
-    lines.push_back({tr(Str::GiftHow), 20, t.ink_muted, 12});
+    lines.push_back({tr(second_generation(q.rows.front()) ? Str::GiftHowUpstairs : Str::GiftHow), 20, t.ink_muted, 12});
     if (!q.error.isEmpty()) lines.push_back({q.error, 20, t.danger, 12});
     const double W = page_w(), H = page_h();
     const double row_h = px(92), gap = px(8), width = px(920);
     const double text_h = dialog_lines_height(lines, width - px(80));
-    const double card_h = std::min(H - px(32), px(128 + 28) + n * (row_h + gap) + px(12) + text_h + px(28 + 68 + 32));
+    // As many rows as fit, at least one; a longer list scrolls, with half a row showing that it does.
+    const double around = px(128 + 28) + px(12) + text_h + px(28 + 68 + 32), all_h = n * (row_h + gap);
+    const double room = std::max(row_h + gap, std::min(H - px(32) - around, 4.5 * (row_h + gap)));
+    const double list_h = std::min(all_h, room), max_scroll = std::max(0.0, all_h - list_h);
+    const double card_h = std::min(H - px(32), around + list_h);
     const RectF card{W / 2 - width / 2, std::max(px(16), H / 2 - card_h / 2), width, card_h};
     log_dialog_lines("event gifts", lines, card);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
@@ -121,20 +129,31 @@ void HostApp::draw_event_gift_modal(double scale) {
     auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
     const bool open = m_modal_t > 0;
     const int cancel_at = n, go_at = n + 1;
-    if (nav_up()) m_modal_focus = m_modal_focus >= cancel_at ? n - 1 : std::max(0, m_modal_focus - 1);
+    const int was_on = m_modal_focus;
+    if (nav_up()) m_modal_focus = m_modal_focus >= cancel_at ? (q.row >= 0 ? q.row : n - 1) : std::max(0, m_modal_focus - 1);
     if (nav_down()) m_modal_focus = m_modal_focus >= cancel_at ? m_modal_focus : m_modal_focus == n - 1 ? go_at : m_modal_focus + 1;
     if (nav_left() && m_modal_focus == go_at) m_modal_focus = cancel_at;
-    if (nav_right() && m_modal_focus == cancel_at) m_modal_focus = go_at;
+    if (nav_right()) m_modal_focus = go_at; // from the list too, without going through all of it
     m_modal_focus = std::clamp(m_modal_focus, 0, go_at);
     const bool enter = open && (key_enter() || pressed(app::GbButton::A));
 
-    double y = body.y + px(28);
-    for (int i = 0; i < n; i++) {
+    const RectF view{body.x + px(34), body.y + px(28), body.w - px(68), list_h};
+    const double pitch = (row_h + gap) / g_ui.u, view_len = list_h / g_ui.u, max_ref = max_scroll / g_ui.u;
+    m_gift_sc.update(view, max_ref, Axis::Y, pitch, open);
+    if (m_modal_focus < n && (m_modal_focus != was_on || m_modal_t <= 0)) { // the focused row, and half of the next
+        const double low = (m_modal_focus + 1.5) * pitch - view_len, high = std::max(low, (m_modal_focus - 0.5) * pitch);
+        m_gift_sc.s.scroll_to(std::clamp(std::clamp(m_gift_sc.s.settled(), low, high), 0.0, max_ref), g_ui.animations && m_modal_t > 0);
+    }
+    const Rect old_clip = Graphics2D::GetScissorRect();
+    if (max_scroll > 0) Graphics2D::SetScissorRect(page_clip(view));
+    double y = view.y - px(m_gift_sc.offset());
+    for (int i = 0; i < n; i++, y += row_h + gap) {
+        if (y > view.y + view.h || y + row_h < view.y) continue;
         const ev::EventGift& g = q.rows[(size_t)i];
         const RectF rr{body.x + px(40), y, body.w - px(80), row_h};
         const RoundRect box = rr.rounded(px(18));
         const bool got = had(i), can = !got && !busy;
-        const Feel f = feel(rr, can);
+        const Feel f = feel(rr, can && (max_scroll <= 0 || view.mouseOver()));
         {
             std::optional<ScopedColorMul2D> dim;
             if (got) dim.emplace(ColorF{1, kDisabledAlpha});
@@ -162,8 +181,13 @@ void HostApp::draw_event_gift_modal(double scale) {
         } else if (enter && m_modal_focus == i && got) {
             g_ui.play(Sfx::Error);
         }
-        y += row_h + gap;
     }
+    if (max_scroll > 0) {
+        Graphics2D::SetScissorRect(old_clip);
+        edge_fades(view, Axis::Y, m_gift_sc.offset(), max_ref, t.surface);
+        scrollbar(RectF{view.x + view.w + px(8), view.y, px(8), view.h - gap}, m_gift_sc, view_len, open);
+    }
+    y = view.y + list_h;
     if (const int pick = std::exchange(m_gift_test_row, -1); pick >= 0 && pick < n && !busy && !had(pick)) q.row = pick; // a check's pick
     const double by = card.y + card.h - px(32 + 68);
     draw_dialog_lines(lines, body.x + px(40), y + px(12), body.w - px(80), by - px(20));
@@ -251,7 +275,7 @@ void HostApp::connect_gift() {
         show_toast(tr(Str::CableFailed));
         g_ui.play(Sfx::Error);
     };
-    if (!ev::parse_pk1(platform::read_bytes(gift_file(gift)), &p.mon, &err)) return fail(err.c_str());
+    if (!ev::parse_gift(platform::read_bytes(gift_file(gift)), gift.base, &p.mon, &err)) return fail(err.c_str());
     if (!h || !gifts_offered(*h)) return fail("its game can no longer take the cable");
     if (h->sgb) {
         if (!restart_handheld(*h, Handheld::Restart::ToGambatte)) return fail("the game could not start again");
@@ -301,7 +325,7 @@ void HostApp::take_given(GiftBox& b) {
     b.told = true;
     if (m_library) m_library->expect_gift(b.save, b.gift.id);
     PV_LOG("event box %llu: %s is in the game, and the game has saved", (unsigned long long)b.id, b.gift.id.c_str());
-    show_toast(format_str(tr(Str::GiftDoneToast), {u8(b.gift.name), handheld_name(b.game)}));
+    show_toast(format_str(tr(second_generation(b.gift) ? Str::GiftDoneUpstairsToast : Str::GiftDoneToast), {u8(b.gift.name), handheld_name(b.game)}));
     g_ui.play(Sfx::Seat);
 }
 

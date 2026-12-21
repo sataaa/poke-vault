@@ -51,6 +51,7 @@
 //            exchanged bytes at the title screen is reported, not required. Speed 1 only.
 //
 //   event    one game and an event box (app::events::EventBox): link-check cable event pokered --gift FILE.pk1
+//            (a second-generation game: a .pk2 of the list in games.json, which has its base stats)
 //            The player trades their first Pokémon for the gift, then tries for a second one, which the
 //            box must refuse. The stored party must be the start party without its first Pokémon and with
 //            the gift at the end, and nothing else changed.
@@ -75,11 +76,13 @@
 #include <ctime>
 #include <functional>
 #include <random>
+#include <type_traits>
 
 #include "LinkLegs.hpp"
 #include "RuntimePad.hpp"
 #include "app/Catalogue.hpp"
 #include "app/EventBox.hpp"
+#include "app/EventGifts.hpp"
 #include "app/FirewallSetup.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
@@ -966,9 +969,13 @@ Result run_event(const Options& o, const std::map<std::string, Rom>& roms) {
     });
     Game g;
     try {
-        ev::Gen1Gift gift;
+        ev::Gift gift;
         std::string err;
-        check(ev::parse_pk1(platform::read_bytes(o.gift), &gift, &err), "the gift: " + err);
+        const std::vector<uint8_t> file = platform::read_bytes(o.gift);
+        ev::BaseStats base{};
+        for (const auto& e : ev::parse_event_gifts(platform::read_text(platform::exe_dir() / "games.json")))
+            if (ev::gift_file_ok(e, file)) base = e.base;
+        check(ev::parse_gift(file, base, &gift, &err), "the gift: " + err);
         const auto box = std::make_shared<ev::EventBox>(gift);
         const auto rom = roms.find(o.game[0]);
         check(rom != roms.end(), o.game[0] + " is not in the ROMs folder");
@@ -977,7 +984,7 @@ Result run_event(const Options& o, const std::map<std::string, Rom>& roms) {
         const uint16_t port = relay.open_port(1);
         check(port != 0, "no link port");
         launch(g, o, rom->second, port, 0);
-        linkplay::Player p(*g.pad, g.id, o.seed);
+        const auto play = [&](auto& p) {
         std::string where;
         try {
             p.boot();
@@ -1002,11 +1009,21 @@ Result run_event(const Options& o, const std::map<std::string, Rom>& roms) {
             }
             check(refused, "the box gave a second Pokemon");
             p.wait_for_trade_screen();
-            p.cancel_trade(); // CANCEL leaves the trade screen, with the box agreeing
+            // CANCEL leaves the trade screen, with the box agreeing.
+            if constexpr (std::is_same_v<std::decay_t<decltype(p)>, linkplay::Gen2Player>) p.leave_room();
+            else p.cancel_trade();
         } catch (const std::exception& e) {
             g.channel.screenshot();
             where = "\n" + p.last_screen();
             throw std::runtime_error(e.what() + where);
+        }
+        };
+        if (gen2(g.id)) {
+            linkplay::Gen2Player p(*g.pad, g.id, o.seed);
+            play(p);
+        } else {
+            linkplay::Player p(*g.pad, g.id, o.seed);
+            play(p);
         }
         const uint64_t bytes = box->bytes();
         const std::vector<uint8_t> after = close_game(g);
@@ -1025,11 +1042,22 @@ Result run_event(const Options& o, const std::map<std::string, Rom>& roms) {
         trade_first(want, theirs);
         const std::string diff = party_differences(g.id, want, now);
         check(diff.empty(), "the party after the trade: " + diff);
-        app::gen1::Info before_info, info;
-        check(app::gen1::parse(after, &info) && app::gen1::parse(g.start_save, &before_info), "no trainer in the save");
+        size_t dex_before = 0, dex = 0;
+        if (gen2(g.id)) {
+            app::gen1::Info was, is;
+            check(app::gen2::parse(after, &is) && app::gen2::parse(g.start_save, &was), "no trainer in the save");
+            dex_before = was.owned.count(), dex = is.owned.count();
+            // The stats, which the save has from the box.
+            const size_t last = a.mons + (size_t)(now.count - 1) * a.size;
+            check(std::equal(gift.data.begin() + 36, gift.data.end(), after.begin() + (std::ptrdiff_t)last + 36), "the gift's stats changed");
+        } else {
+            app::gen1::Info was, is;
+            check(app::gen1::parse(after, &is) && app::gen1::parse(g.start_save, &was), "no trainer in the save");
+            dex_before = was.owned.count(), dex = is.owned.count();
+        }
         char b[240];
         snprintf(b, sizeof b, "run 1 PASS event %s: the gift is in the stored party, a second was refused, %llu bytes, dex %zu -> %zu, %.0f s",
-                 g.id.c_str(), (unsigned long long)bytes, before_info.owned.count(), info.owned.count(), since(t0));
+                 g.id.c_str(), (unsigned long long)bytes, dex_before, dex, since(t0));
         r.line = b;
         r.ok = true;
     } catch (const std::exception& e) {

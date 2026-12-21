@@ -4,6 +4,7 @@
 // when it is byte for byte the one the list was made with (its size and SHA-256).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@ struct EventGift {
     std::string trainer;  // the trainer's name it carries
     std::string event;    // where it was given out
     std::vector<std::string> games; // the games it can be traded to
+    std::array<int, 6> base{};      // its species' base stats, for a file that leaves the stats out (all zero: none)
     std::string url;      // https, percent-encoded
     std::string sha256;   // lower case
     uint64_t size = 0;
