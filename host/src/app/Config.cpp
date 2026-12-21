@@ -99,7 +99,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->ui_sounds = j["uiSounds"].as_bool(true);
     out->animations = j["animations"].as_bool(true);
     out->achievements_hardcore = j["achievementsHardcore"].as_bool(true);
-    out->achievements_sort = j["achievementsSort"].as_string("set");
+    out->achievements_sort = j["achievementsSort"].as_string("unlocked");
     out->achievements_on_shelf = j["achievementsOnShelf"].as_bool(true);
     out->subsets_note_shown = j["subsetsNoteShown"].as_bool(false);
     // Existing profiles keep their Game Boy level as the shared default.

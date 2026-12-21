@@ -50,14 +50,14 @@ const char* sort_id(Sort s) {
     case Sort::Points: return "points";
     case Sort::Rarest: return "rarest";
     case Sort::ByType: return "type";
-    default: return "set";
+    default: return "order";
     }
 }
 
 Sort sort_from_id(const std::string& id) {
     for (int i = 0; i < (int)Sort::Count; i++)
         if (id == sort_id((Sort)i)) return (Sort)i;
-    return Sort::SetOrder;
+    return Sort::UnlockedFirst;
 }
 
 bool shown_by(const Achievement& a, Show show, unsigned types) {
@@ -92,7 +92,7 @@ bool sort_enabled(Sort s, const dates::GameDates* d) { return s != Sort::Newest 
 
 Sort sort_in_use(Sort chosen, const GameProgress& g, const dates::GameDates* d) {
     const std::vector<Sort> offered = sorts_for(g);
-    if (std::find(offered.begin(), offered.end(), chosen) == offered.end() || !sort_enabled(chosen, d)) return Sort::SetOrder;
+    if (std::find(offered.begin(), offered.end(), chosen) == offered.end() || !sort_enabled(chosen, d)) return Sort::UnlockedFirst;
     return chosen;
 }
 
@@ -110,7 +110,7 @@ std::string day_before(const std::string& day) {
 
 std::vector<Entry> list_rows(const GameProgress& g, Show show, unsigned types, Sort sort, const std::string& today,
                              const dates::GameDates* d) {
-    if (sort == Sort::Newest && !dates::has_dates(d)) sort = Sort::SetOrder; // no times: never a made-up order
+    if (sort == Sort::Newest && !dates::has_dates(d)) sort = Sort::UnlockedFirst; // no times: never a made-up order
     std::vector<int> idx;
     for (int i = 0; i < (int)g.achievements.size(); i++)
         if (shown_by(g.achievements[i], show, types)) idx.push_back(i);

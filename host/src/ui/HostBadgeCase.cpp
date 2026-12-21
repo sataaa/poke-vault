@@ -872,7 +872,7 @@ void HostApp::draw_bc_subset_header(const app::cheevos::Subset& sub, const RectF
 
 void HostApp::draw_bc_sort_menu(const std::vector<bc::Sort>& sorts, bc::Sort sort, const app::dates::GameDates* d) {
     const Theme& t = T();
-    static const Str names[] = {Str::BcSortSet, Str::BcSortUnlocked, Str::BcSortNewest, Str::BcSortPoints, Str::BcSortRarest, Str::BcSortType};
+    static const Str names[] = {Str::BcSortUnlocked, Str::BcSortSet, Str::BcSortNewest, Str::BcSortPoints, Str::BcSortRarest, Str::BcSortType};
     // Newest first without this run's times: shown greyed with its reason, never picked.
     auto usable = [&](size_t i) { return bc::sort_enabled(sorts[i], d); };
     const double pad_w = px(8);
@@ -1306,8 +1306,8 @@ void HostApp::draw_badge_case() {
                 x += r.w + px(8);
             }
         }
-        static const Str names[] = {Str::BcSortSet, Str::BcSortUnlocked, Str::BcSortNewest, Str::BcSortPoints, Str::BcSortRarest, Str::BcSortType};
-        const String sl = sort == bc::Sort::SetOrder ? tr(Str::BcSort) : tr(names[(int)sort]);
+        static const Str names[] = {Str::BcSortUnlocked, Str::BcSortSet, Str::BcSortNewest, Str::BcSortPoints, Str::BcSortRarest, Str::BcSortType};
+        const String sl = sort == bc::Sort::UnlockedFirst ? tr(Str::BcSort) : tr(names[(int)sort]);
         const double w = std::min(row2.x + row2.w - x, text_width(sl, 16) + px(52));
         const RectF r{row2.x + row2.w - w, row2.center().y - ch / 2, w, ch};
         const Feel f = feel(r);

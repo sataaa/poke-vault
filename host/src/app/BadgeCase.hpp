@@ -24,9 +24,10 @@ using cheevos::GameProgress;
 enum class Show { All, Missing, Unlocked };
 // The type toggles, ANDed with Show (none set: every type).
 constexpr unsigned kMissable = 1, kProgression = 2, kWin = 4;
-enum class Sort { SetOrder, UnlockedFirst, Newest, Points, Rarest, ByType, Count };
-const char* sort_id(Sort s);              // for config.json: "set", "unlocked", "newest", "points", "rarest", "type"
-Sort sort_from_id(const std::string& id); // unknown: SetOrder
+// In the menu's order. Unlocked first is the default, as on a game's page on RetroAchievements.
+enum class Sort { UnlockedFirst, SetOrder, Newest, Points, Rarest, ByType, Count };
+const char* sort_id(Sort s);              // for config.json: "unlocked", "order", "newest", "points", "rarest", "type"
+Sort sort_from_id(const std::string& id); // unknown: UnlockedFirst (also "set", which older versions wrote without a choice)
 
 bool shown_by(const Achievement& a, Show show, unsigned types);
 // How many of each type pass Show (for the toggles' counts).
@@ -40,7 +41,7 @@ std::vector<Sort> sorts_for(const GameProgress& g);
 // Whether a sort can be picked now: Newest first only for a game whose unlock times the service gave
 // in this run (it shows greyed otherwise, with its reason).
 bool sort_enabled(Sort s, const dates::GameDates* d);
-// The sort the list uses: the one chosen, or Set order when it is not offered or not usable now (the
+// The sort the list uses: the one chosen, or Unlocked first when it is not offered or not usable now (the
 // choice itself is kept).
 Sort sort_in_use(Sort chosen, const GameProgress& g, const dates::GameDates* d);
 
@@ -53,7 +54,7 @@ struct Entry {
     int set = 0;       // 0: the game's own set; k: its k-th subset (the panel's subsets' sections)
 };
 // `today`: the local day, "2026-12-17"; `d`: the game's times known in this run. Newest first (only
-// with the service's times, else Set order) groups by the unlock's day (Today, Yesterday, each
+// with the service's times, else Unlocked first) groups by the unlock's day (Today, Yesterday, each
 // earlier day, then "Date not known" for an unlock the times do not cover); By type groups
 // Progression, Win, Missable, then the others. Other sorts have no headers. Locked achievements sort
 // last in Newest first, in set order, under no header.
