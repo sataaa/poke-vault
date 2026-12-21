@@ -8038,8 +8038,8 @@ private:
                 L",badges-type-missable,mark-missable,wait-5,badges-types-off,badges-type-progression,mark-progression,wait-5,badges-types-off"
                 L",mark-toasts,badges-unlock-9004-soft,wait-6,badges-unlock-9005-hard,wait-6"
                 L",badges-sort-unlocked,mark-sort-unlocked,wait-5,badges-sort-newest,mark-sort-newest,wait-5,badges-sort-points,mark-sort-points,wait-5"
-                L",badges-sort-rarest,mark-sort-rarest,wait-5,badges-sort-type,mark-sort-type,wait-5,badges-sort-set,badges-sort-menu,mark-sort-menu,wait-5"
-                L",badges-sort-set,badges-expand-9005,mark-expanded,wait-5,badges-expand-0"
+                L",badges-sort-rarest,mark-sort-rarest,wait-5,badges-sort-type,mark-sort-type,wait-5,badges-sort-order,badges-sort-menu,mark-sort-menu,wait-5"
+                L",badges-sort-order,badges-expand-9005,mark-expanded,wait-5,badges-expand-0"
                 // The bonus subset under the game's own set: its own count, points and Show.
                 L",badges-scroll-subsets,mark-subsets,wait-6,badges-sub-show-missing,badges-scroll-subsets,mark-subsets-missing,wait-5,badges-sub-show-all"
                 L",mark-set-update,wait-4,badges-refresh,mark-set-updated,wait-8"
@@ -8137,8 +8137,8 @@ private:
                       th + ": the subset's own Show (Missing) leaves the game's list as it is: " + line);
                 require(capture(w, base + "-subsets-missing-1280x720"), "empty picture");
             }
-            check(log_since_start().find(", sort set (no dates), ") != std::string::npos && log_since_start().find(", sort newest") == std::string::npos,
-                  th + ": Newest first chosen with no times known: kept in set order (greyed)");
+            check(log_since_start().find(", sort unlocked (no dates), ") != std::string::npos && log_since_start().find(", sort newest") == std::string::npos,
+                  th + ": Newest first chosen with no times known: the list is unlocked first (greyed)");
             // The set grows by two: the next look marks them new.
             mark("set-update", 20);
             version = 2;
@@ -8178,7 +8178,7 @@ private:
             mark("newest-off", 40);
             {
                 const std::string line = wait_panel("--then-open mark-newest-off", "pokered", 6);
-                check(line.find(", sort set (no dates), ") != std::string::npos, th + ": Newest first chosen, no times yet: set order: " + line);
+                check(line.find(", sort unlocked (no dates), ") != std::string::npos, th + ": Newest first chosen, no times yet: unlocked first: " + line);
                 picture_with_games(w, base + "-newest-off-1280x720");
             }
             mark("newest-off-menu", 20);

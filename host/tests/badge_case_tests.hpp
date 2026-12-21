@@ -671,14 +671,14 @@ inline void test_filters_and_sorts() {
     const auto d = listed_dates();
     CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today, &d)) ==
           "[today] 1 [yesterday] 2 [day:2026-12-14] 4 [nodate] 0 3");
-    // Without the service's times in this run: Set order, no day groups (never a made-up order).
-    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today)) == "0 1 2 3 4");
+    // Without the service's times in this run: Unlocked first, no day groups (never a made-up order).
+    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today)) == "0 1 2 4 3");
     pv::app::dates::GameDates seen_only = d;
     seen_only.from_service = false; // only moments seen in this run
-    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today, &seen_only)) == "0 1 2 3 4");
+    CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::Newest, today, &seen_only)) == "0 1 2 4 3");
     CHECK(!bc::sort_enabled(bc::Sort::Newest, nullptr) && !bc::sort_enabled(bc::Sort::Newest, &seen_only) && bc::sort_enabled(bc::Sort::Newest, &d));
     CHECK(bc::sort_enabled(bc::Sort::Points, nullptr));
-    CHECK(bc::sort_in_use(bc::Sort::Newest, g, nullptr) == bc::Sort::SetOrder && bc::sort_in_use(bc::Sort::Newest, g, &d) == bc::Sort::Newest);
+    CHECK(bc::sort_in_use(bc::Sort::Newest, g, nullptr) == bc::Sort::UnlockedFirst && bc::sort_in_use(bc::Sort::Newest, g, &d) == bc::Sort::Newest);
     CHECK(bc::sort_in_use(bc::Sort::Points, g, nullptr) == bc::Sort::Points);
     CHECK(order(bc::list_rows(g, bc::Show::All, 0, bc::Sort::ByType, today)) ==
           "[type:progression] 0 1 [type:win_condition] 2 [type:missable] 3 [type:] 4");
@@ -686,7 +686,10 @@ inline void test_filters_and_sorts() {
           bc::day_before("2027-01-01") == "2026-12-31" && bc::day_before("x").empty());
     CHECK(bc::short_date("2026-12-17 21:04", true) == "17 Dec 21:04" && bc::short_date("2026-12-07 21:04", false) == "7 Dec" &&
           bc::short_date("", true).empty());
-    CHECK(bc::sort_from_id(bc::sort_id(bc::Sort::Newest)) == bc::Sort::Newest && bc::sort_from_id("x") == bc::Sort::SetOrder);
+    CHECK(bc::sort_from_id(bc::sort_id(bc::Sort::Newest)) == bc::Sort::Newest && bc::sort_from_id("x") == bc::Sort::UnlockedFirst);
+    // The default is Unlocked first; "set" is what older versions wrote without a choice.
+    CHECK(bc::sort_from_id(pv::app::Config{}.achievements_sort) == bc::Sort::UnlockedFirst);
+    CHECK(bc::sort_from_id("set") == bc::Sort::UnlockedFirst && bc::sort_from_id(bc::sort_id(bc::Sort::SetOrder)) == bc::Sort::SetOrder);
     // Type to jump: the next title with those letters, round the list; a longer prefix stays.
     const auto rows = bc::list_rows(g, bc::Show::All, 0, bc::Sort::SetOrder, today);
     CHECK(bc::jump_to(rows, g, "c", 0, true) == 1);
