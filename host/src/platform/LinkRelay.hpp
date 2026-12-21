@@ -34,6 +34,10 @@ public:
     void close_port(uint64_t game);
     bool has_port(uint64_t game) const;
 
+    // A device (an event box) under a number no game has, to connect() to a game; until remove_device.
+    // Its exchange() runs on the relay's thread.
+    bool add_device(uint64_t id, std::shared_ptr<app::events::CableDevice> device);
+    void remove_device(uint64_t id);
     uint64_t connect(uint64_t a, uint64_t b);
     void unplug(uint64_t cable);
     // Takes out the game's cable, if any (the game is turning off); its port stays open.

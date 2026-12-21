@@ -39,6 +39,19 @@ CableRelay::Side* CableRelay::peer_of(uint64_t game, Line* line) {
     return &other->second;
 }
 
+// The device at the other end of the game's cable, if that is what is there.
+events::CableDevice* CableRelay::device_of(uint64_t game, const Line* line) const {
+    if (!line) return nullptr;
+    const auto it = m_devices.find(line->cable.other(game));
+    return it == m_devices.end() ? nullptr : it->second.get();
+}
+
+bool CableRelay::add_device(uint64_t id, std::shared_ptr<events::CableDevice> device) {
+    if (!device || present(id)) return false;
+    m_devices[id] = std::move(device);
+    return true;
+}
+
 void CableRelay::reset_side(Side& s) {
     if (s.conn) m_conn_game.erase(s.conn);
     s = Side{};
@@ -49,9 +62,9 @@ bool CableRelay::silent(const Side& s) const {
 }
 
 bool CableRelay::add_game(uint64_t game) {
-    if (m_games.count(game)) return false;
+    if (present(game)) return false;
     m_games[game] = Side{};
-    if (Line* l = line_of(game); l && m_games.count(l->cable.other(game))) {
+    if (Line* l = line_of(game); l && present(l->cable.other(game))) {
         l->cable.plugged = true;
         log(text("link cable %llu plugged in (connecting)", l->cable.id));
     }
@@ -61,6 +74,7 @@ bool CableRelay::add_game(uint64_t game) {
 // The cable's two connections are closed: whatever is still in their sockets goes with them.
 void CableRelay::end_pairing(Line& line) {
     for (uint64_t g : {line.cable.a, line.cable.b}) {
+        if (const auto d = m_devices.find(g); d != m_devices.end()) d->second->cut();
         auto it = m_games.find(g);
         if (it == m_games.end()) continue;
         if (it->second.conn) m_closes.push_back(it->second.conn);
@@ -74,6 +88,7 @@ void CableRelay::remove_game(uint64_t game) {
     for (const Line& l : m_lines)
         if (l.cable.joins(game)) ids.push_back(l.cable.id);
     for (uint64_t id : ids) unplug(id);
+    m_devices.erase(game);
     if (auto it = m_games.find(game); it != m_games.end()) {
         if (it->second.conn) m_closes.push_back(it->second.conn);
         reset_side(it->second);
@@ -94,6 +109,7 @@ bool CableRelay::connected(uint64_t game, uint64_t conn) {
     m_conn_game[conn] = game;
     // What this game's old connection was waiting for is gone with it.
     if (Line* l = line_of(game)) {
+        if (events::CableDevice* device = device_of(game, l)) device->cut();
         if (auto p = m_games.find(l->cable.other(game)); p != m_games.end())
             for (Delivered& d : p->second.queue) d.live = false;
     }
@@ -108,6 +124,7 @@ void CableRelay::disconnected(uint64_t conn) {
     Side& s = m_games[game];
     reset_side(s);
     if (Line* l = line_of(game)) {
+        if (events::CableDevice* device = device_of(game, l)) device->cut();
         if (auto p = m_games.find(l->cable.other(game)); p != m_games.end())
             for (Delivered& d : p->second.queue) d.live = false;
     }
@@ -120,7 +137,8 @@ uint64_t CableRelay::connect(uint64_t a, uint64_t b) {
     l.cable.id = m_next_cable++;
     l.cable.a = a;
     l.cable.b = b;
-    l.cable.plugged = m_games.count(a) && m_games.count(b);
+    if (m_devices.count(a) && m_devices.count(b)) return 0; // a game has to ask
+    l.cable.plugged = present(a) && present(b);
     // Nothing waits in their sockets: without a cable every request was answered at once.
     m_lines.push_back(l);
     log(text("link cable %llu between games %llu and %llu", l.cable.id, a, b));
@@ -229,6 +247,17 @@ void CableRelay::on_frame(uint64_t game, Side& s, uint8_t data, uint8_t flag, do
     if (line && line->cable.plugged) line->count.frames[line->cable.a == game ? 0 : 1]++;
     Side* peer = line && line->cable.plugged ? peer_of(game, line) : nullptr;
     note(now, game, flag == kAnswer ? "-> answer" : "-> request", data, flag);
+    if (events::CableDevice* device = device_of(game, line)) {
+        if (flag == kAnswer) { // it is never sent a request, so this answers nothing
+            line->count.dropped_late++;
+            return;
+        }
+        s.since = now;
+        line->cable.talking = true;
+        line->count.answered++;
+        answer(s, device->exchange(data, now), line, now, out);
+        return;
+    }
     auto took = [&](const Delivered& d) {
         note(now, game, d.late_answer ? "took late" : d.timed_out ? "took stale" : d.live ? "took live" : "took dead", -1, -1, d.seq);
         if (d.timed_out && !silent(s)) s.silent_since = -1;

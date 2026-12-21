@@ -59,6 +59,8 @@ std::vector<fs::path> SaveLibrary::load(std::string* err) {
         r.deleted = s["deleted"].as_bool(false);
         r.deleted_at = s["deletedAt"].as_string("");
         r.linked = s["linked"].as_bool(false);
+        for (const Json& g : s["gifts"].items())
+            if (g.is_string() && !g.as_string().empty()) r.gifts.push_back(g.as_string());
         r.layout = s["layout"].as_string("");
         if (const std::string now = layout_of_game(r.game_id); !now.empty()) r.layout = now;
         if (r.id.empty() || r.game_id.empty() || r.file.empty()) continue;
@@ -696,8 +698,13 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
     // Record the game before moving the only copy. Runtime filenames need not be game ids.
     std::string note = "save=" + save_id + "\ninstance=" + instance_id + "\nquarantined=" +
                        platform::timestamp_human() + "\n";
-    // A save played linked stays marked, even if its record is gone by the time the copy comes back.
-    if (auto it = m_saves.find(save_id); it != m_saves.end() && it->second.linked) note += "linked=1\n";
+    // A save played linked or given an event gift stays marked, even if its record is gone by the time the copy comes back.
+    if (auto it = m_saves.find(save_id); it != m_saves.end()) {
+        if (it->second.linked) note += "linked=1\n";
+        std::string gifts;
+        for (const std::string& g : it->second.gifts) gifts += (gifts.empty() ? "" : ",") + g;
+        if (!gifts.empty()) note += "gifts=" + gifts + "\n";
+    }
     if (!platform::write_text_atomic(dir / "INFO.txt", note, err)) return {};
     fs::path dst = dir / working.filename();
     // A Nintendo 64 game's .srm is set aside in the library's form, so it can be kept as a save. A
@@ -915,7 +922,7 @@ bool SaveLibrary::in_cartridge_locked(const std::string& save_id) const {
 
 SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                                       const std::string& imported_from, bool into_cartridge, std::string* new_id,
-                                      std::string* err, bool linked) {
+                                      std::string* err, const SaveRecord* marks) {
     if (has_own_save(game_id)) {
         if (err) *err = game_id + " has one save of its own";
         return SaveEdit::WrongGame;
@@ -931,7 +938,10 @@ SaveEdit SaveLibrary::add_save_locked(const std::string& game_id, const std::vec
     r.layout = layout_of_game(game_id);
     r.created = platform::timestamp_human();
     r.imported_from = imported_from;
-    r.linked = linked;
+    if (marks) {
+        r.linked = marks->linked;
+        r.gifts = marks->gifts;
+    }
     if (data && !platform::write_file_atomic(canonical_locked(r), data->data(), data->size(), err))
         return SaveEdit::WriteFailed;
     const auto prev_cart = m_cartridges.find(game_id);
@@ -1367,7 +1377,8 @@ SaveEdit SaveLibrary::restore_deleted(const std::string& save_id, const fs::path
         if (err) *err = "cannot read " + path_utf8(backup);
         return SaveEdit::Unreadable;
     }
-    return add_save_locked(it->second.game_id, &data, "", false, new_id, err, it->second.linked);
+    const SaveRecord marks = it->second;
+    return add_save_locked(marks.game_id, &data, "", false, new_id, err, &marks);
 }
 
 bool SaveLibrary::mark_linked(const std::string& save_id, std::string* err) {
@@ -1385,6 +1396,25 @@ bool SaveLibrary::mark_linked(const std::string& save_id, std::string* err) {
     }
     touch();
     PV_LOG("save '%s' marked as played linked", save_id.c_str());
+    return true;
+}
+
+bool SaveLibrary::mark_gift(const std::string& save_id, const std::string& gift_id, std::string* err) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_saves.find(save_id);
+    if (it == m_saves.end() || gift_id.empty() || gift_id.find_first_of(",\n") != std::string::npos) {
+        if (err) *err = "no save '" + save_id + "' or no gift";
+        return false;
+    }
+    std::vector<std::string>& gifts = it->second.gifts;
+    if (std::find(gifts.begin(), gifts.end(), gift_id) != gifts.end()) return true;
+    gifts.push_back(gift_id);
+    if (!persist_locked(err)) {
+        gifts.pop_back();
+        return false;
+    }
+    touch();
+    PV_LOG("save '%s' has the event gift %s", save_id.c_str(), gift_id.c_str());
     return true;
 }
 
@@ -1434,7 +1464,13 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
     }
     const std::string info = platform::read_text(dir / "INFO.txt");
     const std::string save_id = info_value(info, "save");
-    const bool info_linked = info_value(info, "linked") == "1";
+    SaveRecord marks;
+    marks.linked = info_value(info, "linked") == "1";
+    for (std::string rest = info_value(info, "gifts"); !rest.empty();) {
+        const size_t comma = rest.find(',');
+        if (comma != 0) marks.gifts.push_back(rest.substr(0, comma));
+        rest = comma == std::string::npos ? std::string() : rest.substr(comma + 1);
+    }
     SaveEdit r;
     std::string id;
     {
@@ -1447,7 +1483,12 @@ SaveEdit SaveLibrary::recover_quarantined(const fs::path& dir, std::string* new_
         if (!set_aside_form(format_for_game(game_id), q.file, unix_now(), &data, err, &clock_note)) return SaveEdit::BadChecksum;
         if (!clock_note.empty())
             PV_LOG("set-aside copy %s recovered without its clock: %s", path_utf8(dir).c_str(), clock_note.c_str());
-        r = add_save_locked(game_id, &data, "", false, &id, err, info_linked || (rec != m_saves.end() && rec->second.linked));
+        if (rec != m_saves.end()) {
+            marks.linked = marks.linked || rec->second.linked;
+            for (const std::string& g : rec->second.gifts)
+                if (std::find(marks.gifts.begin(), marks.gifts.end(), g) == marks.gifts.end()) marks.gifts.push_back(g);
+        }
+        r = add_save_locked(game_id, &data, "", false, &id, err, &marks);
     }
     if (r != SaveEdit::Ok) return r;
     if (new_id) *new_id = id;
@@ -1510,6 +1551,11 @@ bool SaveLibrary::persist_locked(std::string* err) {
             s.set("deletedAt", kv.second.deleted_at);
         }
         if (kv.second.linked) s.set("linked", true);
+        if (!kv.second.gifts.empty()) {
+            Json gifts = Json::array();
+            for (const std::string& g : kv.second.gifts) gifts.push_back(g);
+            s.set("gifts", gifts);
+        }
         if (!kv.second.layout.empty()) s.set("layout", kv.second.layout);
         saves.push_back(s);
     }

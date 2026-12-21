@@ -2742,6 +2742,7 @@ static void test_json() {
 #include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
+#include "event_box_tests.hpp"
 #include "achievements_tests.hpp"
 #include "achievement_progress_tests.hpp"
 #include "badge_case_tests.hpp"
@@ -2754,6 +2755,17 @@ static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
         CHECK(ok || line < 0);
         if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+}
+
+static void test_event_box() {
+    event_box_tests::run([](bool ok, int line) {
+        CHECK(ok);
+        if (!ok) printf("    event_box_tests.hpp:%d\n", line);
+    });
+    event_box_tests::run_gifts(pv::platform::read_text(games_json_path), fresh_dir("event-gifts"), [](bool ok, int line) {
+        CHECK(ok);
+        if (!ok) printf("    event_box_tests.hpp:%d\n", line);
     });
 }
 
@@ -6136,6 +6148,7 @@ int main(int argc, char** argv) {
         {"stale_scan_after_shelf_change", held_game_tests::test_stale_scan_after_shelf_change},
         {"saves_of_undefined_games_stay", test_saves_of_undefined_games_stay},
         {"cable_relay", test_cable_relay},
+        {"event_box", test_event_box},
         {"link_relay_sockets", test_link_relay_sockets},
         {"move_saves", test_move_saves},
         {"cart_label", test_cart_label},

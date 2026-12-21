@@ -3591,5 +3591,32 @@
       "system": "n64",
       "header": "HEYYOU|PIKACHUGENKI"
     }
-  ]
+  ],
+  "eventGifts": {
+    "source": "https://raw.githubusercontent.com/projectpokemon/EventsGallery/f1f3095183ee54dca63216164adb1f278714ec55/",
+    "gifts": [
+      {
+        "id": "gen1-mew-mario",
+        "species": 151,
+        "name": "Mew",
+        "trainer": "MARIO",
+        "event": "Pokémon Power, 1998",
+        "games": ["pokered", "pokeblue", "pokeyellow"],
+        "path": "Released/Gen 1/Classic/International/Pokémon Power 1998/RB - MARIO (51273) Mew.pk1",
+        "size": 69,
+        "sha256": "250664b47be7f8413bf0caed760c98c1e3f7b18a06db638cbc03846c398faede"
+      },
+      {
+        "id": "gen1-surfing-pikachu-yoshira",
+        "species": 25,
+        "name": "Surfing Pikachu",
+        "trainer": "YOSHIRA",
+        "event": "Nintendo Power, 1999",
+        "games": ["pokered", "pokeblue", "pokeyellow"],
+        "path": "Released/Gen 1/Classic/International/Nintendo Power 1999/RBY - YOSHIRA (05238) Pikachu.pk1",
+        "size": 69,
+        "sha256": "0d9ffeaede419a0acf9e2d89042c275bff5a2fa171d6f506c7be3e5c1bd08878"
+      }
+    ]
+  }
 }

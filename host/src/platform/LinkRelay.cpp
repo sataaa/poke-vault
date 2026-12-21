@@ -228,6 +228,18 @@ bool LinkRelay::has_port(uint64_t game) const {
     return m_impl->ports.count(game) != 0;
 }
 
+bool LinkRelay::add_device(uint64_t id, std::shared_ptr<app::events::CableDevice> device) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_rules.add_device(id, std::move(device));
+}
+
+void LinkRelay::remove_device(uint64_t id) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_rules.remove_game(id);
+    for (uint64_t c : m_rules.take_closes()) m_impl->close_conn(c);
+    flush_rules_log();
+}
+
 uint64_t LinkRelay::connect(uint64_t a, uint64_t b) {
     std::lock_guard<std::mutex> lock(m_mutex);
     const uint64_t id = m_rules.connect(a, b);

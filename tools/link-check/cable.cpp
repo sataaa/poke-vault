@@ -50,6 +50,11 @@
 //            connects at the game's first transfer (a link menu), so whether the clients connected and
 //            exchanged bytes at the title screen is reported, not required. Speed 1 only.
 //
+//   event    one game and an event box (app::events::EventBox): link-check cable event pokered --gift FILE.pk1
+//            The player trades their first Pokémon for the gift, then tries for a second one, which the
+//            box must refuse. The stored party must be the start party without its first Pokémon and with
+//            the gift at the end, and nothing else changed.
+//
 //   --speed N  both games fast-forward at N times real speed (RetroArch's fastforward_ratio and its
 //            FAST_FORWARD command) and the relay's waits are divided by N. For quick rounds only: the
 //            2 s connect pause and the stall sampler are wall-clock, so acceptance runs use speed 1.
@@ -74,6 +79,7 @@
 #include "LinkLegs.hpp"
 #include "RuntimePad.hpp"
 #include "app/Catalogue.hpp"
+#include "app/EventBox.hpp"
 #include "app/FirewallSetup.hpp"
 #include "app/Gen1Save.hpp"
 #include "app/Gen2Save.hpp"
@@ -97,7 +103,7 @@ using namespace linklegs;
 struct Options {
     std::string mode, game[2], at; // at: unplug's phase
     bool no_withhold = false; // --no-withhold: the earlier relay's rule, for comparison
-    fs::path runtime, roms, saves, work;
+    fs::path runtime, roms, saves, work, gift;
     int runs = 1;
     uint32_t seed = 1;
     double speed = 1; // --speed N: fast-forward both games, relay waits divided by N
@@ -943,19 +949,115 @@ Result run_handshake(const Options& o, const std::map<std::string, Rom>& roms) {
     return r;
 }
 
+// One game trades with an event box; see the top of the file.
+Result run_event(const Options& o, const std::map<std::string, Rom>& roms) {
+    namespace ev = app::events;
+    Result r;
+    const auto t0 = Clock::now();
+    const fs::path dir = o.work / "run-1";
+    fs::create_directories(dir);
+    FILE* trace = _wfopen((dir / "relay-trace.log").c_str(), L"w");
+    platform::LinkRelay relay;
+    relay.set_time_scale(o.speed);
+    std::mutex log_m;
+    relay.set_trace([&](const std::string& line) {
+        std::lock_guard<std::mutex> lock(log_m);
+        if (trace && !line.empty()) fprintf(trace, "%s\n", line.c_str()), fflush(trace);
+    });
+    Game g;
+    try {
+        ev::Gen1Gift gift;
+        std::string err;
+        check(ev::parse_pk1(platform::read_bytes(o.gift), &gift, &err), "the gift: " + err);
+        const auto box = std::make_shared<ev::EventBox>(gift);
+        const auto rom = roms.find(o.game[0]);
+        check(rom != roms.end(), o.game[0] + " is not in the ROMs folder");
+        g.id = o.game[0];
+        g.dir = dir / g.id;
+        const uint16_t port = relay.open_port(1);
+        check(port != 0, "no link port");
+        launch(g, o, rom->second, port, 0);
+        linkplay::Player p(*g.pad, g.id, o.seed);
+        std::string where;
+        try {
+            p.boot();
+            check(relay.add_device(2, box) && relay.connect(1, 2) != 0, "the box did not connect");
+            p.walk_to_counter();
+            std::string said;
+            check(p.talk_at_counter(&said), "the receptionist did not connect the game (" + said + ")");
+            p.choose_room(false);
+            p.sit_down();
+            p.wait_for_trade_screen();
+            check(box->stage() == ev::BoxStage::Choosing, "the box does not wait for the choice");
+            p.trade(); // to the next trade screen
+            check(box->given(), "the box does not know that the gift was given");
+            // Another one: the box cancels, and the game goes back to the room.
+            bool refused = false;
+            try {
+                p.trade();
+            } catch (const linkplay::Interrupted&) {
+                throw;
+            } catch (const std::exception&) {
+                refused = true;
+            }
+            check(refused, "the box gave a second Pokemon");
+            p.wait_for_trade_screen();
+            p.cancel_trade(); // CANCEL leaves the trade screen, with the box agreeing
+        } catch (const std::exception& e) {
+            g.channel.screenshot();
+            where = "\n" + p.last_screen();
+            throw std::runtime_error(e.what() + where);
+        }
+        const uint64_t bytes = box->bytes();
+        const std::vector<uint8_t> after = close_game(g);
+        check(valid_save(g.id, after), "the save after the trade is not valid");
+        Party want = party_in_save(g.id, g.start_save);
+        const Party now = party_in_save(g.id, after);
+        // The gift as a save would hold it, to compare by the same fields.
+        std::vector<uint8_t> as_save(0x8000, 0);
+        const PartyAt a = party_at(g.id);
+        as_save[a.at] = 1;
+        as_save[a.at + 1] = gift.species;
+        std::copy(gift.data.begin(), gift.data.end(), as_save.begin() + a.mons);
+        std::copy(gift.trainer.begin(), gift.trainer.end(), as_save.begin() + a.ots);
+        std::copy(gift.nickname.begin(), gift.nickname.end(), as_save.begin() + a.ots + 66);
+        Party theirs = party_in_save(g.id, as_save);
+        trade_first(want, theirs);
+        const std::string diff = party_differences(g.id, want, now);
+        check(diff.empty(), "the party after the trade: " + diff);
+        app::gen1::Info before_info, info;
+        check(app::gen1::parse(after, &info) && app::gen1::parse(g.start_save, &before_info), "no trainer in the save");
+        char b[240];
+        snprintf(b, sizeof b, "run 1 PASS event %s: the gift is in the stored party, a second was refused, %llu bytes, dex %zu -> %zu, %.0f s",
+                 g.id.c_str(), (unsigned long long)bytes, before_info.owned.count(), info.owned.count(), since(t0));
+        r.line = b;
+        r.ok = true;
+    } catch (const std::exception& e) {
+        g.end_sampler();
+        if (g.process) {
+            if (!g.process->process_exited()) g.process->kill();
+            g.process.reset();
+        }
+        r.line = "run 1 FAIL event " + o.game[0] + ": " + e.what();
+    }
+    relay.set_trace({});
+    if (trace) fclose(trace);
+    return r;
+}
+
 int run(int argc, char** argv) {
     Options o;
     check(argc >= 4, "usage: link-check cable trade|battle|soak|stagger|trade-battle|unplug|off <gameA>,<gameB> --mute --runtime-dir DIR "
                      "--roms DIR --saves DIR --work DIR [--at menu|block|animation|battle] [--runs N] [--seed N] [--speed N]");
     o.mode = argv[2];
     check(o.mode == "trade" || o.mode == "battle" || o.mode == "soak" || o.mode == "stagger" || o.mode == "unplug" ||
-              o.mode == "off" || o.mode == "trade-battle" || o.mode == "handshake",
+              o.mode == "off" || o.mode == "trade-battle" || o.mode == "handshake" || o.mode == "event",
           "unknown mode " + o.mode);
     const std::string pair = argv[3];
     const size_t comma = pair.find(',');
-    check(comma != std::string::npos, "expected <gameA>,<gameB>");
+    check((comma == std::string::npos) == (o.mode == "event"), "expected <gameA>,<gameB> (event: one game)");
     o.game[0] = pair.substr(0, comma);
-    o.game[1] = pair.substr(comma + 1);
+    if (o.mode != "event") o.game[1] = pair.substr(comma + 1);
     for (int i = 4; i < argc; ++i) {
         const std::string key = argv[i];
         if (key == "--mute") {
@@ -976,6 +1078,7 @@ int run(int argc, char** argv) {
         else if (key == "--speed") o.speed = std::min(8.0, std::max(1.0, atof(v.c_str())));
         else if (key == "--seed") o.seed = (uint32_t)strtoul(v.c_str(), nullptr, 10);
         else if (key == "--at") o.at = v;
+        else if (key == "--gift") o.gift = fs::absolute(platform::path_from_utf8(v));
         else throw std::runtime_error("unknown option " + key);
     }
     check(o.muted, "every game runs muted: --mute is required");
@@ -1006,6 +1109,12 @@ int run(int argc, char** argv) {
         check(app::link_self(o.game[0]), o.game[0] + "'s cable group does not link it with a copy of itself");
         const Result r = run_handshake(o, roms);
         printf("%s\n%s cable handshake %s,%s\n", r.line.c_str(), r.ok ? "PASS" : "FAIL", o.game[0].c_str(), o.game[1].c_str());
+        return r.ok ? 0 : 1;
+    }
+    if (o.mode == "event") {
+        check(!o.gift.empty(), "event needs --gift FILE.pk1");
+        const Result r = run_event(o, roms);
+        printf("%s\n%s cable event %s\n", r.line.c_str(), r.ok ? "PASS" : "FAIL", o.game[0].c_str());
         return r.ok ? 0 : 1;
     }
     int passed = 0;
