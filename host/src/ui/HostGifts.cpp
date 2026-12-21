@@ -135,6 +135,7 @@ void HostApp::draw_event_gift_modal(double scale) {
     if (nav_left() && m_modal_focus == go_at) m_modal_focus = cancel_at;
     if (nav_right()) m_modal_focus = go_at; // from the list too, without going through all of it
     m_modal_focus = std::clamp(m_modal_focus, 0, go_at);
+    if (const int pick = std::exchange(m_gift_test_row, -1); pick >= 0 && pick < n && !busy && !had(pick)) q.row = m_modal_focus = pick; // a check's pick
     const bool enter = open && (key_enter() || pressed(app::GbButton::A));
 
     const RectF view{body.x + px(34), body.y + px(28), body.w - px(68), list_h};
@@ -145,7 +146,11 @@ void HostApp::draw_event_gift_modal(double scale) {
         m_gift_sc.s.scroll_to(std::clamp(std::clamp(m_gift_sc.s.settled(), low, high), 0.0, max_ref), g_ui.animations && m_modal_t > 0);
     }
     const Rect old_clip = Graphics2D::GetScissorRect();
-    if (max_scroll > 0) Graphics2D::SetScissorRect(page_clip(view));
+    std::optional<ScopedRenderStates2D> clip;
+    if (max_scroll > 0) {
+        clip.emplace(RasterizerState::SolidCullNoneScissor);
+        Graphics2D::SetScissorRect(page_clip(view));
+    }
     double y = view.y - px(m_gift_sc.offset());
     for (int i = 0; i < n; i++, y += row_h + gap) {
         if (y > view.y + view.h || y + row_h < view.y) continue;
@@ -184,11 +189,11 @@ void HostApp::draw_event_gift_modal(double scale) {
     }
     if (max_scroll > 0) {
         Graphics2D::SetScissorRect(old_clip);
+        clip.reset();
         edge_fades(view, Axis::Y, m_gift_sc.offset(), max_ref, t.surface);
         scrollbar(RectF{view.x + view.w + px(8), view.y, px(8), view.h - gap}, m_gift_sc, view_len, open);
     }
     y = view.y + list_h;
-    if (const int pick = std::exchange(m_gift_test_row, -1); pick >= 0 && pick < n && !busy && !had(pick)) q.row = pick; // a check's pick
     const double by = card.y + card.h - px(32 + 68);
     draw_dialog_lines(lines, body.x + px(40), y + px(12), body.w - px(80), by - px(20));
 

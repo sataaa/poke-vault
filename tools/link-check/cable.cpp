@@ -834,6 +834,7 @@ void make_cable_save(const Options& o, const std::string& id, const Rom& rom, co
 
 int run_saves(int argc, char** argv) {
     Options o;
+    std::string only; // --game ID: this game's save alone
     for (int i = 2; i < argc; ++i) {
         const std::string key = argv[i];
         if (key == "--mute") {
@@ -845,10 +846,12 @@ int run_saves(int argc, char** argv) {
         if (key == "--runtime-dir") o.runtime = fs::absolute(platform::path_from_utf8(v));
         else if (key == "--roms") o.roms = fs::absolute(platform::path_from_utf8(v));
         else if (key == "--work") o.work = fs::absolute(platform::path_from_utf8(v));
+        else if (key == "--game") only = v;
         else throw std::runtime_error("unknown option " + key);
     }
     check(o.muted && !o.runtime.empty() && !o.roms.empty() && !o.work.empty(),
-          "expected --mute --runtime-dir DIR --roms DIR --work DIR");
+          "expected --mute --runtime-dir DIR --roms DIR --work DIR [--game ID]");
+    check(only.empty() || only == "pokegold" || only == "pokesilver" || only == "pokecrystal", "--game: Gold, Silver or Crystal only");
     check(app::commands_protected(platform::path_utf8(o.runtime / "retroarch.exe")),
           "the runtime needs its inbound block rule");
     std::string error;
@@ -861,6 +864,7 @@ int run_saves(int argc, char** argv) {
     check(SetEnvironmentVariableW(L"APPDATA", env.c_str()) && SetEnvironmentVariableW(L"LOCALAPPDATA", env.c_str()),
           "cannot isolate the game environment");
     for (const char* id : {"pokegold", "pokesilver", "pokecrystal"}) {
+        if (!only.empty() && only != id) continue;
         const auto rom = roms.find(id);
         check(rom != roms.end(), std::string(id) + " is not in the ROMs folder");
         make_cable_save(o, id, rom->second, o.work / (std::string(id).substr(4) + "_cable.sav"));
