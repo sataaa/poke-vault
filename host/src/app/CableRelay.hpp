@@ -34,7 +34,9 @@
 //     later in another part of the game (the 0x00 of leaving the Cable Club ate the listen of the
 //     next visit's handshake);
 //   - plug = the two games' connections are joined; unplug = both connections are closed
-//     abortively, which throws away anything still in their sockets.
+//     abortively, which throws away anything still in their sockets;
+//   - a device (an event box) can be at the other end instead of a game: it answers every request at
+//     once, so none of the waiting rules above apply to its cable.
 //
 // Time is passed in (seconds). Nothing here waits or touches a socket.
 #pragma once
@@ -42,9 +44,11 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "EventBox.hpp"
 #include "LinkRules.hpp"
 
 namespace pv::app {
@@ -92,6 +96,9 @@ public:
     // The game is gone: its cable comes out and its connection is closed.
     void remove_game(uint64_t game);
     bool has_game(uint64_t game) const { return m_games.count(game) != 0; }
+    // A device with a number of its own, to connect() to a game. False when the number is taken.
+    // remove_game takes it away again (its cable comes out).
+    bool add_device(uint64_t id, std::shared_ptr<events::CableDevice> device);
     // A connection to the game's port was accepted. An older connection of the game is closed.
     // False: no such game (the caller closes `conn`).
     bool connected(uint64_t game, uint64_t conn);
@@ -151,6 +158,8 @@ private:
     Line* line_of(uint64_t game);
     const Line* line_of(uint64_t game) const;
     Side* peer_of(uint64_t game, Line* line);
+    events::CableDevice* device_of(uint64_t game, const Line* line) const;
+    bool present(uint64_t id) const { return m_games.count(id) || m_devices.count(id); }
     void reset_side(Side& s);
     void end_pairing(Line& line);
     void answer(Side& s, uint8_t data, Line* line, double now, std::vector<RelayWrite>* out);
@@ -161,6 +170,7 @@ private:
 
     std::map<uint64_t, Side> m_games;
     std::map<uint64_t, uint64_t> m_conn_game;
+    std::map<uint64_t, std::shared_ptr<events::CableDevice>> m_devices;
     std::vector<Line> m_lines;
     std::vector<uint64_t> m_closes;
     std::vector<std::string> m_log, m_trace;

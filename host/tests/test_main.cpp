@@ -2742,6 +2742,7 @@ static void test_json() {
 #include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
+#include "event_box_tests.hpp"
 #include "achievements_tests.hpp"
 #include "achievement_progress_tests.hpp"
 #include "badge_case_tests.hpp"
@@ -2754,6 +2755,27 @@ static void test_cable_relay() {
     relay_tests::run_rules([](bool ok, int line) {
         CHECK(ok || line < 0);
         if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+}
+
+static void test_free_spot() {
+    // Nearest the middle, clear of the picture, on the page; none when nothing fits.
+    const app::StageRect page{0, 100, 800, 500}, shell{300, 150, 200, 400}, screen{310, 200, 180, 160};
+    const app::StageRect r = app::free_spot(100, 80, page, shell, {screen});
+    CHECK(r.w == 100 && r.h == 80 && r.y >= screen.y + screen.h && r.y + r.h <= page.y + page.h);
+    CHECK(r.x + r.w > shell.x && r.x < shell.x + shell.w); // over the shell's lower half
+    CHECK(app::free_spot(100, 80, page, shell, {page}).w == 0 && app::free_spot(900, 80, page, shell, {}).w == 0);
+    CHECK(app::free_spot(100, 80, page, shell, {app::StageRect{}}).w == 100); // an empty place takes no room
+}
+
+static void test_event_box() {
+    event_box_tests::run([](bool ok, int line) {
+        CHECK(ok);
+        if (!ok) printf("    event_box_tests.hpp:%d\n", line);
+    });
+    event_box_tests::run_gifts(pv::platform::read_text(games_json_path), fresh_dir("event-gifts"), [](bool ok, int line) {
+        CHECK(ok);
+        if (!ok) printf("    event_box_tests.hpp:%d\n", line);
     });
 }
 
@@ -6136,6 +6158,8 @@ int main(int argc, char** argv) {
         {"stale_scan_after_shelf_change", held_game_tests::test_stale_scan_after_shelf_change},
         {"saves_of_undefined_games_stay", test_saves_of_undefined_games_stay},
         {"cable_relay", test_cable_relay},
+        {"free_spot", test_free_spot},
+        {"event_box", test_event_box},
         {"link_relay_sockets", test_link_relay_sockets},
         {"move_saves", test_move_saves},
         {"cart_label", test_cart_label},

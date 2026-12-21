@@ -133,6 +133,18 @@ void HostApp::take_dex_pictures() {
     m_dexv.atlas = Texture{atlas};
 }
 
+void HostApp::draw_species_picture(int n, const RectF& area) const {
+    const double box = std::min(area.w, area.h);
+    if (n < 1 || n > (int)m_dexv.backgrounds.size() || !m_dexv.atlas) return brand_mark(area.center(), box * 0.3, T().accent);
+    const int size = m_dexv.picture_size, cell = size + 2 * kAtlasMargin;
+    // Whole pixels when it fits at one or more to one, else smaller.
+    const double drawn = box >= size ? size * std::floor(box / size) : box;
+    const ScopedRenderStates2D sampling{box >= size ? SamplerState::ClampNearest : SamplerState::ClampLinear};
+    m_dexv.atlas((n - 1) % kAtlasColumns * cell + kAtlasMargin, (n - 1) / kAtlasColumns * cell + kAtlasMargin, size, size)
+        .resized(drawn, drawn)
+        .draw(Vec2{std::floor(area.center().x - drawn / 2), std::floor(area.center().y - drawn / 2)});
+}
+
 // The running games' owned flags: asked for when the overlay opens and every few seconds while it
 // is open, never while it is minimised. Each game's worker reads them beside its heartbeat.
 void HostApp::read_live_dex() {

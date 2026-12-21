@@ -239,6 +239,9 @@ StageRect card_page(double w, double h, double top, double margin, double hint_b
 // page. A place clear of `rather_not` (other handhelds) wins over one in that order. Empty when none fits.
 StageRect card_beside(const StageRect& body, double w, double h, const StageRect& page, double gap,
                       const std::vector<StageRect>& avoid, const std::vector<StageRect>& rather_not = {}, bool under_first = false);
+// The place on `page` for a `w` x `h` thing nearest the middle of `near_to` that meets none of `avoid`
+// (it may lie over `near_to` itself). Empty when there is none.
+StageRect free_spot(double w, double h, const StageRect& page, const StageRect& near_to, const std::vector<StageRect>& avoid);
 
 // Which controller (its pad_key) plays which port of Stadium's console; -1: nobody.
 using PortPads = std::array<int, 4>;

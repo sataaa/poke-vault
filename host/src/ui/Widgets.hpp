@@ -146,8 +146,8 @@ double text_width(const String& s, double size);
 // Draws `s` shrunk (down to min_size) or ellipsised so it fits max_width.
 RectF text_fit(const String& s, double size, double min_size, const Vec2& left_center, double max_width,
                const ColorF& color);
-// Word-wrapped text inside `area`.
-void text_box(const String& s, double size, const RectF& area, const ColorF& color);
+// Word-wrapped text inside `area`, each line from its left edge or centred.
+void text_box(const String& s, double size, const RectF& area, const ColorF& color, bool centred = false);
 // The height text_box needs to show all of `s` at that width (one line at least).
 double text_box_height(const String& s, double size, double width);
 

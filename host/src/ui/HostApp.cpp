@@ -522,6 +522,7 @@ void HostApp::load_catalogue() {
     m_gba_bios = app::parse_gba_bios(catalog_text);
     m_ds_bios = app::parse_ds_bios(catalog_text);
     m_not_games = app::parse_not_games(catalog_text);
+    m_gifts = app::events::parse_event_gifts(catalog_text);
     if (!err.empty()) PV_LOG("catalogue %s: %s", path_utf8(catalog_path).c_str(), err.c_str());
 }
 
@@ -612,7 +613,7 @@ app::nav::TabAxis HostApp::tab_axis() const {
     // typing and binding, and a game with the keyboard: Tab is theirs.
     if (m_onboarding || m_edit != Edit::None || m_capture_row >= 0 || game_has_keyboard()) return A::None;
     if (m_modal == Modal::TrainerCard || m_modal == Modal::SignIn || m_modal == Modal::TransferPak) return A::None;
-    if (m_modal == Modal::Backups || m_modal == Modal::NotRecognised || m_modal == Modal::SecondCopy) return A::Down; // a list: down its rows to the button
+    if (m_modal == Modal::Backups || m_modal == Modal::NotRecognised || m_modal == Modal::SecondCopy || m_modal == Modal::EventGift) return A::Down; // a list: down its rows to the button
     if (m_modal != Modal::None) return A::Across; // a dialog's buttons
     if (m_menu_open || m_cart_menu >= 0 || m_cable_menu != 0) return A::Down;
     if (m_dex_open) return A::None;
@@ -761,6 +762,7 @@ void HostApp::run_frame() {
     follow_game_foreground();
     update_handhelds();
     update_cables();
+    update_gifts();
     update_relink();
     update_gen3_links();
     if (m_opts.turn_off_at >= 0 && Scene::Time() >= m_opts.turn_off_at) {
@@ -905,6 +907,26 @@ void HostApp::run_then_open(bool setup) {
         const int n = std::atoi(tab.c_str() + 12) - 1;
         if (n >= 0 && n < (int)m_hh.size()) open_second_copy(*m_hh[n], "--then-open");
         else PV_LOG("--then-open %s: no such handheld", tab.c_str());
+    } else if (test && tab == "wait-gift-trade") {
+        // The rest of the list waits until an event box's trade is agreed: looked at every half second, for 240 s.
+        if (tab != m_shelf_wait_token) m_shelf_wait_token = tab, m_shelf_wait_tries = 0;
+        const bool agreed = std::any_of(m_gift_boxes.begin(), m_gift_boxes.end(), [](const GiftBox& b) { return b.box->agreed(); });
+        if (!agreed && ++m_shelf_wait_tries < 480) {
+            m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
+            m_opts.then_open_at = g_ui.clock + 0.5;
+        } else {
+            m_shelf_wait_token.clear();
+            PV_LOG("--then-open wait-gift-trade: %s", agreed ? "agreed" : "never agreed");
+        }
+    } else if (test && tab.rfind("event-gift-", 0) == 0) {
+        // Handheld N's (1-based) event Pokémon, as its menu item does.
+        const int n = std::atoi(tab.c_str() + 11) - 1;
+        if (n >= 0 && n < (int)m_hh.size()) open_event_gifts(*m_hh[n], "--then-open");
+        else PV_LOG("--then-open %s: no such handheld", tab.c_str());
+    } else if (test && (tab == "gift-go" || tab.rfind("gift-pick-", 0) == 0)) {
+        if (m_modal != Modal::EventGift) PV_LOG("--then-open %s: no list open", tab.c_str());
+        else if (tab == "gift-go") m_gift_test_go = true;
+        else m_gift_test_row = std::atoi(tab.c_str() + 10);
     } else if (test && tab.rfind("copy-pick-", 0) == 0) {
         // The second copy's picker: row R (0 the new empty save), as a click on it picks it.
         const int r = std::atoi(tab.c_str() + 10);
@@ -1761,6 +1783,7 @@ void HostApp::shutdown() {
         const int left = std::max<int>(0, budget_ms - (int)(Time::GetMillisec() - t0));
         h->session->shutdown(left);
         auto o = h->session->outcome();
+        if (o) settle_gifts(*h, *o);
         PV_LOG("window closing: %s off (%s)", h->session->instance_id().c_str(),
                o && o->committed ? "save committed" : "no commit");
         h->session.reset();
@@ -2050,7 +2073,8 @@ void HostApp::handle_global_keys() {
             m_modal == Modal::ConfirmDelete || m_modal == Modal::ConfirmStadium || m_modal == Modal::NotRecognised ||
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
             m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn ||
-            m_modal == Modal::CenterNote || m_modal == Modal::SecondCopy || m_modal == Modal::GbaRestart) { // Esc = Cancel
+            m_modal == Modal::CenterNote || m_modal == Modal::SecondCopy || m_modal == Modal::GbaRestart ||
+            m_modal == Modal::EventGift || m_modal == Modal::GiftStop) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
@@ -2058,6 +2082,8 @@ void HostApp::handle_global_keys() {
             if (m_modal == Modal::BoxWarn) PV_LOG("Pokémon Box warning answered: Cancel (Esc)");
             if (m_modal == Modal::CenterNote) PV_LOG("Pokémon Center reminder answered: Cancel (Esc)");
             if (m_modal == Modal::SecondCopy) PV_LOG("second copy: Cancel (Esc)");
+            if (m_modal == Modal::EventGift) PV_LOG("event gifts: Cancel (Esc)");
+            if (m_modal == Modal::GiftStop) PV_LOG("event box: the trade goes on (Esc)");
             if (m_modal == Modal::GbaRestart) PV_LOG("Game Boy Advance restart dialog answered: Cancel (Esc)");
             clear_box_warning();
             clear_center_reminder();
@@ -3624,6 +3650,8 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn) return draw_catch_warn_modal(scale);
     if (m_modal == Modal::CenterNote) return draw_center_reminder(scale);
     if (m_modal == Modal::SecondCopy) return draw_second_copy_modal(scale);
+    if (m_modal == Modal::EventGift) return draw_event_gift_modal(scale);
+    if (m_modal == Modal::GiftStop) return draw_gift_stop_modal(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);

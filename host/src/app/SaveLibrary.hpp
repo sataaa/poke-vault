@@ -37,6 +37,8 @@ struct SaveRecord {
     // fact is kept, for the record: it changes nothing for achievements afterwards. A save
     // restored from its backups, recovered from a set-aside copy or brought back keeps it.
     bool linked = false;
+    // The event gifts traded into it (EventGift::id): each is given once per save. Kept as `linked` is.
+    std::vector<std::string> gifts;
     // The save layout of its game when the record was made or last seen with its game ("stadium",
     // "gen1", ...); empty in an older library.json until the game is seen. It keeps the save where
     // it is while its game is not in the catalogue.
@@ -194,6 +196,15 @@ public:
     SaveEdit export_save(const std::string& save_id, const fs::path& dest, std::string* err);
     // Records that the save was played linked (see SaveRecord::linked). Never taken back.
     bool mark_linked(const std::string& save_id, std::string* err);
+    // Records that an event gift was traded into the save (see SaveRecord::gifts). Never taken back.
+    bool mark_gift(const std::string& save_id, const std::string& gift_id, std::string* err);
+    // A gift the running game has taken: its save gets the mark once it is stored (settle_gifts). Until
+    // then has_gift says so, and a working copy that is set aside instead keeps the mark with it.
+    void expect_gift(const std::string& save_id, const std::string& gift_id);
+    // The session has ended: `stored`, its save (with the gift in it) is the library's now, and is marked.
+    void settle_gifts(const std::string& save_id, bool stored);
+    // The save has the gift, or the game running on it does.
+    bool has_gift(const std::string& save_id, const std::string& gift_id) const;
     // Puts `save_id` in the game's cartridge. Moves no files.
     SaveEdit swap(const std::string& game_id, const std::string& save_id);
     // Deletes a save that is in no cartridge and not in use. Its bytes become
@@ -313,9 +324,10 @@ private:
     // already (or only its clock changed), so an undo takes away only a file it made.
     bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
                              fs::path* created = nullptr);
+    // `marks`: the save it comes from, whose linked and gifts marks it keeps.
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,
-                             std::string* err, bool linked = false);
+                             std::string* err, const SaveRecord* marks = nullptr);
     std::set<std::string> finish_storing_locked(const Json& locks);
     void fold_old_clocks_locked();
     void touch() { m_revision++; }
@@ -323,6 +335,7 @@ private:
                                std::string* err);
 
     DataPaths m_paths;
+    std::map<std::string, std::vector<std::string>> m_expected_gifts; // by save: taken in the session that runs on it
     mutable std::mutex m_mutex;
     std::vector<std::string> m_installed; // game ids
     std::string m_rom_folder;              // the scanned ROMs folder

@@ -423,6 +423,9 @@ inline void test_gen3_catch_warnings() {
         CHECK(catch_em_all_warning(id, -1, true) == CatchWarning::TradeBlocks);
         CHECK(catch_em_all_warning(id, 0, false) == CatchWarning::None); // signed out: nothing
     }
+    // Only Blue's set stops as a whole.
+    CHECK(trade_locks_achievements("pokeblue"));
+    for (const char* id : {"pokered", "pokeyellow", "pokesilver", "pokeleafgreen"}) CHECK(!trade_locks_achievements(id));
     // Near the target: from the target minus 5 on.
     struct Near { const char* id; int target; };
     for (const Near n : {Near{"pokefirered", 170}, Near{"pokeruby", 177}, Near{"pokeemerald", 212}}) {

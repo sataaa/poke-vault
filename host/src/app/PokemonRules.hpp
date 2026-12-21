@@ -26,6 +26,9 @@ inline constexpr int kCatchMargin = 5;
 // The species count the game's achievement waits for (0: none such for this game).
 int catch_em_all_target(const std::string& game_id);
 bool trade_blocks_catch_em_all(const std::string& game_id);
+// Blue: its whole set pauses while the save owns a Pokémon Blue has no way to give (Mew, the Pokémon
+// only in Red, the four that evolve by trade), and an owned Pokémon stays owned.
+bool trade_locks_achievements(const std::string& game_id);
 // `owned`: the save's owned Pokédex count (-1 unknown or unreadable: warned, to be safe).
 // `signed_in`: an account with achievements on.
 CatchWarning catch_em_all_warning(const std::string& game_id, int owned, bool signed_in);

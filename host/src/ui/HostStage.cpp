@@ -512,6 +512,7 @@ void HostApp::update_handheld(Handheld& h, int index) {
         h.restarting = false;
         h.drawn_sgb = h.sgb;
         h.ended = h.session->outcome();
+        if (h.ended) settle_gifts(h, *h.ended);
         h.off_t = 0;
         if (m_pending_game_focus == h.serial) m_pending_game_focus = 0;
         if (m_menu_serial == h.serial) close_handheld_menu();
@@ -692,7 +693,9 @@ void HostApp::draw_stage() {
 
     m_shells = shells;
     // Cables lie above the shells and their ports, but behind the handhelds in between.
+    layout_gift_boxes(shells);
     layout_cables(shells);
+    draw_gift_boxes();
     draw_cables();
     draw_cable_menu();
 
@@ -1863,6 +1866,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
                 for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
         }
     }
+    if (gifts_offered(h)) out.push_back({MenuItem::EventGift, -1, 0, tr(Str::GiftItem)});
     // The Trading Card Games: a second copy, with a save of its own, to duel and trade with over the cable.
     // With the first copy ended, the one left offers "another" (it would be the first again).
     if (second_copy_offered(h))
@@ -2018,6 +2022,14 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             Circle{c, px(11)}.draw(t.medal_silver);
             Circle{c, px(11)}.drawFrame(px(1.5), t.medal_silver_edge);
             Shape2D::Star(px(6.5), c).draw(t.medal_silver_edge);
+        } else if (e.kind == MenuItem::EventGift) {
+            // A present: a box, its lid, and a ribbon with its bow.
+            const Vec2 c{tx + px(17), ir.center().y};
+            RectF{c.x - px(9), c.y - px(2), px(18), px(12)}.rounded(px(2)).drawFrame(px(1.6), 0, t.ink_muted);
+            RectF{c.x - px(11), c.y - px(6), px(22), px(5)}.rounded(px(1.5)).draw(t.ink_muted);
+            RectF{c.x - px(1.5), c.y - px(6), px(3), px(16)}.draw(t.accent);
+            Circle{c + Vec2{-px(4), -px(9)}, px(3)}.drawFrame(px(1.6), 0, t.accent);
+            Circle{c + Vec2{px(4), -px(9)}, px(3)}.drawFrame(px(1.6), 0, t.accent);
         } else if (e.kind == MenuItem::GbaRestart) {
             // A power switch: a ring open at the top with a bar through the gap.
             const Vec2 c{tx + px(17), ir.center().y};
@@ -2071,7 +2083,13 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
     if (activate >= 0) {
         const MenuEntry& e = items[activate];
         switch (e.kind) {
-        case MenuItem::TurnOff: request_turn_off(h); break;
+        case MenuItem::TurnOff:
+            if (!ask_gift_stop(0, h.serial, true)) request_turn_off(h);
+            break;
+        case MenuItem::EventGift:
+            close_handheld_menu();
+            open_event_gifts(h, "its menu");
+            break;
         case MenuItem::Fullscreen:
             close_handheld_menu();
             g_ui.play(Sfx::Tick);
@@ -2431,6 +2449,7 @@ void HostApp::unplug_cable(uint64 cable) {
     // A Game Boy Advance link asks first: both games restart without it.
     for (const Gen3Link& l : m_links)
         if (l.id == cable) return ask_gen3_unplug(cable);
+    if (ask_gift_stop(cable, 0, false)) return;
     for (const app::Cable& c : all_cables())
         if (c.id == cable) queue_sgb_offer({c.a, c.b});
     m_relay.unplug(cable);
@@ -2518,15 +2537,21 @@ void HostApp::layout_cables(const std::vector<RectF>& shells) {
             if (m_hh[i]->serial == c.a) ia = i;
             if (m_hh[i]->serial == c.b) ib = i;
         }
-        if (ia >= 0 && ib >= 0) {
+        const GiftBox* box = gift_box(c.b); // an event box at the other end
+        if (ia >= 0 && (ib >= 0 || (box && box->rect.w > 0))) {
             std::vector<app::StageShell> all;
             for (int i = 0; i < (int)m_hh.size() && i < (int)shells.size(); i++)
                 all.push_back(app::stage_shell(shells[i].x, shells[i].y, geometry_of(*m_hh[i])));
+            if (box) {
+                const RectF r = gift_box_body(*box);
+                ib = (int)all.size();
+                all.push_back({r.x, r.y, r.w, r.h, 0, r.h / 2});
+            }
             // Round handhelds between the two: under them, above the controls' band where it is kept.
             c.route = app::cable_route(all, ia, ib, page_w(), page_h() - (m_legend_band ? legend_band_h() : 0.0), px(124));
             c.from = Vec2{c.route.a.x, c.route.a.y};
             c.to = Vec2{c.route.b.x, c.route.b.y};
-            c.scale = std::min(geometry_of(*m_hh[ia]).unit, geometry_of(*m_hh[ib]).unit);
+            c.scale = box ? geometry_of(*m_hh[ia]).unit * 0.8 : std::min(geometry_of(*m_hh[ia]).unit, geometry_of(*m_hh[ib]).unit);
             c.placed = true;
         }
         if (!c.placed) continue;

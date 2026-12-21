@@ -14,6 +14,7 @@
 #include "../app/Catalogue.hpp"
 #include "../app/DolphinSession.hpp"
 #include "../app/Gen3Save.hpp"
+#include "../app/PokemonRules.hpp"
 #include "../app/SessionPolicy.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Log.hpp"
@@ -560,7 +561,7 @@ std::vector<String> HostApp::catch_warnings(const std::vector<std::pair<std::str
         const app::LaunchWarning w = app::plan_launch(def, request, launch_settings(), facts).warning;
         if (w != app::LaunchWarning::CatchTradeBlocks && w != app::LaunchWarning::CatchNotCounted) continue;
         const String name = index >= 0 ? Unicode::FromUTF8(app::cart_label(def.title).name) : Unicode::FromUTF8(game);
-        lines.push_back(format_str(tr(w == app::LaunchWarning::CatchTradeBlocks ? Str::CatchTradeBlocks : Str::CatchNotCounted), {name}));
+        lines.push_back(format_str(tr(w != app::LaunchWarning::CatchTradeBlocks ? Str::CatchNotCounted : app::trade_locks_achievements(game) ? Str::CatchTradeLocks : Str::CatchTradeBlocks), {name}));
     }
     return lines;
 }
@@ -685,7 +686,7 @@ void HostApp::draw_catch_warn_modal(double scale) {
     };
     const uint64 focused = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
     const bool still = q.start.held() ? (q.partner == focused && (!q.partner || running(q.partner)))
-                                      : (running(q.a) && running(q.b));
+                                      : (running(q.a) && (q.gift || running(q.b)));
     if (!still) {
         PV_LOG("catch warning: the games changed meanwhile, nothing is linked");
         show_toast(tr(Str::CableFailed));
@@ -696,6 +697,7 @@ void HostApp::draw_catch_warn_modal(double scale) {
     if (q.start.held() && (start = held_game_now(q.start, "catch warning")) < 0) return;
     m_catch_pass = true;
     if (start >= 0) start_connected(start);
+    else if (q.gift) open_event_gifts(*handheld_by_serial(q.a), "the catch warning's yes");
     else connect_cable(q.a, q.b);
     m_catch_pass = false;
 }

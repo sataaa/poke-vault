@@ -135,6 +135,22 @@ The cable needs the firewall step of the game runtime done (the block rule set):
 - **Leaving the Cable Club.** In Gold, Silver and Crystal, choose CANCEL and walk out of the room by its door: you are back on the second floor of the Pokémon Center, by the receptionist. The rooms of Red, Blue and Yellow have no way out, as on the cartridge: the receptionist saved before you went in, so turn the game off and on again (or reset it) to leave.
 - **What unplugging does.** The games see what they would see if you pulled a real cable. In the game runtime, a game whose partner does not answer for a quarter of a second gets the answer of an empty cable, so neither game ever stops. At the counter, the receptionist closes the link. In the middle of a trade or battle, Red, Blue and Yellow wait for the other player forever ("Waiting...!"): turn the game off and on again. Nothing is lost: the game saved at the counter, and it saves again after every completed trade. Pulling the cable during the last moments of a trade can leave a Pokémon in both games or in neither, also as on the real thing.
 
+### Event Pokémon
+
+Nintendo gave some Pokémon away only at events: you brought your Game Boy, and a machine traded you one over the link cable. Poke Vault can be that machine for Red, Blue and Yellow. With the game running, open its handheld's menu and choose **Get an event Pokémon**:
+
+| Pokémon | Trainer | Given out by |
+| --- | --- | --- |
+| Mew | MARIO | Pokémon Power, 1998 |
+| Pikachu that knows Surf | YOSHIRA | Nintendo Power, 1999 |
+
+- **Download.** Poke Vault ships only this list. **Download and connect** gets the one you pick (69 bytes) from the [Project Pokémon events archive](https://github.com/projectpokemon/EventsGallery) at `raw.githubusercontent.com`, at a fixed version, and uses it only when its size and SHA-256 are the ones in the list (`games.json`, `eventGifts`). It is kept in `event-gifts` in the data folder, so the next time nothing is downloaded.
+- **The box.** A small box with the Pokémon's picture (from your own games) stands beside the handheld, on a link cable. Its light blinks while bytes cross and turns green when the Pokémon is yours; the line under it says what comes next. A Red or Blue with Super Game Boy colours restarts first, as for any cable, so save in the game before.
+- **The trade.** In any Pokémon Center, talk to the receptionist at the Cable Club, choose **TRADE CENTER**, use the table and trade. It is the game's own trade, and your save file is never edited. **The Pokémon you send is gone for good**, as at the events, so bring one you can part with. Afterwards turn the game off and on to leave the room.
+- **Once per save.** A save can get each event Pokémon once. It counts when the game is turned off and its save is stored; after a crash you can trade for it again.
+- **Unplugging.** In the middle of the trade, Poke Vault asks before the cable comes out or the game is turned off.
+- **Achievements stay on**, in hardcore too: the Pokémon arrives by a normal trade. Blue is the exception: owning any Pokémon that Blue can't give you itself, such as Mew, locks almost every achievement of that save for good. A signed-in player is told first.
+
 ## Data folder
 
 Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
@@ -145,6 +161,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `gamedata\pokestadium\` holds Stadium's own save, `pokestadium.sav`, and its `backups\`. They stay there when you move the saves folder.
 - `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. If only the clock has moved on, the newest backup is updated instead. The last 10 per save are kept.
 - `sessions\` holds the working copy a running game writes to: the 32 KiB cartridge RAM (`saves\<content>.srm`) and, for Gold, Silver and Crystal, the `.rtc` clock file beside it. It is committed to `saves\` after the game confirms its save, and when you turn the game off. Gambatte's `.rtc` holds only the time at which the clock read zero. When a game starts, the save's clock block becomes that time: the block's clock moved on by the time since the block was written, or not moved on if the block's clock is halted. A block with the day carry gets 512 more days, so the game sees the carry. Gambatte then moves its clock on by 511 days, not 512, and keeps the carry only while the game runs. So the game sees the carry and one day more than a cartridge would show, and the block stored after that session is one day later without the carry. The game asks for the clock to be set again either way. At the end the block is rebuilt from that time and the current time: days past 511 wrap and set the carry, the halt bit is clear. A save with no block gets no `.rtc`, and the game's clock starts at zero. The cartridge RAM is copied byte for byte both ways. A Game Boy Advance game's working copy is the 128 KiB flash alone. The clock Ruby, Sapphire and Emerald read is the computer's clock: mGBA in RetroArch neither reads nor writes a clock file, so changing the computer's time changes the game's, and the stored footer only records when the save was last stored. At the end the flash is stored byte for byte with a footer of that moment; a session that changed nothing, or a game that never saved (the flash still erased), stores nothing. A copy of any other size, an erased flash over an existing save, or one with no whole copy of the game's save (every sector, one save counter, every checksum) is never stored: it is set aside and the save kept. A footer that cannot be read is treated as no footer.
+- `event-gifts\` holds the event Pokémon files you downloaded, 69 bytes each.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
 - `logs\host.log` is the log.
 - `themes\` holds your own themes, one folder each (see [Making a theme](#making-a-theme)).

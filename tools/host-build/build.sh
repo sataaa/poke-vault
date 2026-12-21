@@ -54,8 +54,10 @@ stage_done() { # stage_done <name>: the time since the previous stage ended
     STAGES+=("$(awk -v n="$1" -v d="$(diff_s "$STAGE_T0" "$now")" 'BEGIN {printf "%-12s %6.1f s", n, d}')")
     STAGE_T0=$now
 }
-# sync <from> <to>: copy what changed, keeping file times, so MSBuild sees what is new.
-sync() { rsync -rt --delete "$@"; }
+# sync <from> <to>: copy what changed, so MSBuild sees what is new.
+# By content, and dated when copied: a file edited while a build ran would keep a date older than the
+# object made from its earlier version, and never be compiled.
+sync() { rsync -rc --delete "$@"; }
 
 # shellcheck source=steps.sh
 source "$HERE/steps.sh"

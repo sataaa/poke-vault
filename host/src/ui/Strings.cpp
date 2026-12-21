@@ -580,6 +580,7 @@ constexpr const char32_t* kEnglish[] = {
     U"The link needs the firewall rule from setup. Set it up in Settings → Game runtime & BIOS.",
     U"Achievements off",
     U"{0}: trading Pokémon in can stop this save's catch-'em-all achievement from ever unlocking.",
+    U"{0}: owning any Pokémon the game can't give you itself, such as Mew, locks almost every achievement of this save for good.",
     U"{0}: Pokémon received while linked do not count toward the catch-'em-all achievement, and can stop it from unlocking.",
     U"Link anyway?",
     U"Link anyway",
@@ -956,6 +957,33 @@ constexpr const char32_t* kEnglish[] = {
     U"Fast-forward speed", // SetFastSpeed
     U"L3 on a controller or Ctrl+F switches it on and off. For games started from now on.", // SetFastSpeedNote
     U"Fast", // LegendFast: the legend's fast-forward pair (L3 or Ctrl+F)
+    U"Get an event Pokémon", // GiftItem
+    U"Event gifts", // GiftKicker
+    U"Event Pokémon for {0}", // GiftTitle
+    U"From {0} · {1}", // GiftRowMeta: the trainer it comes from, the event
+    U"Already in this save", // GiftHave
+    U"The Pokémon you send in the trade is gone for good, so pick one you can part with.", // GiftWarnLost
+    U"A save can get each event Pokémon once.", // GiftWarnOnce
+    U"{0} starts again for the cable: anything you haven't saved in the game is lost.", // GiftRestart
+    U"Then, in any Pokémon Center: talk to the receptionist at the Cable Club, choose TRADE CENTER and use the table.", // GiftHow
+    U"Download and connect", // GiftDownload
+    U"Connect", // GiftConnect: its file is already here
+    U"Downloading…", // GiftDownloading
+    U"The archive couldn't be reached. Check the connection and try again.", // GiftOffline
+    U"The archive didn't send the file Poke Vault expects, so it isn't used. Try again later.", // GiftBadFile
+    U"The file couldn't be written to Poke Vault's folder.", // GiftNotKept
+    U"{0} event box", // GiftBoxName: in the cable's toast
+    U"Go to the Trade Center", // GiftBoxWaiting: the line under the box
+    U"Connected", // GiftBoxConnected
+    U"Pick the Pokémon to send", // GiftBoxChoosing
+    U"Trading… leave the cable in", // GiftBoxTrading
+    U"{0} is in your game", // GiftBoxDone
+    U"{0} is in {1} now, and the game has saved. Turn it off and on to leave the Trade Center.", // GiftDoneToast: the room has no way out
+    U"The trade isn't finished", // GiftStopTitle
+    U"{0} hasn't saved the trade yet. Stopping now can leave it stuck, and the trade may not count.", // GiftStopLead
+    U"Keep trading", // GiftStopKeep
+    U"Unplug anyway", // GiftStopUnplug
+    U"Turn off anyway", // GiftStopTurnOff
 };
 static_assert(std::size(kEnglish) == (size_t)Str::Count, "string table and enum class Str differ in size");
 
@@ -977,8 +1005,10 @@ static_assert(names_one(Str::SgbOfferLeadOne) && names_two(Str::SgbOfferLeadTwo)
 static_assert(names_one(Str::RelinkFailed) && names_two(Str::RelinkFailedTwo), "restart failure names");
 static_assert(names_one(Str::RestartSetAside), "set-aside name");
 static_assert(names_two(Str::CopyName) && names_one(Str::CopyTitle) && names_one(Str::CopyConnect) && names_one(Str::CopyIntro), "second copy names");
-static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
+static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchTradeLocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
+static_assert(names_one(Str::GiftTitle) && names_two(Str::GiftRowMeta) && names_one(Str::GiftRestart) && names_one(Str::GiftBoxName) && names_one(Str::GiftBoxDone) &&
+                  names_two(Str::GiftDoneToast) && names_one(Str::GiftStopLead), "event gift names");
 static_assert(names_one(Str::GbaRestartLead), "Game Boy Advance restart names");
 static_assert(names_two(Str::Gen3LinkLead) && names_two(Str::Gen3StartLead) && names_two(Str::Gen3UnplugLead) && names_two(Str::Gen3PartnerLeft), "link names");
 
