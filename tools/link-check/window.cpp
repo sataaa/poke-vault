@@ -51,6 +51,11 @@
 //                Pokédex (stills that are not blank, the live windows back within 250 ms of the uncovered stage),
 //                a third game sliding in, Red, Blue, Yellow and Gold together on controller slots 0-3, the
 //                volume control, and the close box asking first: Esc keeps the games, Turn off and close ends all
+//   event-box    Red (--save-a) as a Super Game Boy gets the first event gift (--gift, its file as downloaded: a
+//                muted run downloads nothing) from its menu's list: it starts again on Gambatte, the box stands
+//                beside it clear of its picture, Red is played through the trade, an unplug in the middle of it
+//                is asked about, and the save is marked once it is stored. Then the list again: that gift is
+//                greyed, and the other one, whose file is not there, says why it cannot be had
 //   dex          the live Pokédex (--test-pads, muted, achievements off): Red's cartridge holding --save-a and
 //                a blank Blue. Opened over the title screens it reads nothing from either. Red is played to its
 //                save, Pikachu's owned flag is set in its memory as a catch sets it, and the Pokédex opened again
@@ -257,7 +262,7 @@ namespace {
 
 struct WindowOptions {
     std::string what;
-    fs::path app, data, out, save_a, save_b, runtime, reference_app, roms, gen2_saves, gold;
+    fs::path app, data, out, save_a, save_b, runtime, reference_app, roms, gen2_saves, gold, gift;
     fs::path gen3_saves; // gen3: --gen3-saves DIR with firered\firered-center.srm and leafgreen\leafgreen-center.srm
     fs::path root, runtime_from, silver; // the journey: its fresh root, the offline runtime folder, Silver's save
     // menus: the two games joined by the cable, and the window's inside (at this size the old
@@ -288,7 +293,7 @@ struct WindowOptions {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|setup-ra|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|event-box|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|setup-ra|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -337,6 +342,7 @@ public:
             else if (o.what == "mini") mini();
             else if (o.what == "ds") ds();
             else if (o.what == "copies") copies();
+            else if (o.what == "event-box") event_box();
             else if (o.what == "looks") looks();
             else if (o.what == "controls") controls();
             else if (o.what == "shelves") shelves();
@@ -463,7 +469,7 @@ private:
         // Boy colours (only a muted run with its own data folder takes the option). A script runs as a player
         // would; --app-args --no-sgb asks for Gambatte there.
         if (options.find(L"--mute") != std::wstring::npos && o.what != "sgb" && o.what != "looks" && o.what != "fullscreen" &&
-            o.what != "fixes" && o.what != "controls" && o.what != "script")
+            o.what != "fixes" && o.what != "controls" && o.what != "script" && o.what != "event-box")
             cmd += L" --no-sgb";
         // The cases that start games read them from the ROMs folder (the journey from the one setup stored).
         if (!m_roms_override.empty()) cmd += L" --roms-dir " + quoted(m_roms_override.wstring());
@@ -1766,6 +1772,113 @@ private:
             require(app::gen1::check(read_file(reader.canonical_path(id))) == app::gen1::Check::Ok, "a save is not valid after quit");
         say("PASS window cable: plugged in, the plug ends pulsed while connecting, one 'connected' toast once both games talked, "
             "every link toast clear of the game screens, unplugged with both games running on, both saves valid after quit");
+    }
+
+    void event_box() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
+        const auto red_before = read_file(o.save_a);
+        std::error_code ec;
+        const fs::path kept = paths.root / "event-gifts" / "gen1-mew-mario.pk1";
+        fs::create_directories(kept.parent_path());
+        fs::copy_file(o.gift, kept, ec);
+        require(!ec, "cannot copy --gift");
+        auto log_has = [&](const std::string& text) { return text_of(paths.host_log()).find(text) != std::string::npos; };
+        auto wait_log = [&](const std::string& text, int seconds) {
+            for (const auto until = Clock::now() + std::chrono::seconds(seconds); !log_has(text);) {
+                require(Clock::now() < until, "host.log never said: " + text);
+                Sleep(50);
+            }
+        };
+        // The box as host.log placed it last, and Red's screen: one never over the other.
+        auto box_clear = [&](const std::string& what) {
+            const std::string log = text_of(paths.host_log());
+            const size_t b = log.rfind("event box "), at = log.find(", at ", log.rfind(": '" + what)), scr = log.rfind(": screen ");
+            require(b != std::string::npos && at != std::string::npos && scr != std::string::npos, "host.log does not place the box (" + what + ")");
+            double x, y, w, h, sx, sy, sw, sh;
+            require(sscanf(log.c_str() + at, ", at %lf,%lf,%lfx%lf", &x, &y, &w, &h) == 4 && sscanf(log.c_str() + scr, ": screen %lf,%lf,%lfx%lf", &sx, &sy, &sw, &sh) == 4,
+                    "cannot read the box's place");
+            require(w > 0 && (x + w <= sx || sx + sw <= x || y + h <= sy || sy + sh <= y), "the box lies over the game's picture (" + what + ")");
+            say("  '%s': box %.0f,%.0f %.0fx%.0f, screen %.0f,%.0f %.0fx%.0f", what.c_str(), x, y, w, h, sx, sy, sw, sh);
+        };
+        HWND w = start(L" --play pokered --mute --test-pads --then-open wait-8,event-gift-1,wait-3,gift-go,wait-gift-trade,unplug");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 1, 40);
+        wait_log("event gifts (--then-open): 2 on offer for pokered-1, row 0 picked", 40);
+        Sleep(1200);
+        require(capture(w, "event-list"), "cannot capture the list");
+        wait_log("Gambatte for the cable", 20);
+        wait_log("for save " + m_red + ", on link cable", 60);
+        wait_log("Go to the Trade Center", 20);
+        Sleep(1200);
+        picture_with_games(w, "event-box-waiting");
+        box_clear("Go to the Trade Center");
+        platform::RetroArchCommands ch;
+        uint16_t c = 0, d = 0;
+        // Red started again: its latest session's channel.
+        const std::string inst = log_has("[pokered-2] test channel") ? "pokered-2" : "pokered-1";
+        test_ports(inst, &c, &d);
+        require(ch.attach(c, d, session_cfg_file(inst)), "cannot reach the test channel of " + inst);
+        std::string error;
+        std::atomic<bool> trading{false};
+        std::thread player([&] {
+            try {
+                linkplay::RuntimePad pad(ch);
+                linkplay::Player p(pad, "pokered", 11);
+                p.boot();
+                p.walk_to_counter();
+                std::string said;
+                if (!p.talk_at_counter(&said)) throw std::runtime_error("the receptionist did not connect the game (" + said + ")");
+                p.choose_room(false);
+                p.sit_down();
+                p.wait_for_trade_screen();
+                trading = true;
+                p.wait_frames(150);
+                p.trade();
+            } catch (const std::exception& e) {
+                error = e.what();
+                trading = true;
+            }
+        });
+        while (!trading) Sleep(50);
+        Sleep(400);
+        picture_with_games(w, "event-box-choosing");
+        for (int i = 0; i < 1200 && error.empty() && !log_has("event box: asked before the cable comes out in the middle of the trade"); i++) Sleep(100);
+        Sleep(1000);
+        capture(w, "event-stop");
+        player.join();
+        require(error.empty(), "Red did not get through the trade: " + error);
+        wait_log("gen1-mew-mario is in the game, and the game has saved", 20);
+        Sleep(1500);
+        picture_with_games(w, "event-box-done");
+        box_clear("Mew is in your game");
+        require(log_has("event box: asked before the cable comes out in the middle of the trade"), "an unplug in the middle of the trade was not asked about");
+        require(!log_has("its cable is out"), "the cable came out in the middle of the trade");
+        require(text_of(paths.library()).find("gen1-mew-mario") == std::string::npos, "the save is marked before it is stored");
+        close_normally(w, 40);
+        require(text_of(paths.library()).find("gen1-mew-mario") != std::string::npos, "the stored save is not marked");
+        {
+            app::SaveLibrary reader(paths);
+            std::string err;
+            reader.load(&err);
+            const auto after = read_file(reader.canonical_path(m_red));
+            app::gen1::Info info;
+            require(app::gen1::parse(after, &info) && info.owned[150], "the stored save does not own No.151");
+        }
+        // Again, in the dark theme: the gift is had, the other one's file cannot be downloaded here.
+        w = start(L" --play pokered --mute --test-pads --then-open theme-ultraball,wait-8,event-gift-1,wait-3,gift-pick-0,gift-pick-1,gift-go,wait-30");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 1, 40);
+        wait_log("event gifts (--then-open): 2 on offer for pokered-1, row 1 picked", 40);
+        wait_log("gen1-surfing-pikachu-yoshira is not downloaded: a muted run", 30);
+        Sleep(1200);
+        require(capture(w, "event-list-had"), "cannot capture the list");
+        close_normally(w, 40);
+        no_locks_left();
+        require(read_file(o.save_a) == red_before && listing(o.runtime) == runtime_before && listing(o.roms) == roms_before,
+                "the start save, the runtime or the ROMs changed");
+        say("PASS window event-box: listed, restarted for the cable, traded, asked before an unplug, marked once stored, then greyed");
     }
 
     // Red and Blue as Super Game Boys on mGBA, the cable that starts them again on Gambatte (after
@@ -10139,7 +10252,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "setup-ra" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "script")
+        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "setup-ra" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "event-box" && o.what != "script")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -10163,6 +10276,7 @@ int window_main(int argc, char** argv) {
         else if (a == "--runtime-dir") o.runtime = argv[++i];
         else if (a == "--reference-app") o.reference_app = argv[++i];
         else if (a == "--roms") o.roms = argv[++i];
+        else if (a == "--gift") o.gift = argv[++i];
         else if (a == "--gen2-saves") o.gen2_saves = argv[++i];
         else if (a == "--gold") o.gold = argv[++i];
         else if (a == "--gen3-saves") o.gen3_saves = argv[++i];
@@ -10242,6 +10356,9 @@ int window_main(int argc, char** argv) {
                             "--mode shelf,bios,cable-off,red-live,colosseum-live,cpu runs only those");
     if (o.what == "copies" && (o.runtime.empty() || o.roms.empty()))
         return usage_window("copies needs --runtime-dir (an installed game runtime with the firewall rule) and --roms (holding the Trading Card Game)");
+    if (o.what == "event-box" && (o.save_a.empty() || o.runtime.empty() || o.roms.empty() || o.gift.empty()))
+        return usage_window("event-box needs --save-a (Red's save), --runtime-dir (an installed game runtime with the firewall rule), --roms "
+                            "and --gift (the first event gift's file, as downloaded)");
     if (o.what == "script" && !o.chain2.empty() && o.chain.empty())
         return usage_window("script: --chain2 gives the steps of the later starts; it needs --chain for the first");
     if (o.what == "script" && !o.script.empty() && (!o.chain2.empty() || o.runs != 1 || !o.shots.empty()))

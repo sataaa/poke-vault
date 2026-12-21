@@ -415,6 +415,7 @@ void HostApp::draw_stage_legend(const std::vector<RectF>& shells, const std::vec
     for (const RectF& s : shells) avoid.push_back(stage_rect(s));
     for (const RectF& s : screens) avoid.push_back(stage_rect(s));
     if (m_hint_drawn.w > 0) avoid.push_back(stage_rect(m_hint_drawn));
+    for (const GiftBox& b : m_gift_boxes) avoid.push_back(stage_rect(b.rect)); // where the last frame drew them
     avoid.push_back(stage_keep_clear());
     avoid.push_back(bc_keep_clear());
     // One line across the band; where the handhelds leave only the room beside them, the pairs

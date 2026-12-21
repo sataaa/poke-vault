@@ -23,6 +23,8 @@
 #include "../app/BadgeCase.hpp"
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
+#include "../app/EventBox.hpp"
+#include "../app/EventGifts.hpp"
 #include "../app/SaveSummaries.hpp"
 #include "../app/SavesPage.hpp"
 #include "../app/SettingsPages.hpp"
@@ -124,7 +126,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy, GbaRestart };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy, GbaRestart, EventGift, GiftStop };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -210,7 +212,7 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy, ControlsCard, FastForward };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy, ControlsCard, FastForward, EventGift };
     struct MenuEntry {
         MenuItem kind;
         int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
@@ -642,6 +644,76 @@ private:
     uint64_t m_copy_rev = 0;                      // ... the save library's revision its rows were read at
     bool m_copy_connect = false;                  // ... its switch: start connected to the first copy by the cable
     int m_copy_test = 0;                          // --then-open copy-start / copy-start-connected: 1 / 2 on its next frame
+    // Event gifts (HostGifts.cpp): the list for a running game, the download of the one picked, and the
+    // box at the other end of its cable that trades it.
+    struct GiftAsk {
+        uint64 game = 0; // the handheld's serial
+        std::vector<app::events::EventGift> rows;
+        int row = -1;          // the one picked, -1: the save has them all
+        bool fetching = false; // its download runs
+        String error;          // why the last one failed
+    };
+    struct GiftFetch {
+        app::events::EventGift gift;
+        std::vector<uint8_t> bytes;
+        bool ok = false, offline = false;
+        std::string detail;
+    };
+    struct GiftPending { // its game starts again on Gambatte first
+        uint64 game = 0;
+        app::events::EventGift gift;
+        app::events::Gen1Gift mon;
+        double since = 0;
+    };
+    struct GiftBox {
+        uint64 id = 0, game = 0, cable = 0; // the relay's device, the handheld's serial, the cable between them
+        app::events::EventGift gift;
+        std::shared_ptr<app::events::EventBox> box;
+        std::string save;    // the save the game runs on
+        bool device = true;  // still at the relay
+        bool told = false;   // the gift was given, and the player told
+        bool caption = true; // room for the line under it
+        RectF rect{0, 0, 0, 0};
+        uint64 bytes = 0;    // the light has blinked for
+        double lamp_on = 0, lamp_off = 0; // UI clock: lit until, dark until
+        std::optional<app::events::BoxStage> stage_logged;
+    };
+    struct GiftStop {
+        uint64 cable = 0, game = 0;
+        bool turn_off = false;
+    };
+    std::vector<app::events::EventGift> m_gifts; // games.json's list
+    GiftAsk m_gift_ask;
+    std::future<GiftFetch> m_gift_fetch;
+    std::shared_ptr<std::atomic<bool>> m_gift_cancel; // of the download under way
+    std::pair<std::string, bool> m_gift_ready;        // whether a gift's file is here (looked at once)
+    std::optional<GiftPending> m_gift_pending;
+    std::vector<GiftBox> m_gift_boxes;
+    uint64 m_next_box_id = 1ull << 41; // never a handheld's serial
+    GiftStop m_gift_stop;
+    bool m_gift_stop_pass = false;
+    int m_gift_test_row = -1;     // --then-open gift-pick-R
+    bool m_gift_test_go = false;  // --then-open gift-go
+    bool gifts_offered(const Handheld& h) const;
+    std::filesystem::path gift_file(const app::events::EventGift& gift) const;
+    bool gift_ready(const app::events::EventGift& gift);
+    void open_event_gifts(const Handheld& h, const char* how);
+    void draw_event_gift_modal(double scale);
+    void fetch_gift();
+    void connect_gift();
+    void plug_gift(const GiftPending& p);
+    void take_given(GiftBox& b);
+    void settle_gifts(const Handheld& h, const app::SessionOutcome& out); // its session has ended
+    void update_gifts();
+    GiftBox* gift_box(uint64 id);
+    void layout_gift_boxes(const std::vector<RectF>& shells);
+    void draw_gift_boxes();
+    RectF gift_box_body(const GiftBox& b) const;
+    // Before the cable comes out, or the game turns off, in the middle of the trade (true: asked).
+    bool ask_gift_stop(uint64 cable, uint64 game, bool turn_off);
+    void draw_gift_stop_modal(double scale);
+    // Species `n`'s picture from the player's own games in `area` (a ball when there is none).
+    void draw_species_picture(int n, const RectF& area) const;
     // How cart `index` starts: alone, for the cable, or with its part in a Game Boy Advance link
     // (the same arguments as start_session), or with `request` given as it is. The dialog that asks
     // first and the start resolve it alike; `save` gives what the saves say for its warning.
@@ -940,6 +1012,7 @@ private:
         uint64 partner = 0;   // the focused game it starts beside
         std::vector<String> lines;
         std::vector<std::string> saves;
+        bool gift = false;    // or open_event_gifts for `a`
     };
     CatchAsk m_catch_ask;
     // The Pokémon Box warning: the game and the save it starts with once the player goes ahead.

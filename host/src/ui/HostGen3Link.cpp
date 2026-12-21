@@ -685,7 +685,7 @@ void HostApp::draw_catch_warn_modal(double scale) {
     };
     const uint64 focused = m_focus >= 0 && m_focus < (int)m_hh.size() ? m_hh[m_focus]->serial : 0;
     const bool still = q.start.held() ? (q.partner == focused && (!q.partner || running(q.partner)))
-                                      : (running(q.a) && running(q.b));
+                                      : (running(q.a) && (q.gift || running(q.b)));
     if (!still) {
         PV_LOG("catch warning: the games changed meanwhile, nothing is linked");
         show_toast(tr(Str::CableFailed));
@@ -696,6 +696,7 @@ void HostApp::draw_catch_warn_modal(double scale) {
     if (q.start.held() && (start = held_game_now(q.start, "catch warning")) < 0) return;
     m_catch_pass = true;
     if (start >= 0) start_connected(start);
+    else if (q.gift) open_event_gifts(*handheld_by_serial(q.a), "the catch warning's yes");
     else connect_cable(q.a, q.b);
     m_catch_pass = false;
 }

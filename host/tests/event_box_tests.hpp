@@ -209,10 +209,29 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
     pv::app::SaveLibrary again(paths);
     again.load(&err);
     EB_CHECK(again.record("pokered") && again.record("pokered")->gifts == std::vector<std::string>({"a-1", "b-2"}));
+    // A gift taken in a session: the save has it at once, and the mark once it is stored. A working copy
+    // set aside instead brings the mark back with it.
+    EB_CHECK(!again.has_gift("pokered", "c-3") && again.has_gift("pokered", "a-1"));
+    again.expect_gift("pokered", "c-3");
+    EB_CHECK(again.has_gift("pokered", "c-3") && again.record("pokered")->gifts.size() == 2);
+    const fs::path working = dir / "working.sav";
+    std::ofstream(working, std::ios::binary) << std::string(0x8000, 'y');
+    const fs::path aside = again.quarantine("pokered", "pokered-0", working, &err);
+    again.settle_gifts("pokered", false);
+    EB_CHECK(!aside.empty() && !again.has_gift("pokered", "c-3"));
+    {
+        std::ifstream info((fs::is_directory(aside) ? aside : aside.parent_path()) / "INFO.txt");
+        const std::string text((std::istreambuf_iterator<char>(info)), std::istreambuf_iterator<char>());
+        EB_CHECK(text.find("gifts=a-1,b-2,c-3\n") != std::string::npos);
+    }
+    again.expect_gift("pokered", "d-4");
+    again.settle_gifts("pokered", true);
+    again.settle_gifts("pokered", true);
+    EB_CHECK(again.record("pokered")->gifts == std::vector<std::string>({"a-1", "b-2", "d-4"}));
     const fs::path backup = dir / "old.sav";
     std::ofstream(backup, std::ios::binary) << std::string(0x8000, 'x');
     std::string id;
-    EB_CHECK(again.restore_deleted("pokered", backup, &id, &err) == pv::app::SaveEdit::Ok && again.record(id) && again.record(id)->gifts.size() == 2);
+    EB_CHECK(again.restore_deleted("pokered", backup, &id, &err) == pv::app::SaveEdit::Ok && again.record(id) && again.record(id)->gifts.size() == 3);
 #undef EB_CHECK
 }
 

@@ -198,6 +198,13 @@ public:
     bool mark_linked(const std::string& save_id, std::string* err);
     // Records that an event gift was traded into the save (see SaveRecord::gifts). Never taken back.
     bool mark_gift(const std::string& save_id, const std::string& gift_id, std::string* err);
+    // A gift the running game has taken: its save gets the mark once it is stored (settle_gifts). Until
+    // then has_gift says so, and a working copy that is set aside instead keeps the mark with it.
+    void expect_gift(const std::string& save_id, const std::string& gift_id);
+    // The session has ended: `stored`, its save (with the gift in it) is the library's now, and is marked.
+    void settle_gifts(const std::string& save_id, bool stored);
+    // The save has the gift, or the game running on it does.
+    bool has_gift(const std::string& save_id, const std::string& gift_id) const;
     // Puts `save_id` in the game's cartridge. Moves no files.
     SaveEdit swap(const std::string& game_id, const std::string& save_id);
     // Deletes a save that is in no cartridge and not in use. Its bytes become
@@ -328,6 +335,7 @@ private:
                                std::string* err);
 
     DataPaths m_paths;
+    std::map<std::string, std::vector<std::string>> m_expected_gifts; // by save: taken in the session that runs on it
     mutable std::mutex m_mutex;
     std::vector<std::string> m_installed; // game ids
     std::string m_rom_folder;              // the scanned ROMs folder

@@ -652,6 +652,25 @@ StageRect card_beside(const StageRect& body, double w, double h, const StageRect
     return {};
 }
 
+StageRect free_spot(double w, double h, const StageRect& page, const StageRect& near_to, const std::vector<StageRect>& avoid) {
+    constexpr double kStep = 8;
+    const double mx = near_to.x + near_to.w / 2, my = near_to.y + near_to.h / 2;
+    StageRect best{};
+    double least = -1;
+    for (double y = page.y; y + h <= page.y + page.h; y += kStep)
+        for (double x = page.x; x + w <= page.x + page.w; x += kStep) {
+            const double far = std::hypot(x + w / 2 - mx, y + h / 2 - my);
+            if (least >= 0 && far >= least) continue;
+            if (std::any_of(avoid.begin(), avoid.end(), [&](const StageRect& o) {
+                    return o.w > 0 && o.h > 0 && x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h;
+                }))
+                continue;
+            best = {x, y, w, h};
+            least = far;
+        }
+    return best;
+}
+
 PortPads stadium_ports(int runtime_slot) {
     PortPads out{-1, -1, -1, -1};
     if (runtime_slot >= 0) out[0] = pad_key(ControllerKind::XInput, runtime_slot);

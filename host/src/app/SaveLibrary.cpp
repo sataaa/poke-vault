@@ -701,8 +701,10 @@ fs::path SaveLibrary::quarantine_locked(const std::string& save_id, const std::s
     // A save played linked or given an event gift stays marked, even if its record is gone by the time the copy comes back.
     if (auto it = m_saves.find(save_id); it != m_saves.end()) {
         if (it->second.linked) note += "linked=1\n";
+        std::vector<std::string> all = it->second.gifts;
+        if (auto e = m_expected_gifts.find(save_id); e != m_expected_gifts.end()) all.insert(all.end(), e->second.begin(), e->second.end());
         std::string gifts;
-        for (const std::string& g : it->second.gifts) gifts += (gifts.empty() ? "" : ",") + g;
+        for (const std::string& g : all) gifts += (gifts.empty() ? "" : ",") + g;
         if (!gifts.empty()) note += "gifts=" + gifts + "\n";
     }
     if (!platform::write_text_atomic(dir / "INFO.txt", note, err)) return {};
@@ -1416,6 +1418,36 @@ bool SaveLibrary::mark_gift(const std::string& save_id, const std::string& gift_
     touch();
     PV_LOG("save '%s' has the event gift %s", save_id.c_str(), gift_id.c_str());
     return true;
+}
+
+void SaveLibrary::expect_gift(const std::string& save_id, const std::string& gift_id) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<std::string>& gifts = m_expected_gifts[save_id];
+    if (std::find(gifts.begin(), gifts.end(), gift_id) == gifts.end()) gifts.push_back(gift_id);
+}
+
+void SaveLibrary::settle_gifts(const std::string& save_id, bool stored) {
+    std::vector<std::string> gifts;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_expected_gifts.find(save_id);
+        if (it == m_expected_gifts.end()) return;
+        gifts = std::move(it->second);
+        m_expected_gifts.erase(it);
+    }
+    for (const std::string& g : gifts) {
+        std::string err;
+        if (!stored) PV_LOG("save '%s' was not stored: the event gift %s can be traded to it again", save_id.c_str(), g.c_str());
+        else if (!mark_gift(save_id, g, &err)) PV_LOG("save '%s' could not be marked with the event gift %s: %s", save_id.c_str(), g.c_str(), err.c_str());
+    }
+}
+
+bool SaveLibrary::has_gift(const std::string& save_id, const std::string& gift_id) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto in = [&](const std::vector<std::string>& gifts) { return std::find(gifts.begin(), gifts.end(), gift_id) != gifts.end(); };
+    if (const auto it = m_saves.find(save_id); it != m_saves.end() && in(it->second.gifts)) return true;
+    const auto e = m_expected_gifts.find(save_id);
+    return e != m_expected_gifts.end() && in(e->second);
 }
 
 // ---------------------------------------------------------------------------

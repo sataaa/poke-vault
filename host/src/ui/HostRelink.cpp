@@ -176,6 +176,7 @@ bool HostApp::relaunch(Handheld& h) {
     PV_LOG("restart: %s turned off in %.1f s (save stored: %s); starting again on %s%s", old.c_str(),
            Scene::Time() - h.restart_t, out->committed ? "yes" : "nothing to store", chosen.core.c_str(),
            chosen.super_game_boy ? " as a Super Game Boy" : "");
+    settle_gifts(h, *out);
     take_session_unlocks(h);     // the last ones the old session wrote, before it goes
     h.session = std::move(next); // the old one's worker has ended
     h.session->start();
