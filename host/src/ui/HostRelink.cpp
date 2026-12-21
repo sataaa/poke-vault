@@ -112,6 +112,9 @@ bool HostApp::relaunch(Handheld& h) {
         PV_LOG("restart: %s is not started again: it did not turn off cleanly", old.c_str());
         // On its way to the link: no link (nothing starts on gpSP after a failed store); the other
         // game comes back on mGBA, and the player is told which save was not stored.
+        for (GiftBox& b : m_gift_boxes)
+            if (b.cart && b.device && b.game == h.serial)
+                end_cart(b, "a save could not be stored", format_str(tr(Str::Gen3SaveNotStored), {handheld_name(h.serial)}));
         if (h.restart == Handheld::Restart::ToLink)
             for (const Gen3Link& l : m_links)
                 if (l.host == h.serial || l.client == h.serial) {
@@ -158,6 +161,8 @@ bool HostApp::relaunch(Handheld& h) {
                     ls.port = host->session->netplay_port();
             link = ls;
         }
+        if (const GiftBox* b = cart_box(h.serial); b && b->cart->ready())
+            link = LinkStart{app::NetplayRole::Client, b->cart->port(), true};
         // The save's linked mark goes on once it runs on gpSP (update_gen3_links).
         if (!link || (link->role == app::NetplayRole::Client && link->port == 0)) {
             PV_LOG("restart: %s starts again on mGBA: its link is gone", old.c_str());

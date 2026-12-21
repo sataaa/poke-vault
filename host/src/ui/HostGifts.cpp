@@ -3,10 +3,15 @@
 // it; the dialog lists the gifts, says what the trade costs and downloads the one picked; the box
 // then stands beside its game with the Pokémon's picture and a light that blinks with the bytes
 // that cross. A gift is marked on its save once the save with it is stored: one of each per save.
+//
+// FireRed and LeafGreen get theirs from an event cartridge in the player's ROMs folder
+// (app/DistributionCart), by the game's own Mystery Gift: the game starts again on the link core,
+// the cartridge stands beside it as the box does, and the gift counts once the stored save has its card.
 #include <algorithm>
 #include <optional>
 #include <utility>
 
+#include "../app/Gen3Save.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Http.hpp"
 #include "../platform/Log.hpp"
@@ -50,7 +55,31 @@ Str stage_text(ev::BoxStage s) {
 
 bool HostApp::gifts_offered(const Handheld& h) const {
     if (h.game < 0 || h.game >= (int)m_games.size() || !h.session || !m_library) return false;
-    return !ev::gifts_for(m_gifts, m_games[h.game].game.id).empty() && app::can_take_cable(cable_side(h));
+    return !gifts_here(m_games[h.game].game.id).empty() && app::can_take_cable(cable_side(h));
+}
+
+std::optional<app::RomSource> HostApp::event_cart(const std::string& sha1) const {
+    if (m_rv.folder.empty() || m_rv.missing) return std::nullopt;
+    for (const app::NotGame& n : m_not_games)
+        if (n.rom_sha1 == sha1)
+            for (const app::RomEntry& e : m_rv.files)
+                if (e.not_game == "event" && e.not_game_label == n.label)
+                    return app::RomSource{platform::path_from_utf8(m_rv.folder) / platform::path_from_utf8(e.path), e.inner, sha1};
+    return std::nullopt;
+}
+
+std::vector<ev::EventGift> HostApp::gifts_here(const std::string& game_id) const {
+    std::vector<ev::EventGift> out = ev::gifts_for(m_gifts, game_id);
+    std::erase_if(out, [&](const ev::EventGift& g) { return !g.cart.empty() && !event_cart(g.cart); });
+    return out;
+}
+
+app::gen3::MysteryGift HostApp::stored_mystery_gift(const std::string& save_id) const {
+    std::vector<uint8_t> flash, footer;
+    bool ok = false;
+    const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(save_id), &ok);
+    if (!ok || !app::gen3::split(bytes, &flash, &footer)) return {};
+    return app::gen3::mystery_gift(flash);
 }
 
 std::filesystem::path HostApp::gift_file(const ev::EventGift& gift) const {
@@ -73,8 +102,13 @@ void HostApp::open_event_gifts(const Handheld& h, const char* how) {
     if (m_modal != Modal::None) return;
     GiftAsk q;
     q.game = h.serial;
-    q.rows = ev::gifts_for(m_gifts, m_games[h.game].game.id);
+    q.rows = gifts_here(m_games[h.game].game.id);
     const std::string save = h.session->save_id();
+    if (!q.rows.front().cart.empty()) {
+        mark_cart_gifts(h);
+        const app::gen3::MysteryGift m = stored_mystery_gift(save);
+        q.locked = m.there && !m.unlocked;
+    }
     q.row = -1;
     for (int i = 0; i < (int)q.rows.size() && q.row < 0; i++)
         if (!m_library->has_gift(save, q.rows[(size_t)i].id)) q.row = i;
@@ -106,9 +140,16 @@ void HostApp::draw_event_gift_modal(double scale) {
     const bool busy = q.fetching;
 
     // What the trade costs, then how it is done.
-    std::vector<DialogLine> lines{{tr(Str::GiftWarnLost), 22, t.ink, 0}, {tr(Str::GiftWarnOnce), 22, t.ink, 6}};
-    if (h->sgb) lines.push_back({format_str(tr(Str::GiftRestart), {handheld_name(h->serial)}), 22, t.ink, 6});
-    lines.push_back({tr(second_generation(q.rows.front()) ? Str::GiftHowUpstairs : Str::GiftHow), 20, t.ink_muted, 12});
+    std::vector<DialogLine> lines;
+    if (!q.rows.front().cart.empty()) {
+        if (q.locked) lines.push_back({tr(Str::GiftCartLocked), 22, t.danger, 0});
+        lines.push_back({format_str(tr(Str::GiftCartRestart), {handheld_name(h->serial)}), 22, t.ink, q.locked ? 6.0 : 0.0});
+        lines.push_back({tr(Str::GiftCartHow), 20, t.ink_muted, 12});
+    } else {
+        lines = {{tr(Str::GiftWarnLost), 22, t.ink, 0}, {tr(Str::GiftWarnOnce), 22, t.ink, 6}};
+        if (h->sgb) lines.push_back({format_str(tr(Str::GiftRestart), {handheld_name(h->serial)}), 22, t.ink, 6});
+        lines.push_back({tr(second_generation(q.rows.front()) ? Str::GiftHowUpstairs : Str::GiftHow), 20, t.ink_muted, 12});
+    }
     if (!q.error.isEmpty()) lines.push_back({q.error, 20, t.danger, 12});
     const double W = page_w(), H = page_h();
     const double row_h = px(92), gap = px(8), width = px(920);
@@ -122,7 +163,7 @@ void HostApp::draw_event_gift_modal(double scale) {
     log_dialog_lines("event gifts", lines, card);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const RectF body = card_with_header(card, tr(Str::GiftKicker), format_str(tr(Str::GiftTitle), {handheld_name(h->serial)}), game_color(id));
+    const RectF body = card_with_header(card, tr(Str::GiftKicker), format_str(tr(q.rows.front().cart.empty() ? Str::GiftTitle : Str::GiftTitleCart), {handheld_name(h->serial)}), game_color(id));
 
     // Focus: 0..n-1 the rows, then Cancel and the action.
     const uint32 pad = dialog_input();
@@ -171,7 +212,7 @@ void HostApp::draw_event_gift_modal(double scale) {
             draw_species_picture(g.species, RectF{rr.x + px(58), rr.y + px(10), px(72), px(72)});
             const double tx = rr.x + px(150);
             const RectF name = text_fit(u8(g.name), 24, 17, Vec2{tx, rr.y + px(32)}, rr.w * 0.45, t.ink);
-            text_fit(format_str(tr(Str::GiftRowMeta), {u8(g.trainer), u8(g.event)}), 18, 14, Vec2{tx, rr.y + px(63)},
+            text_fit(g.cart.empty() ? format_str(tr(Str::GiftRowMeta), {u8(g.trainer), u8(g.event)}) : format_str(tr(Str::GiftRowCart), {u8(g.event)}), 18, 14, Vec2{tx, rr.y + px(63)},
                      rr.x + rr.w - px(24) - tx, t.ink_muted);
             if (got)
                 status_pill(Vec2{name.x + name.w + px(14), name.center().y}, false, Tone::Ok, PillIcon::None, tr(Str::GiftHave),
@@ -199,7 +240,7 @@ void HostApp::draw_event_gift_modal(double scale) {
 
     const bool can_go = q.row >= 0 && !had(q.row) && !busy;
     const String cancel_l = tr(Str::Cancel);
-    const String go_l = tr(busy ? Str::GiftDownloading : can_go && gift_ready(q.rows[(size_t)q.row]) ? Str::GiftConnect : Str::GiftDownload);
+    const String go_l = tr(busy ? Str::GiftDownloading : !q.rows.front().cart.empty() || (can_go && gift_ready(q.rows[(size_t)q.row])) ? Str::GiftConnect : Str::GiftDownload);
     const double cw = std::max(pill_width(cancel_l, 24, 40), px(160)), gw = std::max(pill_width(tr(Str::GiftDownload), 24, 40), px(200));
     const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
     const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
@@ -223,11 +264,13 @@ void HostApp::draw_event_gift_modal(double scale) {
         return;
     }
     q.error.clear();
+    if (!q.rows[(size_t)q.row].cart.empty()) return connect_cart(q.rows[(size_t)q.row]);
     if (gift_ready(q.rows[(size_t)q.row])) return connect_gift();
     fetch_gift();
 }
 
 bool HostApp::gift_ready(const ev::EventGift& gift) {
+    if (!gift.cart.empty()) return true; // nothing to download
     if (m_gift_ready.first == gift.id) return m_gift_ready.second;
     bool ok = false;
     const std::vector<uint8_t> bytes = platform::read_bytes(gift_file(gift), &ok);
@@ -326,7 +369,7 @@ void HostApp::plug_gift(const GiftPending& p) {
 
 // The game has saved after the trade: its save has the gift once it is stored (settle_gifts).
 void HostApp::take_given(GiftBox& b) {
-    if (b.told || !b.box->given()) return;
+    if (b.told || !b.box || !b.box->given()) return;
     b.told = true;
     if (m_library) m_library->expect_gift(b.save, b.gift.id);
     PV_LOG("event box %llu: %s is in the game, and the game has saved", (unsigned long long)b.id, b.gift.id.c_str());
@@ -339,6 +382,148 @@ void HostApp::settle_gifts(const Handheld& h, const app::SessionOutcome& out) {
         if (b.game == h.serial) take_given(b);
     // Half stored: the save finishes storing at the next start, with the gift in it.
     if (m_library && h.session) m_library->settle_gifts(h.session->save_id(), out.committed || out.store_waiting);
+    if (h.link_core && out.committed && mark_cart_gifts(h)) g_ui.play(Sfx::Seat);
+}
+
+// An event cartridge's gift is in the save once its Wonder Card is, or once the delivery man gave it.
+bool HostApp::mark_cart_gifts(const Handheld& h) {
+    if (!m_library || !h.session) return false;
+    const std::string save = h.session->save_id();
+    bool marked = false;
+    for (const ev::EventGift& g : ev::gifts_for(m_gifts, h.session->game_id())) {
+        if (g.cart.empty() || m_library->has_gift(save, g.id)) continue;
+        const app::gen3::MysteryGift m = stored_mystery_gift(save);
+        if (m.card != app::gen3::kAuroraTicketCard && !m.aurora_ticket) continue;
+        std::string err;
+        if (!m_library->mark_gift(save, g.id, &err)) {
+            PV_LOG("event gifts: %s is in save %s, but could not be marked: %s", g.id.c_str(), save.c_str(), err.c_str());
+            continue;
+        }
+        PV_LOG("event gifts: %s is in save %s", g.id.c_str(), save.c_str());
+        if (!m.aurora_ticket) show_toast(format_str(tr(Str::GiftCartDone), {u8(g.name), handheld_name(h.serial)}));
+        marked = true;
+    }
+    return marked;
+}
+
+// ---------------------------------------------------------------------------
+// an event cartridge
+// ---------------------------------------------------------------------------
+
+const HostApp::GiftBox* HostApp::cart_box(uint64 game) const {
+    for (const GiftBox& b : m_gift_boxes)
+        if (b.cart && b.device && b.game == game) return &b;
+    return nullptr;
+}
+
+// The yes: the cartridge starts unseen, and the game turns off (saved and stored) to start again
+// on the link core once the cartridge listens (gen3_link_waits).
+void HostApp::connect_cart(const ev::EventGift& gift) {
+    m_modal = Modal::None;
+    Handheld* h = handheld_by_serial(m_gift_ask.game);
+    const std::optional<app::RomSource> rom = event_cart(gift.cart);
+    app::DistributionCartSettings s;
+    if (h && rom && m_runtime && gifts_offered(*h)) {
+        const auto& pins = m_runtime->pins();
+        s.source = *rom;
+        s.install = m_runtime->paths().install;
+        s.exe = s.install / platform::path_from_utf8(pins.executable);
+        for (const auto& [core, rel] : pins.cores)
+            if (core == app::kLinkCore) s.core = s.install / platform::path_from_utf8(rel);
+        s.owner = s3d::Platform::Windows::Window::GetHWND();
+    }
+    if (s.core.empty() || !restart_handheld(*h, Handheld::Restart::ToLink)) {
+        PV_LOG("event gifts: %s's cartridge is not connected: its game or its file cannot be used now", gift.id.c_str());
+        show_toast(tr(Str::CableFailed));
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    GiftBox b;
+    b.id = m_next_box_id++;
+    b.game = h->serial;
+    b.cable = m_next_link_id++;
+    b.gift = gift;
+    b.save = h->session->save_id();
+    b.since = Scene::Time();
+    // Its folder is new each time; what a crash left goes when no cartridge runs.
+    const std::filesystem::path all = m_paths.root / "event-cart";
+    std::error_code ec;
+    if (m_carts_ending.empty() && std::none_of(m_gift_boxes.begin(), m_gift_boxes.end(), [](const GiftBox& o) { return !!o.cart; }))
+        std::filesystem::remove_all(all, ec);
+    s.dir = all / std::to_string(b.id);
+    b.cart = std::make_shared<app::DistributionCart>(std::move(s));
+    PV_LOG("event box %llu: %s's cartridge starts for save %s", (unsigned long long)b.id, gift.id.c_str(), b.save.c_str());
+    m_gift_boxes.push_back(std::move(b));
+}
+
+// Each frame: the same steps as a link between two games, with the cartridge as the host.
+void HostApp::update_cart(GiftBox& b) {
+    if (!b.device) return;
+    Handheld* h = handheld_by_serial(b.game);
+    app::LinkSideView host, game;
+    host.gone = b.cart->ended();
+    host.on_link = b.cart->running();
+    host.state = b.cart->state();
+    game.gone = !h || h->off_t >= 0 || !h->session ||
+                (h->restart != Handheld::Restart::None ? h->off_wanted : h->session->finished() || h->session->turn_off_requested());
+    if (!game.gone) {
+        game.on_link = h->restart == Handheld::Restart::None && h->link_core && h->session->phase() == app::SessionPhase::Running;
+        game.missed = h->restart == Handheld::Restart::None && !h->restarting && !h->link_core;
+        game.state = h->link_core ? h->session->netplay_state() : app::NetplayState::Waiting;
+    }
+    if (game.on_link && !b.marked) {
+        std::string err;
+        if (!m_library->mark_linked(b.save, &err)) return end_cart(b, ("the save could not be marked as linked: " + err).c_str(), format_str(tr(Str::GiftCartFailed), {handheld_name(b.game)}));
+        b.marked = true;
+    }
+    if (b.run_t < 0 && app::link_wait_starts(host.on_link, game.on_link, true)) b.run_t = Scene::Time();
+    app::LinkView link;
+    link.joined = b.joined;
+    link.talking = b.talking;
+    link.since_yes = Scene::Time() - b.since;
+    link.since_host_run = b.run_t >= 0 ? Scene::Time() - b.run_t : -1;
+    switch (app::gen3_link_step(link, host, game)) {
+    case app::LinkStep::Keep: break;
+    case app::LinkStep::Join: {
+        b.joined = true;
+        DrawnCable c;
+        c.id = b.cable;
+        c.a = b.game;
+        c.b = b.id;
+        c.names = format_str(tr(Str::CablePair), {handheld_name(b.game), u8(b.gift.name)});
+        m_cables.push_back(std::move(c));
+        PV_LOG("event box %llu: the game and the cartridge run on gpsp (%.1f s after the yes)", (unsigned long long)b.id, link.since_yes);
+        break;
+    }
+    case app::LinkStep::Talk:
+        b.talking = true;
+        PV_LOG("event box %llu: the game and the cartridge are linked", (unsigned long long)b.id);
+        break;
+    case app::LinkStep::PartnerLeft:
+        end_cart(b, game.gone ? "its game is gone" : "the cartridge ended", game.gone ? String() : format_str(tr(Str::GiftCartLost), {handheld_name(b.game)}));
+        break;
+    case app::LinkStep::Failed: end_cart(b, "the link was not made", format_str(tr(Str::GiftCartFailed), {handheld_name(b.game)})); break;
+    case app::LinkStep::Lost: end_cart(b, "RetroArch says the link is gone", format_str(tr(Str::GiftCartLost), {handheld_name(b.game)})); break;
+    }
+}
+
+// The cartridge ends, and its game starts again on mGBA.
+void HostApp::end_cart(GiftBox& b, const char* why, const String& toast) {
+    if (!b.device) return;
+    b.device = false;
+    PV_LOG("event box %llu ends: %s", (unsigned long long)b.id, why);
+    b.cart->stop();
+    m_carts_ending.push_back(b.cart);
+    return_from_link(b.game);
+    for (DrawnCable& c : m_cables)
+        if (c.id == b.cable && c.out_t < 0) {
+            c.out_t = 0; // the cable springs back now, with this toast and not the usual one
+            if (m_cable_menu == c.id) m_cable_menu = 0;
+            g_ui.play(Sfx::Seat);
+        }
+    if (toast.isEmpty()) return;
+    show_toast(toast);
+    if (!b.joined) g_ui.play(Sfx::Error);
 }
 
 void HostApp::update_gifts() {
@@ -386,12 +571,15 @@ void HostApp::update_gifts() {
             plug_gift(p);
         }
     }
+    std::erase_if(m_carts_ending, [](const auto& c) { return c->ended(); });
+    for (GiftBox& b : m_gift_boxes)
+        if (b.cart) update_cart(b);
     // The boxes: gone with their cable, once it has sprung back.
     if (m_gift_boxes.empty()) return;
     const std::vector<app::Cable> live = all_cables();
     for (GiftBox& b : m_gift_boxes) {
         take_given(b);
-        if (b.device && std::none_of(live.begin(), live.end(), [&](const app::Cable& c) { return c.id == b.cable; })) {
+        if (b.device && !b.cart && std::none_of(live.begin(), live.end(), [&](const app::Cable& c) { return c.id == b.cable; })) {
             m_relay.remove_device(b.id);
             b.device = false;
             PV_LOG("event box %llu: its cable is out (%s)", (unsigned long long)b.id, b.told ? "the gift was given" : "nothing was given");
@@ -451,7 +639,7 @@ void HostApp::draw_gift_boxes() {
         if (cable->out_t >= 0) k = g_ui.animations ? 1.0 - clamp01(cable->out_t / 0.25) : 0.0;
         if (k <= 0) continue;
         const ScopedColorMul2D fade{ColorF{1, k}};
-        const ev::BoxStage stage = b.box->stage();
+        const ev::BoxStage stage = b.box ? b.box->stage() : b.talking ? ev::BoxStage::Connected : ev::BoxStage::Waiting;
         // The body: a small grey machine, the Pokémon in its window, its light and its trainer's name below.
         const RectF body = gift_box_body(b);
         const double r = body.w * 0.09;
@@ -466,7 +654,8 @@ void HostApp::draw_gift_boxes() {
         draw_species_picture(b.gift.species, RectF{Arg::center = window.center(), side, side});
         const double sy = body.y + body.h - strip * 0.52;
         // The light: dark while nothing crosses, amber blinks with the bytes, green once the gift is given.
-        const uint64 bytes = b.box->bytes();
+        // An event cartridge does not say what it sends: its light blinks slowly while the two are linked.
+        const uint64 bytes = b.box ? b.box->bytes() : b.talking ? (uint64)(g_ui.clock / 0.6) : 0;
         if (bytes != b.bytes && g_ui.clock >= b.lamp_off) {
             b.bytes = bytes;
             b.lamp_on = g_ui.clock + kLampOn;
@@ -480,8 +669,8 @@ void HostApp::draw_gift_boxes() {
         lamp.draw(lit ? glow : ColorF{0.13, 0.12, 0.14}); // dark glass in every theme
         lamp.drawFrame(std::max(1.0, px(1)), t.shell_edge);
         const double nx = lamp.x + lamp.r + px(9);
-        text_fit(u8(b.gift.trainer), 16, 14, Vec2{nx, sy}, body.x + body.w - inset - nx, ColorF{0.96});
-        const String said = format_str(tr(stage_text(stage)), {u8(b.gift.name)});
+        text_fit(u8(b.box ? b.gift.trainer : b.gift.name), 16, 14, Vec2{nx, sy}, body.x + body.w - inset - nx, ColorF{0.96});
+        const String said = b.box ? format_str(tr(stage_text(stage)), {u8(b.gift.name)}) : tr(b.talking ? Str::GiftCartWaiting : Str::GiftCartStarting);
         if (b.caption)
             text_box(said, 16, RectF{b.rect.x, body.y + body.h + px(8), b.rect.w, b.rect.y + b.rect.h - body.y - body.h - px(8)}, t.ink, true);
         // Its cable's menu, as a click on the cable.
@@ -516,16 +705,16 @@ RectF HostApp::gift_box_body(const GiftBox& b) const {
 bool HostApp::ask_gift_stop(uint64 cable, uint64 game, bool turn_off) {
     if (std::exchange(m_gift_stop_pass, false) || m_modal != Modal::None) return false;
     const auto b = std::find_if(m_gift_boxes.begin(), m_gift_boxes.end(),
-                                [&](const GiftBox& g) { return (g.cable == cable || g.game == game) && g.device && g.box->agreed(); });
+                                [&](const GiftBox& g) { return (g.cable == cable || g.game == game) && g.device && (g.agreed() || (g.cart && !turn_off)); });
     if (b == m_gift_boxes.end()) return false;
-    m_gift_stop = {b->cable, b->game, turn_off};
+    m_gift_stop = {b->cable, b->game, turn_off, !!b->cart};
     close_handheld_menu();
     m_cable_menu = 0;
     m_modal = Modal::GiftStop;
     m_modal_t = 0;
     m_modal_focus = app::nav::footer_first_focus(true); // Keep trading
     g_ui.play(Sfx::Prompt);
-    PV_LOG("event box: asked before the %s in the middle of the trade", turn_off ? "game turns off" : "cable comes out");
+    PV_LOG("event box: asked before the %s", b->cart ? "cartridge is taken away" : turn_off ? "game turns off in the middle of the trade" : "cable comes out in the middle of the trade");
     return true;
 }
 
@@ -534,24 +723,33 @@ void HostApp::draw_gift_stop_modal(double scale) {
     for (const GiftBox& g : m_gift_boxes)
         if (g.cable == m_gift_stop.cable) b = &g;
     Handheld* h = handheld_by_serial(m_gift_stop.game);
-    if (!b || !h || !b->device || !b->box->agreed()) { // the trade is over meanwhile: nothing to ask
+    const bool cart = m_gift_stop.cart;
+    if (!b || !h || !b->device || (!cart && !b->agreed())) { // the trade is over meanwhile: nothing to ask
         m_modal = Modal::None;
         return;
     }
     const Theme& t = T();
-    const std::vector<DialogLine> lines{{format_str(tr(Str::GiftStopLead), {handheld_name(h->serial)}), 26, t.ink, 0}};
+    const std::vector<DialogLine> lines{{format_str(tr(cart ? Str::GiftCartStopLead : Str::GiftStopLead), {handheld_name(h->serial)}), 26, t.ink, 0}};
     const RectF card = dialog_card(920, lines, page_w(), page_h());
     log_dialog_lines("trade under way", lines, card);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const RectF body = card_with_header(card, tr(Str::GiftKicker), tr(Str::GiftStopTitle), t.accent);
+    const RectF body = card_with_header(card, tr(Str::GiftKicker), tr(cart ? Str::GiftCartStopTitle : Str::GiftStopTitle), t.accent);
     draw_dialog_lines(lines, body.x + px(40), body.y + px(26), body.w - px(80), card.y + card.h - px(28 + 68 + 32));
     using A = app::nav::FooterAnswer;
-    const A answer = dialog_footer(card, {tr(Str::GiftStopKeep), tr(m_gift_stop.turn_off ? Str::GiftStopTurnOff : Str::GiftStopUnplug), ButtonKind::DangerFilled});
+    A answer = dialog_footer(card, {tr(cart ? Str::GiftCartStopKeep : Str::GiftStopKeep),
+                                           tr(cart ? Str::GiftCartStopGo : m_gift_stop.turn_off ? Str::GiftStopTurnOff : Str::GiftStopUnplug),
+                                           cart ? ButtonKind::Primary : ButtonKind::DangerFilled});
+    if (std::exchange(m_gift_test_go, false)) answer = A::Confirm; // a check's press
     if (answer == A::Pending) return;
     m_modal = Modal::None;
-    PV_LOG("event box: %s", answer == A::Confirm ? "stopped in the middle of the trade" : "the trade goes on");
+    PV_LOG("event box: %s", answer != A::Confirm ? "it goes on" : cart ? "the cartridge is taken away" : "stopped in the middle of the trade");
     if (answer != A::Confirm) return;
+    if (cart) {
+        for (GiftBox& g : m_gift_boxes)
+            if (g.cable == m_gift_stop.cable) end_cart(g, "taken away by the player", String());
+        return;
+    }
     if (m_gift_stop.turn_off) {
         request_turn_off(*h);
     } else {

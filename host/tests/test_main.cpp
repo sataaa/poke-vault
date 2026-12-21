@@ -6379,6 +6379,7 @@ int main(int argc, char** argv) {
         {"legend_rows_and_lights", controls_tests::test_legend_rows_and_lights},
         {"legend_band", controls_tests::test_legend_band},
         {"gen3_saves", gen3_tests::test_gen3_saves},
+        {"mystery_gift", gen3_tests::test_mystery_gift},
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},
         {"gen3_interrupted_store", gen3_tests::test_gen3_interrupted_store},

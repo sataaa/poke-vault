@@ -43,6 +43,8 @@ bool HostApp::have_link_core() const {
 
 bool HostApp::gen3_link_waits(const Handheld& h) const {
     if (h.restart != Handheld::Restart::ToLink) return false;
+    // An event cartridge hosts: the game starts once it listens (or without it when it could not).
+    if (const GiftBox* b = cart_box(h.serial)) return !b->cart->ended() && !b->cart->ready();
     for (const Gen3Link& l : m_links) {
         if (l.client != h.serial) continue;
         // The client starts once its host runs on gpSP and listens.
@@ -101,6 +103,7 @@ app::Gen3Side HostApp::gen3_side(uint64 serial) const {
     g.live = c.live;
     bool in_link = false;
     for (const Gen3Link& l : m_links) in_link = in_link || l.host == serial || l.client == serial;
+    in_link = in_link || cart_box(serial);
     g.has_cable = c.has_cable || h->link_core || in_link;
     g.commands = c.cable_possible;
     return g;
@@ -226,6 +229,23 @@ void HostApp::ask_gen3_unplug(uint64 link) {
     PV_LOG("unplug dialog: link %llu, both games would start again on mgba (Keep linked focused)", (unsigned long long)link);
 }
 
+void HostApp::return_from_link(uint64 serial) {
+    const bool closing = m_closing || m_modal == Modal::ConfirmClose;
+    Handheld* h = handheld_by_serial(serial);
+    if (!h) return;
+    if (h->restart == Handheld::Restart::ToLink) {
+        h->restart = Handheld::Restart::FromLink; // turning off already: it comes back on mGBA
+        PV_LOG("restart: %s starts again on mGBA instead", h->session ? h->session->instance_id().c_str() : "?");
+        return;
+    }
+    const bool turning_off = h->session && h->session->turn_off_requested();
+    if (app::partner_returns(h->live(), h->link_core, turning_off, closing) && !restart_handheld(*h, Handheld::Restart::FromLink)) {
+        // Not now (it is still starting, say): tried again every frame until it goes or returns.
+        PV_LOG("restart: %s cannot start again on mGBA yet; tried again", h->session->instance_id().c_str());
+        m_link_returns.push_back(h->serial);
+    }
+}
+
 // The link is over: every game of it still on gpSP starts again on mGBA (none while the app
 // closes), a game still on its way to gpSP comes back on mGBA instead, and the cable springs back.
 void HostApp::end_gen3_link(uint64 link, const char* why, const String& toast) {
@@ -234,22 +254,7 @@ void HostApp::end_gen3_link(uint64 link, const char* why, const String& toast) {
     const Gen3Link l = *it;
     m_links.erase(it);
     PV_LOG("link %llu ends: %s", (unsigned long long)l.id, why);
-    const bool closing = m_closing || m_modal == Modal::ConfirmClose;
-    for (uint64 s : {l.host, l.client}) {
-        Handheld* h = handheld_by_serial(s);
-        if (!h) continue;
-        if (h->restart == Handheld::Restart::ToLink) {
-            h->restart = Handheld::Restart::FromLink; // turning off already: it comes back on mGBA
-            PV_LOG("restart: %s starts again on mGBA instead", h->session ? h->session->instance_id().c_str() : "?");
-            continue;
-        }
-        const bool turning_off = h->session && h->session->turn_off_requested();
-        if (app::partner_returns(h->live(), h->link_core, turning_off, closing) && !restart_handheld(*h, Handheld::Restart::FromLink)) {
-            // Not now (it is still starting, say): tried again every frame until it goes or returns.
-            PV_LOG("restart: %s cannot start again on mGBA yet; tried again", h->session->instance_id().c_str());
-            m_link_returns.push_back(h->serial);
-        }
-    }
+    for (uint64 s : {l.host, l.client}) return_from_link(s);
     if (m_modal == Modal::Gen3Unplug && m_unplug_ask == l.id) m_modal = Modal::None;
     String names;
     for (DrawnCable& c : m_cables)

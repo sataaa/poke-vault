@@ -3976,6 +3976,14 @@
         "path": "Released/Gen 2/Classic/ENG/Pokémon Center New York/Eggs/Not Hatched/GSC - PCNYa 0612 Spikes Delibird Egg (ENG).pk2",
         "size": 73,
         "sha256": "553a131a24f7a07dde35d1056b7818335bdd2f9d3f6e45f277b3ae41a276aced"
+      },
+      {
+        "id": "gen3-aurora-ticket",
+        "species": 386,
+        "name": "Aurora Ticket",
+        "event": "Opens the way to Deoxys",
+        "games": ["pokefirered", "pokeleafgreen"],
+        "cart": "d744e9edf0753ff23be162a6724d577b32fb54e1"
       }
     ]
   }

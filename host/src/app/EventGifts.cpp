@@ -39,17 +39,21 @@ std::vector<EventGift> parse_event_gifts(const std::string& text) {
             if (game.is_string()) g.games.push_back(game.as_string());
         const auto& base = e["base"].items();
         for (size_t i = 0; i < g.base.size() && base.size() == g.base.size(); i++) g.base[i] = (int)base[i].as_number(0);
+        g.cart = e["cart"].as_string("");
+        for (char& c : g.cart) c = (char)std::tolower((unsigned char)c);
         const std::string path = e["path"].as_string("");
-        g.url = source + url_path(path);
+        if (g.cart.empty()) g.url = source + url_path(path);
         g.sha256 = e["sha256"].as_string("");
         for (char& c : g.sha256) c = (char)std::tolower((unsigned char)c);
         const double size = e["size"].as_number(0);
         const bool id_ok = !g.id.empty() && std::all_of(g.id.begin(), g.id.end(), [](unsigned char c) {
             return std::islower(c) || std::isdigit(c) || c == '-';
         });
-        if (!id_ok || g.species < 1 || g.name.empty() || g.trainer.empty() || g.event.empty() || g.games.empty() || path.empty() ||
-            g.sha256.size() != 64 || size < 1 || size > 4096)
-            continue;
+        if (!id_ok || g.species < 1 || g.name.empty() || g.event.empty() || g.games.empty()) continue;
+        const bool from_file = !g.trainer.empty() && !path.empty() && g.sha256.size() == 64 && size >= 1 && size <= 4096;
+        const bool from_cart = g.cart.size() == 40 && g.cart.find_first_not_of("0123456789abcdef") == std::string::npos &&
+                               path.empty() && g.sha256.empty();
+        if (g.cart.empty() ? !from_file : !from_cart) continue;
         if (std::any_of(out.begin(), out.end(), [&](const EventGift& o) { return o.id == g.id; })) continue;
         g.size = (uint64_t)size;
         out.push_back(std::move(g));
@@ -65,7 +69,7 @@ std::vector<EventGift> gifts_for(const std::vector<EventGift>& all, const std::s
 }
 
 bool gift_file_ok(const EventGift& gift, const std::vector<uint8_t>& bytes) {
-    return bytes.size() == gift.size && platform::sha256_hex(bytes.data(), bytes.size()) == gift.sha256;
+    return gift.cart.empty() && bytes.size() == gift.size && platform::sha256_hex(bytes.data(), bytes.size()) == gift.sha256;
 }
 
 } // namespace pv::app::events

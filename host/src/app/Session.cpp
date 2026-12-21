@@ -650,6 +650,7 @@ void Session::runtime_worker() {
     cfg.super_game_boy = m_settings.super_game_boy;
     cfg.sgb_border = m_settings.sgb_border;
     cfg.ds_side = m_settings.ds_side;
+    cfg.wireless = m_settings.wireless;
     PV_LOG("[%s] core %s%s%s", instance.c_str(), g.game.core.c_str(),
            !cfg.super_game_boy ? "" : cfg.sgb_border ? " (Super Game Boy)" : " (Super Game Boy, border hidden)",
            !ds_session(cfg) ? "" : cfg.ds_side ? " (DS screens side by side)" : " (DS screens stacked)");

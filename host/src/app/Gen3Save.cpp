@@ -28,6 +28,7 @@ struct Slot {
     const uint8_t* trainer = nullptr; // sector 0 of the newest whole copy
     Layout layout = Layout::None;
     uint32_t counter = 0;
+    const uint8_t* sectors[kSlotSectors] = {};
 };
 
 // Copy `slot` (0 or 1) as `l`'s: whole when its 14 sectors carry the signature, ids 0-13 each
@@ -45,6 +46,7 @@ bool whole_copy(const std::vector<uint8_t>& flash, int slot, Layout l, Slot* out
         by_id[id] = s;
     }
     *out = {by_id[0], l, counter};
+    std::copy(std::begin(by_id), std::end(by_id), out->sectors);
     return true;
 }
 
@@ -160,6 +162,26 @@ int national_dex(const std::vector<uint8_t>& flash) {
     constexpr size_t kNationalAt = 0x1A;
     constexpr uint8_t kNational = 0xDA;
     return c.trainer[kNationalAt] == kNational ? 1 : 0;
+}
+
+MysteryGift mystery_gift(const std::vector<uint8_t>& flash) {
+    MysteryGift g;
+    const Slot c = newest_copy(flash);
+    const bool emerald = c.layout == Layout::Emerald;
+    if (!c.trainer || (!emerald && c.layout != Layout::FireRedLeafGreen)) return g;
+    // The game's second block lies in sectors 1 to 4, 0xF80 bytes in each.
+    constexpr size_t kPart = 0xF80;
+    auto at = [&](size_t offset) { return c.sectors[1 + offset / kPart][offset % kPart]; };
+    const size_t flags = emerald ? 0x1270 : 0xEE0;
+    auto flag = [&](size_t n) { return (at(flags + n / 8) >> (n % 8) & 1) != 0; };
+    // The Wonder Card follows the Wonder News (4 + 444 bytes) and its own checksum, 0 without a card.
+    const size_t sum = (emerald ? 0x322C : 0x3120) + 448;
+    auto word = [&](size_t offset) { return (uint32_t)(at(offset) | at(offset + 1) << 8); };
+    g.there = true;
+    g.unlocked = flag(emerald ? 0x8DB : 0x839);
+    if (word(sum) != 0 || word(sum + 2) != 0) g.card = (int)word(sum + 4);
+    g.aurora_ticket = flag(emerald ? 0x13A : 0x2A7);
+    return g;
 }
 
 bool never_saved(const std::vector<uint8_t>& flash) {

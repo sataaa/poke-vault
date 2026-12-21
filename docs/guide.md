@@ -154,6 +154,17 @@ Nintendo gave some Pokémon away only at events: you brought your Game Boy, and 
 - **Unplugging.** In the middle of the trade, Poke Vault asks before the cable comes out or the game is turned off.
 - **Achievements stay on**, in hardcore too: the Pokémon arrives by a normal trade. Blue is the exception: owning any Pokémon that Blue can't give you itself, such as Mew, locks almost every achievement of that save for good. A signed-in player is told first.
 
+#### The Aurora Ticket
+
+FireRed and LeafGreen have a Mystery Gift, and Nintendo's event cartridges sent to it over the Wireless Adapter. If your own dump of the Aurora Ticket cartridge (USA) is in the ROMs folder, those games have **Get an event gift** in their handheld's menu. The ticket opens the way to Birth Island and Deoxys. Emerald has a Mystery Gift too, but this cartridge refuses it.
+
+- **Before.** The title menu must have **MYSTERY GIFT**. If it doesn't, fill in the questionnaire at a Poké Mart's counter with LINK TOGETHER WITH ALL, then save the game.
+- **Connecting.** The game starts again to receive the ticket, so save first. The cartridge runs unseen beside it, exactly as dumped; nothing is downloaded, and your save file is never edited.
+- **Receiving.** On the title menu choose **MYSTERY GIFT**, **WONDER CARDS**, then **WIRELESS COMMUNICATION**, and follow the game. It saves the card by itself.
+- **Afterwards.** Click the cable to take the cartridge away: the game starts again as before. The delivery man upstairs in any Pokémon Center hands you the ticket; if you saved upstairs, go down and up again first, as he comes only when you enter the floor.
+- **Achievements are off while the cartridge is connected**, as for any Game Boy Advance link, and back on when the game starts again without it.
+- **Once per save**, like the event Pokémon. It counts once the stored save has the card.
+
 ## Data folder
 
 Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
@@ -165,6 +176,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. If only the clock has moved on, the newest backup is updated instead. The last 10 per save are kept.
 - `sessions\` holds the working copy a running game writes to: the 32 KiB cartridge RAM (`saves\<content>.srm`) and, for Gold, Silver and Crystal, the `.rtc` clock file beside it. It is committed to `saves\` after the game confirms its save, and when you turn the game off. Gambatte's `.rtc` holds only the time at which the clock read zero. When a game starts, the save's clock block becomes that time: the block's clock moved on by the time since the block was written, or not moved on if the block's clock is halted. A block with the day carry gets 512 more days, so the game sees the carry. Gambatte then moves its clock on by 511 days, not 512, and keeps the carry only while the game runs. So the game sees the carry and one day more than a cartridge would show, and the block stored after that session is one day later without the carry. The game asks for the clock to be set again either way. At the end the block is rebuilt from that time and the current time: days past 511 wrap and set the carry, the halt bit is clear. A save with no block gets no `.rtc`, and the game's clock starts at zero. The cartridge RAM is copied byte for byte both ways. A Game Boy Advance game's working copy is the 128 KiB flash alone. The clock Ruby, Sapphire and Emerald read is the computer's clock: mGBA in RetroArch neither reads nor writes a clock file, so changing the computer's time changes the game's, and the stored footer only records when the save was last stored. At the end the flash is stored byte for byte with a footer of that moment; a session that changed nothing, or a game that never saved (the flash still erased), stores nothing. A copy of any other size, an erased flash over an existing save, or one with no whole copy of the game's save (every sector, one save counter, every checksum) is never stored: it is set aside and the save kept. A footer that cannot be read is treated as no footer.
 - `event-gifts\` holds the event Pokémon files you downloaded, 69 or 73 bytes each.
+- `event-cart\` is the working folder of an event cartridge while it is connected. It is emptied afterwards.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
 - `logs\host.log` is the log.
 - `themes\` holds your own themes, one folder each (see [Making a theme](#making-a-theme)).

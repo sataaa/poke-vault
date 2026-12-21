@@ -252,6 +252,11 @@ inline void test_gen3_link_config() {
     // gpSP's options: the cable mode, its own BIOS; none of mGBA's.
     const app::Settings o = app::core_option_settings(s);
     CHECK(value(o, "gpsp_serial") == "mul_poke" && value(o, "gpsp_bios") == "builtin");
+    {
+        app::RetroArchSession w = s; // with an event cartridge: the Wireless Adapter
+        w.wireless = true;
+        CHECK(value(app::core_option_settings(w), "gpsp_serial") == "rfu");
+    }
     CHECK(value(o, "gpsp_boot_mode") == "game" && value(o, "gpsp_rtc") == "auto");
     CHECK(value(o, "mgba_use_bios") == "<none>" && value(o, "gambatte_gb_link_mode") == "<none>");
     // The same account on mGBA is written (the guard is the core's, not the game's).
