@@ -908,16 +908,29 @@ void HostApp::run_then_open(bool setup) {
         const int n = std::atoi(tab.c_str() + 12) - 1;
         if (n >= 0 && n < (int)m_hh.size()) open_second_copy(*m_hh[n], "--then-open");
         else PV_LOG("--then-open %s: no such handheld", tab.c_str());
-    } else if (test && tab == "wait-gift-trade") {
-        // The rest of the list waits until an event box's trade is agreed: looked at every half second, for 240 s.
+    } else if (test && tab == "steps-from-file") {
+        // A check that decides its next steps by what it sees: more.steps in the data folder holds them, as the
+        // list of --then-open; looked for every quarter second until one says "end".
+        const std::filesystem::path more = m_paths.root / "more.steps";
+        std::string next = platform::read_text(more);
+        while (!next.empty() && (unsigned char)next.back() <= ' ') next.pop_back();
+        std::error_code gone;
+        if (!next.empty()) std::filesystem::remove(more, gone);
+        if (next != "end") {
+            m_opts.then_open = (next.empty() ? "" : next + ",") + tab;
+            m_opts.then_open_at = g_ui.clock + 0.25;
+        }
+    } else if (test && (tab == "wait-gift-trade" || tab == "wait-gift-run" || tab == "wait-gift-given")) {
+        // The rest of the list waits until an event box's trade is agreed, a DS game runs with its Wi-Fi on, or
+        // it has its gift: looked at every half second, for 240 s.
         if (tab != m_shelf_wait_token) m_shelf_wait_token = tab, m_shelf_wait_tries = 0;
-        const bool agreed = std::any_of(m_gift_boxes.begin(), m_gift_boxes.end(), [](const GiftBox& b) { return b.agreed(); });
+        const bool agreed = std::any_of(m_gift_boxes.begin(), m_gift_boxes.end(), [&](const GiftBox& b) { return tab == "wait-gift-trade" ? b.agreed() : tab == "wait-gift-run" ? b.joined : b.told; });
         if (!agreed && ++m_shelf_wait_tries < 480) {
             m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
             m_opts.then_open_at = g_ui.clock + 0.5;
         } else {
             m_shelf_wait_token.clear();
-            PV_LOG("--then-open wait-gift-trade: %s", agreed ? "agreed" : "never agreed");
+            PV_LOG("--then-open %s: %s", tab.c_str(), agreed ? "agreed" : "never agreed");
         }
     } else if (test && tab.rfind("event-gift-", 0) == 0) {
         // Handheld N's (1-based) event Pokémon, as its menu item does.

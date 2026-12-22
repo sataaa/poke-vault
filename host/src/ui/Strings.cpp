@@ -979,6 +979,30 @@ constexpr const char32_t* kEnglish[] = {
     U"{0} starts again without it, with achievements as before. Anything you haven't saved in the game is lost.", // GiftCartStopLead
     U"Keep it in", // GiftCartStopKeep
     U"Take it away", // GiftCartStopGo
+    U"{0} · over Wi-Fi", // GiftRowWifi
+    U"{0} starts again with its Wi-Fi on. Anything you haven't saved in the game is lost.", // GiftWifiRestart
+    U"Then, on the game's menu: MYSTERY GIFT, RECEIVE GIFT, GET VIA NINTENDO WFC. The deliveryman in any Pokémon Center hands it to you.", // GiftWifiHow
+    U"Then, on the game's menu: MYSTERY GIFT, RECEIVE GIFT, GET VIA NINTENDO WFC. The deliveryman in any Poké Mart hands it to you.", // GiftWifiHow4
+    U"The save has no MYSTERY GIFT yet. First, in Jubilife City's TV station, tell the man on the third floor EVERYONE HAPPY WI-FI CONNECTION, then save the game.", // GiftWifiLocked
+    U"First, a certificate from a Wii", // GiftWifiNeeds
+    U"Nintendo's Wi-Fi closed in 2014, so Poke Vault answers the game in its place, on this PC only. The game asks for proof: the certificate \"Wii NWC Prod 1\", which every Wii carries.", // GiftWifiWhy
+    U"Poke Vault can't include it. Search online for how to dump \"Wii NWC Prod 1\" from your Wii, then choose its two files here: the certificate and its private key. They're needed once, and the key isn't kept.", // GiftWifiFiles
+    U"Choose the files…", // GiftWifiChoose
+    U"Certificate and key", // GiftWifiFilter
+    U"The certificate works. The wheel is ready.", // GiftWifiReady
+    U"No certificate was found in those files.", // GiftWifiNoCertificate
+    U"That's another certificate. The games trust \"Wii NWC Prod 1\".", // GiftWifiOther
+    U"Only the certificate was found. Choose its private key with it, both at once.", // GiftWifiNoKey
+    U"The private key has a password. Remove the password first, then choose it again.", // GiftWifiKeyLocked
+    U"That private key doesn't belong to this certificate.", // GiftWifiKeyOther
+    U"Windows couldn't prepare the certificate. Try again.", // GiftWifiKeysFailed
+    U"Another program is using a connection the gift needs ({0}). Close it and try again.", // GiftWifiPort
+    U"Another game is waiting for its gift. One at a time.", // GiftWifiBusy
+    U"Open MYSTERY GIFT in the game", // GiftWifiWaiting
+    U"Connected", // GiftWifiTalking
+    U"Receive it in the game", // GiftWifiFound
+    U"{1} found its gift: {0}. Receive it in the game.", // GiftWifiDone
+    U"Take the gift box away", // GiftWifiAway
     U"Event gifts", // GiftKicker
     U"Event Pokémon for {0}", // GiftTitle
     U"From {0} · {1}", // GiftRowMeta: the trainer it comes from, the event
@@ -1049,6 +1073,7 @@ static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchTradeLocks
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
 static_assert(names_one(Str::GiftRowCart) && names_one(Str::GiftCartRestart) && names_two(Str::GiftCartDone) && names_one(Str::GiftCartLost) && names_one(Str::GiftCartFailed) && names_one(Str::GiftTitleCart) &&
                   names_one(Str::GiftCartStopLead), "event cartridge names");
+static_assert(names_one(Str::GiftRowWifi) && names_one(Str::GiftWifiRestart) && names_one(Str::GiftWifiPort) && names_two(Str::GiftWifiDone), "Wi-Fi gift names");
 static_assert(names_two(Str::CatchFirst) && names_two(Str::GiftLocksSome) && names_two(Str::GiftLocksSomeSignedIn) && names_one(Str::GiftLocksSpinSome), "locked achievement names");
 static_assert(names_two(Str::GiftLocksSpin) && names_two(Str::GiftLocksSpinSignedIn) && names_two(Str::GiftLocks) && names_two(Str::GiftLocksSignedIn), "achievement lock names");
 static_assert(names_one(Str::GiftWheelWon) && names_two(Str::GiftWheelElsewhere) && names_two(Str::GiftWheelCount), "event wheel names");

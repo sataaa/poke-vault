@@ -1,6 +1,7 @@
 #include "Session.hpp"
 
 #include "Achievements.hpp"
+#include "DsGiftServer.hpp"
 
 #include "CableRelay.hpp"
 #include "../platform/Sha256.hpp"
@@ -726,10 +727,24 @@ void Session::runtime_worker() {
     cfg.super_game_boy = m_settings.super_game_boy;
     cfg.sgb_border = m_settings.sgb_border;
     cfg.ds_side = m_settings.ds_side;
+    cfg.ds_wifi = m_settings.ds_wifi;
     cfg.wireless = m_settings.wireless;
     PV_LOG("[%s] core %s%s%s", instance.c_str(), g.game.core.c_str(),
            !cfg.super_game_boy ? "" : cfg.sgb_border ? " (Super Game Boy)" : " (Super Game Boy, border hidden)",
            !ds_session(cfg) ? "" : cfg.ds_side ? " (DS screens side by side)" : " (DS screens stacked)");
+    if (ds_session(cfg) && cfg.ds_wifi) {
+        const std::vector<uint8_t> wifi = wfc::wifi_settings();
+        const fs::path dir = session_system_dir(session_dir) / "melonDS DS";
+        std::error_code wec;
+        fs::create_directories(dir, wec);
+        std::string werr;
+        if (!platform::write_file_atomic(dir / "wfcsettings.bin", wifi.data(), wifi.size(), &werr)) {
+            // Without it the DS would look for the real service: its Wi-Fi stays off.
+            PV_LOG("[%s] DS Wi-Fi settings not written: %s", instance.c_str(), werr.c_str());
+            return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, werr);
+        }
+        PV_LOG("[%s] DS Wi-Fi: to the gift service on this PC", instance.c_str());
+    }
     if (ds_session(cfg)) {
         // The player's own DS BIOS and firmware, into the system folder melonDS DS reads them from.
         const DsSystemFiles& own = m_settings.ds_files;

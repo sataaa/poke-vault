@@ -519,7 +519,10 @@ Settings core_option_settings(const RetroArchSession& s) {
             {"melonds_console_mode", "ds"},
             {"melonds_sysfile_mode", s.ds_own_system ? "native" : "builtin"},
             {"melonds_boot_mode", "direct"},
-            {"melonds_network_mode", "disabled"},
+            // With a gift waiting, the DS's Wi-Fi goes to this PC alone: the name server is the one in
+            // wfcsettings.bin (any value the core does not list would send it to a server on the internet).
+            {"melonds_network_mode", s.ds_wifi ? "indirect" : "disabled"},
+            {"melonds_firmware_wfc_dns", "default"},
             // Slot 2 has no "empty" value ("none" came back as the default): auto, the core's
             // default, picks by the game.
             {"melonds_slot2_device", "auto"},

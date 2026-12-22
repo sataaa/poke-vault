@@ -2745,6 +2745,7 @@ static void test_json() {
 #include "event_box_tests.hpp"
 #include "gift_wheel_tests.hpp"
 #include "play_charms_tests.hpp"
+#include "ds_gift_server_tests.hpp"
 #include "achievements_tests.hpp"
 #include "achievement_progress_tests.hpp"
 #include "badge_case_tests.hpp"
@@ -6384,6 +6385,7 @@ int main(int argc, char** argv) {
         {"mystery_gift", gen3_tests::test_mystery_gift},
         {"gift_wheel", gift_wheel_tests::test_gift_wheel},
         {"play_charms", play_charms_tests::test_play_charms},
+        {"ds_gift_server", ds_gift_server_tests::test_ds_gift_server},
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},
         {"gen3_interrupted_store", gen3_tests::test_gen3_interrupted_store},

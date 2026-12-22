@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "../app/Gen3Save.hpp"
+#include "../app/Gen45Save.hpp"
 #include "../platform/Fs.hpp"
 #include "../platform/Http.hpp"
 #include "../platform/Log.hpp"
@@ -57,7 +58,10 @@ Str stage_text(ev::BoxStage s) {
 
 bool HostApp::gifts_offered(const Handheld& h) const {
     if (h.game < 0 || h.game >= (int)m_games.size() || !h.session || !m_library) return false;
-    return !gifts_here(m_games[h.game].game.id).empty() && app::can_take_cable(cable_side(h));
+    if (gifts_here(m_games[h.game].game.id).empty()) return false;
+    if (m_games[h.game].game.ds()) // over Wi-Fi: no cable, but no gift under way either
+        return h.live() && h.restart == Handheld::Restart::None && !h.session->turn_off_requested() && !wifi_box(h.serial);
+    return app::can_take_cable(cable_side(h));
 }
 
 std::optional<app::RomSource> HostApp::event_cart(const std::string& sha1) const {
@@ -85,7 +89,7 @@ app::gen3::MysteryGift HostApp::stored_mystery_gift(const std::string& save_id) 
 }
 
 std::filesystem::path HostApp::gift_file(const ev::EventGift& gift) const {
-    return m_paths.root / "event-gifts" / platform::path_from_utf8(gift.id + (second_generation(gift) ? ".pk2" : ".pk1"));
+    return m_paths.root / "event-gifts" / platform::path_from_utf8(gift.id + (gift.wifi() ? (gift.size == app::wfc::kGen4CardSize ? ".wc4" : ".wc5full") : second_generation(gift) ? ".pk2" : ".pk1"));
 }
 
 void HostApp::open_event_gifts(const Handheld& h, const char* how) {
@@ -104,6 +108,9 @@ void HostApp::open_event_gifts(const Handheld& h, const char* how) {
     if (!q.rows.front().cart.empty()) {
         const app::gen3::MysteryGift m = stored_mystery_gift(save);
         q.locked = m.there && !m.unlocked;
+    } else if (q.rows.front().wifi()) {
+        const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(save));
+        q.locked = !app::gen45::mystery_gift_open(bytes, app::gen45::read(bytes, nullptr));
     }
     q.last = app::wheel::load(wheel_file());
     const app::gen1::OwnedSet owned = owned_species(save);
@@ -265,7 +272,8 @@ void HostApp::draw_event_gift_modal(double scale) {
     const bool spinning = q.spin_t >= 0, busy = q.fetching || spinning, won = q.row >= 0;
     int have = 0;
     for (int i = 0; i < n; i++) have += had(i);
-    const bool can_spin = !won && !spinning && q.elsewhere.empty() && have < n &&
+    const bool wifi = q.rows.front().wifi(), need_keys = wifi && !have_ds_keys();
+    const bool can_spin = !won && !spinning && !need_keys && q.elsewhere.empty() && have < n &&
                           app::wheel::new_day(q.last, platform::timestamp_human().substr(0, 10));
 
     // Where the wheel stands, then what collecting the prize costs and how it is done.
@@ -273,7 +281,11 @@ void HostApp::draw_event_gift_modal(double scale) {
     const bool locks = won && q.risky[(size_t)q.row], signed_in = catch_signed_in();
     const std::string comma = tr(Str::NamesComma).toUTF8(), and_word = tr(Str::NamesAnd).toUTF8();
     std::vector<DialogLine> lines;
-    if (won) {
+    if (need_keys) {
+        lines.push_back({tr(Str::GiftWifiNeeds), 28, t.ink, 0});
+        lines.push_back({tr(Str::GiftWifiWhy), 20, t.ink, 10});
+        lines.push_back({tr(Str::GiftWifiFiles), 20, t.ink, 10});
+    } else if (won) {
         const ev::EventGift& g = q.rows[(size_t)q.row];
         lines.push_back({format_str(tr(Str::GiftWheelWon), {u8(g.name)}), 28, t.ink, 0});
         if (locks) {
@@ -283,7 +295,11 @@ void HostApp::draw_event_gift_modal(double scale) {
             for (const std::string& title : titles) quoted.push_back("\"" + title + "\"");
             lines.push_back({format_str(tr(say), {u8(g.name), titles.empty() ? handheld_name(h->serial) : u8(app::join_names(quoted, comma, and_word))}), 20, t.danger, 8});
         }
-        if (cart) {
+        if (wifi) {
+            if (q.locked) lines.push_back({tr(Str::GiftWifiLocked), 20, t.danger, 8});
+            lines.push_back({format_str(tr(Str::GiftWifiRestart), {handheld_name(h->serial)}), 20, t.ink, 8});
+            lines.push_back({tr(g.size == app::wfc::kGen4CardSize ? Str::GiftWifiHow4 : Str::GiftWifiHow), 18, t.ink_muted, 8});
+        } else if (cart) {
             if (q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
             lines.push_back({format_str(tr(Str::GiftCartRestart), {handheld_name(h->serial)}), 20, t.ink, 8});
             lines.push_back({tr(Str::GiftCartHow), 18, t.ink_muted, 8});
@@ -299,8 +315,8 @@ void HostApp::draw_event_gift_modal(double scale) {
                                                  : tr(Str::GiftWheelSpent);
         lines.push_back({said, 24, t.ink, 0});
         if (can_spin || spinning) {
-            if (cart && q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
-            else if (!cart) lines.push_back({tr(Str::GiftWheelTrade), 20, t.ink_muted, 8});
+            if (q.locked) lines.push_back({tr(cart ? Str::GiftCartLocked : Str::GiftWifiLocked), 20, t.danger, 8});
+            else if (!cart && !wifi) lines.push_back({tr(Str::GiftWheelTrade), 20, t.ink_muted, 8});
             std::vector<std::string> some; // the prizes that lock single achievements
             for (int i = 0; i < n; i++) {
                 if (had(i) || !q.risky[(size_t)i]) continue;
@@ -318,7 +334,7 @@ void HostApp::draw_event_gift_modal(double scale) {
     const RectF card{W / 2 - width / 2, std::max(px(16), H / 2 - card_h / 2), width, card_h};
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const RectF body = card_with_header(card, tr(Str::GiftKicker), format_str(tr(cart ? Str::GiftTitleCart : Str::GiftTitle), {handheld_name(h->serial)}), game_color(id));
+    const RectF body = card_with_header(card, tr(Str::GiftKicker), format_str(tr(cart || wifi ? Str::GiftTitleCart : Str::GiftTitle), {handheld_name(h->serial)}), game_color(id));
     const double by = card.y + card.h - foot, radius = std::min(px(236), (by - body.y - px(70)) / 2);
     {
         std::optional<ScopedColorMul2D> dim;
@@ -363,17 +379,17 @@ void HostApp::draw_event_gift_modal(double scale) {
     }
     if (told >= 0) {
         const ev::EventGift& g = q.rows[(size_t)told];
-        String line = u8(g.name) + U" · " + (g.cart.empty() ? format_str(tr(Str::GiftRowMeta), {u8(g.trainer), u8(g.event)}) : format_str(tr(Str::GiftRowCart), {u8(g.event)}));
+        String line = u8(g.name) + U" · " + (g.wifi() ? format_str(tr(Str::GiftRowWifi), {u8(g.event)}) : g.cart.empty() ? format_str(tr(Str::GiftRowMeta), {u8(g.trainer), u8(g.event)}) : format_str(tr(Str::GiftRowCart), {u8(g.event)}));
         if (had(told)) line += U" · " + tr(Str::GiftHave);
         text_fit(line, 18, 13, Vec2{x, by - px(42)}, w, t.ink);
     }
 
-    const bool can_go = !busy && (won ? !had(q.row) : can_spin);
-    const bool action = won || can_spin || spinning; // nothing to do here today: Close alone
+    const bool can_go = need_keys || (!busy && (won ? !had(q.row) : can_spin));
+    const bool action = need_keys || won || can_spin || spinning; // nothing to do here today: Close alone
     const String cancel_l = tr(action ? Str::Cancel : Str::Close);
-    const String go_l = tr(q.fetching ? Str::GiftDownloading : spinning ? Str::GiftSpinning : !won ? Str::GiftSpin
+    const String go_l = tr(need_keys ? Str::GiftWifiChoose : q.fetching ? Str::GiftDownloading : spinning ? Str::GiftSpinning : !won ? Str::GiftSpin
                            : gift_ready(q.rows[(size_t)q.row]) ? Str::GiftConnect : Str::GiftDownload);
-    const double cw = std::max(pill_width(cancel_l, 24, 40), px(160)), gw = std::max(pill_width(tr(Str::GiftDownload), 24, 40), px(200));
+    const double cw = std::max(pill_width(cancel_l, 24, 40), px(160)), gw = std::max(pill_width(tr(need_keys ? Str::GiftWifiChoose : Str::GiftDownload), 24, 40), px(200));
     const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
     const RectF cr{action ? gr.x - px(16) - cw : card.x + card.w - px(40) - cw, by, cw, px(68)};
     if (!action && m_modal_focus == go_at) m_modal_focus = cancel_at;
@@ -398,6 +414,7 @@ void HostApp::draw_event_gift_modal(double scale) {
         g_ui.play(Sfx::Error);
         return;
     }
+    if (need_keys) return choose_ds_keys();
     if (!won) return spin_wheel();
     if (restart_pending()) {
         show_toast(tr(Str::RelinkBusy));
@@ -405,6 +422,7 @@ void HostApp::draw_event_gift_modal(double scale) {
         return;
     }
     q.error.clear();
+    if (q.rows[(size_t)q.row].wifi() && gift_ready(q.rows[(size_t)q.row])) return connect_wifi(q.rows[(size_t)q.row]);
     if (!q.rows[(size_t)q.row].cart.empty()) return connect_cart(q.rows[(size_t)q.row]);
     if (gift_ready(q.rows[(size_t)q.row])) return connect_gift();
     fetch_gift();
@@ -524,24 +542,35 @@ void HostApp::settle_gifts(const Handheld& h, const app::SessionOutcome& out) {
     // Half stored: the save finishes storing at the next start, with the gift in it.
     if (m_library && h.session) m_library->settle_gifts(h.session->save_id(), out.committed || out.store_waiting);
     if (h.link_core && out.committed && mark_cart_gifts(h)) g_ui.play(Sfx::Seat);
+    if (wifi_box(h.serial) && out.committed) mark_cart_gifts(h);
+    for (GiftBox& b : m_gift_boxes)
+        if (b.wifi && b.device && b.joined && b.game == h.serial) end_wifi(b, "its game ended");
 }
 
-// An event cartridge's gift is in the save once its Wonder Card is, or once the delivery man gave it.
+// An event cartridge's gift is in the save once its Wonder Card is, or once the delivery man gave it; a DS
+// game's once the save says it received the card.
 bool HostApp::mark_cart_gifts(const Handheld& h) {
     if (!m_library || !h.session) return false;
     const std::string save = h.session->save_id();
     bool marked = false;
     for (const ev::EventGift& g : ev::gifts_for(m_gifts, h.session->game_id())) {
-        if (g.cart.empty() || m_library->has_gift(save, g.id)) continue;
-        const app::gen3::MysteryGift m = stored_mystery_gift(save);
-        if (m.card != app::gen3::kAuroraTicketCard && !m.aurora_ticket) continue;
+        if ((g.cart.empty() && !g.wifi()) || m_library->has_gift(save, g.id)) continue;
+        app::gen3::MysteryGift m;
+        if (g.wifi()) {
+            const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(save));
+            const std::vector<int> cards = app::gen45::received_cards(bytes, app::gen45::read(bytes, nullptr));
+            if (std::find(cards.begin(), cards.end(), g.card) == cards.end()) continue;
+        } else {
+            m = stored_mystery_gift(save);
+            if (m.card != app::gen3::kAuroraTicketCard && !m.aurora_ticket) continue;
+        }
         std::string err;
         if (!m_library->mark_gift(save, g.id, &err)) {
             PV_LOG("event gifts: %s is in save %s, but could not be marked: %s", g.id.c_str(), save.c_str(), err.c_str());
             continue;
         }
         PV_LOG("event gifts: %s is in save %s", g.id.c_str(), save.c_str());
-        if (!m.aurora_ticket) show_toast(format_str(tr(Str::GiftCartDone), {u8(g.name), handheld_name(h.serial)}));
+        if (!g.wifi() && !m.aurora_ticket) show_toast(format_str(tr(Str::GiftCartDone), {u8(g.name), handheld_name(h.serial)}));
         marked = true;
     }
     return marked;
@@ -667,6 +696,138 @@ void HostApp::end_cart(GiftBox& b, const char* why, const String& toast) {
     if (!b.joined) g_ui.play(Sfx::Error);
 }
 
+// ---------------------------------------------------------------------------
+// a DS game's gift, over Wi-Fi from this PC
+// ---------------------------------------------------------------------------
+
+bool HostApp::have_ds_keys() {
+    if (!m_ds_keys) m_ds_keys = platform::load_ds_keys(ds_keys_file());
+    return m_ds_keys->ok();
+}
+
+const HostApp::GiftBox* HostApp::wifi_box(uint64 game) const {
+    for (const GiftBox& b : m_gift_boxes)
+        if (b.wifi && b.device && b.game == game) return &b;
+    return nullptr;
+}
+
+// The player's two files, picked together in any order (one file may hold both).
+void HostApp::choose_ds_keys() {
+    std::vector<std::filesystem::path> files;
+    std::filesystem::path test;
+    if (test_folder_answer("ds-keys", test)) { // a check's folder with both
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(test, ec)) files.push_back(e.path());
+    } else {
+        for (const FilePath& f : Dialog::OpenFiles({FileFilter{tr(Str::GiftWifiFilter), {U"crt", U"cer", U"der", U"pem", U"key"}}, FileFilter{tr(Str::SvAllFiles), {}}}))
+            files.push_back(platform::path_from_utf8(f.toUTF8()));
+    }
+    if (files.empty()) return;
+    using P = platform::DsKeysProblem;
+    P problem = P::NoCertificate;
+    platform::DsGiftKeys made;
+    std::string err;
+    std::vector<std::vector<uint8_t>> all;
+    for (const auto& f : files) {
+        std::error_code ec;
+        if (std::filesystem::file_size(f, ec) > 64 * 1024 || ec) continue;
+        all.push_back(platform::read_bytes(f));
+    }
+    // The furthest any pair gets is what the player hears about.
+    for (const auto& certificate : all)
+        for (const auto& key : all) {
+            if (problem == P::None) break;
+            const P p = platform::make_ds_keys(certificate, key, &made, &err);
+            if (p == P::None || (int)p > (int)problem) problem = p;
+        }
+    for (auto& b : all) std::fill(b.begin(), b.end(), (uint8_t)0);
+    GiftAsk& q = m_gift_ask;
+    if (problem == P::None && !platform::store_ds_keys(ds_keys_file(), made, &err)) problem = P::Failed;
+    PV_LOG("event gifts: the certificate for DS gifts: %s%s%s", problem == P::None ? "ready" : "not usable", err.empty() ? "" : ", ", err.c_str());
+    if (problem == P::None) {
+        m_ds_keys = std::move(made);
+        q.error.clear();
+        g_ui.play(Sfx::Chime);
+        show_toast(tr(Str::GiftWifiReady));
+        return;
+    }
+    q.error = tr(problem == P::WrongCertificate ? Str::GiftWifiOther : problem == P::NoKey ? Str::GiftWifiNoKey : problem == P::KeyLocked ? Str::GiftWifiKeyLocked
+                 : problem == P::KeyDoesNotFit ? Str::GiftWifiKeyOther : problem == P::Failed ? Str::GiftWifiKeysFailed : Str::GiftWifiNoCertificate);
+    g_ui.play(Sfx::Error);
+}
+
+// The yes: the service listens first, then the game turns off (saved and stored) and starts again with its
+// Wi-Fi on. Without the service it never does.
+void HostApp::connect_wifi(const ev::EventGift& gift) {
+    GiftAsk& q = m_gift_ask;
+    Handheld* h = handheld_by_serial(q.game);
+    auto fail = [&](const char* why, const String& say) {
+        PV_LOG("event gifts: %s is not offered over Wi-Fi: %s", gift.id.c_str(), why);
+        q.error = say;
+        g_ui.play(Sfx::Error);
+    };
+    if (!have_ds_keys()) return fail("no certificate", tr(Str::GiftWifiKeysFailed));
+    if (std::any_of(m_gift_boxes.begin(), m_gift_boxes.end(), [](const GiftBox& b) { return b.wifi && b.device; }))
+        return fail("another game waits for its gift", tr(Str::GiftWifiBusy));
+    const app::wfc::Offer offer{"gift.myg", app::wfc::served_gift(platform::read_bytes(gift_file(gift)))};
+    if (offer.file.empty() || app::wfc::served_card(offer.file) != gift.card) return fail("its file is not one", tr(Str::GiftBadFile));
+    if (!h || !gifts_offered(*h)) return fail("its game cannot start again now", tr(Str::RelinkBusy));
+    auto host = std::make_shared<platform::DsGiftHost>(*m_ds_keys, offer);
+    std::string err;
+    if (!host->start(&err)) return fail(err.c_str(), format_str(tr(Str::GiftWifiPort), {u8(err.substr(0, err.find(" is taken")))}));
+    if (!restart_handheld(*h, Handheld::Restart::ToWifi)) return fail("its game cannot start again now", tr(Str::RelinkBusy));
+    m_modal = Modal::None;
+    GiftBox b;
+    b.id = m_next_box_id++;
+    b.game = h->serial;
+    b.cable = m_next_link_id++;
+    b.gift = gift;
+    b.save = h->session->save_id();
+    b.since = Scene::Time();
+    b.wifi = std::move(host);
+    PV_LOG("event box %llu: %s over Wi-Fi for save %s", (unsigned long long)b.id, gift.id.c_str(), b.save.c_str());
+    m_gift_boxes.push_back(std::move(b));
+}
+
+void HostApp::update_wifi(GiftBox& b) {
+    if (!b.device) return;
+    const Handheld* h = handheld_by_serial(b.game);
+    const bool restarting = h && h->restart != Handheld::Restart::None;
+    if (!h || h->off_t >= 0 || !h->session || (restarting && h->off_wanted)) return end_wifi(b, "its game is gone");
+    if (!b.wifi->running()) return end_wifi(b, "the service ended");
+    if (!b.joined && !restarting && h->session->phase() == app::SessionPhase::Running) {
+        b.joined = true;
+        DrawnCable c;
+        c.id = b.cable;
+        c.a = b.game;
+        c.b = b.id;
+        c.names = format_str(tr(Str::CablePair), {handheld_name(b.game), u8(b.gift.name)});
+        m_cables.push_back(std::move(c));
+        PV_LOG("event box %llu: the game runs with its Wi-Fi on (%.1f s after the yes)", (unsigned long long)b.id, Scene::Time() - b.since);
+    }
+    using Stage = platform::DsGiftHost::Stage;
+    b.talking = b.wifi->stage() >= Stage::Connected;
+    if (b.wifi->stage() == Stage::Given && !b.told) {
+        b.told = true;
+        show_toast(format_str(tr(Str::GiftWifiDone), {u8(b.gift.name), handheld_name(b.game)}));
+        g_ui.play(Sfx::Seat);
+    }
+}
+
+// The service ends. The game runs on: its Wi-Fi only ever led to this PC, where nothing answers now.
+void HostApp::end_wifi(GiftBox& b, const char* why) {
+    if (!b.device) return;
+    b.device = false;
+    PV_LOG("event box %llu ends: %s", (unsigned long long)b.id, why);
+    b.wifi->stop();
+    for (DrawnCable& c : m_cables)
+        if (c.id == b.cable && c.out_t < 0) {
+            c.out_t = 0;
+            if (m_cable_menu == c.id) m_cable_menu = 0;
+            g_ui.play(Sfx::Seat);
+        }
+}
+
 void HostApp::update_gifts() {
     // The download: kept, and connected while its dialog still waits for it.
     if (m_gift_ask.fetching && m_modal != Modal::EventGift) {
@@ -686,7 +847,9 @@ void HostApp::update_gifts() {
             if (!kept) PV_LOG("event gifts: %s could not be kept: %s", f.gift.id.c_str(), err.c_str());
         }
         if (std::exchange(m_gift_ask.fetching, false)) {
-            if (kept) {
+            if (kept && f.gift.wifi()) {
+                connect_wifi(f.gift);
+            } else if (kept) {
                 connect_gift();
             } else {
                 m_gift_ask.error = tr(f.offline ? Str::GiftOffline : f.ok ? Str::GiftNotKept : Str::GiftBadFile);
@@ -715,12 +878,13 @@ void HostApp::update_gifts() {
     std::erase_if(m_carts_ending, [](const auto& c) { return c->ended(); });
     for (GiftBox& b : m_gift_boxes)
         if (b.cart) update_cart(b);
+        else if (b.wifi) update_wifi(b);
     // The boxes: gone with their cable, once it has sprung back.
     if (m_gift_boxes.empty()) return;
     const std::vector<app::Cable> live = all_cables();
     for (GiftBox& b : m_gift_boxes) {
         take_given(b);
-        if (b.device && !b.cart && std::none_of(live.begin(), live.end(), [&](const app::Cable& c) { return c.id == b.cable; })) {
+        if (b.device && !b.cart && !b.wifi && std::none_of(live.begin(), live.end(), [&](const app::Cable& c) { return c.id == b.cable; })) {
             m_relay.remove_device(b.id);
             b.device = false;
             PV_LOG("event box %llu: its cable is out (%s)", (unsigned long long)b.id, b.told ? "the gift was given" : "nothing was given");
@@ -780,7 +944,7 @@ void HostApp::draw_gift_boxes() {
         if (cable->out_t >= 0) k = g_ui.animations ? 1.0 - clamp01(cable->out_t / 0.25) : 0.0;
         if (k <= 0) continue;
         const ScopedColorMul2D fade{ColorF{1, k}};
-        const ev::BoxStage stage = b.box ? b.box->stage() : b.talking ? ev::BoxStage::Connected : ev::BoxStage::Waiting;
+        const ev::BoxStage stage = b.box ? b.box->stage() : b.wifi && b.told ? ev::BoxStage::Done : b.talking ? ev::BoxStage::Connected : ev::BoxStage::Waiting;
         // The body: a small grey machine, the Pokémon in its window, its light and its trainer's name below.
         const RectF body = gift_box_body(b);
         const double r = body.w * 0.09;
@@ -796,7 +960,7 @@ void HostApp::draw_gift_boxes() {
         const double sy = body.y + body.h - strip * 0.52;
         // The light: dark while nothing crosses, amber blinks with the bytes, green once the gift is given.
         // An event cartridge does not say what it sends: its light blinks slowly while the two are linked.
-        const uint64 bytes = b.box ? b.box->bytes() : b.talking ? (uint64)(g_ui.clock / 0.6) : 0;
+        const uint64 bytes = b.box ? b.box->bytes() : b.wifi ? b.wifi->bytes() : b.talking ? (uint64)(g_ui.clock / 0.6) : 0;
         if (bytes != b.bytes && g_ui.clock >= b.lamp_off) {
             b.bytes = bytes;
             b.lamp_on = g_ui.clock + kLampOn;
@@ -811,7 +975,8 @@ void HostApp::draw_gift_boxes() {
         lamp.drawFrame(std::max(1.0, px(1)), t.shell_edge);
         const double nx = lamp.x + lamp.r + px(9);
         text_fit(u8(b.box ? b.gift.trainer : b.gift.name), 16, 14, Vec2{nx, sy}, body.x + body.w - inset - nx, ColorF{0.96});
-        const String said = b.box ? format_str(tr(stage_text(stage)), {u8(b.gift.name)}) : tr(b.talking ? Str::GiftCartWaiting : Str::GiftCartStarting);
+        const String said = b.wifi ? (b.told ? tr(Str::GiftWifiFound) : tr(b.talking ? Str::GiftWifiTalking : Str::GiftWifiWaiting))
+                            : b.box ? format_str(tr(stage_text(stage)), {u8(b.gift.name)}) : tr(b.talking ? Str::GiftCartWaiting : Str::GiftCartStarting);
         if (b.caption)
             text_box(said, 16, RectF{b.rect.x, body.y + body.h + px(8), b.rect.w, b.rect.y + b.rect.h - body.y - body.h - px(8)}, t.ink, true);
         // Its cable's menu, as a click on the cable.

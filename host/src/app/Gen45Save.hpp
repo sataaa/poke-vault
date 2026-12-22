@@ -48,6 +48,11 @@ Layout read(const std::vector<uint8_t>& save, gen1::OwnedSet* owned);
 // space are read, any other character shows as "?". Gen 5 names are UTF-16, with controls,
 // direction marks and noncharacters shown as "?". A play time past 999:59 is none read.
 bool read_trainer(const std::vector<uint8_t>& save, Layout layout, gen1::Info* out);
+// The Wonder Cards a save has ever received (their numbers, in order), by the games' own record of them.
+// Empty for no such save and when no copy of that block is whole.
+std::vector<int> received_cards(const std::vector<uint8_t>& save, Layout layout);
+// Whether a Gen 4 game's menu has MYSTERY GIFT yet (true for any other save).
+bool mystery_gift_open(const std::vector<uint8_t>& save, Layout layout);
 // One Gen 4 character as UTF-8 ("?" for one not read).
 std::string gen4_char(uint16_t c);
 

@@ -139,6 +139,10 @@ inline void test_session() {
     auto o = app::core_option_settings(s);
     CHECK(value(o, "melonds_console_mode") == "ds" && value(o, "melonds_sysfile_mode") == "builtin");
     CHECK(value(o, "melonds_network_mode") == "disabled");
+    // A gift waiting: the Wi-Fi of the settings file, which leads to this PC alone.
+    s.ds_wifi = true;
+    CHECK(value(app::core_option_settings(s), "melonds_network_mode") == "indirect" && value(app::core_option_settings(s), "melonds_firmware_wfc_dns") == "default");
+    s.ds_wifi = false;
     CHECK(value(o, "melonds_firmware_username") == "melonDS DS" && value(o, "melonds_mac_address_mode") == "from-username");
     CHECK(value(o, "melonds_number_of_screen_layouts") == "1" && value(o, "melonds_screen_layout1") == "top-bottom");
     CHECK(value(o, "melonds_screen_gap") == "0" && value(o, "melonds_touch_mode") == "auto");
