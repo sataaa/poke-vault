@@ -2738,7 +2738,10 @@ static void test_json() {
 #include "firewall_tests.hpp"
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
+#include "app/ControlLabels.hpp"
+#include "app/PadFeed.hpp"
 #include "nav_tests.hpp"
+#include "pad_feed_tests.hpp"
 #include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
@@ -3432,29 +3435,19 @@ static void test_stage_routing_and_volume() {
     CHECK(pad1 != pad2 && pad1 != gen1 && pad2 != gen1);
     CHECK(pad_key(ControllerKind::XInput, -1) == -1);
 
-    // The handheld a controller's menu button opens: its own one, else the focused one.
+    // Every controller plays the focused game and no other, as the keyboard does.
     InputRouting r;
     r.window_active = r.keyboard_to_focus = r.pads_to_games = true;
     r.focus = 1;
-    r.assigned = {-1, -1};
     r.live = {true, true};
-    CHECK(pad_target(r, pad1) == 1 && pad_target(r, pad2) == 1 && pad_target(r, -1) == -1);
-    r.settings_pad = pad1; // only the Settings controller follows the focus
+    CHECK(pad_target(r, pad1) == 1 && pad_target(r, pad2) == 1 && pad_target(r, gen1) == 1 && pad_target(r, -1) == -1);
+    r.settings_pad = pad1; // chosen in Settings: only that one
     CHECK(pad_target(r, pad1) == 1 && pad_target(r, pad2) == -1);
     r.settings_pad = -1;
-    r.assigned = {pad2, -1};
-    CHECK(pad_target(r, pad2) == 0 && pad_target(r, pad1) == 1);
-    r.live = {false, true}; // powering off
-    CHECK(pad_target(r, pad2) == -1);
-    r.live = {true, true};
+    r.live = {true, false}; // powering off
+    CHECK(pad_target(r, pad1) == -1);
     r.focus = -1;
-    CHECK(pad_target(r, pad1) == -1 && pad_target(r, pad2) == 0);
-    // An unplugged controller loses its handheld.
-    r.assigned = surviving_assignments(r.assigned, {pad1});
-    CHECK(r.assigned[0] == -1 && r.assigned[1] == -1);
-    CHECK(surviving_assignments({pad2, pad1}, {pad1, pad2}) == std::vector<int>({pad2, pad1}));
-    CHECK(surviving_assignments({-1, pad1}, {}) == std::vector<int>({-1, -1}));
-    CHECK(surviving_assignments({}, {pad1}).empty());
+    CHECK(pad_target(r, pad1) == -1 && pad_target(r, pad2) == -1);
 
     // Sound: only the focused handheld is audible, and not while it powers off.
     CHECK(is_audible(1, 1, false));
@@ -3492,21 +3485,6 @@ static void test_stage_routing_and_volume() {
     const GameGain later = level(later_focus, 1, 55, false);
     CHECK(later.volume == first.volume && later.muted == first.muted && later.volume == 55);
     CHECK(level(later_focus, 0, 55, false).muted); // the first is muted now
-
-    // XInput slots: the lowest free one in start order, freed when a handheld closes.
-    CHECK(free_controller_slot({}) == 0);
-    CHECK(free_controller_slot({0}) == 1);
-    CHECK(free_controller_slot({0, 1, 2}) == 3);
-    CHECK(free_controller_slot({0, 1, 2, 3}) == -1);
-    CHECK(free_controller_slot({0, 2}) == 1);      // the second game stopped: its slot is reused
-    CHECK(free_controller_slot({1, 2, 3}) == 0);   // the first stopped
-    CHECK(free_controller_slot({-1, 0}) == 1);     // a handheld without a slot holds none
-    std::vector<int> slots;
-    for (int start = 0; start < 4; ++start) slots.push_back(free_controller_slot(slots));
-    CHECK((slots == std::vector<int>{0, 1, 2, 3}));
-    slots.erase(slots.begin() + 1);
-    slots.push_back(free_controller_slot(slots));
-    CHECK((slots == std::vector<int>{0, 2, 3, 1}));
 }
 
 // --- Pokédex ----------------------------------------------------------------
@@ -4402,25 +4380,6 @@ static void test_stage_cable_input() {
         s.on_cable = s.no_rule = true;
         CHECK(fast_off(s) == FastOff::OnCable);
     }
-
-    // It opens the menu of the handheld that controller plays.
-    const int pad1 = pad_key(ControllerKind::XInput, 0), pad2 = pad_key(ControllerKind::XInput, 1);
-    InputRouting r;
-    r.window_active = r.keyboard_to_focus = r.pads_to_games = true;
-    r.focus = 0;
-    r.assigned = {-1, pad2, -1};
-    r.live = {true, true, false};
-    CHECK(pad_target(r, pad1) == 0);
-    CHECK(pad_target(r, pad2) == 1);
-    CHECK(pad_target(r, -1) == -1);
-    r.settings_pad = pad2;
-    CHECK(pad_target(r, pad1) == -1); // another controller was chosen in Settings
-    r.settings_pad = -1;
-    r.focus = 2;
-    CHECK(pad_target(r, pad1) == -1); // powering off
-    r.live[1] = false;
-    CHECK(pad_target(r, pad2) == -1);
-
 }
 
 static void test_stage_cable_shape() {
@@ -6385,6 +6344,7 @@ int main(int argc, char** argv) {
         {"mystery_gift", gen3_tests::test_mystery_gift},
         {"gift_wheel", gift_wheel_tests::test_gift_wheel},
         {"play_charms", play_charms_tests::test_play_charms},
+        {"pad_feed", test_pad_feed},
         {"ds_gift_server", ds_gift_server_tests::test_ds_gift_server},
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},

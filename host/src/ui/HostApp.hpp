@@ -42,6 +42,7 @@
 #include "../app/LinkRules.hpp"
 #include "../platform/DsGiftHost.hpp"
 #include "../platform/LinkRelay.hpp"
+#include "../platform/PadFeeder.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
 #include "../app/RomScan.hpp"
@@ -158,7 +159,6 @@ private:
         uint32_t ra_test_loaded = 0; // the checks: as if RetroArch said "Game N loaded" with the account
         std::string ra_test_user;    // the checks: the account signed in at that moment
         std::optional<app::SessionOutcome> ended;
-        std::optional<app::ControllerChoice> pad; // its own controller ("Use another controller")
         double x = 0, y = 0; // animated shell top left
         double p = 0;        // animated whole multiple of its picture (app::StageSlot::picture)
         bool placed = false;
@@ -224,10 +224,10 @@ private:
         std::vector<bool> visible;   // per segment: not behind a handheld in between
     };
 
-    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Controller, ControllerChoice, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy, ControlsCard, FastForward, EventGift };
+    enum class MenuItem { TurnOff, Fullscreen, KeepPlaying, GbaRestart, Unplug, Connect, CablePartner, CableUnavailable, Achievements, SecondCopy, ControlsCard, FastForward, EventGift };
     struct MenuEntry {
         MenuItem kind;
-        int index = -1;    // ControllerChoice: -1 = no own controller, else into m_controllers
+        int index = -1;    // FastForward: 1 it is on, 0 off, -1 it cannot (`target` says why)
         uint64 target = 0; // CablePartner: handheld serial; Unplug: cable id; FastForward: why it is off (app::FastOff)
         String label;
     };
@@ -345,7 +345,6 @@ private:
     void draw_ds_handheld(const Handheld& h, const RectF& shell, bool powered, double open, bool audible);
     void draw_handheld_screen(const Handheld& h, const RectF& scr, double hs, bool powered, double open);
     void draw_speaker_badge(const Circle& spk, double hs, bool audible);
-    void draw_pad_badge(const Handheld& h, Vec2 at, double hs);
     // Its shape on the stage (`drawn`: the one drawn while it restarts on another core) and its shell.
     app::ScreenShape shape_of(const Handheld& h, bool drawn = false) const;
     app::ShellGeometry geometry_of(const Handheld& h) const;
@@ -442,6 +441,15 @@ private:
     void open_handheld_menu(Handheld& h, int pad);
     void close_handheld_menu();
     void handle_pad_menu();
+    // --- the controller in the games (HostPadNav.cpp). It plays one game: the focused one, while it has
+    // the keyboard. On a shared stage the app passes its buttons on as keys (PadFeeder); a game that
+    // runs alone reads it itself.
+    bool fed(const Handheld& h) const { return !runs_alone(h.game); }
+    bool game_has_pad() const;   // the focused game on a shared stage has the controller now
+    void update_pad_feed();
+    bool plays(int pad) const;   // this controller (pad_key) may play: Settings' choice, or any when none is chosen
+    void pick_handheld(int key); // what F1-F4, Ctrl+Tab and R3 do with a handheld
+    int next_open_game(int dir) const; // -1: no other one
     // --- fast-forward (HostStage.cpp): the app's own toggle per handheld, by the left stick pressed
     // in (L3), Ctrl+F or the handheld's menu; never on a cable. The state lives in the session, so
     // a stop or a restart forgets it.
@@ -906,6 +914,7 @@ private:
     // Controllers that may move the host UI, and what they pressed this frame (g_ui.pad_nav).
     void update_pad_nav();
     app::nav::Gate pad_gate() const;
+    void test_play(const std::string& what); // --then-open hold-<button>[-<ms>] (checks): a held button of controller 1, for the games
     bool inject_pad(const std::string& what); // --then-open pad-<slot>-<button> (checks): false if not taken by the host UI
     void run_then_open(bool setup = false);   // the next --then-open step, when its time has come (setup: only the setup's steps)
     static constexpr int kOnboardRuntimeStep = 1; // setup steps: Name, Game runtime, ROMs folder, Achievements, Firewall
@@ -1201,7 +1210,6 @@ private:
     // handheld menu
     bool m_menu_open = false;
     uint64 m_menu_serial = 0;
-    bool m_menu_controllers = false;
     bool m_menu_partners = false; // the list of games to connect to is open
     int m_menu_item = 1;
     int m_menu_pad = -1;          // the controller that opened it, -1: mouse or keyboard
@@ -1210,6 +1218,13 @@ private:
     bool m_menu_confirm = false;  // this frame: the controller's A
     std::map<int, bool> m_pad_stick;     // per controller: its menu button is down
     std::map<int, bool> m_pad_fast;      // per controller: its fast-forward button is down
+    std::map<int, app::feed::StickPress> m_pad_press; // per controller: its menu button's press (R3)
+    bool m_trigger_was = false;
+    uint64 m_fast_held = 0;              // the game that runs fast while the right trigger is held (its serial)
+    std::unique_ptr<platform::PadFeeder> m_feeder;
+    uint32 m_feed_logged = 0;
+    bool m_feed_was = false;
+    double m_test_pad_until = 0;         // --then-open hold-...: when the simulated press ends
     double m_menu_t = 0;
 
     // top-row cart menu (and keyboard focus in the top row)

@@ -45,9 +45,10 @@ app::nav::Gate HostApp::pad_gate() const {
     app::nav::Gate g;
     g.window_active = Window::GetState().focused;
     g.capturing = m_capture_row >= 0;
-    // Every game in the game runtime holds its slot from its start (booting included) until its
+    // A game that runs alone holds its slot from its start (booting included) until its
     // window closes.
-    for (const auto& h : m_hh) g.runtime_slots.push_back(h->controller_index);
+    for (const auto& h : m_hh) g.runtime_slots.push_back(fed(*h) ? -1 : h->controller_index);
+    g.game_has_pad = game_has_pad();
     for (const auto& c : m_controllers)
         if (c.kind == app::ControllerKind::Generic) g.generic_connected = true;
     // Stadium: the controllers in its ports.
@@ -58,6 +59,98 @@ app::nav::Gate HostApp::pad_gate() const {
     g.menu_pad = m_menu_open ? m_menu_pad : -1;
     g.dialog = m_modal != Modal::None;
     return g;
+}
+
+bool HostApp::plays(int pad) const {
+    const app::InputRouting r = routing();
+    return pad >= 0 && (r.settings_pad < 0 || r.settings_pad == pad);
+}
+
+// As the keyboard: the game has the keys, and its window is in front (or about to be).
+bool HostApp::game_has_pad() const { return game_has_keyboard() && fed(*m_hh[m_focus]) && !m_host_has_game_keys; }
+
+void HostApp::update_pad_feed() {
+    if (m_test_pad_until > 0 && Scene::Time() >= m_test_pad_until) platform::PadFeeder::test_hold({});
+    if (!m_feeder) return;
+    platform::FeedPlan plan;
+    if (game_has_pad()) {
+        const Handheld& h = *m_hh[m_focus];
+        const auto& g = m_games[h.game].game;
+        plan.window = h.session ? h.session->game_window() : nullptr;
+        plan.game = h.serial;
+        if (h.session) plan.keys = app::feed::keys_for(h.session->keys(), g.gba() || g.mini(), !g.gba() && !g.mini() && !h.sgb);
+        plan.bindings = m_cfg.bindings;
+        for (const auto& c : m_controllers) {
+            if (!plays(app::pad_key(c.kind, c.index))) continue;
+            if (c.kind == app::ControllerKind::XInput) {
+                plan.xinput.push_back(c.index);
+            } else {
+                const app::ControllerState st = controller_state(c.kind, c.index);
+                plan.generic |= app::feed::buttons(m_cfg.bindings, c.kind, st.held, st.left_x, st.left_y, st.hat);
+            }
+        }
+    }
+    m_feeder->set(plan);
+    const bool on = plan.window != nullptr;
+    if (on != m_feed_was || (m_opts.data_dir && m_feeder->keys_sent() != m_feed_logged)) {
+        PV_LOG("controller: %s (%u presses so far)", on ? m_hh[m_focus]->session->instance_id().c_str() : "no game has it", m_feeder->keys_sent());
+        m_feed_was = on;
+        m_feed_logged = m_feeder->keys_sent();
+    }
+}
+
+int HostApp::next_open_game(int dir) const {
+    // While one game is shown alone, only to games that can be shown so.
+    std::vector<bool> live;
+    for (const auto& h : m_hh) live.push_back(m_solo_serial ? showable(*h) : h->live());
+    return app::nav::next_game(live, m_focus, dir);
+}
+
+// F1-F4 focus handheld 1-4 and give the keyboard (and the controller) back to the games; the key of
+// the handheld that has it opens or closes its menu; a key with no handheld does nothing.
+void HostApp::pick_handheld(int key) {
+    const bool at_games = m_tab == Tab::Library && m_zone == Zone::Content && !m_dex_open && m_cart_menu < 0 && m_cable_menu == 0;
+    const app::FkeyAction action = app::fkey_action(key, (int)m_hh.size(), m_focus, at_games);
+    if (action == app::FkeyAction::None || m_hh[key]->off_t >= 0) return;
+    if (m_solo_serial && key != solo_index()) {
+        // One game shown alone: another game's key moves the view only to a game that can be shown.
+        std::vector<bool> can;
+        for (const auto& h : m_hh) can.push_back(showable(*h));
+        if (app::solo_focus(solo_index(), key, can) != key) {
+            PV_LOG("F%d: handheld %d cannot be shown alone now; the view stays", key + 1, key + 1);
+            return;
+        }
+    }
+    close_volume();
+    close_dex();
+    if (m_tab != Tab::Library) switch_tab(Tab::Library);
+    m_zone = Zone::Content;
+    close_handheld_menu();
+    m_cable_menu = 0;
+    m_cart_menu = -1;
+    set_focus(key);
+}
+
+// --then-open hold-<button>[-<ms>]: controller 1 holds a button for the games (r3, l3, lb, a...), 120 ms
+// by default. Checks only (muted, own data root).
+void HostApp::test_play(const std::string& what) {
+    static const std::pair<const char*, int> names[] = {
+        {"up", app::xi::DpadUp}, {"down", app::xi::DpadDown}, {"left", app::xi::DpadLeft}, {"right", app::xi::DpadRight},
+        {"start", app::xi::Start}, {"back", app::xi::Back}, {"l3", app::xi::LThumb}, {"r3", app::xi::RThumb},
+        {"lb", app::xi::LShoulder}, {"rb", app::xi::RShoulder}, {"a", app::xi::A}, {"b", app::xi::B}, {"x", app::xi::X}, {"y", app::xi::Y}};
+    const std::string rest = what.substr(5);
+    const size_t dash = rest.find('-');
+    const std::string name = rest.substr(0, dash);
+    const int ms = dash == std::string::npos ? 120 : std::atoi(rest.c_str() + dash + 1);
+    for (const auto& [n, code] : names)
+        if (name == n) {
+            platform::PadFeeder::test_hold({code});
+            m_test_pad_until = Scene::Time() + ms / 1000.0;
+            m_controllers = detect_controllers();
+            PV_LOG("--then-open %s: held for %d ms", what.c_str(), ms);
+            return;
+        }
+    PV_LOG("--then-open %s: no such button", what.c_str());
 }
 
 void HostApp::update_pad_nav() {

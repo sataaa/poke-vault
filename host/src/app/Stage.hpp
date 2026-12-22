@@ -257,10 +257,9 @@ int pad_key(ControllerKind kind, int index);
 struct InputRouting {
     bool window_active = false;     // the host window is in front
     bool keyboard_to_focus = false; // the host UI is not using the keyboard
-    bool pads_to_games = false;     // assigned controllers may play (stage shown, no dialog)
+    bool pads_to_games = false;     // a controller may play (stage shown, no dialog)
     int focus = -1;
-    int settings_pad = -1;          // the Settings controller; -1: none chosen, every unassigned one follows focus
-    std::vector<int> assigned;      // per handheld: the key of its own controller, or -1
+    int settings_pad = -1;          // the Settings controller; -1: none chosen (or not connected), any one
     std::vector<bool> live;         // per handheld: booting or running (not powering off)
     int menu_pad = -1;              // the controller that has a handheld menu open
 };
@@ -293,12 +292,9 @@ bool game_has_keyboard(const KeyScene& s);
 bool keyboard_to_focus(const KeyScene& s);
 bool pads_to_games(const KeyScene& s);
 
-// Which assignments survive: each handheld's own controller key (or -1), with
-// any controller that is no longer connected dropped (-1).
-std::vector<int> surviving_assignments(const std::vector<int>& assigned, const std::vector<int>& connected);
-
-// The handheld a controller plays: its own one, else the focused one when it is
-// allowed to (the Settings controller, or any when none is chosen). -1: none.
+// The handheld a controller plays: the focused one while it is live (-1: none), as the keyboard does.
+// One game at a time gets input, whichever controller it comes from; with a controller chosen in
+// Settings, only that one plays.
 int pad_target(const InputRouting& r, int pad);
 
 // The controller button that opens the menu of the handheld it plays: the right
@@ -378,10 +374,6 @@ struct GameGain {
 GameGain game_gain(double focus_fade, int app_volume, bool force_mute);
 
 // --- controllers
-
-// The XInput slot (0-3) for a game that starts: the lowest one no running handheld holds.
-// `taken` lists the slots of the running handhelds (-1 for none). -1 when all four are held.
-int free_controller_slot(const std::vector<int>& taken);
 
 // --- one game fullscreen (from its handheld's menu)
 

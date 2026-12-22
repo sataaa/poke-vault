@@ -192,9 +192,12 @@ bool HostApp::start_session(int index, std::vector<app::PakCart> paks, bool cabl
         const auto slots = stage_slots(shapes, (int)m_hh.size(), true);
         if (!slots.empty()) place = slots.back();
     }
-    std::vector<int> taken;
-    for (const auto& h : m_hh) taken.push_back(h->controller_index);
-    const int slot = app::free_controller_slot(taken);
+    // The one controller of the PC: a game that runs alone reads it itself, the others get it from the
+    // app while they have the focus (only the rumble goes to this slot).
+    std::vector<int> xinput;
+    for (const auto& c : detect_controllers())
+        if (c.kind == app::ControllerKind::XInput) xinput.push_back(c.index);
+    const int slot = app::feed::alone_slot(m_cfg.controller.kind == app::ControllerKind::XInput ? m_cfg.controller.index : -1, xinput);
     app::LaunchPlan chosen;
     auto session = make_session(index, std::move(paks), cable, place, slot, m_next_serial, &chosen, link, copy);
     if (!session) return false;
@@ -1084,7 +1087,6 @@ void HostApp::draw_handheld(const Handheld& h, const RectF& shell, bool powered,
     }
 
     // Its own controller: a small badge in the band, between the D-pad and the buttons.
-    if (h.pad) draw_pad_badge(h, at(W / 2 - 60, 10), u * 0.7);
     draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
 }
 
@@ -1174,7 +1176,6 @@ void HostApp::draw_gba_handheld(const Handheld& h, const RectF& shell, bool powe
         for (int c = 0; c < 3; c++) Circle{at(W - 70 + c * 16 + r * 6, mid + 62 + r * 16), 3.5 * u}.draw(hex(0x7F6E7866));
 
     // Its own controller and the linked badge over the top edge, either side of the cart (never on the lens).
-    if (h.pad) draw_pad_badge(h, at(20, -36), u * 0.62);
     if (h.link_core) draw_gen3_badge(h, at(W - 50, -36), u * 0.62);
     draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
 }
@@ -1253,7 +1254,6 @@ void HostApp::draw_mini_handheld(const Handheld& h, const RectF& shell, bool pow
             shell.rounded(r).drawFrame(std::max(2.0, 3 * u), times_alpha(t.focus, shake * 0.8));
     }
 
-    if (h.pad) draw_pad_badge(h, at(W / 2 - 40, 8), u * 0.6);
     draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
 }
 
@@ -1349,7 +1349,6 @@ void HostApp::draw_ds_handheld(const Handheld& h, const RectF& shell, bool power
     const Circle led{at(side ? W / 2 : 60, side ? H - 20 : H - 24), 4 * u};
     if (powered) led.drawShadow(Vec2{0, 0}, 6 * u, 0, t.power_led);
     led.draw(powered ? t.power_led : hex6(0x55585E));
-    if (h.pad) draw_pad_badge(h, at(side ? W / 2 - 60 : 20, side ? H - 56 : -36), u * 0.62);
     draw_speaker_badge(Circle{shell.x + geo.speaker_x, shell.y + geo.speaker_y, geo.speaker_r}, u * 0.7, audible);
 }
 
@@ -1426,13 +1425,6 @@ void HostApp::draw_handheld_screen(const Handheld& h, const RectF& scr, double h
     }
 }
 
-void HostApp::draw_pad_badge(const Handheld& h, Vec2 at, double hs) {
-    // Its own controller: a status pill (off grey, the controller icon).
-    const String label = fill(tr(Str::PadBadge), Format(h.pad->index + 1));
-    const double ph = std::max(36 * hs, line_height(17 * hs / g_ui.u) + 8 * hs);
-    status_pill(Vec2{at.x, at.y + ph / 2}, false, Tone::Off, PillIcon::Pad, label, ph, 17 * hs / g_ui.u);
-}
-
 // Speaker badge: on while this game is audible (it follows focus).
 void HostApp::draw_speaker_badge(const Circle& spk, double hs, bool audible) {
     const Theme& t = T();
@@ -1458,10 +1450,9 @@ void HostApp::draw_speaker_badge(const Circle& spk, double hs, bool audible) {
 void HostApp::open_handheld_menu(Handheld& h, int pad) {
     m_menu_open = true;
     m_menu_serial = h.serial;
-    m_menu_controllers = false;
     m_menu_partners = false;
     // Focus opens on the first item that is neither Turn off nor the screen change (Keep playing on
-    // the TV, Use another controller on a handheld): the first item, or the second in the fullscreen
+    // the game): the first item, or the second in the fullscreen
     // view. Enter or A on a menu just opened never changes the screen.
     m_menu_item = 0;
     const std::vector<MenuEntry> items = handheld_menu_entries(h);
@@ -1847,12 +1838,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
         out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
         return out;
     }
-    out.push_back({MenuItem::Controller, -1, 0, tr(Str::UseAnotherController)});
-    if (m_menu_controllers) {
-        out.push_back({MenuItem::ControllerChoice, -1, 0, tr(Str::NoOwnController)});
-        for (size_t i = 0; i < m_controllers.size(); i++)
-            out.push_back({MenuItem::ControllerChoice, (int)i, 0, m_controllers[i].name});
-    }
+    out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
     if (solo() != &h) out.push_back(screen);
     add_fast();
     // A cable that cannot work is shown turned off and says why (its target: the reason): a Game Boy
@@ -1954,9 +1940,6 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         log_label(title, text_fit(title, 20, 15, Vec2{tx, y + title_h / 2}, menu.x + menu.w - pad - px(12) - tx, t.ink_muted), open);
         y += title_h;
     }
-    auto is_own = [&](const DetectedController& c) {
-        return h.pad && h.pad->kind == c.kind && h.pad->index == c.index;
-    };
     for (int i = 0; i < count; i++) {
         if (items[i].kind == MenuItem::TurnOff) {
             // Last, below a line: a white pill outlined in danger red.
@@ -2042,11 +2025,6 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             const Vec2 c{tx + px(17), ir.center().y};
             Circle{c, px(10)}.drawArc(30_deg, 300_deg, px(1.2), px(1.2), t.ink_muted);
             Line{c + Vec2{0, -px(13)}, c + Vec2{0, -px(2)}}.draw(LineStyle::RoundCap, px(2.4), t.ink_muted);
-        } else if (e.kind == MenuItem::Controller) {
-            const RectF padicon{tx, ir.center().y - px(11), px(34), px(22)};
-            padicon.rounded(px(11)).draw(t.ink_muted);
-            Circle{padicon.x + px(10), padicon.center().y, px(3)}.draw(t.surface);
-            Circle{padicon.x + px(24), padicon.center().y, px(3)}.draw(t.surface);
         } else if (fast_item) {
             // Two triangles pointing on: fast-forward.
             const Vec2 c{tx + px(17), ir.center().y};
@@ -2057,8 +2035,6 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
         } else if (e.kind == MenuItem::CablePartner) {
             if (Handheld* o = handheld_by_serial(e.target); o && o->game >= 0)
                 ball_icon(Vec2{ir.x + px(29), ir.center().y}, px(10), game_color(m_games[o->game].game.id));
-        } else if (e.index < 0 ? !h.pad : is_own(m_controllers[e.index])) {
-            Circle{ir.x + px(28), ir.center().y, px(6)}.draw(t.accent);
         }
         tx += px(46);
         if (e.kind == MenuItem::Achievements && h.copy >= 2 && item_h >= px(46)) {
@@ -2125,27 +2101,6 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
             close_handheld_menu();
             open_badge_case("its game's menu");
             break;
-        case MenuItem::Controller:
-            m_menu_controllers = !m_menu_controllers;
-            m_menu_partners = false;
-            m_controllers = detect_controllers();
-            g_ui.play(Sfx::Tick);
-            break;
-        case MenuItem::ControllerChoice:
-            // Assigns a controller to this handheld only (for this run; not saved).
-            if (e.index < 0) {
-                h.pad.reset();
-            } else {
-                const auto& c = m_controllers[e.index];
-                for (auto& o : m_hh) // a controller drives one handheld at a time
-                    if (o.get() != &h && o->pad && o->pad->kind == c.kind && o->pad->index == c.index) o->pad.reset();
-                h.pad = app::ControllerChoice{c.kind, c.index, c.name.toUTF8()};
-                PV_LOG("controller %s assigned to %s", h.pad->name.c_str(),
-                       h.session ? h.session->instance_id().c_str() : "?");
-            }
-            g_ui.play(Sfx::Tick);
-            close_handheld_menu();
-            break;
         case MenuItem::Unplug:
             unplug_cable(e.target);
             close_handheld_menu();
@@ -2157,9 +2112,8 @@ void HostApp::draw_handheld_menu(Handheld& h, const RectF& shell, bool outer_lef
                 close_handheld_menu();
             } else {
                 m_menu_partners = !m_menu_partners;
-                m_menu_controllers = false;
                 g_ui.play(Sfx::Tick);
-                // The list of controllers above may have closed: stay on this item.
+                // Stay on this item.
                 const std::vector<MenuEntry> now = handheld_menu_entries(h);
                 for (int i = 0; i < (int)now.size(); i++)
                     if (now[i].kind == MenuItem::Connect) m_menu_item = i;
@@ -2363,6 +2317,24 @@ void HostApp::handle_pad_fast() {
         if (m_solo_serial && target != solo_index()) continue; // one game shown alone: only it
         toggle_fast(*m_hh[target], "L3");
     }
+    // The right trigger: fast while held, for a game that gets the controller from the app.
+    bool trigger = false;
+    for (const auto& c : m_controllers)
+        if (c.kind == app::ControllerKind::XInput && plays(app::pad_key(c.kind, c.index)))
+            trigger = trigger || XInput((size_t)c.index).rightTrigger > 0.5;
+    Handheld* held = m_fast_held ? handheld_by_serial(m_fast_held) : nullptr;
+    const bool here = trigger && game_has_pad();
+    if (m_fast_held && (!held || !here || held != m_hh[m_focus].get())) {
+        if (held && held->session && held->session->fast()) toggle_fast(*held, "R2 let go");
+        m_fast_held = 0;
+    } else if (!m_fast_held && here && !m_trigger_was) {
+        Handheld& h = *m_hh[m_focus];
+        if (!h.session->fast() && app::fast_off(fast_side(h)) == app::FastOff::None) {
+            toggle_fast(h, "R2 held");
+            m_fast_held = h.serial;
+        }
+    }
+    m_trigger_was = trigger;
 }
 
 bool HostApp::fast_off_for_cable(uint64 a, uint64 b) {

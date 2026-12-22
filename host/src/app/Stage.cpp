@@ -682,13 +682,6 @@ int pad_key(ControllerKind kind, int index) {
     return (kind == ControllerKind::XInput ? 0 : 1000) + index;
 }
 
-std::vector<int> surviving_assignments(const std::vector<int>& assigned, const std::vector<int>& connected) {
-    std::vector<int> out = assigned;
-    for (int& key : out)
-        if (key >= 0 && std::find(connected.begin(), connected.end(), key) == connected.end()) key = -1;
-    return out;
-}
-
 bool page_has_keys(const KeyScene& s) { return !s.dialog && !s.dex_open && !(s.bc_open && (s.bc_keys || s.bc_overlay)); }
 
 bool game_has_keyboard(const KeyScene& s) {
@@ -706,8 +699,6 @@ bool pads_to_games(const KeyScene& s) { return s.library && page_has_keys(s); }
 int pad_target(const InputRouting& r, int pad) {
     if (pad < 0) return -1;
     const int n = (int)r.live.size();
-    for (int i = 0; i < n && i < (int)r.assigned.size(); i++)
-        if (r.assigned[i] == pad) return r.live[i] ? i : -1;
     if (r.settings_pad >= 0 && pad != r.settings_pad) return -1;
     return r.focus >= 0 && r.focus < n && r.live[r.focus] ? r.focus : -1;
 }
@@ -902,12 +893,6 @@ GameGain game_gain(double focus_fade, int app_volume, bool force_mute) {
     if (force_mute) return {0, true};
     const int volume = faded_volume(focus_fade, app_volume);
     return {volume, volume == 0};
-}
-
-int free_controller_slot(const std::vector<int>& taken) {
-    for (int slot = 0; slot < kMaxHandhelds; ++slot)
-        if (std::find(taken.begin(), taken.end(), slot) == taken.end()) return slot;
-    return -1;
 }
 
 bool keys_were_with_game(bool before, const ForegroundState& s, bool host_pick) {

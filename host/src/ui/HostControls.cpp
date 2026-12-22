@@ -326,7 +326,9 @@ void HostApp::set_controls_shown(app::ControlsShown v, const char* why) {
 double HostApp::legend_band_h() const { return controls_shown() == app::ControlsShown::Legend ? hint_band_h() : 0.0; }
 
 std::vector<app::ControlCap> HostApp::controls_of(const Handheld& h, app::ControlSet set) const {
-    return app::control_caps(set, h.session ? h.session->keys() : std::array<int, 8>{});
+    auto caps = app::control_caps(set, h.session ? h.session->keys() : std::array<int, 8>{});
+    if (fed(h)) app::bind_pad_caps(caps, m_cfg.bindings.xinput); // read by the app: Settings' buttons
+    return caps;
 }
 
 // The legend's pairs with the string table's words and Settings' key names.
@@ -354,13 +356,17 @@ std::vector<app::LegendPair> HostApp::legend_of(const Handheld& h, app::ControlS
     w.touch = word(Str::BtnTouch);
     w.mouse = word(Str::LegendMouse);
     w.fast = word(Str::LegendFast);
+    w.next = word(Str::LegendNextGame);
     std::vector<app::LegendPair> pairs =
         app::legend_pairs(set, controls_of(h, set), m_controls_pad, w, [](int vk) { return key_label(vk).toUTF8(); });
     // Fast-forward, for a game that can run fast now (never on a cable, never for a GameCube game).
     if (app::fast_off(fast_side(h)) == app::FastOff::None || (h.session && h.session->fast())) {
-        const app::ControllerKind kind = h.pad ? h.pad->kind : m_cfg.controller.index >= 0 ? m_cfg.controller.kind : app::ControllerKind::XInput;
+        const app::ControllerKind kind = m_cfg.controller.index >= 0 ? m_cfg.controller.kind : app::ControllerKind::XInput;
         if (auto p = app::fast_forward_pair(m_controls_pad, app::fast_button(m_cfg.bindings, kind) >= 0, w)) pairs.push_back(*p);
     }
+    const int games = (int)std::count_if(m_hh.begin(), m_hh.end(), [](const auto& o) { return o->live(); });
+    const app::ControllerKind pad = m_cfg.controller.index >= 0 ? m_cfg.controller.kind : app::ControllerKind::XInput;
+    if (auto p = app::next_game_pair(m_controls_pad, app::menu_button(m_cfg.bindings, pad) >= 0, games, w)) pairs.push_back(*p);
     return pairs;
 }
 

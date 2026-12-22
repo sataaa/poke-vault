@@ -77,6 +77,17 @@ inline void run(const fs::path& golden_dir) {
     const auto assigned_cfg = app::retroarch_settings(assigned);
     CHECK(value_of(assigned_cfg, "input_joypad_driver") == "xinput");
     CHECK(value_of(assigned_cfg, "input_player1_joypad_index") == "2");
+    // A game on a shared stage is given no button of the controller (the app sends it keys): no
+    // profile, and every button and axis off. One that runs alone reads it itself.
+    CHECK(value_of(assigned_cfg, "input_autodetect_enable") == "false");
+    for (const char* b : {"a", "b", "x", "y", "l", "r", "l2", "r2", "l3", "r3", "select", "start", "up", "down", "left", "right"})
+        for (const char* form : {"_btn", "_axis"}) CHECK(value_of(assigned_cfg, std::string("input_player1_") + b + form) == "nul");
+    for (const char* core : {"mupen64plus_next", "melondsds"}) {
+        auto alone = assigned;
+        alone.core = core;
+        CHECK(value_of(app::retroarch_settings(alone), "input_autodetect_enable") == "true");
+        CHECK(value_of(app::retroarch_settings(alone), "input_player1_a_btn") == "<missing>");
+    }
     assigned.controller_index = -1;
     CHECK(value_of(app::retroarch_settings(assigned), "input_joypad_driver") == "null");
 

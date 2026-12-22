@@ -280,7 +280,7 @@ HintDevice hint_device(HintDevice before, bool key_pressed, bool pad_pressed, Co
 Use pad_use(const Gate& g, ControllerKind kind, int index, int key) {
     if (!g.window_active || g.capturing) return Use::Off;
     if (g.dialog) return Use::Host;
-    if (key == g.menu_pad || has(g.game_pads, key)) return Use::Game;
+    if (g.game_has_pad || key == g.menu_pad || has(g.game_pads, key)) return Use::Game;
     const bool runtime = std::any_of(g.runtime_slots.begin(), g.runtime_slots.end(), [](int s) { return s >= 0; });
     if (runtime && (kind == ControllerKind::Generic || g.generic_connected)) return Use::Game;
     if (kind == ControllerKind::XInput && has(g.runtime_slots, index)) return Use::Game;

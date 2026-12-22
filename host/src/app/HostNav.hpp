@@ -1,9 +1,10 @@
 // Moving through the host's own pages with a controller: which buttons mean what, held
 // directions that repeat, and which controllers may do it at all.
 //
-// The game runtime reads controllers itself, in the background too, each game from its own
-// XInput slot. A press on a controller that a running game reads reaches that game whatever
-// the host does, so the host never uses such a controller for its pages.
+// A game that shares the stage gets the controller from the app (PadFeed.hpp), only while it has
+// the keys; the host's pages have the controller the rest of the time. A game that runs alone reads
+// its controller itself, in the background too: a press on it reaches that game whatever the host
+// does, so the host never uses that controller for its pages.
 #pragma once
 
 #include <cstdint>
@@ -162,7 +163,8 @@ std::vector<HintItem> one_per_key(std::vector<HintItem> items, HintDevice device
 struct Gate {
     bool window_active = false;      // the host window is the foreground window
     bool capturing = false;          // Settings waits for a button to bind
-    std::vector<int> runtime_slots;  // the XInput slot of each live game in the game runtime (-1: none)
+    bool game_has_pad = false;       // the focused game on a shared stage has the keys, so the controller too
+    std::vector<int> runtime_slots;  // the XInput slot of a game that runs alone and reads it itself (-1: none)
     bool generic_connected = false;  // a controller that is not XInput is connected
     std::vector<int> game_pads;      // pad keys a game holds besides its slot (Stadium's controller ports)
     int menu_pad = -1;               // the pad key that drives an open handheld menu

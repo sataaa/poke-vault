@@ -54,8 +54,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Saving… one moment",
     U"Saving your games…",
     U"Turn off",
-    U"Use another controller",
-    U"Keyboard only",
+    U"Any controller", // AnyController: no controller chosen, so any one plays the focused game
     U"▶ Start on its own",
     U"Keep playing",
     U"▶ Start",
@@ -63,8 +62,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Turn off {0} and start",
     U"Another game is about to start.",
     U"Up to 4 games at once. Turn one off first.",
-    U"Controller {}",
-    U"None · follows focus",
     U"⇄ Start connected to {}",
     U"Connect link cable",
     U"Unplug link cable",
@@ -963,6 +960,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Fast-forward speed", // SetFastSpeed
     U"L3 on a controller or Ctrl+F switches it on and off. For games started from now on.", // SetFastSpeedNote
     U"Fast", // LegendFast: the legend's fast-forward pair (L3 or Ctrl+F)
+    U"Next game", // LegendNextGame: the legend's pair for the switch between open games (R3)
     U"Get an event Pokémon", // GiftItem
     U"Get an event gift", // GiftItemCart: FireRed, LeafGreen
     U"{0} · from your event cartridge", // GiftRowCart
