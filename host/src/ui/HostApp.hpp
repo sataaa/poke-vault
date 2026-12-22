@@ -23,6 +23,7 @@
 #include "../app/BadgeCase.hpp"
 #include "../app/Achievements.hpp"
 #include "../app/Config.hpp"
+#include "../app/DistributionCart.hpp"
 #include "../app/EventBox.hpp"
 #include "../app/EventGifts.hpp"
 #include "../app/SaveSummaries.hpp"
@@ -34,6 +35,7 @@
 #include "../app/DolphinSession.hpp"
 #include "../app/GameCopies.hpp"
 #include "../app/Gen3Link.hpp"
+#include "../app/Gen3Save.hpp"
 #include "../app/Collection.hpp"
 #include "../app/LaunchPlan.hpp"
 #include "../app/LinkRules.hpp"
@@ -611,6 +613,7 @@ private:
     struct LinkStart {
         app::NetplayRole role = app::NetplayRole::None;
         uint16 port = 0;
+        bool wireless = false; // the host is an event cartridge, on the Wireless Adapter
     };
     // `cable`: it starts for a link cable (Red and Blue then on Gambatte, not as a Super Game Boy).
     // `link`: a Game Boy Advance cart started connected: it boots on the link core at once.
@@ -652,6 +655,7 @@ private:
         int row = -1;          // the one picked, -1: the save has them all
         bool fetching = false; // its download runs
         String error;          // why the last one failed
+        bool locked = false;   // the stored save has no MYSTERY GIFT on its title menu yet (an event cartridge's gift)
     };
     struct GiftFetch {
         app::events::EventGift gift;
@@ -668,7 +672,12 @@ private:
     struct GiftBox {
         uint64 id = 0, game = 0, cable = 0; // the relay's device, the handheld's serial, the cable between them
         app::events::EventGift gift;
-        std::shared_ptr<app::events::EventBox> box;
+        std::shared_ptr<app::events::EventBox> box; // none for an event cartridge
+        // An event cartridge of the player's, linked to the game on the link core (never at the relay).
+        std::shared_ptr<app::DistributionCart> cart;
+        bool joined = false, talking = false, marked = false; // as a Gen3Link's
+        double since = 0, run_t = -1;                         // the yes, and both running on the link core
+        bool agreed() const { return box && box->agreed(); }
         std::string save;    // the save the game runs on
         bool device = true;  // still at the relay
         bool told = false;   // the gift was given, and the player told
@@ -681,6 +690,7 @@ private:
     struct GiftStop {
         uint64 cable = 0, game = 0;
         bool turn_off = false;
+        bool cart = false; // taking an event cartridge away: the game starts again
     };
     std::vector<app::events::EventGift> m_gifts; // games.json's list
     GiftAsk m_gift_ask;
@@ -690,12 +700,23 @@ private:
     std::pair<std::string, bool> m_gift_ready;        // whether a gift's file is here (looked at once)
     std::optional<GiftPending> m_gift_pending;
     std::vector<GiftBox> m_gift_boxes;
+    std::vector<std::shared_ptr<app::DistributionCart>> m_carts_ending; // stopped, kept until their thread is done
     uint64 m_next_box_id = 1ull << 41; // never a handheld's serial
     GiftStop m_gift_stop;
     bool m_gift_stop_pass = false;
     int m_gift_test_row = -1;     // --then-open gift-pick-R
-    bool m_gift_test_go = false;  // --then-open gift-go
+    bool m_gift_test_go = false;  // --then-open gift-go: the open event dialog's yes
     bool gifts_offered(const Handheld& h) const;
+    // The gifts for one game: the list's, without those of an event cartridge the ROMs folder does not have.
+    std::vector<app::events::EventGift> gifts_here(const std::string& game_id) const;
+    std::optional<app::RomSource> event_cart(const std::string& sha1) const;
+    app::gen3::MysteryGift stored_mystery_gift(const std::string& save_id) const; // of the library's stored save
+    bool mark_cart_gifts(const Handheld& h); // the stored save has a cartridge's gift: marked (true: only now)
+    void connect_cart(const app::events::EventGift& gift);
+    const GiftBox* cart_box(uint64 game) const; // the event cartridge linked to that game, or about to be
+    void update_cart(GiftBox& b);
+    void end_cart(GiftBox& b, const char* why, const String& toast);
+    void return_from_link(uint64 serial); // a game of a link that is over starts again on mGBA
     std::filesystem::path gift_file(const app::events::EventGift& gift) const;
     bool gift_ready(const app::events::EventGift& gift);
     void open_event_gifts(const Handheld& h, const char* how);

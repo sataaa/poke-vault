@@ -767,6 +767,23 @@ bool read_rom(const RomSource& source, std::vector<uint8_t>* out, std::string* e
     return true;
 }
 
+RomSource locate_in_zip(RomSource source) {
+    std::string ext = path_utf8(source.file.extension());
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    if (!source.inner.empty() || source.sha1.empty() || ext != ".zip") return source;
+    std::vector<platform::ZipEntry> entries;
+    std::string why;
+    if (!platform::zip_entries_file(source.file, &entries, &why)) return source;
+    for (const platform::ZipEntry& e : entries) {
+        std::vector<uint8_t> bytes;
+        if (!platform::zip_read_file(source.file, e.name, kMaxRomFile, &bytes, &why)) continue;
+        if (platform::sha1_hex(bytes.data(), bytes.size()) != source.sha1) continue;
+        source.inner = e.name;
+        break;
+    }
+    return source;
+}
+
 bool stream_rom(const RomSource& source, const std::function<bool(const uint8_t* data, size_t n)>& sink,
                 std::string* err) {
     if (source.file.empty()) {

@@ -50,6 +50,7 @@ struct RetroArchSession {
     // cartridge always get 1. A Game Boy game with a relay port keeps it: the app turns fast-forward
     // off before a cable connects and refuses it while one is in.
     int fast_ratio = 1;
+    bool wireless = false;            // the link core: the Wireless Adapter in place of the cable (an event cartridge)
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
     Settings core_options;            // the catalogue entry's own, on top of the core's defaults
     bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak

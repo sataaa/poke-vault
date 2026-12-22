@@ -490,10 +490,11 @@ Settings core_option_settings(const RetroArchSession& s) {
     }
     if (is_link_core(s.core)) {
         o = {
-            // The link cable: the Pokémon games' own cable mode, through RetroArch's netplay (the
+            // The link cable: the Pokémon games' own cable mode, or the Wireless Adapter that an event
+            // cartridge sends its gift through, both through RetroArch's netplay (the
             // host and the address come from the command line). No BIOS is shipped or looked for:
             // gpSP starts the game with its own.
-            {"gpsp_serial", "mul_poke"},
+            {"gpsp_serial", s.wireless ? "rfu" : "mul_poke"},
             {"gpsp_bios", "builtin"},
             {"gpsp_boot_mode", "game"},
             {"gpsp_rtc", "auto"},

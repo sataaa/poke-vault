@@ -239,15 +239,20 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
 #define EB_CHECK(x) check((x), __LINE__)
     EB_CHECK(ev::url_path("a b/Pok\xC3\xA9 (1).pk1") == "a%20b/Pok%C3%A9%20%281%29.pk1");
     const auto shipped = ev::parse_event_gifts(games_json);
-    EB_CHECK(shipped.size() == 32 && shipped[0].species == 151 && shipped[0].trainer == "MARIO" && shipped[1].species == 25);
+    EB_CHECK(shipped.size() == 33 && shipped[0].species == 151 && shipped[0].trainer == "MARIO" && shipped[1].species == 25);
     for (const auto& g : shipped) {
+        if (!g.cart.empty()) { // an event cartridge's: nothing to download
+            EB_CHECK(g.url.empty() && g.sha256.empty() && g.size == 0 && g.cart.size() == 40 && !ev::gift_file_ok(g, {}));
+            continue;
+        }
         EB_CHECK(g.url.rfind("https://raw.githubusercontent.com/", 0) == 0 && g.url.find(' ') == std::string::npos);
         const bool second = g.games.front() == "pokegold"; // whose files may leave the stats out
         EB_CHECK(g.size == (second ? 73u : 69u) && std::all_of(g.base.begin(), g.base.end(), [&](int b) { return second ? b > 0 && b < 256 : b == 0; }));
         EB_CHECK(!g.name.empty() && !g.event.empty());
     }
     EB_CHECK(ev::gifts_for(shipped, "pokeyellow").size() == 2 && ev::gifts_for(shipped, "pokegold").size() == 30 &&
-             ev::gifts_for(shipped, "pokecrystal").size() == 30 && ev::gifts_for(shipped, "pokefirered").empty());
+             ev::gifts_for(shipped, "pokecrystal").size() == 30 && ev::gifts_for(shipped, "pokefirered").size() == 1 &&
+             ev::gifts_for(shipped, "pokeleafgreen").size() == 1 && ev::gifts_for(shipped, "pokeemerald").empty() && ev::gifts_for(shipped, "pokeruby").empty());
 
     const std::string sha = pv::platform::sha256_hex("abc", 3);
     auto list = [&](const std::string& source, const std::string& gifts) {
@@ -266,6 +271,13 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
     };
     EB_CHECK(without("a-1", "A,1") && without("\"species\":1", "\"species\":0") && without("\"size\":3", "\"size\":99999") &&
              without(sha, "12") && without("[\"g\"]", "[]") && without("x y", ""));
+
+    // From an event cartridge: its SHA-1, and none of a file's fields.
+    const std::string cart = "{\"id\":\"c\",\"species\":1,\"name\":\"N\",\"event\":\"E\",\"games\":[\"g\"],\"cart\":\"" + std::string(39, '1') + "A\"}";
+    const auto carts = list("https://h/", cart);
+    EB_CHECK(carts.size() == 1 && carts[0].cart == std::string(39, '1') + "a" && carts[0].url.empty());
+    EB_CHECK(list("https://h/", "{\"id\":\"c\",\"species\":1,\"name\":\"N\",\"event\":\"E\",\"games\":[\"g\"],\"cart\":\"12\"}").empty());
+    EB_CHECK(list("https://h/", good.substr(0, good.size() - 1) + ",\"cart\":\"" + std::string(40, '1') + "\"}").empty()); // both
 
     // The mark: once, kept in library.json, and through a set-aside copy's note and a restored backup.
     namespace fs = std::filesystem;

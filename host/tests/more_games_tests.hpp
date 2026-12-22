@@ -173,6 +173,11 @@ inline void test_recognition() {
     write_bytes(dir / "pikachu.z64", voice);
     write_bytes(dir / "pikachu-jp.z64", voice_jp);
     CHECK(app::rom_candidate("x.min") && app::rom_candidate("x.MIN"));
+    auto known_sha = [&](const char* label) {
+        for (const auto& n : known)
+            if (n.label == label) return n.rom_sha1;
+        return std::string();
+    };
     auto id = [&](const char* f) { return app::identify_rom(dir / f, f, catalog, nullptr, nullptr, nullptr, &known); };
     CHECK(id("tcg.gbc").game_id == "poketcg");
     CHECK(id("tcg2.zip").game_id == "poketcg2");
@@ -183,6 +188,15 @@ inline void test_recognition() {
     CHECK(!pj.recognised() && pj.like == "pokepartymini" && pj.like_detail == "Japan");
     const auto ev = id("event.zip");
     CHECK(ev.not_recognised() && ev.not_game == "event" && ev.not_game_label == "An event cart" && ev.like.empty() && ev.problem.empty());
+    // The scan keeps no inner name for it: found by its hash when the cartridge is used.
+    {
+        const app::RomSource found = app::locate_in_zip({dir / "event.zip", ev.inner, known_sha("An event cart")});
+        std::vector<uint8_t> rom;
+        std::string why;
+        CHECK(!found.inner.empty() && app::read_rom(found, &rom, &why));
+        CHECK(app::locate_in_zip({dir / "event.zip", "", std::string(40, '0')}).inner.empty());
+        CHECK(app::locate_in_zip({dir / "tcg.gbc", "", std::string(40, '0')}).inner.empty());
+    }
     const auto hy = id("pikachu.z64");
     CHECK(hy.not_recognised() && hy.not_game == "voice" && hy.not_game_label == "Hey You, Pikachu!" && hy.like.empty());
     CHECK(id("pikachu-jp.z64").not_game == "voice"); // spaces, punctuation and case left aside, either name

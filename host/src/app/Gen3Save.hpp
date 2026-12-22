@@ -43,6 +43,16 @@ int owned_count(const std::vector<uint8_t>& flash);
 // 1 yes, 0 no, -1 when the save is not valid.
 int national_dex(const std::vector<uint8_t>& flash);
 
+// The Mystery Gift of FireRed, LeafGreen and Emerald, as the save has it (Ruby and Sapphire have none).
+struct MysteryGift {
+    bool there = false;         // a whole save of one of those games
+    bool unlocked = false;      // MYSTERY GIFT is on the title menu
+    int card = 0;               // the Wonder Card it holds (its number, 1000 the Aurora Ticket's); 0: none
+    bool aurora_ticket = false; // the delivery man has handed the Aurora Ticket over
+};
+constexpr int kAuroraTicketCard = 1000;
+MysteryGift mystery_gift(const std::vector<uint8_t>& flash);
+
 // True when the flash was never written: every byte the same (an erased chip is all 0xFF).
 bool never_saved(const std::vector<uint8_t>& flash);
 

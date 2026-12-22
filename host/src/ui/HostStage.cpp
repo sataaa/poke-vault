@@ -259,7 +259,10 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.fast_ratio = app::fast_speed_from(m_cfg.fast_speed); // Settings' speed, for this start (a change reaches the next)
     s.ds_side = g.game.ds() && cart_shape(g.game, false) == app::ScreenShape::DsSide;
     if (g.game.ds()) s.ds_files = ds_system_files();
-    if (choice.netplay != app::NetplayRole::None) s.netplay_port = link->port;
+    if (choice.netplay != app::NetplayRole::None) {
+        s.netplay_port = link->port;
+        s.wireless = link->wireless;
+    }
     s.save_id = save_id;
     s.paks = std::move(paks);
     s.volume = 0; // fades in as it takes focus
@@ -1866,7 +1869,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
                 for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
         }
     }
-    if (gifts_offered(h)) out.push_back({MenuItem::EventGift, -1, 0, tr(Str::GiftItem)});
+    if (gifts_offered(h)) out.push_back({MenuItem::EventGift, -1, 0, tr(app::gen3_link_game(h.session->game_id()) ? Str::GiftItemCart : Str::GiftItem)});
     // The Trading Card Games: a second copy, with a save of its own, to duel and trade with over the cable.
     // With the first copy ended, the one left offers "another" (it would be the first again).
     if (second_copy_offered(h))
@@ -2220,6 +2223,17 @@ std::vector<app::Cable> HostApp::all_cables() const {
             c.talking = l.talking;
             out.push_back(c);
         }
+    // So is an event cartridge's.
+    for (const GiftBox& b : m_gift_boxes)
+        if (b.cart && b.device && b.joined) {
+            app::Cable c;
+            c.id = b.cable;
+            c.a = b.game;
+            c.b = b.id;
+            c.plugged = true;
+            c.talking = b.talking;
+            out.push_back(c);
+        }
     return out;
 }
 
@@ -2399,6 +2413,7 @@ app::CableSide HostApp::cable_side(const Handheld& h) const {
     // (not while it is part of a link that is still being made).
     bool in_link = false;
     for (const Gen3Link& l : m_links) in_link = in_link || l.host == h.serial || l.client == h.serial;
+    in_link = in_link || cart_box(h.serial);
     s.link_possible = !in_link && !h.link_core && s.cable_possible && have_link_core();
     s.no_rule = h.session && h.session->phase() == app::SessionPhase::Running && h.session->runs_without_rule();
     return s;
@@ -2418,6 +2433,8 @@ bool HostApp::restart_pending() const {
     if (m_relink) return true;
     for (const Gen3Link& l : m_links)
         if (!l.joined) return true;
+    for (const GiftBox& b : m_gift_boxes)
+        if (b.cart && b.device && !b.joined) return true;
     for (const auto& h : m_hh)
         if (h->restart != Handheld::Restart::None || h->restarting) return true;
     return false;

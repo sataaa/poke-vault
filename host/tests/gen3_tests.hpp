@@ -210,6 +210,43 @@ inline void test_gen3_saves() {
     CHECK(app::dex::generation_of_game("pokeemerald") && app::dex::live_span("pokeemerald").length == 0);
 }
 
+// The Mystery Gift: the title menu's flag, the Wonder Card and the ticket handed over.
+inline void test_mystery_gift() {
+    using gen3::Layout;
+    struct Places {
+        Layout layout;
+        size_t flags, card; // in the game's second block (sectors 1 to 4, 0xF80 bytes each)
+        int menu, ticket;
+    };
+    for (const Places& p : {Places{Layout::FireRedLeafGreen, 0xEE0, 0x3120 + 448, 2105, 679}, Places{Layout::Emerald, 0x1270, 0x322C + 448, 2267, 314}}) {
+        std::vector<uint8_t> f = make_flash(p.layout);
+        auto put = [&](size_t offset, uint8_t v) {
+            for (int slot : {0, 1}) {
+                const size_t at = sector_at(f, slot, 1 + (int)(offset / 0xF80));
+                if ((f[at + 0xFF8] | f[at + 0xFF9] << 8) != (uint16_t)gen3::kSectorSignature) continue; // no copy in this slot
+                f[at + offset % 0xF80] = v;
+                seal_sector(f, at, p.layout);
+            }
+        };
+        const size_t menu = p.flags + (size_t)p.menu / 8, ticket = p.flags + (size_t)p.ticket / 8;
+        put(menu, 0);
+        put(ticket, 0);
+        for (size_t i = 0; i < 6; i++) put(p.card + i, 0);
+        gen3::MysteryGift g = gen3::mystery_gift(f);
+        CHECK(g.there && !g.unlocked && g.card == 0 && !g.aurora_ticket);
+        put(p.card + 4, 0xE8); // card 1000 without its checksum: no card
+        put(p.card + 5, 0x03);
+        CHECK(gen3::mystery_gift(f).card == 0);
+        put(p.card, 0x12);
+        put(menu, (uint8_t)(1 << p.menu % 8));
+        g = gen3::mystery_gift(f);
+        CHECK(g.unlocked && g.card == gen3::kAuroraTicketCard && !g.aurora_ticket);
+        put(ticket, (uint8_t)(1 << p.ticket % 8));
+        CHECK(gen3::mystery_gift(f).aurora_ticket);
+    }
+    CHECK(!gen3::mystery_gift(make_flash(Layout::RubySapphire)).there && !gen3::mystery_gift({}).there);
+}
+
 inline void test_gen3_library() {
     g_test = "gen3 library";
     using app::SaveEdit;

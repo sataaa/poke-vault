@@ -958,6 +958,21 @@ constexpr const char32_t* kEnglish[] = {
     U"L3 on a controller or Ctrl+F switches it on and off. For games started from now on.", // SetFastSpeedNote
     U"Fast", // LegendFast: the legend's fast-forward pair (L3 or Ctrl+F)
     U"Get an event Pokémon", // GiftItem
+    U"Get an event gift", // GiftItemCart: FireRed, LeafGreen
+    U"{0} · from your event cartridge", // GiftRowCart
+    U"Then, on the game's title menu: MYSTERY GIFT, WONDER CARDS, WIRELESS COMMUNICATION. The game saves the card by itself.", // GiftCartHow
+    U"{0} starts again to receive it, and plays without achievements until you take the cartridge away. Anything you haven't saved in the game is lost.", // GiftCartRestart
+    U"The save has no MYSTERY GIFT yet. First fill in the questionnaire at a Poké Mart's counter with LINK TOGETHER WITH ALL, then save the game.", // GiftCartLocked
+    U"Getting ready…", // GiftCartStarting: the line under the cartridge
+    U"Open MYSTERY GIFT in the game", // GiftCartWaiting
+    U"The {0} is in {1}. The delivery man upstairs in any Pokémon Center has it for you.", // GiftCartDone
+    U"The event cartridge stopped. {0} starts again without it.", // GiftCartLost
+    U"The event cartridge could not be connected. {0} goes on without it.", // GiftCartFailed
+    U"Event gift for {0}", // GiftTitleCart
+    U"Take the event cartridge away?", // GiftCartStopTitle
+    U"{0} starts again without it, with achievements as before. Anything you haven't saved in the game is lost.", // GiftCartStopLead
+    U"Keep it in", // GiftCartStopKeep
+    U"Take it away", // GiftCartStopGo
     U"Event gifts", // GiftKicker
     U"Event Pokémon for {0}", // GiftTitle
     U"From {0} · {1}", // GiftRowMeta: the trainer it comes from, the event
@@ -1009,6 +1024,8 @@ static_assert(names_one(Str::RestartSetAside), "set-aside name");
 static_assert(names_two(Str::CopyName) && names_one(Str::CopyTitle) && names_one(Str::CopyConnect) && names_one(Str::CopyIntro), "second copy names");
 static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchTradeLocks) && names_one(Str::CatchNotCounted) && names_one(Str::Gen3SaveNotStored), "catch-'em-all names");
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
+static_assert(names_one(Str::GiftRowCart) && names_one(Str::GiftCartRestart) && names_two(Str::GiftCartDone) && names_one(Str::GiftCartLost) && names_one(Str::GiftCartFailed) && names_one(Str::GiftTitleCart) &&
+                  names_one(Str::GiftCartStopLead), "event cartridge names");
 static_assert(names_one(Str::GiftTitle) && names_two(Str::GiftRowMeta) && names_one(Str::GiftRestart) && names_one(Str::GiftBoxName) && names_one(Str::GiftBoxDone) &&
                   names_two(Str::GiftDoneToast) && names_two(Str::GiftDoneUpstairsToast) && names_one(Str::GiftStopLead), "event gift names");
 static_assert(names_one(Str::GbaRestartLead), "Game Boy Advance restart names");

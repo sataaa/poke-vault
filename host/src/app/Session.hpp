@@ -167,6 +167,7 @@ struct SessionSettings {
     // 127.0.0.1 on `netplay_port`, the host's. Achievements are always off.
     NetplayRole netplay = NetplayRole::None;
     uint16_t netplay_port = 0;
+    bool wireless = false; // the link is the Wireless Adapter's: the host is an event cartridge
 };
 
 class Session {

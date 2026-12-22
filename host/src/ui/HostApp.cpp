@@ -910,7 +910,7 @@ void HostApp::run_then_open(bool setup) {
     } else if (test && tab == "wait-gift-trade") {
         // The rest of the list waits until an event box's trade is agreed: looked at every half second, for 240 s.
         if (tab != m_shelf_wait_token) m_shelf_wait_token = tab, m_shelf_wait_tries = 0;
-        const bool agreed = std::any_of(m_gift_boxes.begin(), m_gift_boxes.end(), [](const GiftBox& b) { return b.box->agreed(); });
+        const bool agreed = std::any_of(m_gift_boxes.begin(), m_gift_boxes.end(), [](const GiftBox& b) { return b.agreed(); });
         if (!agreed && ++m_shelf_wait_tries < 480) {
             m_opts.then_open = tab + (m_opts.then_open.empty() ? "" : "," + m_opts.then_open);
             m_opts.then_open_at = g_ui.clock + 0.5;
@@ -924,7 +924,7 @@ void HostApp::run_then_open(bool setup) {
         if (n >= 0 && n < (int)m_hh.size()) open_event_gifts(*m_hh[n], "--then-open");
         else PV_LOG("--then-open %s: no such handheld", tab.c_str());
     } else if (test && (tab == "gift-go" || tab.rfind("gift-pick-", 0) == 0)) {
-        if (m_modal != Modal::EventGift) PV_LOG("--then-open %s: no list open", tab.c_str());
+        if (m_modal != Modal::EventGift && m_modal != Modal::GiftStop) PV_LOG("--then-open %s: no event dialog open", tab.c_str());
         else if (tab == "gift-go") m_gift_test_go = true;
         else m_gift_test_row = std::atoi(tab.c_str() + 10);
     } else if (test && tab.rfind("copy-pick-", 0) == 0) {

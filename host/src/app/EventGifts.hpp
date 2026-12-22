@@ -2,6 +2,9 @@
 // each a small file in the Project Pokémon events archive. Poke Vault ships only this list. The file
 // the player picks is downloaded from the archive, at the version pinned in the list, and used only
 // when it is byte for byte the one the list was made with (its size and SHA-256).
+//
+// A gift can also come from one of Nintendo's event cartridges: the player's own dump in the ROMs
+// folder, known by its SHA-1 and run as it is. It sends its gift to the game's own Mystery Gift.
 #pragma once
 
 #include <array>
@@ -22,6 +25,7 @@ struct EventGift {
     std::string url;      // https, percent-encoded
     std::string sha256;   // lower case
     uint64_t size = 0;
+    std::string cart;     // the SHA-1 of the event cartridge that gives it (lower case); empty: a file (url, sha256, size)
 };
 
 // Entries that miss anything, repeat an id or are not on https are left out.
