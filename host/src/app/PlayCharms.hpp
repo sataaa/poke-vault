@@ -90,10 +90,10 @@ public:
 private:
     struct Seen {
         uint32_t value = 0;
-        double primed_at = -1, off_at = -1;
+        double primed_at = -1, off_at = -1, rose_at = -1;
     };
     Charm* find(uint32_t id);
-    double m_now = 0;
+    double m_now = 0, m_loaded_at = -10; // when a save last seemed to load
     std::map<uint32_t, Seen> m_seen;
     std::vector<Charm> m_charms;
 };

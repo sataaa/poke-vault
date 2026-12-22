@@ -137,6 +137,15 @@ void Tracker::look(const std::vector<Live>& now) {
     }
     // A state that lasts less than this is not told (some challenges flicker as menus open).
     constexpr double kSteady = 0.25;
+    // A save that loads moves many counts at once, some of them by one: any that leaps says so, and what
+    // rises just before or after is not told. So a rise waits this long for one.
+    constexpr double kRise = 0.4, kLoading = 1.5;
+    for (const Live& l : now) {
+        const auto it = m_seen.find(l.id);
+        if (it == m_seen.end() || !l.active || !l.target || l.percent || l.target > 1000 || l.value <= it->second.value) continue;
+        if ((it->second.value == 0 && l.value > 1) || l.value - it->second.value > 5) m_loaded_at = m_now;
+    }
+    const bool loading = m_now - m_loaded_at < kLoading;
     for (const Live& l : now) {
         const auto [it, first] = m_seen.try_emplace(l.id);
         Seen& s = it->second;
@@ -167,7 +176,10 @@ void Tracker::look(const std::vector<Live>& now) {
                 }
             }
         }
-        if (!first && l.active && worth_showing(s.value, l.value, l.target, l.percent)) {
+        if (loading || !l.active) s.rose_at = -1;
+        else if (!first && s.rose_at < 0 && worth_showing(s.value, l.value, l.target, l.percent)) s.rose_at = m_now;
+        if (s.rose_at >= 0 && (c || m_now - s.rose_at >= kRise)) {
+            s.rose_at = -1;
             if (!c || c->out >= 0) {
                 m_charms.push_back({l.id, Kind::Counting});
                 c = &m_charms.back();

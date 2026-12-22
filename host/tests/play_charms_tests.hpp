@@ -146,6 +146,19 @@ inline void test_tracker() {
     CHECK(c.charms().size() == 1 && c.charms()[0].kind == ch::Kind::Counting && c.charms()[0].value == 59 && c.charms()[0].out < 0);
     run(c, {live(5, false, 59, 129)}, 2);
     CHECK(c.charms().empty());
+    // A save loads: many counts move, one of them by one, in the same look or a look apart. None is told; the
+    // next real step is.
+    for (const bool apart : {false, true}) {
+        ch::Tracker l;
+        run(l, {live(1, false, 0, 26), live(2, false, 0, 100), live(3, false, 0, 24)}, 1);
+        if (apart) run(l, {live(1, false, 1, 26), live(2, false, 0, 100), live(3, false, 0, 24)}, 0.1);
+        run(l, {live(1, false, 1, 26), live(2, false, 17, 100), live(3, false, 5, 24)}, 2);
+        CHECK(l.charms().empty());
+        run(l, {live(1, false, 2, 26), live(2, false, 17, 100), live(3, false, 5, 24)}, 0.3);
+        CHECK(l.charms().empty());
+        run(l, {live(1, false, 2, 26), live(2, false, 17, 100), live(3, false, 5, 24)}, 0.3);
+        CHECK(l.charms().size() == 1 && l.charms()[0].id == 1 && l.charms()[0].value == 2);
+    }
     // Many challenges and a count: three show, the count among them; the game gone, all go.
     ch::Tracker m;
     std::vector<ch::Live> many;
