@@ -21,7 +21,7 @@ GCOV="${GCOV:-gcov}"
 
 # The app and platform files the Linux unit tests build (the others need Windows).
 APP="Json Catalogue Config InputMap SaveLibrary SessionSaves TransferPak Gen1Save Gen2Save SessionPolicy Paths Stage
-LinkRules Pokedex DexPictures RomScan RuntimePins RuntimeInstall FirewallSetup RetroArchConfig CableRelay EventBox EventGifts GiftWheel PlayCharms HostNav WindowFrame
+LinkRules Pokedex DexPictures RomScan RuntimePins RuntimeInstall FirewallSetup RetroArchConfig CableRelay EventBox EventGifts GiftWheel PlayCharms DsGiftServer HostNav WindowFrame
 N64Stage Achievements AchievementProgress Gen3Save Gen3Link DolphinSession ControlLabels ShelfLayout BadgeCase BadgeCache
 PageLayout ToastQueue UnlockMoments PanelKeys ShelfMarks TrainerCard LaunchPlan PokemonRules ToastLayout UnlockDates GameCopies
 SettingsPages SavesPage SaveSummaries SaveFormats Gen45Save NitroFs Collection ThemeFiles Placeholder PlayedLine Onboarding"

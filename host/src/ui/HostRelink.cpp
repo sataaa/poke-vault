@@ -100,6 +100,7 @@ bool HostApp::restart_handheld(Handheld& h, Handheld::Restart to) {
            to == Handheld::Restart::ToSgb       ? "mGBA as a Super Game Boy"
            : to == Handheld::Restart::ToGambatte ? "Gambatte for the cable"
            : to == Handheld::Restart::ToLink     ? "gpSP for the link"
+           : to == Handheld::Restart::ToWifi     ? "melonDS DS with its Wi-Fi on"
                                                  : "mGBA without the link");
     h.session->request_turn_off(); // saved and stored, as Turn off does
     return true;
@@ -113,7 +114,8 @@ bool HostApp::relaunch(Handheld& h) {
         // On its way to the link: no link (nothing starts on gpSP after a failed store); the other
         // game comes back on mGBA, and the player is told which save was not stored.
         for (GiftBox& b : m_gift_boxes)
-            if (b.cart && b.device && b.game == h.serial)
+            if (b.wifi && b.device && b.game == h.serial) end_wifi(b, "a save could not be stored");
+            else if (b.cart && b.device && b.game == h.serial)
                 end_cart(b, "a save could not be stored", format_str(tr(Str::Gen3SaveNotStored), {handheld_name(h.serial)}));
         if (h.restart == Handheld::Restart::ToLink)
             for (const Gen3Link& l : m_links)

@@ -257,8 +257,11 @@ std::unique_ptr<app::Session> HostApp::make_session(int index, std::vector<app::
     s.use_plan(choice);
     s.sgb_border = m_cfg.sgb_border;
     s.fast_ratio = app::fast_speed_from(m_cfg.fast_speed); // Settings' speed, for this start (a change reaches the next)
-    s.ds_side = g.game.ds() && cart_shape(g.game, false) == app::ScreenShape::DsSide;
+    // A DS game that starts again keeps the arrangement its handheld is drawn with.
+    const Handheld* again = handheld_by_serial(link_id);
+    s.ds_side = g.game.ds() && (again ? again->ds_shape : cart_shape(g.game, false)) == app::ScreenShape::DsSide;
     if (g.game.ds()) s.ds_files = ds_system_files();
+    s.ds_wifi = g.game.ds() && wifi_box(link_id);
     if (choice.netplay != app::NetplayRole::None) {
         s.netplay_port = link->port;
         s.wireless = link->wireless;
@@ -1870,7 +1873,7 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
                 for (uint64_t p : partners) out.push_back({MenuItem::CablePartner, -1, p, handheld_name(p)});
         }
     }
-    if (gifts_offered(h)) out.push_back({MenuItem::EventGift, -1, 0, tr(app::gen3_link_game(h.session->game_id()) ? Str::GiftItemCart : Str::GiftItem)});
+    if (gifts_offered(h)) out.push_back({MenuItem::EventGift, -1, 0, tr(app::gen3_link_game(h.session->game_id()) || m_games[h.game].game.ds() ? Str::GiftItemCart : Str::GiftItem)});
     // The Trading Card Games: a second copy, with a save of its own, to duel and trade with over the cable.
     // With the first copy ended, the one left offers "another" (it would be the first again).
     if (second_copy_offered(h))
@@ -2224,9 +2227,9 @@ std::vector<app::Cable> HostApp::all_cables() const {
             c.talking = l.talking;
             out.push_back(c);
         }
-    // So is an event cartridge's.
+    // So is an event cartridge's, and the way to a DS game's gift.
     for (const GiftBox& b : m_gift_boxes)
-        if (b.cart && b.device && b.joined) {
+        if ((b.cart || b.wifi) && b.device && b.joined) {
             app::Cable c;
             c.id = b.cable;
             c.a = b.game;
@@ -2467,6 +2470,8 @@ void HostApp::unplug_cable(uint64 cable) {
     // A Game Boy Advance link asks first: both games restart without it.
     for (const Gen3Link& l : m_links)
         if (l.id == cable) return ask_gen3_unplug(cable);
+    for (GiftBox& b : m_gift_boxes)
+        if (b.wifi && b.device && b.cable == cable) return end_wifi(b, "taken away by the player");
     if (ask_gift_stop(cable, 0, false)) return;
     for (const app::Cable& c : all_cables())
         if (c.id == cable) queue_sgb_offer({c.a, c.b});
@@ -2503,7 +2508,7 @@ void HostApp::update_cables() {
                 c.out_t = 0;
                 if (m_cable_menu == c.id) m_cable_menu = 0;
                 queue_sgb_offer({c.a, c.b}); // the partner gone too (queued once: an unplug did it already)
-                if (c.plugged) {
+                if (c.plugged && !(gift_box(c.b) && gift_box(c.b)->gift.wifi())) {
                     g_ui.play(Sfx::Seat);
                     show_link_toast(tr(Str::CableUnplugged), c.names);
                 }
@@ -2610,8 +2615,13 @@ void HostApp::draw_cables() {
         if (c.points.empty()) continue;
         const bool hot = &c == hover || m_cable_menu == c.id;
         const double width = std::max(2.0, px(4)) * (hot ? 1.9 : 1.0);
+        const GiftBox* far_box = gift_box(c.b);
+        const bool air = far_box && far_box->gift.wifi(); // no wire: dots, moving while it stands
+        const size_t step = air && g_ui.animations ? (size_t)(g_ui.clock * 5) % 4 : 0;
         for (size_t i = 0; i < c.visible.size(); i++)
-            if (c.visible[i]) Line{c.points[i], c.points[i + 1]}.draw(LineStyle::RoundCap, width, t.link_cable);
+            if (air) {
+                if (c.visible[i] && i % 4 == step) Circle{c.points[i], width * 0.9}.draw(t.link_cable);
+            } else if (c.visible[i]) Line{c.points[i], c.points[i + 1]}.draw(LineStyle::RoundCap, width, t.link_cable);
         // Connecting: only the plug ends pulse, 60-100 % opacity, 1.2 s period (a steady 70 % with
         // animations off).
         const double pulse = c.talking || c.out_t >= 0 || !c.plugged ? 1.0
@@ -2619,6 +2629,10 @@ void HostApp::draw_cables() {
                                  ? 0.7
                                  : 0.8 + 0.2 * std::cos(2 * Math::Pi * std::fmod(g_ui.clock, 1.2) / 1.2);
         for (const Vec2& p : {c.points.front(), c.points.back()})
+            if (air) {
+                for (const double k : {0.35, 0.8, 1.25})
+                    Circle{p.movedBy(0, 8 * c.scale), 16 * c.scale * k}.drawArc(-0.8, 1.6, std::max(1.0, 1.5 * c.scale), std::max(1.0, 1.5 * c.scale), with_alpha(t.link_cable, pulse));
+            } else
             RectF{Arg::center = p, 24 * c.scale}.rounded(6 * c.scale).draw(with_alpha(t.link_cable, pulse));
         if (!c.logged && c.clicks == 2) {
             c.logged = true;
@@ -2649,7 +2663,10 @@ void HostApp::draw_cable_menu() {
     }
     const Theme& t = T();
     const double open = g_ui.animations ? ease_out(m_cable_menu_t / 0.12) : 1.0;
-    const String label = tr(Str::UnplugCable);
+    const GiftBox* far_box = nullptr;
+    for (const GiftBox& b : m_gift_boxes)
+        if (b.cable == m_cable_menu && b.wifi) far_box = &b;
+    const String label = tr(far_box ? Str::GiftWifiAway : Str::UnplugCable);
     const double pad = px(12), w = text_width(label, 20) + px(12 + 46 + 18) + pad * 2, h = px(52) + pad * 2;
     const RectF menu{std::clamp(m_cable_menu_at.x - w / 2, px(24), page_w() - px(24) - w),
                      std::min(m_cable_menu_at.y + px(18), page_h() - px(24) - h) - px(8) * (1.0 - open), w, h};

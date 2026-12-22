@@ -168,6 +168,26 @@ FireRed and LeafGreen have a Mystery Gift, and Nintendo's event cartridges sent 
 - **Achievements are off while the cartridge is connected**, as for any Game Boy Advance link, and back on when the game starts again without it.
 - **Once per save**, like the event Pokémon. It counts once the stored save has the card.
 
+#### Mystery Gift over Wi-Fi (Diamond to White 2)
+
+The main Nintendo DS games received event gifts over Nintendo's Wi-Fi, which closed in 2014. Poke Vault answers the game in its place, on your PC only, and hands it the same Wonder Card the event gave. With the game running, choose **Get an event gift** in its handheld's menu; the prizes are on [the wheel](#event-pokémon) with all the others:
+
+| Games | Prizes |
+| --- | --- |
+| Diamond, Pearl | Manaphy, Darkrai, Deoxys, Dragonite, Pikachu, Shaymin, Regigigas, Lucario, Milotic, Weavile, Arceus, the Pikachu-colored Pichu |
+| Platinum | the Secret Key (Rotom), the Member Card (Darkrai), Oak's Letter (Shaymin), Milotic, Regigigas, Arceus, the Pikachu-colored Pichu |
+| HeartGold, SoulSilver | Eevee, Mew, the Enigma Stone (Latias or Latios) |
+| All five of these | Jirachi, shiny Raikou, Entei and Suicune, Celebi, Ash's Pikachu, Crobat |
+| Black, White | Karrablast, Shelmet, Darkrai, an Axew Egg, Zoroark, Keldeo, the Liberty Pass (Victini) |
+| Black, White, Black 2, White 2 | Meloetta, shiny Dialga, Palkia and Giratina |
+
+- **The certificate, once.** The game wants proof that it talks to Nintendo, and trusts anyone who has the certificate every Wii carries, named **Wii NWC Prod 1**. Poke Vault can't include it: search online for how to dump it from your own Wii. Then press **Choose the files…** and pick the certificate and its private key together (PEM or DER files, the key without a password). Poke Vault makes a certificate of its own, signs it once with that key and keeps only its own (`ds-gift-service.json` in the data folder), never your key.
+- **Before, in Diamond, Pearl and Platinum.** Their menu gets **MYSTERY GIFT** only once you tell the man on the third floor of Jubilife City's TV station EVERYONE HAPPY WI-FI CONNECTION. Save the game after that.
+- **Receiving.** Your prize is downloaded from the same archive (720 or 856 bytes, checked the same way), then the game is saved, turned off and started again with its Wi-Fi on. On the game's menu choose **MYSTERY GIFT**, **RECEIVE GIFT** and **GET VIA NINTENDO WFC**, and let it save its Wi-Fi User Information when it asks. The game saves the card by itself, and the deliveryman hands you the gift: in any Pokémon Center in Black, White, Black 2 and White 2, in any Poké Mart in the others.
+- **This PC only.** While a gift waits, Poke Vault listens on 127.0.0.1, which nothing outside this PC can reach: ports 53, 80, 443, 27900 and 29900. If another program uses one of them, Poke Vault names it. The rest of the time the DS's Wi-Fi is off.
+- **Achievements stay on**, in hardcore too: it is the game's own Mystery Gift, and your save file is never edited. Some achievements need these gifts, such as Celebi's journey in HeartGold and SoulSilver or "Victory Star" in White. One can be missed: HeartGold's "Resurrected Wanderers" counts when you catch the last of Raikou, Entei and Suicune, so don't take that last one as a gift; Poke Vault warns you.
+- **Once per save**, like the others. It counts once the stored save has the card.
+
 ## Data folder
 
 Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
@@ -179,7 +199,8 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `saves\backups\<saveId>\<time>.sav` are the backups. Before each game starts, its save is copied here, unless it is the same as the newest backup. If only the clock has moved on, the newest backup is updated instead. The last 10 per save are kept.
 - `sessions\` holds the working copy a running game writes to: the 32 KiB cartridge RAM (`saves\<content>.srm`) and, for Gold, Silver and Crystal, the `.rtc` clock file beside it. It is committed to `saves\` after the game confirms its save, and when you turn the game off. Gambatte's `.rtc` holds only the time at which the clock read zero. When a game starts, the save's clock block becomes that time: the block's clock moved on by the time since the block was written, or not moved on if the block's clock is halted. A block with the day carry gets 512 more days, so the game sees the carry. Gambatte then moves its clock on by 511 days, not 512, and keeps the carry only while the game runs. So the game sees the carry and one day more than a cartridge would show, and the block stored after that session is one day later without the carry. The game asks for the clock to be set again either way. At the end the block is rebuilt from that time and the current time: days past 511 wrap and set the carry, the halt bit is clear. A save with no block gets no `.rtc`, and the game's clock starts at zero. The cartridge RAM is copied byte for byte both ways. A Game Boy Advance game's working copy is the 128 KiB flash alone. The clock Ruby, Sapphire and Emerald read is the computer's clock: mGBA in RetroArch neither reads nor writes a clock file, so changing the computer's time changes the game's, and the stored footer only records when the save was last stored. At the end the flash is stored byte for byte with a footer of that moment; a session that changed nothing, or a game that never saved (the flash still erased), stores nothing. A copy of any other size, an erased flash over an existing save, or one with no whole copy of the game's save (every sector, one save counter, every checksum) is never stored: it is set aside and the save kept. A footer that cannot be read is treated as no footer.
 - `event-wheel.json` holds the day of the last spin, its prize and the save it was for.
-- `event-gifts\` holds the event Pokémon files you downloaded, 69 or 73 bytes each.
+- `event-gifts\` holds the event gift files you downloaded, 69 to 856 bytes each.
+- `ds-gift-service.json` holds the certificate Poke Vault made for the DS games' Mystery Gift, and that certificate's own key.
 - `event-cart\` is the working folder of an event cartridge while it is connected. It is emptied afterwards.
 - `quarantine\` keeps working copies from games that crashed or were forced off, each with an `INFO.txt` naming its save. These copies are never committed on their own.
 - `logs\host.log` is the log.

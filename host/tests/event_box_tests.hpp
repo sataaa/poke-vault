@@ -239,13 +239,21 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
 #define EB_CHECK(x) check((x), __LINE__)
     EB_CHECK(ev::url_path("a b/Pok\xC3\xA9 (1).pk1") == "a%20b/Pok%C3%A9%20%281%29.pk1");
     const auto shipped = ev::parse_event_gifts(games_json);
-    EB_CHECK(shipped.size() == 33 && shipped[0].species == 151 && shipped[0].trainer == "MARIO" && shipped[1].species == 25);
+    EB_CHECK(shipped.size() == 71 && shipped[0].species == 151 && shipped[0].trainer == "MARIO" && shipped[1].species == 25);
     for (const auto& g : shipped) {
         if (!g.cart.empty()) { // an event cartridge's: nothing to download
             EB_CHECK(g.url.empty() && g.sha256.empty() && g.size == 0 && g.cart.size() == 40 && !ev::gift_file_ok(g, {}));
             continue;
         }
         EB_CHECK(g.url.rfind("https://raw.githubusercontent.com/", 0) == 0 && g.url.find(' ') == std::string::npos);
+        if (g.wifi()) { // a DS game's Wonder Card, whose number the save keeps: one gift a number
+            const bool gen5 = g.games.front() == "pokeblack";
+            EB_CHECK(g.size == (gen5 ? 720u : 856u) && (gen5 ? g.games.size() == 2 || g.games.size() == 4 : g.id.rfind("gen4-", 0) == 0));
+            EB_CHECK(g.locks.empty() == !(g.species >= 243 && g.species <= 245)); // HeartGold counts the last beast caught
+            for (const std::string& game : g.games)
+                EB_CHECK(std::count_if(shipped.begin(), shipped.end(), [&](const auto& o) { return o.card == g.card && std::count(o.games.begin(), o.games.end(), game); }) == 1);
+            continue;
+        }
         const bool second = g.games.front() == "pokegold"; // whose files may leave the stats out
         EB_CHECK(g.size == (second ? 73u : 69u) && std::all_of(g.base.begin(), g.base.end(), [&](int b) { return second ? b > 0 && b < 256 : b == 0; }));
         EB_CHECK(!g.name.empty() && !g.event.empty());
@@ -258,7 +266,7 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
             const int n = g.species;
             const bool starter = n == 154 || n == 157 || n == 160;
             const bool locks = (game == "pokeblue" && n == 151) || (game == "pokered" && n == 25) || (game == "pokegold" && n == 249) ||
-                               (game == "pokesilver" && (n == 249 || starter)) || (game == "pokecrystal" && (n == 249 || (n >= 243 && n <= 245)));
+                               (game == "pokesilver" && (n == 249 || starter)) || ((game == "pokecrystal" || game == "pokeheartgold") && n >= 243 && n <= 245) || (game == "pokecrystal" && n == 249);
             const auto* l = ev::lock_for(g, game);
             EB_CHECK((l != nullptr) == locks);
             EB_CHECK(!l || l->achievements.empty() == (game == "pokeblue"));
@@ -266,6 +274,10 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
     EB_CHECK(ev::gifts_for(shipped, "pokeyellow").size() == 2 && ev::gifts_for(shipped, "pokegold").size() == 30 &&
              ev::gifts_for(shipped, "pokecrystal").size() == 30 && ev::gifts_for(shipped, "pokefirered").size() == 1 &&
              ev::gifts_for(shipped, "pokeleafgreen").size() == 1 && ev::gifts_for(shipped, "pokeemerald").empty() && ev::gifts_for(shipped, "pokeruby").empty());
+    EB_CHECK(ev::gifts_for(shipped, "pokeblack").size() == 11 && ev::gifts_for(shipped, "pokewhite").size() == 11 &&
+             ev::gifts_for(shipped, "pokeblack2").size() == 4 && ev::gifts_for(shipped, "pokewhite2").size() == 4 && ev::gifts_for(shipped, "pokeplatinum").size() == 14);
+    EB_CHECK(ev::gifts_for(shipped, "pokediamond").size() == 19 && ev::gifts_for(shipped, "pokepearl").size() == 19 &&
+             ev::gifts_for(shipped, "pokeheartgold").size() == 10 && ev::gifts_for(shipped, "pokesoulsilver").size() == 10);
 
     const std::string sha = pv::platform::sha256_hex("abc", 3);
     auto list = [&](const std::string& source, const std::string& gifts) {

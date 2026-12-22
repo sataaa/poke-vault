@@ -56,6 +56,7 @@ struct RetroArchSession {
     bool transfer_pak = false;        // Nintendo 64: a Game Boy cartridge in controller 1's Transfer Pak
     bool super_game_boy = false;      // a Game Boy game on mGBA as a Super Game Boy (Red, Blue): no L and R
     bool sgb_border = true;           // as a Super Game Boy: its border (256x224), or the colours alone (160x144)
+    bool ds_wifi = false;             // Nintendo DS: its Wi-Fi reaches this PC (the local gift service); else off
     bool ds_side = false;             // Nintendo DS: the two screens side by side (512x192), else stacked (256x384)
     // Nintendo DS: the player's own BIOS (both halves) and firmware are in the session's system
     // folder. Without them, melonDS DS's built-in BIOS and firmware.

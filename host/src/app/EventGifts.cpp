@@ -47,6 +47,9 @@ std::vector<EventGift> parse_event_gifts(const std::string& text) {
         for (size_t i = 0; i < g.base.size() && base.size() == g.base.size(); i++) g.base[i] = (int)base[i].as_number(0);
         g.cart = e["cart"].as_string("");
         for (char& c : g.cart) c = (char)std::tolower((unsigned char)c);
+        const double card = e["card"].as_number(0);
+        g.card = card >= 1 && card < 2048 ? (int)card : 0;
+        if (e.has("card") && !g.card) continue;
         const std::string path = e["path"].as_string("");
         if (g.cart.empty()) g.url = source + url_path(path);
         g.sha256 = e["sha256"].as_string("");
@@ -59,7 +62,7 @@ std::vector<EventGift> parse_event_gifts(const std::string& text) {
         const bool from_file = !g.trainer.empty() && !path.empty() && g.sha256.size() == 64 && size >= 1 && size <= 4096;
         const bool from_cart = g.cart.size() == 40 && g.cart.find_first_not_of("0123456789abcdef") == std::string::npos &&
                                path.empty() && g.sha256.empty();
-        if (g.cart.empty() ? !from_file : !from_cart) continue;
+        if (g.cart.empty() ? !from_file : !from_cart || g.card) continue;
         if (std::any_of(out.begin(), out.end(), [&](const EventGift& o) { return o.id == g.id; })) continue;
         g.size = (uint64_t)size;
         out.push_back(std::move(g));

@@ -214,4 +214,38 @@ bool read_trainer(const std::vector<uint8_t>& save, Layout layout, gen1::Info* o
     return true;
 }
 
+std::vector<int> received_cards(const std::vector<uint8_t>& s, Layout layout) {
+    std::vector<int> out;
+    if (gen4(layout)) { // in the general block: a bit for each card number (the last is the deliveryman's)
+        size_t at = 0;
+        if (!gen4_copy(s, layout, &at)) return out;
+        const uint8_t* b = &s[at + (layout == Layout::DiamondPearl ? 0xA6D0 : layout == Layout::Platinum ? 0xB4C0 : 0x9D3C)];
+        for (int i = 0; i < 2047; i++)
+            if (b[i / 8] >> (i % 8) & 1) out.push_back(i);
+        return out;
+    }
+    if (layout == Layout::None) return out;
+    // The gifts' block: a bit for each card number, the cards kept, and the seed it is all masked with.
+    constexpr size_t kBlock = 0x1C800, kSize = 0xA94, kSeed = 0xA90, kFlags = 0x100;
+    for (const size_t at : {kBlock, kBlock + geometry(layout).backup}) {
+        if (at + kSize + 4 > s.size()) return out;
+        const uint8_t* b = s.data() + at;
+        if (crc16(b, kSize) != (uint16_t)(b[kSize + 2] | b[kSize + 3] << 8)) continue;
+        uint32_t x = (uint32_t)b[kSeed] | (uint32_t)b[kSeed + 1] << 8 | (uint32_t)b[kSeed + 2] << 16 | (uint32_t)b[kSeed + 3] << 24;
+        for (size_t i = 0; i < kFlags; i += 2) {
+            x = x * 0x41C64E6Du + 0x6073u;
+            const unsigned v = (unsigned)(b[i] | b[i + 1] << 8) ^ (x >> 16);
+            for (int bit = 0; bit < 16; bit++)
+                if (v >> bit & 1) out.push_back((int)i * 8 + bit);
+        }
+        return out;
+    }
+    return out;
+}
+
+bool mystery_gift_open(const std::vector<uint8_t>& s, Layout layout) {
+    size_t at = 0;
+    return !gen4(layout) || !gen4_copy(s, layout, &at) || (s[at + 72] & 1);
+}
+
 } // namespace pv::app::gen45

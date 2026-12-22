@@ -40,6 +40,7 @@
 #include "../app/Collection.hpp"
 #include "../app/LaunchPlan.hpp"
 #include "../app/LinkRules.hpp"
+#include "../platform/DsGiftHost.hpp"
 #include "../platform/LinkRelay.hpp"
 #include "../app/Paths.hpp"
 #include "../app/Pokedex.hpp"
@@ -183,7 +184,8 @@ private:
         // A Nintendo DS game: its screens' arrangement, chosen when it started (DsStacked or DsSide).
         app::ScreenShape ds_shape = app::ScreenShape::DsStacked;
         // ToLink: a Game Boy Advance game to the link core (gpSP); FromLink: back to mGBA.
-        enum class Restart { None, ToGambatte, ToSgb, ToLink, FromLink };
+        // ToWifi: a Nintendo DS game with its Wi-Fi on, for an event gift.
+        enum class Restart { None, ToGambatte, ToSgb, ToLink, FromLink, ToWifi };
         Restart restart = Restart::None; // turning off to start again on the other core
         double restart_t = -1;           // when that was asked (Scene::Time), for the restart's time in host.log
         bool restarting = false;         // started again: its last still shows until the new window does
@@ -689,6 +691,8 @@ private:
         std::shared_ptr<app::events::EventBox> box; // none for an event cartridge
         // An event cartridge of the player's, linked to the game on the link core (never at the relay).
         std::shared_ptr<app::DistributionCart> cart;
+        // A DS game's gift: the local service that gives it. joined: the game runs with its Wi-Fi on.
+        std::shared_ptr<platform::DsGiftHost> wifi;
         bool joined = false, talking = false, marked = false; // as a Gen3Link's
         double since = 0, run_t = -1;                         // the yes, and both running on the link core
         bool agreed() const { return box && box->agreed(); }
@@ -707,6 +711,15 @@ private:
         bool cart = false; // taking an event cartridge away: the game starts again
     };
     std::vector<app::events::EventGift> m_gifts; // games.json's list
+    // A DS game's gifts (HostGifts.cpp): the service's certificate, made from the player's dump.
+    std::filesystem::path ds_keys_file() const { return m_paths.root / "ds-gift-service.json"; }
+    void choose_ds_keys();
+    void connect_wifi(const app::events::EventGift& gift);
+    void update_wifi(GiftBox& b);
+    void end_wifi(GiftBox& b, const char* why);
+    const GiftBox* wifi_box(uint64 game) const; // its service, null: none
+    std::optional<platform::DsGiftKeys> m_ds_keys; // read when first asked
+    bool have_ds_keys();
     GiftAsk m_gift_ask;
     std::future<GiftFetch> m_gift_fetch;
     std::shared_ptr<std::atomic<bool>> m_gift_cancel; // of the download under way

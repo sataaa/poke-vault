@@ -66,7 +66,29 @@ inline void gen5_copy(std::vector<uint8_t>& s, gen45::Layout l, bool second, con
 
 inline std::vector<uint8_t> blank_save() { return std::vector<uint8_t>(gen45::kSaveSize, 0xFF); }
 
+// The Wonder Cards a Gen 4 save received, and whether its menu has MYSTERY GIFT.
+inline void test_gen4_cards() {
+    g_test = "ds dex: gen4 cards";
+    for (const auto& [l, flags] : {std::pair{gen45::Layout::DiamondPearl, (size_t)0xA6D0}, {gen45::Layout::Platinum, (size_t)0xB4C0}, {gen45::Layout::HeartGoldSoulSilver, (size_t)0x9D3C}}) {
+        auto s = blank_save();
+        CHECK(gen45::received_cards(s, l).empty() && gen45::mystery_gift_open(s, l)); // no whole copy
+        gen4_copy(s, l, 0, 1, {1});
+        const gen45::Geometry g = gen45::geometry(l);
+        const auto set = [&](uint8_t open) {
+            std::fill_n(s.begin() + (ptrdiff_t)flags, 0x100, (uint8_t)0);
+            s[72] = open;
+            if (open) s[flags] = 0x82, s[flags + 7] = 0x40, s[flags + 0xFF] = 0x80; // cards 1, 7 and 62; the last bit is no card
+            le16(s, g.block - 2, gen45::crc16(&s[0], g.block - g.footer));
+        };
+        set(0);
+        CHECK(gen45::received_cards(s, l).empty() && !gen45::mystery_gift_open(s, l));
+        set(1);
+        CHECK((gen45::received_cards(s, l) == std::vector<int>{1, 7, 62}) && gen45::mystery_gift_open(s, l));
+    }
+}
+
 inline void test_gen4_owned_flags() {
+    test_gen4_cards();
     g_test = "ds dex: gen4 owned flags";
     CHECK(gen45::crc16((const uint8_t*)"123456789", 9) == 0x29B1); // CRC-16/CCITT-FALSE's check value
     for (gen45::Layout l : {gen45::Layout::DiamondPearl, gen45::Layout::Platinum, gen45::Layout::HeartGoldSoulSilver}) {
