@@ -98,6 +98,20 @@ private:
     std::vector<Charm> m_charms;
 };
 
+// A game's achievement list, needed before anything of it can be told while it runs: asked for when a
+// game starts without one (the achievements were never opened), again a few times when that fails.
+class ListAsk {
+public:
+    static constexpr int kTries = 3;
+    static constexpr double kAgain = 60;
+    // Whether to ask now; counted as asked. `busy`: another look is on its way.
+    bool due(bool missing, bool busy, double now);
+
+private:
+    int m_tries = 0;
+    double m_next = 0;
+};
+
 // Where a charm hangs. Beside the handheld (`anchor`) at `hang_y`, on either side, else under it; with one
 // game fullscreen, from the page's top in the black beside its picture (`anchor`). Never on anything of
 // `avoid` (game pictures, handhelds, cables' boxes, toasts, the other charms): empty when there is no place.

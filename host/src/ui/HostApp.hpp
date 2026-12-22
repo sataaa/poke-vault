@@ -196,6 +196,7 @@ private:
         std::string screen_logged;         // where host.log last said its settled screen is (checks only)
         mutable bool fast_tag_logged = false; // host.log has said where its fast-forward tag is (while shown)
         app::charms::Tracker charms;                    // its achievements in play
+        app::charms::ListAsk list_ask;                  // the list they come from, when there is none yet
         uint64_t live_seq = 0;                          // the emulator's last word on them
         std::map<uint32_t, app::StageRect> charm_at;    // where each charm hung in the frame before
         std::map<uint32_t, std::string> charm_said;     // what host.log last said of each

@@ -43,6 +43,11 @@ double lines_height(const String& s, double size, double w, int most) { return s
 void HostApp::update_charms() {
     for (auto& h : m_hh) {
         const app::cheevos::GameProgress* list = m_ra ? bc_progress(h->game) : nullptr;
+        const bool plays = m_ra && !m_ra_refused && h->session && h->live() && !h->link_core && app::copies::copy_gets_account(h->copy);
+        if (h->list_ask.due(plays && (!list || (list->failed && list->achievements.empty())), m_rp_job != nullptr, Scene::Time())) {
+            PV_LOG("%s: its achievement list is not here yet: asked for", m_games[(size_t)h->game].game.id.c_str());
+            bc_ask(h->game, false);
+        }
         const bool runs = list && h->session && h->live() && app::copies::copy_gets_account(h->copy);
         const bool on = runs && m_cfg.achievement_charms;
         // A GameCube game's unlocks are told the same way, so it is read either way.

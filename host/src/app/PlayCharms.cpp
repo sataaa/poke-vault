@@ -257,4 +257,11 @@ StageRect hang(const Wish& wish, const StageRect& anchor, double hang_y, bool fu
     return {};
 }
 
+bool ListAsk::due(bool missing, bool busy, double now) {
+    if (!missing || busy || m_tries >= kTries || (m_tries > 0 && now < m_next)) return false;
+    m_tries++;
+    m_next = now + kAgain;
+    return true;
+}
+
 } // namespace pv::app::charms

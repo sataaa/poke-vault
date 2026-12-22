@@ -223,7 +223,21 @@ inline void test_hang() {
     CHECK(ch::hang({72, 110}, {40, 0, 1840, 1080}, 0, true, full, {{40, 0, 1840, 1080}}, 10).w == 0);
 }
 
+// The list is asked for once when it is missing, a few times more when that fails, never while another look runs.
+inline void test_list_ask() {
+    ch::ListAsk a;
+    CHECK(!a.due(false, false, 5));
+    CHECK(!a.due(true, true, 5));
+    CHECK(a.due(true, false, 5));
+    CHECK(!a.due(true, false, 6) && !a.due(true, false, 64.9));
+    CHECK(a.due(true, false, 65));
+    CHECK(!a.due(false, false, 200));
+    CHECK(a.due(true, false, 200));
+    CHECK(!a.due(true, false, 1000));
+}
+
 inline void test_play_charms() {
+    test_list_ask();
     test_read();
     test_gained();
     test_counts();
