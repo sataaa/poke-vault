@@ -1,6 +1,7 @@
 // Event gifts: a Pokémon that was given out at one of Nintendo's events, traded to a running Game
 // Boy game by a box at the other end of the link cable (app/EventBox). The game's menu offers
-// it; the dialog lists the gifts, says what the trade costs and downloads the one picked; the box
+// it; the dialog's wheel (app/GiftWheel) picks the gift, one spin a day for all games together, says
+// what the trade costs and downloads it; the box
 // then stands beside its game with the Pokémon's picture and a light that blinks with the bytes
 // that cross. A gift is marked on its save once the save with it is stored: one of each per save.
 //
@@ -9,6 +10,7 @@
 // the cartridge stands beside it as the box does, and the gift counts once the stored save has its card.
 #include <algorithm>
 #include <optional>
+#include <random>
 #include <utility>
 
 #include "../app/Gen3Save.hpp"
@@ -93,35 +95,142 @@ void HostApp::open_event_gifts(const Handheld& h, const char* how) {
         g_ui.play(Sfx::Error);
         return;
     }
-    // Blue, signed in: a traded Pokémon costs it its catch-'em-all achievement. Told first; the
-    // dialog opens from that question's yes.
-    if (ask_catch_warning(h.serial, 0, -1)) {
-        m_catch_ask.gift = true;
-        return;
-    }
     if (m_modal != Modal::None) return;
+    mark_cart_gifts(h);
     GiftAsk q;
     q.game = h.serial;
     q.rows = gifts_here(m_games[h.game].game.id);
     const std::string save = h.session->save_id();
     if (!q.rows.front().cart.empty()) {
-        mark_cart_gifts(h);
         const app::gen3::MysteryGift m = stored_mystery_gift(save);
         q.locked = m.there && !m.unlocked;
     }
-    q.row = -1;
-    for (int i = 0; i < (int)q.rows.size() && q.row < 0; i++)
-        if (!m_library->has_gift(save, q.rows[(size_t)i].id)) q.row = i;
+    q.last = app::wheel::load(wheel_file());
+    const app::gen1::OwnedSet owned = owned_species(save);
+    for (const ev::EventGift& g : q.rows)
+        q.risky.push_back(ev::lock_for(g, m_games[h.game].game.id) && !owned[(size_t)g.species - 1]);
+    const app::wheel::State prize = wheel_prize();
+    std::vector<int> lacks;
+    for (int i = 0; i < (int)q.rows.size(); i++) {
+        const std::string& id = q.rows[(size_t)i].id;
+        if (!m_library->has_gift(save, id)) lacks.push_back(i);
+        if (prize.save == save && prize.gift == id) q.row = i;
+    }
+    if (!prize.gift.empty() && prize.save != save) {
+        for (const ev::EventGift& g : m_gifts)
+            if (g.id == prize.gift) q.elsewhere = g.name;
+        for (const app::InstalledGame& g : m_games)
+            if (const auto r = m_library->record(prize.save); r && g.game.id == r->game_id) q.elsewhere_game = g.game.title;
+    }
+    // The save has them all: the wheel stands there with every one.
+    const int shown = lacks.empty() ? (int)q.rows.size() : (int)lacks.size(), parts = app::wheel::segments(shown);
+    for (int i = 0; i < parts; i++) {
+        q.parts.push_back(lacks.empty() ? i % shown : lacks[(size_t)(i % shown)]);
+        if (q.row == q.parts.back()) q.turn = app::wheel::rest_turn(i, parts);
+    }
     m_gift_ask = std::move(q);
-    m_gift_sc.s.jump(0);
     close_handheld_menu();
     m_cable_menu = 0;
     m_cart_menu = -1;
     m_modal = Modal::EventGift;
     m_modal_t = 0;
-    m_modal_focus = std::max(0, m_gift_ask.row); // on the list: connecting is a deliberate step down
+    m_modal_focus = (int)m_gift_ask.rows.size(); // Cancel: a spin or a cable is a deliberate step
     g_ui.play(Sfx::Prompt);
-    PV_LOG("event gifts (%s): %zu on offer for %s, row %d picked", how, m_gift_ask.rows.size(), who.c_str(), m_gift_ask.row);
+    PV_LOG("event gifts (%s): the wheel for %s, %zu of %zu left, %s", how, who.c_str(), lacks.size(), m_gift_ask.rows.size(),
+           m_gift_ask.row >= 0 ? ("the prize waits: " + m_gift_ask.rows[(size_t)m_gift_ask.row].id).c_str()
+           : !m_gift_ask.elsewhere.empty() ? "a prize waits in another save"
+           : lacks.empty() ? "none to win"
+           : app::wheel::new_day(m_gift_ask.last, platform::timestamp_human().substr(0, 10)) ? "ready to spin" : "spun today");
+}
+
+app::wheel::State HostApp::wheel_prize() const {
+    const app::wheel::State s = app::wheel::load(wheel_file());
+    if (s.gift.empty() || !m_library) return {};
+    const std::optional<app::SaveRecord> r = m_library->record(s.save);
+    if (!r || r->deleted || m_library->has_gift(s.save, s.gift)) return {};
+    // A game or an event cartridge that is gone holds no spin back.
+    if (std::none_of(m_games.begin(), m_games.end(), [&](const app::InstalledGame& g) { return g.game.id == r->game_id; })) return {};
+    for (const ev::EventGift& g : gifts_here(r->game_id))
+        if (g.id == s.gift) return s;
+    return {};
+}
+
+// The day's spin: its prize is drawn and written down first, then the wheel turns to it.
+void HostApp::spin_wheel() {
+    GiftAsk& q = m_gift_ask;
+    const Handheld* h = handheld_by_serial(q.game);
+    if (!h || !h->session || q.parts.empty()) return;
+    std::random_device seed;
+    q.stop = std::uniform_int_distribution<int>(0, (int)q.parts.size() - 1)(seed);
+    if (const int want = std::exchange(m_gift_test_row, -1); want >= 0) // a check's prize
+        for (int i = 0; i < (int)q.parts.size(); i++)
+            if (q.parts[(size_t)i] == want) q.stop = i;
+    const ev::EventGift& g = q.rows[(size_t)q.parts[(size_t)q.stop]];
+    std::string err;
+    if (!app::wheel::store(wheel_file(), {platform::timestamp_human().substr(0, 10), g.id, h->session->save_id()}, &err)) {
+        PV_LOG("event wheel: not spun, it could not be written down: %s", err.c_str());
+        q.error = tr(Str::GiftWheelNotKept);
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    PV_LOG("event wheel: spun for save %s, it stops on %s", h->session->save_id().c_str(), g.id.c_str());
+    q.error.clear();
+    q.from = q.turn;
+    q.spin_t = 0;
+}
+
+void HostApp::let_prize_go() {
+    GiftAsk& q = m_gift_ask;
+    app::wheel::State s = app::wheel::load(wheel_file());
+    const std::string gift = std::exchange(s.gift, {});
+    s.save.clear();
+    std::string err;
+    if (!app::wheel::store(wheel_file(), s, &err)) {
+        PV_LOG("event wheel: %s could not be let go: %s", gift.c_str(), err.c_str());
+        q.error = tr(Str::GiftNotKept);
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    PV_LOG("event wheel: %s is let go", gift.c_str());
+    q.last = s;
+    q.row = -1;
+    q.error.clear();
+    m_modal_focus = (int)q.rows.size();
+    g_ui.play(Sfx::PowerOff);
+}
+
+// The wheel, each part with its gift's picture upright, under a pointer at its top.
+void HostApp::draw_wheel(const Vec2& c, double r) {
+    const Theme& t = T();
+    const GiftAsk& q = m_gift_ask;
+    const int n = (int)q.parts.size();
+    const double part = Math::TwoPi / n, first = q.turn * Math::TwoPi;
+    Circle{c, r + px(10)}.drawShadow(Vec2{0, px(6)}, px(18), 0, t.shadow).draw(t.band);
+    for (int i = 0; i < n; i++) {
+        // Two colours in turn; an odd count's last part gets a third.
+        const ColorF color = i == n - 1 && n % 2 ? t.surface.lerp(t.warning, 0.4) : i % 2 ? t.surface : t.surface.lerp(t.accent, 0.3);
+        Circle{c, r}.drawPie(first + (i - 0.5) * part, part, color);
+    }
+    // Many parts: the pictures stand in two rows.
+    const bool rows = n > 16;
+    const double size = std::min(px(84), Math::TwoPi * r * 0.8 / n * (rows ? 1.7 : 1.0));
+    for (int i = 0; i < n; i++) {
+        const Vec2 at = c + Circular{r - size * (rows && i % 2 ? 1.45 : 0.62), first + i * part};
+        draw_species_picture(q.rows[(size_t)q.parts[(size_t)i]].species, RectF{Arg::center = at, size * 0.92});
+    }
+    if (q.row >= 0 && q.spin_t < 0) { // the prize, large in the middle
+        const Circle face{c, r * 0.46};
+        face.drawShadow(Vec2{0, px(4)}, px(16), 0, t.shadow).draw(t.surface).drawFrame(px(6), 0, t.accent);
+        draw_species_picture(q.rows[(size_t)q.row].species, RectF{Arg::center = c, r * 0.62});
+    } else {
+        Circle{c, px(44)}.draw(t.band);
+        Circle{c, px(36)}.drawPie(-Math::HalfPi, Math::Pi, t.accent).drawPie(Math::HalfPi, Math::Pi, t.surface);
+        RectF{Arg::center = c, px(72), px(8)}.draw(t.band);
+        Circle{c, px(13)}.draw(t.band);
+        Circle{c, px(8)}.draw(t.surface);
+    }
+    const Vec2 tip{c.x, c.y - r + px(16)};
+    Triangle{tip, tip + Vec2{-px(20), -px(42)}, tip + Vec2{px(20), -px(42)}}.draw(t.focus).drawFrame(px(3), t.band);
 }
 
 void HostApp::draw_event_gift_modal(double scale) {
@@ -137,120 +246,151 @@ void HostApp::draw_event_gift_modal(double scale) {
     const std::string id = m_games[h->game].game.id;
     const int n = (int)q.rows.size();
     auto had = [&](int i) { return m_library->has_gift(save, q.rows[(size_t)i].id); };
-    const bool busy = q.fetching;
 
-    // What the trade costs, then how it is done.
-    std::vector<DialogLine> lines;
-    if (!q.rows.front().cart.empty()) {
-        if (q.locked) lines.push_back({tr(Str::GiftCartLocked), 22, t.danger, 0});
-        lines.push_back({format_str(tr(Str::GiftCartRestart), {handheld_name(h->serial)}), 22, t.ink, q.locked ? 6.0 : 0.0});
-        lines.push_back({tr(Str::GiftCartHow), 20, t.ink_muted, 12});
-    } else {
-        lines = {{tr(Str::GiftWarnLost), 22, t.ink, 0}, {tr(Str::GiftWarnOnce), 22, t.ink, 6}};
-        if (h->sgb) lines.push_back({format_str(tr(Str::GiftRestart), {handheld_name(h->serial)}), 22, t.ink, 6});
-        lines.push_back({tr(second_generation(q.rows.front()) ? Str::GiftHowUpstairs : Str::GiftHow), 20, t.ink_muted, 12});
+    // The spin: a tick for each part that passes, then the prize.
+    if (q.spin_t >= 0) {
+        const int count = (int)q.parts.size(), was = app::wheel::under_pointer(q.turn, count);
+        q.spin_t = g_ui.animations ? q.spin_t + g_ui.dt : app::wheel::kSpinSeconds;
+        q.turn = app::wheel::turn_at(q.spin_t, q.from, q.stop, count);
+        if (q.spin_t >= app::wheel::kSpinSeconds) {
+            q.spin_t = -1;
+            q.row = q.parts[(size_t)q.stop];
+            m_modal_focus = n;
+            g_ui.play(Sfx::Chime);
+            PV_LOG("event wheel: stopped on %s", q.rows[(size_t)q.row].id.c_str());
+        } else if (app::wheel::under_pointer(q.turn, count) != was) {
+            g_ui.play(Sfx::Tick);
+        }
     }
-    if (!q.error.isEmpty()) lines.push_back({q.error, 20, t.danger, 12});
-    const double W = page_w(), H = page_h();
-    const double row_h = px(92), gap = px(8), width = px(920);
-    const double text_h = dialog_lines_height(lines, width - px(80));
-    // As many rows as fit, at least one; a longer list scrolls, with half a row showing that it does.
-    const double around = px(128 + 28) + px(12) + text_h + px(28 + 68 + 32), all_h = n * (row_h + gap);
-    const double room = std::max(row_h + gap, std::min(H - px(32) - around, 4.5 * (row_h + gap)));
-    const double list_h = std::min(all_h, room), max_scroll = std::max(0.0, all_h - list_h);
-    const double card_h = std::min(H - px(32), around + list_h);
+    const bool spinning = q.spin_t >= 0, busy = q.fetching || spinning, won = q.row >= 0;
+    int have = 0;
+    for (int i = 0; i < n; i++) have += had(i);
+    const bool can_spin = !won && !spinning && q.elsewhere.empty() && have < n &&
+                          app::wheel::new_day(q.last, platform::timestamp_human().substr(0, 10));
+
+    // Where the wheel stands, then what collecting the prize costs and how it is done.
+    const bool cart = !q.rows.front().cart.empty();
+    const bool locks = won && q.risky[(size_t)q.row], signed_in = catch_signed_in();
+    const std::string comma = tr(Str::NamesComma).toUTF8(), and_word = tr(Str::NamesAnd).toUTF8();
+    std::vector<DialogLine> lines;
+    if (won) {
+        const ev::EventGift& g = q.rows[(size_t)q.row];
+        lines.push_back({format_str(tr(Str::GiftWheelWon), {u8(g.name)}), 28, t.ink, 0});
+        if (locks) {
+            const std::vector<std::string>& titles = ev::lock_for(g, id)->achievements;
+            const Str say = titles.empty() ? (signed_in ? Str::GiftLocksSignedIn : Str::GiftLocks) : signed_in ? Str::GiftLocksSomeSignedIn : Str::GiftLocksSome;
+            std::vector<std::string> quoted;
+            for (const std::string& title : titles) quoted.push_back("\"" + title + "\"");
+            lines.push_back({format_str(tr(say), {u8(g.name), titles.empty() ? handheld_name(h->serial) : u8(app::join_names(quoted, comma, and_word))}), 20, t.danger, 8});
+        }
+        if (cart) {
+            if (q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
+            lines.push_back({format_str(tr(Str::GiftCartRestart), {handheld_name(h->serial)}), 20, t.ink, 8});
+            lines.push_back({tr(Str::GiftCartHow), 18, t.ink_muted, 8});
+        } else {
+            lines.push_back({tr(Str::GiftWarnLost), 20, t.ink, 8});
+            if (h->sgb) lines.push_back({format_str(tr(Str::GiftRestart), {handheld_name(h->serial)}), 20, t.ink, 6});
+            if (q.error.isEmpty()) lines.push_back({tr(second_generation(g) ? Str::GiftHowUpstairs : Str::GiftHow), 18, t.ink_muted, 8}); // an error takes its place
+        }
+    } else {
+        const String said = !q.elsewhere.empty() ? format_str(tr(Str::GiftWheelElsewhere), {u8(q.elsewhere), u8(q.elsewhere_game)})
+                            : have >= n          ? tr(Str::GiftWheelAll)
+                            : can_spin || spinning ? tr(Str::GiftWheelReady)
+                                                 : tr(Str::GiftWheelSpent);
+        lines.push_back({said, 24, t.ink, 0});
+        if (can_spin || spinning) {
+            if (cart && q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
+            else if (!cart) lines.push_back({tr(Str::GiftWheelTrade), 20, t.ink_muted, 8});
+            std::vector<std::string> some; // the prizes that lock single achievements
+            for (int i = 0; i < n; i++) {
+                if (had(i) || !q.risky[(size_t)i]) continue;
+                const ev::EventGift& g = q.rows[(size_t)i];
+                if (!ev::lock_for(g, id)->achievements.empty()) some.push_back(g.name);
+                else lines.push_back({format_str(tr(signed_in ? Str::GiftLocksSpinSignedIn : Str::GiftLocksSpin), {u8(g.name), handheld_name(h->serial)}), 20, t.danger, 8});
+            }
+            if (!some.empty()) lines.push_back({format_str(tr(Str::GiftLocksSpinSome), {u8(app::join_names(some, comma, and_word))}), 18, t.danger, 8});
+        }
+    }
+    if (!q.error.isEmpty()) lines.push_back({q.error, 20, t.danger, 10});
+
+    const double W = page_w(), H = page_h(), width = std::min(px(1240), W - px(48));
+    const double foot = px(32 + 68), body_h = px(560), card_h = std::min(H - px(32), px(128) + body_h + foot + px(20));
     const RectF card{W / 2 - width / 2, std::max(px(16), H / 2 - card_h / 2), width, card_h};
-    log_dialog_lines("event gifts", lines, card);
     const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
     RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
-    const RectF body = card_with_header(card, tr(Str::GiftKicker), format_str(tr(q.rows.front().cart.empty() ? Str::GiftTitle : Str::GiftTitleCart), {handheld_name(h->serial)}), game_color(id));
+    const RectF body = card_with_header(card, tr(Str::GiftKicker), format_str(tr(cart ? Str::GiftTitleCart : Str::GiftTitle), {handheld_name(h->serial)}), game_color(id));
+    const double by = card.y + card.h - foot, radius = std::min(px(236), (by - body.y - px(70)) / 2);
+    {
+        std::optional<ScopedColorMul2D> dim;
+        if (!won && !can_spin && !spinning) dim.emplace(ColorF{1, kDisabledAlpha});
+        draw_wheel(Vec2{body.x + px(48) + radius, body.y + px(48) + radius}, radius);
+    }
 
-    // Focus: 0..n-1 the rows, then Cancel and the action.
+    // Focus: 0..n-1 the collection, then Cancel and the action, and left of them letting the prize go.
     const uint32 pad = dialog_input();
     auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
     const bool open = m_modal_t > 0;
-    const int cancel_at = n, go_at = n + 1;
-    const int was_on = m_modal_focus;
-    if (nav_up()) m_modal_focus = m_modal_focus >= cancel_at ? (q.row >= 0 ? q.row : n - 1) : std::max(0, m_modal_focus - 1);
-    if (nav_down()) m_modal_focus = m_modal_focus >= cancel_at ? m_modal_focus : m_modal_focus == n - 1 ? go_at : m_modal_focus + 1;
-    if (nav_left() && m_modal_focus == go_at) m_modal_focus = cancel_at;
-    if (nav_right()) m_modal_focus = go_at; // from the list too, without going through all of it
-    m_modal_focus = std::clamp(m_modal_focus, 0, go_at);
-    if (const int pick = std::exchange(m_gift_test_row, -1); pick >= 0 && pick < n && !busy && !had(pick)) q.row = m_modal_focus = pick; // a check's pick
+    const int cols = 10, cancel_at = n, go_at = n + 1, leave_at = n + 2;
+    const bool can_leave = locks && !busy;
+    if (nav_up()) m_modal_focus = m_modal_focus >= cancel_at ? n - 1 : std::max(0, m_modal_focus - cols);
+    if (nav_down()) m_modal_focus = m_modal_focus >= cancel_at ? m_modal_focus : m_modal_focus + cols < n ? m_modal_focus + cols : go_at;
+    if (nav_left()) m_modal_focus = m_modal_focus == go_at ? cancel_at : m_modal_focus == cancel_at && can_leave ? leave_at : m_modal_focus < cancel_at ? std::max(0, m_modal_focus - 1) : m_modal_focus;
+    if (nav_right()) m_modal_focus = m_modal_focus == leave_at ? cancel_at : m_modal_focus == cancel_at ? go_at : m_modal_focus < cancel_at ? std::min(n - 1, m_modal_focus + 1) : m_modal_focus;
+    m_modal_focus = std::clamp(m_modal_focus, 0, can_leave ? leave_at : go_at);
     const bool enter = open && (key_enter() || pressed(app::GbButton::A));
 
-    const RectF view{body.x + px(34), body.y + px(28), body.w - px(68), list_h};
-    const double pitch = (row_h + gap) / g_ui.u, view_len = list_h / g_ui.u, max_ref = max_scroll / g_ui.u;
-    m_gift_sc.update(view, max_ref, Axis::Y, pitch, open);
-    if (m_modal_focus < n && (m_modal_focus != was_on || m_modal_t <= 0)) { // the focused row, and half of the next
-        const double low = (m_modal_focus + 1.5) * pitch - view_len, high = std::max(low, (m_modal_focus - 0.5) * pitch);
-        m_gift_sc.s.scroll_to(std::clamp(std::clamp(m_gift_sc.s.settled(), low, high), 0.0, max_ref), g_ui.animations && m_modal_t > 0);
-    }
-    const Rect old_clip = Graphics2D::GetScissorRect();
-    std::optional<ScopedRenderStates2D> clip;
-    if (max_scroll > 0) {
-        clip.emplace(RasterizerState::SolidCullNoneScissor);
-        Graphics2D::SetScissorRect(page_clip(view));
-    }
-    double y = view.y - px(m_gift_sc.offset());
-    for (int i = 0; i < n; i++, y += row_h + gap) {
-        if (y > view.y + view.h || y + row_h < view.y) continue;
-        const ev::EventGift& g = q.rows[(size_t)i];
-        const RectF rr{body.x + px(40), y, body.w - px(80), row_h};
-        const RoundRect box = rr.rounded(px(18));
-        const bool got = had(i), can = !got && !busy;
-        const Feel f = feel(rr, can && (max_scroll <= 0 || view.mouseOver()));
+    // Beside it: what is said, then the save's collection, the ones it has in full colour.
+    const double x = body.x + px(48) + radius * 2 + px(56), w = body.x + body.w - px(40) - x;
+    const double cell = std::min(px(62), w / cols), grid_h = ((n + cols - 1) / cols) * cell;
+    const double grid_y = by - px(66) - grid_h;
+    log_dialog_lines("event gifts", lines, card);
+    draw_dialog_lines(lines, x, body.y + px(32), w, grid_y - px(46));
+    text_fit(format_str(tr(Str::GiftWheelCount), {Format(have), Format(n)}), 20, 15, Vec2{x, grid_y - px(22)}, w, t.ink_muted);
+    int told = m_modal_focus < n ? m_modal_focus : won ? q.row : -1;
+    for (int i = 0; i < n; i++) {
+        const RectF cr{x + (i % cols) * cell, grid_y + (i / cols) * cell, cell};
+        const RoundRect box = cr.stretched(-px(3)).rounded(px(10));
+        const bool got = had(i);
+        box.draw(got ? t.surface : t.surface_alt);
+        box.drawFrame(px(2), 0, q.row == i ? t.accent : got ? t.success : ColorF{t.ink_muted, 0.35});
         {
             std::optional<ScopedColorMul2D> dim;
-            if (got) dim.emplace(ColorF{1, kDisabledAlpha});
-            box.draw(q.row == i ? t.surface : t.surface_alt);
-            if (q.row == i) box.drawFrame(px(3), 0, t.accent);
-            else if (can) draw_feel(box, f, false);
-            const Circle dot{rr.x + px(32), rr.center().y, px(11)};
-            dot.drawFrame(px(2.5), q.row == i ? t.accent : t.ink_muted);
-            if (q.row == i) Circle{dot.center, px(6)}.draw(t.accent);
-            draw_species_picture(g.species, RectF{rr.x + px(58), rr.y + px(10), px(72), px(72)});
-            const double tx = rr.x + px(150);
-            const RectF name = text_fit(u8(g.name), 24, 17, Vec2{tx, rr.y + px(32)}, rr.w * 0.45, t.ink);
-            text_fit(g.cart.empty() ? format_str(tr(Str::GiftRowMeta), {u8(g.trainer), u8(g.event)}) : format_str(tr(Str::GiftRowCart), {u8(g.event)}), 18, 14, Vec2{tx, rr.y + px(63)},
-                     rr.x + rr.w - px(24) - tx, t.ink_muted);
-            if (got)
-                status_pill(Vec2{name.x + name.w + px(14), name.center().y}, false, Tone::Ok, PillIcon::None, tr(Str::GiftHave),
-                            std::max(px(28), line_height(16) + px(8)), 16);
+            if (!got && q.row != i) dim.emplace(ColorF{1, 0.4});
+            draw_species_picture(q.rows[(size_t)i].species, cr.stretched(-px(6)));
         }
         if (m_modal_focus == i) focus_ring(box);
-        if (f.over && can) Cursor::RequestStyle(CursorStyle::Hand);
-        if ((f.fired || (enter && m_modal_focus == i)) && can && q.row != i) {
-            q.row = i;
-            q.error.clear();
-            g_ui.play(Sfx::Tick);
-        } else if (enter && m_modal_focus == i && got) {
-            g_ui.play(Sfx::Error);
-        }
+        if (cr.mouseOver()) told = i;
     }
-    if (max_scroll > 0) {
-        Graphics2D::SetScissorRect(old_clip);
-        clip.reset();
-        edge_fades(view, Axis::Y, m_gift_sc.offset(), max_ref, t.surface);
-        scrollbar(RectF{view.x + view.w + px(8), view.y, px(8), view.h - gap}, m_gift_sc, view_len, open);
+    if (told >= 0) {
+        const ev::EventGift& g = q.rows[(size_t)told];
+        String line = u8(g.name) + U" · " + (g.cart.empty() ? format_str(tr(Str::GiftRowMeta), {u8(g.trainer), u8(g.event)}) : format_str(tr(Str::GiftRowCart), {u8(g.event)}));
+        if (had(told)) line += U" · " + tr(Str::GiftHave);
+        text_fit(line, 18, 13, Vec2{x, by - px(42)}, w, t.ink);
     }
-    y = view.y + list_h;
-    const double by = card.y + card.h - px(32 + 68);
-    draw_dialog_lines(lines, body.x + px(40), y + px(12), body.w - px(80), by - px(20));
 
-    const bool can_go = q.row >= 0 && !had(q.row) && !busy;
-    const String cancel_l = tr(Str::Cancel);
-    const String go_l = tr(busy ? Str::GiftDownloading : !q.rows.front().cart.empty() || (can_go && gift_ready(q.rows[(size_t)q.row])) ? Str::GiftConnect : Str::GiftDownload);
+    const bool can_go = !busy && (won ? !had(q.row) : can_spin);
+    const bool action = won || can_spin || spinning; // nothing to do here today: Close alone
+    const String cancel_l = tr(action ? Str::Cancel : Str::Close);
+    const String go_l = tr(q.fetching ? Str::GiftDownloading : spinning ? Str::GiftSpinning : !won ? Str::GiftSpin
+                           : gift_ready(q.rows[(size_t)q.row]) ? Str::GiftConnect : Str::GiftDownload);
     const double cw = std::max(pill_width(cancel_l, 24, 40), px(160)), gw = std::max(pill_width(tr(Str::GiftDownload), 24, 40), px(200));
     const RectF gr{card.x + card.w - px(40) - gw, by, gw, px(68)};
-    const RectF cr{gr.x - px(16) - cw, by, cw, px(68)};
+    const RectF cr{action ? gr.x - px(16) - cw : card.x + card.w - px(40) - cw, by, cw, px(68)};
+    if (!action && m_modal_focus == go_at) m_modal_focus = cancel_at;
     const bool cancel = pill_button(cr, cancel_l, ButtonKind::Secondary, m_modal_focus == cancel_at) || (open && pressed(app::GbButton::B)) ||
                         (enter && m_modal_focus == cancel_at);
-    bool go = pill_button(gr, go_l, ButtonKind::Primary, m_modal_focus == go_at, can_go) || (enter && m_modal_focus == go_at);
+    bool go = action && (pill_button(gr, go_l, ButtonKind::Primary, m_modal_focus == go_at, can_go) || (enter && m_modal_focus == go_at));
+    if (can_leave) {
+        const String leave_l = tr(Str::GiftLetGo);
+        const double lw = std::max(pill_width(leave_l, 24, 40), px(160));
+        const bool leave = pill_button(RectF{cr.x - px(16) - lw, by, lw, px(68)}, leave_l, ButtonKind::Secondary, m_modal_focus == leave_at) ||
+                           (enter && m_modal_focus == leave_at);
+        if (leave || (open && std::exchange(m_gift_test_leave, false))) return let_prize_go();
+    }
     if (open && std::exchange(m_gift_test_go, false)) go = true; // a check's press, through the same gate
     if (cancel) {
         PV_LOG("event gifts: Cancel");
-        m_modal = Modal::None; // (a download under way is dropped: update_gifts)
+        m_modal = Modal::None; // (a download under way is dropped: update_gifts; a prize waits)
         return;
     }
     if (!go || busy) return;
@@ -258,6 +398,7 @@ void HostApp::draw_event_gift_modal(double scale) {
         g_ui.play(Sfx::Error);
         return;
     }
+    if (!won) return spin_wheel();
     if (restart_pending()) {
         show_toast(tr(Str::RelinkBusy));
         g_ui.play(Sfx::Error);

@@ -51,11 +51,11 @@
 //                Pokédex (stills that are not blank, the live windows back within 250 ms of the uncovered stage),
 //                a third game sliding in, Red, Blue, Yellow and Gold together on controller slots 0-3, the
 //                volume control, and the close box asking first: Esc keeps the games, Turn off and close ends all
-//   event-box    Red (--save-a) as a Super Game Boy gets the first event gift (--gift, its file as downloaded: a
-//                muted run downloads nothing) from its menu's list: it starts again on Gambatte, the box stands
+//   event-box    Red (--save-a) as a Super Game Boy wins the first event gift on the wheel (--gift, its file as
+//                downloaded: a muted run downloads nothing) and connects it: it starts again on Gambatte, the box stands
 //                beside it clear of its picture, Red is played through the trade, an unplug in the middle of it
-//                is asked about, and the save is marked once it is stored. Then the list again: that gift is
-//                greyed, and the other one, whose file is not there, says why it cannot be had
+//                is asked about, and the save is marked once it is stored. Then the wheel again: no second
+//                spin that day; on another day only the other gift is on it, and says why its file cannot be had
 //   dex          the live Pokédex (--test-pads, muted, achievements off): Red's cartridge holding --save-a and
 //                a blank Blue. Opened over the title screens it reads nothing from either. Red is played to its
 //                save, Pikachu's owned flag is set in its memory as a catch sets it, and the Pokédex opened again
@@ -214,6 +214,7 @@
 // Winsock 2 before windows.h (Common.hpp), for the pretend sign-in service.
 #include "fake_account_server.hpp"
 #include "Common.hpp"
+#include "app/GiftWheel.hpp"
 #include "app/FirewallSetup.hpp"
 #include "platform/Fs.hpp"
 #include "platform/Sha1.hpp"
@@ -1780,6 +1781,7 @@ private:
         const std::string runtime_before = listing(o.runtime), roms_before = listing(o.roms);
         const auto red_before = read_file(o.save_a);
         std::error_code ec;
+        std::string wheel_err;
         const fs::path kept = paths.root / "event-gifts" / "gen1-mew-mario.pk1";
         fs::create_directories(kept.parent_path());
         fs::copy_file(o.gift, kept, ec);
@@ -1802,12 +1804,19 @@ private:
             require(w > 0 && (x + w <= sx || sx + sw <= x || y + h <= sy || sy + sh <= y), "the box lies over the game's picture (" + what + ")");
             say("  '%s': box %.0f,%.0f %.0fx%.0f, screen %.0f,%.0f %.0fx%.0f", what.c_str(), x, y, w, h, sx, sy, sw, sh);
         };
-        HWND w = start(L" --play pokered --mute --test-pads --then-open wait-8,event-gift-1,wait-3,gift-go,wait-gift-trade,unplug");
+        HWND w = start(L" --play pokered --mute --test-pads --then-open wait-8,event-gift-1,wait-3,gift-pick-0,gift-go,wait-9,gift-go,wait-gift-trade,unplug");
         resize_client(w, 1280, 720);
         wait_live_games(w, 1, 40);
-        wait_log("event gifts (--then-open): 2 on offer for pokered-1, row 0 picked", 40);
+        wait_log("the wheel for pokered-1, 2 of 2 left, ready to spin", 40);
         Sleep(1200);
-        require(capture(w, "event-list"), "cannot capture the list");
+        require(capture(w, "event-wheel"), "cannot capture the wheel");
+        wait_log("event wheel: spun for save " + m_red + ", it stops on gen1-mew-mario", 20);
+        require(text_of(paths.root / "event-wheel.json").find("gen1-mew-mario") != std::string::npos, "the spin is not written down before it turns");
+        Sleep(1500);
+        require(capture(w, "event-wheel-turning"), "cannot capture the turning wheel");
+        wait_log("event wheel: stopped on gen1-mew-mario", 20);
+        Sleep(800);
+        require(capture(w, "event-wheel-won"), "cannot capture the prize");
         wait_log("Gambatte for the cable", 20);
         wait_log("for save " + m_red + ", on link cable", 60);
         wait_log("Go to the Trade Center", 20);
@@ -1866,19 +1875,33 @@ private:
             app::gen1::Info info;
             require(app::gen1::parse(after, &info) && info.owned[150], "the stored save does not own No.151");
         }
-        // Again, in the dark theme: the gift is had, the other one's file cannot be downloaded here.
-        w = start(L" --play pokered --mute --test-pads --then-open theme-ultraball,wait-8,event-gift-1,wait-3,gift-pick-0,gift-pick-1,gift-go,wait-30");
+        // The same day, in the dark theme: no second spin.
+        w = start(L" --play pokered --mute --test-pads --then-open theme-ultraball,wait-8,event-gift-1,wait-2,gift-go,wait-8");
         resize_client(w, 1280, 720);
         wait_live_games(w, 1, 40);
-        wait_log("event gifts (--then-open): 2 on offer for pokered-1, row 1 picked", 40);
+        wait_log("the wheel for pokered-1, 1 of 2 left, spun today", 40);
+        Sleep(3500);
+        require(capture(w, "event-wheel-spent"), "cannot capture the wheel after its spin");
+        {
+            const std::string log = text_of(paths.host_log()); // both runs': the latest start's part
+            const size_t start_at = log.rfind("Poke Vault starting");
+            require(start_at != std::string::npos && log.find("event wheel: spun", start_at) == std::string::npos, "the wheel turned twice in a day");
+        }
+        close_normally(w, 40);
+        // Another day: only the other gift is left, and its file cannot be downloaded here.
+        require(app::wheel::store(paths.root / "event-wheel.json", {"2020-01-01", "gen1-mew-mario", m_red}, &wheel_err), "cannot set the wheel back");
+        w = start(L" --play pokered --mute --test-pads --then-open theme-ultraball,wait-8,event-gift-1,wait-3,gift-go,wait-9,gift-go,wait-30");
+        resize_client(w, 1280, 720);
+        wait_live_games(w, 1, 40);
+        wait_log("the wheel for pokered-1, 1 of 2 left, ready to spin", 40);
         wait_log("gen1-surfing-pikachu-yoshira is not downloaded: a muted run", 30);
         Sleep(1200);
-        require(capture(w, "event-list-had"), "cannot capture the list");
+        require(capture(w, "event-wheel-offline"), "cannot capture the wheel");
         close_normally(w, 40);
         no_locks_left();
         require(read_file(o.save_a) == red_before && listing(o.runtime) == runtime_before && listing(o.roms) == roms_before,
                 "the start save, the runtime or the ROMs changed");
-        say("PASS window event-box: listed, restarted for the cable, traded, asked before an unplug, marked once stored, then greyed");
+        say("PASS window event-box: spun once, restarted for the cable, traded, asked before an unplug, marked once stored, no second spin that day");
     }
 
     // Red and Blue as Super Game Boys on mGBA, the cable that starts them again on Gambatte (after

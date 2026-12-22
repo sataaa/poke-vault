@@ -15,6 +15,14 @@ bool trade_blocks_catch_em_all(const std::string& id) { return id == "pokeblue" 
 
 bool trade_locks_achievements(const std::string& id) { return id == "pokeblue"; }
 
+std::vector<int> first_catch_species(const std::string& id) {
+    if (id == "pokeyellow") return {1, 4, 7, 143, 150};
+    if (id == "pokegold") return {143, 249, 250};
+    if (id == "pokesilver") return {175, 249, 250};
+    if (id == "pokecrystal") return {131, 143, 185, 243, 244, 245, 249, 250};
+    return {};
+}
+
 CatchWarning catch_em_all_warning(const std::string& id, int owned, bool signed_in) {
     if (!signed_in) return CatchWarning::None;
     if (trade_blocks_catch_em_all(id)) return CatchWarning::TradeBlocks;

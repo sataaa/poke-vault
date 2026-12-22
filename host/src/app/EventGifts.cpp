@@ -37,6 +37,12 @@ std::vector<EventGift> parse_event_gifts(const std::string& text) {
         g.event = e["event"].as_string("");
         for (const Json& game : e["games"].items())
             if (game.is_string()) g.games.push_back(game.as_string());
+        for (const auto& [game, titles] : e["locks"].members()) {
+            EventGift::Lock l{game, {}};
+            for (const Json& t : titles.items())
+                if (t.is_string()) l.achievements.push_back(t.as_string());
+            g.locks.push_back(std::move(l));
+        }
         const auto& base = e["base"].items();
         for (size_t i = 0; i < g.base.size() && base.size() == g.base.size(); i++) g.base[i] = (int)base[i].as_number(0);
         g.cart = e["cart"].as_string("");
@@ -66,6 +72,11 @@ std::vector<EventGift> gifts_for(const std::vector<EventGift>& all, const std::s
     for (const EventGift& g : all)
         if (std::find(g.games.begin(), g.games.end(), game_id) != g.games.end()) out.push_back(g);
     return out;
+}
+
+const EventGift::Lock* lock_for(const EventGift& gift, const std::string& game_id) {
+    const auto it = std::find_if(gift.locks.begin(), gift.locks.end(), [&](const EventGift::Lock& l) { return l.game == game_id; });
+    return it == gift.locks.end() ? nullptr : &*it;
 }
 
 bool gift_file_ok(const EventGift& gift, const std::vector<uint8_t>& bytes) {

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace pv::app {
 
@@ -29,6 +30,9 @@ bool trade_blocks_catch_em_all(const std::string& game_id);
 // Blue: its whole set pauses while the save owns a Pokémon Blue has no way to give (Mew, the Pokémon
 // only in Red, the four that evolve by trade), and an owned Pokémon stays owned.
 bool trade_locks_achievements(const std::string& game_id);
+// The species whose own "catch it" achievement asks for the save's first: traded in before the player
+// has caught it, that achievement can never unlock on the save (National Pokédex numbers).
+std::vector<int> first_catch_species(const std::string& game_id);
 // `owned`: the save's owned Pokédex count (-1 unknown or unreadable: warned, to be safe).
 // `signed_in`: an account with achievements on.
 CatchWarning catch_em_all_warning(const std::string& game_id, int owned, bool signed_in);

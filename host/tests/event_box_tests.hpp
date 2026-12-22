@@ -250,6 +250,19 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
         EB_CHECK(g.size == (second ? 73u : 69u) && std::all_of(g.base.begin(), g.base.end(), [&](int b) { return second ? b > 0 && b < 256 : b == 0; }));
         EB_CHECK(!g.name.empty() && !g.event.empty());
     }
+    // What each gift locks: Mew almost all of Blue's set; elsewhere the "catch it" ones that ask for the
+    // save's first, and Silver's one starter line.
+    EB_CHECK(ev::gifts_for(shipped, "pokeblue").size() == 2);
+    for (const auto& g : shipped)
+        for (const std::string& game : g.games) {
+            const int n = g.species;
+            const bool starter = n == 154 || n == 157 || n == 160;
+            const bool locks = (game == "pokeblue" && n == 151) || (game == "pokered" && n == 25) || (game == "pokegold" && n == 249) ||
+                               (game == "pokesilver" && (n == 249 || starter)) || (game == "pokecrystal" && (n == 249 || (n >= 243 && n <= 245)));
+            const auto* l = ev::lock_for(g, game);
+            EB_CHECK((l != nullptr) == locks);
+            EB_CHECK(!l || l->achievements.empty() == (game == "pokeblue"));
+        }
     EB_CHECK(ev::gifts_for(shipped, "pokeyellow").size() == 2 && ev::gifts_for(shipped, "pokegold").size() == 30 &&
              ev::gifts_for(shipped, "pokecrystal").size() == 30 && ev::gifts_for(shipped, "pokefirered").size() == 1 &&
              ev::gifts_for(shipped, "pokeleafgreen").size() == 1 && ev::gifts_for(shipped, "pokeemerald").empty() && ev::gifts_for(shipped, "pokeruby").empty());
