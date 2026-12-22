@@ -374,6 +374,14 @@ double HostApp::draw_achievements_pane(double x0, double y, double cw, std::vect
         buttons.push_back({sw, U"", ButtonKind::Secondary, true, kRaShelf, 20, true, m_cfg.achievements_on_shelf});
         y += row_h + gap;
     }
+    // The charms beside a running game.
+    {
+        const RectF r = row(tr(Str::RaCharmsSwitch), !m_ra.has_value());
+        const RectF sw{r.x + r.w - px(24 + 64), r.center().y - px(18), px(64), px(36)};
+        text_right_center(m_cfg.achievement_charms ? tr(Str::On) : tr(Str::Off), 20, Vec2{sw.x - px(14), r.center().y}, t.ink_muted);
+        buttons.push_back({sw, U"", ButtonKind::Secondary, m_ra.has_value(), kRaCharms, 20, true, m_cfg.achievement_charms});
+        y += row_h + gap;
+    }
     // The Trainer Card: every game's achievements (signed in).
     {
         const RectF r = row(tr(Str::SetTrainerCardRow), !m_ra.has_value());
@@ -399,6 +407,11 @@ void HostApp::achievements_page_press(int id) {
         m_cfg.achievements_on_shelf = !m_cfg.achievements_on_shelf;
         save_config();
         PV_LOG("RetroAchievements: progress on the shelf %s", m_cfg.achievements_on_shelf ? "shown" : "hidden");
+        break;
+    case kRaCharms:
+        m_cfg.achievement_charms = !m_cfg.achievement_charms;
+        save_config();
+        PV_LOG("RetroAchievements: challenges and counts while playing %s", m_cfg.achievement_charms ? "shown" : "hidden");
         break;
     case kRaHardcore:
         if (running() || !m_ra) break;
@@ -516,7 +529,7 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     // or more games run (asked as the unlock comes in). No points and no mode: the badge's silver or
     // gold frame says the mode.
     const String detail = m_hh.size() >= 2 ? title : String();
-    std::string badge, badge_url, description, subset_kind, subset_name;
+    std::string badge, badge_url, description, subset_kind, subset_name, name = u.title;
     int of = 0, total = 0;
     app::badges::Ribbon after = app::badges::Ribbon::None;
     for (const auto& g : m_rp)
@@ -528,6 +541,7 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
                 badge = a->badge;
                 badge_url = app::badges::badge_url(*a, m_opts.mute && !m_opts.achievements_server.empty());
                 description = a->description;
+                if (name.empty()) name = a->title;
             }
             // An unlock of a subset: its tag on the toast, and the subset's own count on the bar (never the game's).
             if (const app::cheevos::Subset* sub = app::cheevos::subset_of(g, u.id)) {
@@ -542,7 +556,7 @@ bool HostApp::note_unlock(const std::string& game, int game_index, const app::ch
     // A game beaten, completed or mastered: its mark lands on the shelf the next time the Library shows.
     if (moment == mo::Moment::Beaten || moment == mo::Moment::Completed || moment == mo::Moment::Mastered)
         app::marks::note_reached(m_marks_waiting, game, after);
-    app::toast::Toast tt{0, app::toast::Kind::Unlock, format_str(tr(Str::RaUnlockToast), {u8(u.title)}).toUTF8(), detail.toUTF8(),
+    app::toast::Toast tt{0, app::toast::Kind::Unlock, format_str(tr(Str::RaUnlockToast), {u8(name)}).toUTF8(), detail.toUTF8(),
                          mo::toast_length(moment, (int)m_toasts.waiting.size())};
     tt.badge = badge;
     tt.description = description;

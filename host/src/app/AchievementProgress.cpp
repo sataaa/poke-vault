@@ -425,6 +425,8 @@ std::vector<GameAsk> progress_asks(const std::vector<InstalledGame>& games, std:
         std::string md5;
         for (const AcceptedRom& a : g.game.accepted)
             if (!a.rom_md5.empty() && lower(a.rom_sha1) == sha1 && !sha1.empty()) md5 = a.rom_md5;
+        // A GameCube disc goes by the hash RetroAchievements knows it by.
+        if (md5.empty() && g.ra_accepted()) md5 = lower(g.ra_hash);
         if (md5.empty()) {
             if (skipped && std::find(skipped->begin(), skipped->end(), g.game.id) == skipped->end()) skipped->push_back(g.game.id);
             continue;

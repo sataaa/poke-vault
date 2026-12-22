@@ -615,6 +615,20 @@ inline void test_progress_asks() {
     const auto asks = cv::progress_asks(shelf, &skipped);
     CHECK(asks.size() == 1 && asks[0].game == "pokered" && asks[0].md5 == a.rom_md5);
     CHECK((skipped == std::vector<std::string>{"pokeodd", "pokeother"}));
+    // A GameCube disc goes by its own hash, once it is known and is one the service accepts.
+    app::CatalogGame cube;
+    cube.id = "pokecube";
+    app::AcceptedDisc d;
+    d.ra_hash = "d38a3d49467f2271f8106ba340fc5b56";
+    cube.discs.push_back(d);
+    std::vector<app::InstalledGame> discs(1);
+    discs[0].game = cube;
+    CHECK(cv::progress_asks(discs, nullptr).empty());
+    discs[0].ra_hash = "00000000000000000000000000000000";
+    CHECK(cv::progress_asks(discs, nullptr).empty());
+    discs[0].ra_hash = d.ra_hash;
+    const auto of_disc = cv::progress_asks(discs, nullptr);
+    CHECK(of_disc.size() == 1 && of_disc[0].game == "pokecube" && of_disc[0].md5 == d.ra_hash);
 }
 
 inline void test_progress_file() {

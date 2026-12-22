@@ -213,13 +213,15 @@ inline void test_switch_in_config() {
     c.profile_name = "Ash";
     CHECK(c.achievements_on_shelf); // on by default
     c.achievements_on_shelf = false;
+    CHECK(c.achievement_charms);
+    c.achievement_charms = false;
     CHECK(pv::app::save_config(d / "config.json", c, &err));
     pv::app::Config back;
-    CHECK(pv::app::load_config(d / "config.json", &back, &err) && !back.achievements_on_shelf);
+    CHECK(pv::app::load_config(d / "config.json", &back, &err) && !back.achievements_on_shelf && !back.achievement_charms);
     {
         std::ofstream(d / "old.json") << R"({"profileName":"Ash"})";
     }
-    CHECK(pv::app::load_config(d / "old.json", &back, &err) && back.achievements_on_shelf);
+    CHECK(pv::app::load_config(d / "old.json", &back, &err) && back.achievements_on_shelf && back.achievement_charms);
 }
 
 inline void test_card_stops() {

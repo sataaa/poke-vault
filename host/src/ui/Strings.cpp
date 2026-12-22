@@ -782,6 +782,11 @@ constexpr const char32_t* kEnglish[] = {
     U"Completed {0}", // ShelfCompletedOn
     U"See this game's achievements", // ShelfLineTip
     U"Show progress on the shelf", // RaShelfSwitch
+    U"Show challenges and counts while playing", // RaCharmsSwitch
+    U"Challenge over", // CharmOver
+    U"{0} / {1}", // CharmCount
+    U"{0}%", // CharmPercent
+    U"+{0}", // CharmMore
     U"RetroAchievements", // TcKicker
     U"{0}'s Trainer Card", // TcTitle
     U"Your Trainer Card", // TcTitleNone

@@ -191,6 +191,11 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     const RectF tv{l.tv.x + tv_off.x, l.tv.y, l.tv.w, l.tv.h};
     const RectF console{l.console.x, l.console.y + console_off.y, l.console.w, l.console.h};
     draw_pak_pills(h, l, console_off.y);
+    {
+        std::vector<RectF> anchors;
+        for (const auto& other : m_hh) anchors.push_back(other.get() == &h ? tv : RectF{0, 0, 0, 0});
+        draw_charms(anchors, false);
+    }
     if (m_menu_open) {
         if (m_menu_serial == h.serial && h.off_t < 0) draw_handheld_menu(h, tv, false);
         else close_handheld_menu();

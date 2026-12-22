@@ -3,8 +3,11 @@
 #include "Achievements.hpp"
 
 #include "CableRelay.hpp"
+#include "../platform/Sha256.hpp"
+#include "../platform/ProcessMemory.hpp"
 #include "../platform/LinkRelay.hpp"
 
+#include <map>
 #include <cassert>
 #include <chrono>
 #include <fstream>
@@ -316,6 +319,79 @@ void Session::request_read(uint32_t address, uint32_t length) {
 std::vector<cheevos::Unlock> Session::take_unlocks() {
     std::lock_guard<std::mutex> lock(m_unlock_mutex);
     return std::exchange(m_unlocks, {});
+}
+
+bool Session::take_live(std::vector<charms::Live>& out, uint64_t& seq) const {
+    std::lock_guard<std::mutex> lock(m_live_mutex);
+    if (m_live_seq == seq) return false;
+    out = m_live;
+    seq = m_live_seq;
+    return true;
+}
+
+struct Session::LiveReader {
+    bool looked = false;
+    const charms::Build* build = nullptr;
+    uint64_t base = 0;
+    int64_t next = 0;
+    int misses = 0;
+    bool had = false;
+    std::vector<charms::Live> seen;
+};
+
+void Session::look_at_live(LiveReader& r, void* process, const fs::path& program, bool unlocks_too, bool hardcore) {
+    constexpr int64_t kEveryMs = 100, kEveryIdleMs = 1000;
+    const int64_t now = steady_ms();
+    if (now < r.next) return;
+    r.next = now + kEveryMs;
+    const uint32_t game = m_live_game.load();
+    if (!game && !r.had) return;
+    if (!r.looked) {
+        r.looked = true;
+        // One exact build at a time: any other program is never read. Hashed once a run.
+        static std::mutex mutex;
+        static std::map<fs::path, std::string> known;
+        std::string sum;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            std::string& kept = known[program];
+            if (kept.empty()) kept = platform::sha256_file(program);
+            sum = kept;
+        }
+        r.build = charms::known_build(sum);
+        if (r.build) r.base = platform::program_base(process);
+        PV_LOG("[%s] achievements in play: %s", instance_id().c_str(), r.build && r.base ? "read from the emulator" : "not for this build of the emulator");
+    }
+    if (!r.build || !r.base) return;
+    std::vector<charms::Live> live;
+    const bool ok = game && charms::read_live([&](uint64_t at, void* out, size_t size) { return platform::read_process(process, at, out, size); },
+                                              r.base, *r.build, game, &live);
+    if (!ok) {
+        // Its lists may be changing as they are read: only a few misses in a row mean there is none.
+        if (game && ++r.misses < 5) return;
+        r.next = now + kEveryIdleMs;
+        if (!r.had) return;
+        live.clear();
+    }
+    if (ok) r.misses = 0;
+    if (ok && !r.had) PV_LOG("[%s] achievements in play: %zu followed", instance_id().c_str(), live.size());
+    r.had = ok;
+    if (ok && unlocks_too) {
+        if (m_ra_loaded_id.load() == 0) {
+            PV_LOG("[%s] RetroAchievements session started (game %u, %s)", instance_id().c_str(), (unsigned)game, hardcore ? "hardcore" : "softcore");
+            m_ra_loaded_hc = hardcore;
+            m_ra_loaded_id = game;
+        }
+        for (const charms::Gained& g : charms::gained(r.seen, live)) {
+            PV_LOG("[%s] achievement unlocked: %u (%s)", instance_id().c_str(), (unsigned)g.id, g.hardcore ? "hardcore" : "casual");
+            std::lock_guard<std::mutex> lock(m_unlock_mutex);
+            m_unlocks.push_back({g.id, "", g.hardcore});
+        }
+        r.seen = live;
+    }
+    std::lock_guard<std::mutex> lock(m_live_mutex);
+    m_live = std::move(live);
+    m_live_seq++;
 }
 
 Session::MemoryRead Session::last_read() const {
@@ -902,6 +978,7 @@ void Session::runtime_worker() {
 
     // 5. Running: an unexpected exit or a game that stops answering is a crash.
     platform::retroarch::Heartbeat heartbeat{steady_ms()};
+    LiveReader live;
     for (;;) {
         HANDLE hs[2] = {m_impl->turn_off_event, ra->process()};
         const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 50);
@@ -914,6 +991,7 @@ void Session::runtime_worker() {
             next_look = steady_ms() + 1000;
             look_at_log(false);
         }
+        if (account && account->achievements()) look_at_live(live, ra->process(), rt.exe, false, account->hardcore);
         if (commands && heartbeat.due(steady_ms())) {
             const bool answered = commands->status();
             if (!m_turn_off && !heartbeat.record(steady_ms(), answered, kHeartbeatSilenceMs))
@@ -1346,11 +1424,13 @@ void Session::dolphin_worker() {
             if (!watch_failed) watch_told_still = false;
         };
         watch_account();
+        LiveReader live;
         // 4. Running: Dolphin ending by itself is the player closing it (exit code 0) or a crash.
         for (;;) {
             HANDLE hs[2] = {m_impl->turn_off_event, dp->process()};
             const DWORD r = WaitForMultipleObjects(2, hs, FALSE, 100);
             watch_account();
+            if (account && account->achievements()) look_at_live(live, dp->process(), rt.dolphin, true, account->hardcore);
             if (r == WAIT_OBJECT_0 || m_turn_off) break;
             if (r == WAIT_OBJECT_0 + 1 || dp->process_exited()) {
                 code = dp->exit_code();
