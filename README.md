@@ -98,7 +98,7 @@ The Game Boy, Game Boy Advance, Super Game Boy, Pokémon mini and Nintendo DS ga
 
 ## Playing
 
-Up to four games run at once, side by side, each inside its own handheld; the focused one gets the keyboard and sound (click its screen, or press F1–F4). Red and Blue started on their own play with their Super Game Boy colours and border. Every game is played with the keyboard or a controller, and Poke Vault itself works with a controller too. Each save has its backups, and saves can be imported from and exported to emulators. The Pokédex on the right edge counts the Pokémon you own across all your saves.
+Up to four games run at once, side by side, each inside its own handheld; the focused one gets the keyboard, the controller and the sound (click its screen, press F1–F4, or the right stick on a controller). Red and Blue started on their own play with their Super Game Boy colours and border. Every game is played with the keyboard or a controller, and Poke Vault itself works with a controller too. Each save has its backups, and saves can be imported from and exported to emulators. The Pokédex on the right edge counts the Pokémon you own across all your saves.
 
 All of it, with every key and button, is in the [player's guide](docs/guide.md): [the handhelds](docs/guide.md#playing-poke-vault), [saves](docs/guide.md#saves) and [the Pokédex](docs/guide.md#pokédex).
 

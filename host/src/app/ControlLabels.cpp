@@ -170,6 +170,38 @@ std::vector<ControlCap> control_caps(ControlSet set, const std::array<int, kGbBu
     return {};
 }
 
+void bind_pad_caps(std::vector<ControlCap>& caps, const std::array<int, kGbButtonCount>& xinput) {
+    auto part = [](int code) {
+        switch (code) {
+        case xi::A: return PadPart::A;
+        case xi::B: return PadPart::B;
+        case xi::X: return PadPart::X;
+        case xi::Y: return PadPart::Y;
+        case xi::LShoulder: return PadPart::LB;
+        case xi::RShoulder: return PadPart::RB;
+        case xi::Start: return PadPart::Menu;
+        case xi::Back: return PadPart::View;
+        case xi::LThumb: return PadPart::L3;
+        case xi::RThumb: return PadPart::R3;
+        case xi::DpadUp: case xi::DpadDown: case xi::DpadLeft: case xi::DpadRight: return PadPart::Dpad;
+        default: return PadPart::None; // no button: the cap keeps its key
+        }
+    };
+    auto taken = [&](int code) { return std::find(xinput.begin(), xinput.end(), code) != xinput.end(); };
+    for (ControlCap& c : caps) {
+        switch (c.control) {
+        case Control::A: c.pad = part(xinput[(size_t)GbButton::A]); break;
+        case Control::B: c.pad = part(xinput[(size_t)GbButton::B]); break;
+        case Control::Start: c.pad = part(xinput[(size_t)GbButton::Start]); break;
+        case Control::Select: case Control::Power: c.pad = part(xinput[(size_t)GbButton::Select]); break;
+        case Control::L: case Control::Shake: c.pad = taken(xi::LShoulder) ? PadPart::None : PadPart::LB; break;
+        case Control::R: case Control::C: c.pad = taken(xi::RShoulder) ? PadPart::None : PadPart::RB; break;
+        case Control::Dpad: c.pad = PadPart::Dpad; break;
+        default: break; // the directions: the D-pad and the left stick
+        }
+    }
+}
+
 const char* pad_part_name(PadPart p) {
     switch (p) {
     case PadPart::A: return "A";
@@ -185,6 +217,8 @@ const char* pad_part_name(PadPart p) {
     case PadPart::Dpad: return "D-pad";
     case PadPart::LStick: return "L stick";
     case PadPart::RStick: return "R stick";
+    case PadPart::L3: return "L3";
+    case PadPart::R3: return "R3";
     default: return "";
     }
 }
@@ -192,7 +226,7 @@ const char* pad_part_name(PadPart p) {
 const char* control_name(Control c) {
     static const char* names[] = {"A", "B", "X", "Y", "Z", "L", "R", "Start", "Select", "Up", "Down", "Left", "Right",
                                   "D-pad", "Stick", "C-stick", "C-up", "C-down", "C-left", "C-right", "C",
-                                  "Shake", "Power", "Cursor", "Touch", "Fast-forward"};
+                                  "Shake", "Power", "Cursor", "Touch", "Fast-forward", "Next game"};
     const int i = (int)c;
     return i >= 0 && i < (int)(sizeof names / sizeof names[0]) ? names[i] : "?";
 }
@@ -348,6 +382,17 @@ std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCa
         if (want.c == Control::Touch) out.back().key = controller ? w.caps.right_stick + " + " + w.caps.right_trigger : w.mouse;
     }
     return out;
+}
+
+std::optional<LegendPair> next_game_pair(bool controller, bool pad_button_free, int games, const LegendWords& w) {
+    if (!controller || !pad_button_free || games < 2) return std::nullopt;
+    LegendPair p;
+    p.control = Control::NextGame;
+    p.button = w.next;
+    p.key = "R3";
+    p.tone = GlyphTone::Grey;
+    p.word = true;
+    return p;
 }
 
 std::optional<LegendPair> fast_forward_pair(bool controller, bool pad_button_free, const LegendWords& w) {

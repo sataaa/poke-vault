@@ -290,7 +290,7 @@ inline void test_nav_routing_agrees() {
             s.dir = "C:\\x";
             s.runtime = "C:\\rt";
             s.core = stadium ? "mupen64plus_next" : "gambatte";
-            s.controller_index = app::free_controller_slot(taken);
+            s.controller_index = (int)(rng() % 4); // one controller: the same for every game that is open
             taken.push_back(s.controller_index);
             const app::Settings cfg = app::retroarch_settings(s);
             std::string driver, index = "0";
@@ -298,23 +298,30 @@ inline void test_nav_routing_agrees() {
                 if (k == "input_joypad_driver") driver = v;
                 if (k == "input_player1_joypad_index") index = v;
             }
-            if (driver == "xinput") {
+            // Only a game that runs alone may have a button of the controller: RetroArch reads it without
+            // the focus too, and input goes to one game at a time.
+            bool reads = driver == "xinput", profile = false;
+            for (const auto& [k, v] : cfg) profile = profile || (k == "input_autodetect_enable" && v == "true");
+            reads = reads && profile;
+            CHECK(reads == stadium);
+            if (reads) {
                 any_runtime = true;
                 reads_xinput[(size_t)std::stoi(index)] = true;
             }
-            g.runtime_slots.push_back(s.controller_index); // as pad_gate builds it
+            g.runtime_slots.push_back(stadium ? s.controller_index : -1); // as pad_gate builds it
         }
         if (stadium)
             for (int key : app::stadium_ports(taken[0]))
                 if (key >= 0) g.game_pads.push_back(key);
+        g.game_has_pad = !stadium && games > 0 && rng() % 2; // the focused game has the keys
         std::vector<std::pair<ControllerKind, int>> connected;
         for (int i = 0; i < 4; i++)
             if (rng() % 3) connected.push_back({ControllerKind::XInput, i});
         for (int i = 0; i < 2; i++)
             if (rng() % 4 == 0) connected.push_back({ControllerKind::Generic, i}), g.generic_connected = true;
         for (const auto& [kind, index] : connected) {
-            const bool may_read = any_runtime && (kind == ControllerKind::Generic || g.generic_connected ||
-                                                  (kind == ControllerKind::XInput && reads_xinput[(size_t)index]));
+            const bool may_read = g.game_has_pad || (any_runtime && (kind == ControllerKind::Generic || g.generic_connected ||
+                                                                     (kind == ControllerKind::XInput && reads_xinput[(size_t)index])));
             const Use use = app::nav::pad_use(g, kind, index, app::pad_key(kind, index));
             CHECK(use == (may_read ? Use::Game : Use::Host));
             (may_read ? read_by_games : host)++;
@@ -364,6 +371,14 @@ inline void test_nav_gate() {
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 1, x1) == Use::Host);
     CHECK(app::nav::pad_use(g, ControllerKind::XInput, 2, app::pad_key(ControllerKind::XInput, 2)) == Use::Host);
     g.game_pads.clear();
+    // Games on a shared stage: the controller is the focused game's while it has the keys, else the host's.
+    g.runtime_slots = {-1, -1};
+    g.game_has_pad = true;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Game);
+    CHECK(app::nav::pad_use(g, ControllerKind::Generic, 0, g0) == Use::Game);
+    g.game_has_pad = false;
+    CHECK(app::nav::pad_use(g, ControllerKind::XInput, 0, x0) == Use::Host);
+    CHECK(app::nav::pad_use(g, ControllerKind::Generic, 0, g0) == Use::Host);
     // A controller on a port of Stadium's console, and a controller driving a handheld menu.
     g.runtime_slots.clear();
     g.game_pads = {x1};

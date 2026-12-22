@@ -68,7 +68,8 @@ inline void test_input_config_golden() {
             s.keys = keys;
             std::string out;
             for (const auto& [k, v] : app::retroarch_settings(s))
-                if (k.rfind("input_player1_", 0) == 0) out += k + "=" + v + "\n";
+                // The keys. (That a shared-stage game is given no controller button is in retroarch_tests.)
+                if (k.rfind("input_player1_", 0) == 0 && !k.ends_with("_btn") && !k.ends_with("_axis")) out += k + "=" + v + "\n";
             expect(std::string("ra/") + c.name, out);
         }
         app::dolphin::SessionConfig d;

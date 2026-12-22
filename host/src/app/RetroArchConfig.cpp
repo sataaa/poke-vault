@@ -9,6 +9,7 @@
 
 #include "../platform/Fs.hpp"
 #include "Gen3Link.hpp"
+#include "PadFeed.hpp"
 #include "../platform/Log.hpp"
 
 namespace pv::app {
@@ -334,7 +335,10 @@ Settings retroarch_settings(const RetroArchSession& s) {
         {"input_quit_gamepad_combo", "0"},
         {"input_driver", "raw"},
         {"input_joypad_driver", s.controller_index >= 0 ? "xinput" : "null"},
-        {"input_autodetect_enable", "true"},
+        // A game that shares the stage gets the controller from the app, as keys, while it has the
+        // focus: RetroArch reads controllers in the background too, so it is given no button of one
+        // (no profile here, no bind below). The driver stays for the rumble.
+        {"input_autodetect_enable", feed::core_is_fed(s.core) ? "false" : "true"},
         {"input_auto_game_focus", "0"},
         {"keyboard_gamepad_enable", "true"},
         {"check_firmware_before_loading", "false"},
@@ -390,12 +394,15 @@ Settings retroarch_settings(const RetroArchSession& s) {
     // On the keyboard and on any controller (the autoconfig profiles may bind a button to the menu).
     for (const char* key : kHotkeys)
         for (const char* form : {"", "_btn", "_axis", "_mbtn"}) o.push_back({std::string(key) + form, "nul"});
+    if (feed::core_is_fed(s.core))
+        for (const char* b : {"a", "b", "x", "y", "l", "r", "l2", "r2", "l3", "r3", "select", "start", "up", "down", "left", "right"})
+            for (const char* form : {"_btn", "_axis"}) o.push_back({std::string("input_player1_") + b + form, "nul"});
     if (!is_n64_core(s.core)) {
         for (size_t i = 0; i < s.keys.size(); i++)
             o.push_back({std::string("input_player1_") + kPadButtons[i], s.keys[i] ? retroarch_key_name(s.keys[i]) : "nul"});
         // The Game Boy Advance's shoulder buttons: A and S, as mGBA has them. A key the player gave
         // to another button keeps that meaning, and the shoulder takes the next free key of its
-        // list. (On a controller they are its shoulder buttons, through RetroArch's profile for it.)
+        // list. (On a controller they are its shoulder buttons: the app sends these keys.)
         if (shoulder_session(s)) {
             const auto [l, r] = gba_shoulder_keys(s.keys);
             for (const auto& [name, first, vk] : {std::tuple<const char*, int, int>{"l", 'A', l}, {"r", 'S', r}}) {
@@ -424,8 +431,8 @@ Settings retroarch_settings(const RetroArchSession& s) {
             }
             return o;
         }
-        // The buttons a Game Boy does not have, on the keyboard. A controller keeps its profile's binds on
-        // purpose: Gambatte's extras (R2 holds fast-forward at the app's speed, X/Y turbo A/B, L/R palette).
+        // The buttons a Game Boy does not have. (Gambatte's extras for them on a controller, R2's
+        // fast-forward and X and Y's turbo, are the app's own.)
         for (const char* b : {"x", "y", "l", "r", "l2", "r2", "l3", "r3"}) {
             if (shoulder_session(s) && (std::string(b) == "l" || std::string(b) == "r")) continue;
             o.push_back({std::string("input_player1_") + b, "nul"});

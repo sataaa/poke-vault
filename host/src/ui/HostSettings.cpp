@@ -846,7 +846,7 @@ double HostApp::draw_settings_rows(st::Category cat, double x, double y, double 
                 int index;
                 app::ControllerKind kind;
             };
-            std::vector<Choice> choices{{tr(Str::KeyboardOnly), -1, app::ControllerKind::XInput}};
+            std::vector<Choice> choices{{tr(Str::AnyController), -1, app::ControllerKind::XInput}};
             for (auto& c : m_controllers) choices.push_back({c.name, c.index, c.kind});
             int current = 0;
             for (size_t i = 1; i < choices.size(); i++)

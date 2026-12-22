@@ -30,10 +30,11 @@ enum class Control {
     C, Shake, Power,            // the Pokémon mini's C button, its shake (the console shaken) and power button
     Cursor, Touch,              // the Nintendo DS's touch cursor (a controller's right stick) and touch (its right trigger)
     FastForward,                // the app's fast-forward toggle (no button of the console; the legend only)
+    NextGame,                   // the app's switch to the next open game (the legend only)
 };
 
 // A part of an XInput controller, as the game runtime's profile and Dolphin read it.
-enum class PadPart { None, A, B, X, Y, LB, RB, LT, RT, Menu, View, Dpad, LStick, RStick };
+enum class PadPart { None, A, B, X, Y, LB, RB, LT, RT, Menu, View, Dpad, LStick, RStick, L3, R3 };
 
 struct ControlCap {
     Control control = Control::A;
@@ -47,6 +48,9 @@ ControlSet handheld_controls(ScreenShape shape);
 // The caps of `set` for the player's keys (A, B, Select, Start, Right, Left, Up, Down; 0: none), as
 // the game started with them.
 std::vector<ControlCap> control_caps(ControlSet set, const std::array<int, kGbButtonCount>& keys);
+// The same for a handheld whose controller the app reads: its A, B, Start and Select by the player's
+// own controller buttons (`xinput`), its shoulders where those are free.
+void bind_pad_caps(std::vector<ControlCap>& caps, const std::array<int, kGbButtonCount>& xinput);
 
 // What a cap reads, in technical names (key_name: "X", "Enter", "←"; controller parts: "A", "LB",
 // "D-pad", "L stick"). Four keys read as their names apart ("W A S D"); a control with no key reads
@@ -84,6 +88,7 @@ struct LegendWords {
     std::string arrows = "Arrows";
     std::string touch = "Touch", mouse = "Mouse"; // the DS's touch screen, and what touches it without a controller
     std::string fast = "Fast";                     // fast-forward's pair: L3 on a controller, Ctrl+F on the keyboard
+    std::string next = "Next game";                // the switch's pair, with two games or more: R3 on a controller
 };
 // The pairs of `set` in the order the legend reads them. `controller`: the controller's parts
 // (a control the controller does not work, as the GameCube's Game Boy Advance, keeps its key).
@@ -92,6 +97,9 @@ std::vector<LegendPair> legend_pairs(ControlSet set, const std::vector<ControlCa
 // Fast-forward's pair, after the console's: L3 on a controller (none when the player gave the left
 // stick's press to a Game Boy button: `pad_button_free` false), Ctrl+F on the keyboard.
 std::optional<LegendPair> fast_forward_pair(bool controller, bool pad_button_free, const LegendWords& w = {});
+// The switch to the next open game: R3 on a controller, with two games or more (the keyboard's F1-F4
+// are on the handhelds). None when the player gave that press to a Game Boy button.
+std::optional<LegendPair> next_game_pair(bool controller, bool pad_button_free, int games, const LegendWords& w = {});
 // The pairs as one line of text, for host.log and the checks: "(A) X · (B) Z · (START) Enter".
 std::string legend_text(const std::vector<LegendPair>& pairs);
 // What the legend line starts with: the game's name when more than one game runs (whose keys they

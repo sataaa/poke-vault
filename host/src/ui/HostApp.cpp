@@ -348,6 +348,15 @@ void HostApp::focus_game_or_host() {
                            m_pending_game_focus != h->serial;
 }
 
+// R3 with a GameCube game: its TV or its Game Boy Advance gets the keys and the controller.
+void HostApp::switch_tv_gba(Handheld& h) {
+    const bool to_gba = !h.keys_on_gba;
+    const HWND to = static_cast<HWND>(to_gba ? h.session->gba_window() : h.session->game_window());
+    const bool done = to && SetForegroundWindow(to);
+    if (done) h.keys_on_gba = to_gba, g_ui.play(Sfx::Tick);
+    PV_LOG("R3: %s, %s%s", h.session->instance_id().c_str(), to_gba ? "the Game Boy Advance" : "the TV", done ? "" : ": Windows did not bring it to the front");
+}
+
 bool HostApp::app_or_game_in_front(const Handheld& h) const {
     const HWND front = GetForegroundWindow();
     if (!front) return false;
@@ -364,6 +373,7 @@ app::frame::Front HostApp::front_now() const {
 
 void HostApp::init() {
     start_key_hook();
+    m_feeder = std::make_unique<platform::PadFeeder>();
     // Windows ending the session (log off, restart, shut down) while games run: it is told why to
     // wait, and the games are turned off and their saves stored before the window lets it go on.
     platform::frame::on_end_session(
@@ -731,17 +741,6 @@ void HostApp::run_frame() {
     if (m_controllers_t < 0 || m_controllers_t > 1.0) {
         m_controllers = detect_controllers();
         m_controllers_t = 0;
-        // An unplugged controller loses its handheld or its port.
-        std::vector<int> assigned, connected;
-        for (const auto& h : m_hh) assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
-        for (const auto& c : m_controllers) connected.push_back(app::pad_key(c.kind, c.index));
-        const std::vector<int> kept = app::surviving_assignments(assigned, connected);
-        for (size_t i = 0; i < m_hh.size(); i++) {
-            if (assigned[i] >= 0 && kept[i] < 0) {
-                PV_LOG("controller %s unplugged: no longer assigned", m_hh[i]->pad->name.c_str());
-                m_hh[i]->pad.reset();
-            }
-        }
     }
 
     draw_background(page_rect());
@@ -860,6 +859,7 @@ void HostApp::run_frame() {
     m_host_pick = m_stage_empty_press && g_ui.press.owner() == 0;
     m_stage_empty_press = false;
     focus_game_or_host();
+    update_pad_feed();
     if (std::exchange(m_pad_state_log, false)) log_pad_state();
     if (std::exchange(m_save_config_later, false)) save_config();
 }
@@ -1547,6 +1547,7 @@ void HostApp::run_then_open(bool setup) {
         }
         if (!m_opts.then_open.empty()) m_opts.then_open_at = g_ui.clock + 0.4; // presses come quicker than tabs
     }
+    else if (tab.rfind("hold-", 0) == 0 && m_opts.mute && m_opts.data_dir) test_play(tab);
     else if (tab == "undo" && m_opts.mute && m_opts.data_dir) {
         PV_LOG("--then-open undo: %s", undo_offered() ? "Undo pressed" : "no Undo offered");
         undo_last();
@@ -1747,6 +1748,7 @@ void HostApp::request_close() {
 }
 
 void HostApp::shutdown() {
+    m_feeder.reset(); // every key it holds is let go
     // Once: Windows ending the session runs it from a message the close's own wait may handle.
     if (m_shutting_down) {
         if (!m_end_session) return;
@@ -2001,10 +2003,7 @@ void HostApp::handle_global_keys() {
     {
         const int dir = (shortcuts & (1u << app::kHostKeyNextGame)) ? 1 : (shortcuts & (1u << app::kHostKeyPrevGame)) ? -1 : 0;
         if (dir && running() && m_modal == Modal::None && !editing) {
-            // While one game is shown alone, only to games that can be shown so.
-            std::vector<bool> live;
-            for (const auto& h : m_hh) live.push_back(m_solo_serial ? showable(*h) : h->live());
-            cycle_to = app::nav::next_game(live, m_focus, dir);
+            cycle_to = next_open_game(dir);
             if (cycle_to >= 0) PV_LOG("Ctrl+%sTab: focus handheld %d", dir < 0 ? "Shift+" : "", cycle_to + 1);
         }
     }
@@ -2032,34 +2031,9 @@ void HostApp::handle_global_keys() {
         m_keys_used_frame = Scene::FrameCount();
         return;
     }
-    for (int key = 0; key < app::kMaxHandhelds; key++) {
-        if ((!fkeys[key].down() && !(game_keys & (1u << key)) && key != cycle_to) || !running() || m_modal != Modal::None ||
-            editing)
-            continue;
-        // F1-F4 focus handheld 1-4 and give the keyboard back to the games; the key of the
-        // handheld that has it opens or closes its menu; a key with no handheld does nothing.
-        const bool at_games = m_tab == Tab::Library && m_zone == Zone::Content && !m_dex_open && m_cart_menu < 0 &&
-                              m_cable_menu == 0;
-        const app::FkeyAction action = app::fkey_action(key, (int)m_hh.size(), m_focus, at_games);
-        if (action == app::FkeyAction::None || m_hh[key]->off_t >= 0) continue;
-        if (m_solo_serial && key != solo_index()) {
-            // One game shown alone: another game's key moves the view only to a game that can be shown.
-            std::vector<bool> can;
-            for (const auto& h : m_hh) can.push_back(showable(*h));
-            if (app::solo_focus(solo_index(), key, can) != key) {
-                PV_LOG("F%d: handheld %d cannot be shown alone now; the view stays", key + 1, key + 1);
-                continue;
-            }
-        }
-        close_volume();
-        close_dex();
-        if (m_tab != Tab::Library) switch_tab(Tab::Library);
-        m_zone = Zone::Content;
-        close_handheld_menu();
-        m_cable_menu = 0;
-        m_cart_menu = -1;
-        set_focus(key);
-    }
+    for (int key = 0; key < app::kMaxHandhelds; key++)
+        if ((fkeys[key].down() || (game_keys & (1u << key)) || key == cycle_to) && running() && m_modal == Modal::None && !editing)
+            pick_handheld(key);
     // Esc, and B on a controller that moves the host UI: cancel or close what is open. With
     // nothing open, Esc opens the tabs (the host menu); B only leaves them (Menu opens them).
     const bool esc = KeyEscape.down() || (game_keys & (1u << app::kHostKeyEsc));
@@ -2297,7 +2271,7 @@ void HostApp::handle_global_keys() {
 std::vector<DetectedController> HostApp::detect_controllers() const {
     std::vector<DetectedController> out;
     for (size_t i = 0; i < 4; i++) {
-        if (XInput(i).isConnected())
+        if (XInput(i).isConnected() || (i == 0 && m_test_pad_until > 0))
             out.push_back({app::ControllerKind::XInput, (int)i, fill(tr(Str::ControllerXInput), Format(i + 1))});
     }
     const std::set<uint32_t> xinput = platform::xinput_devices();
@@ -2315,6 +2289,7 @@ std::vector<DetectedController> HostApp::detect_controllers() const {
 namespace {
 
 void xinput_held(size_t index, std::vector<int>& held, double& ax, double& ay) {
+    if (index == 0) held = platform::PadFeeder::test_held(); // checks only
     const auto& x = XInput(index);
     if (!x.isConnected()) return;
     const std::pair<int, Input> map[] = {
@@ -2366,7 +2341,8 @@ void HostApp::update_controls_device() {
     bool key = false;
     std::vector<std::pair<int, bool>> pads;
     if (ours) {
-        for (int vk = 0x08; vk <= 0xFE && !key; vk++) key = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        for (int vk = 0x08; vk <= 0xFE && !key; vk++) // not the keys the controller presses in a game
+            key = (GetAsyncKeyState(vk) & 0x8000) != 0 && !(m_feeder && m_feeder->sent(vk));
         for (const auto& c : m_controllers) {
             const app::ControllerState st = controller_state(c.kind, c.index);
             const app::PadReading r{!st.held.empty(), st.hat != 0, st.left_x, st.left_y, st.right_x, st.right_y, st.left_trigger, st.right_trigger};
@@ -2411,7 +2387,7 @@ void HostApp::update_control_lights(double dt) {
             const int key = app::pad_key(c.kind, c.index);
             const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
             const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
-            if (target < 0) continue;
+            if (target < 0 || (fed(*m_hh[target]) && !game_has_pad()) || gba_has_pad(*m_hh[target])) continue;
             const app::ControllerState st = controller_state(c.kind, c.index);
             app::PadHeld p;
             auto is = [&](int code) { return std::find(st.held.begin(), st.held.end(), code) != st.held.end(); };
@@ -2505,32 +2481,39 @@ app::InputRouting HostApp::routing() const {
     // dialog takes every controller there and none plays here.
     r.pads_to_games = app::pads_to_games(keys);
     r.focus = m_focus;
-    r.settings_pad = app::pad_key(m_cfg.controller.kind, m_cfg.controller.index);
+    // Settings' controller while it is connected, else any.
+    for (const auto& c : m_controllers)
+        if (c.kind == m_cfg.controller.kind && c.index == m_cfg.controller.index) r.settings_pad = app::pad_key(c.kind, c.index);
     r.menu_pad = m_menu_open ? m_menu_pad : -1;
-    for (const auto& h : m_hh) {
-        r.assigned.push_back(h->pad ? app::pad_key(h->pad->kind, h->pad->index) : -1);
-        r.live.push_back(h->live());
-    }
+    for (const auto& h : m_hh) r.live.push_back(h->live());
     return r;
 }
 
-// The right stick, pressed in, opens the menu of the handheld that controller
-// plays. The controller then drives the menu instead of the game.
+// The right stick, pressed in, opens the focused game's menu; with two games or more a short press
+// goes to the next game and a held one opens the menu (StickPress). The controller then drives the
+// menu instead of the game.
 void HostApp::handle_pad_menu() {
     m_menu_nav = 0;
     m_menu_confirm = false;
     if (m_hh.empty()) {
         m_pad_stick.clear();
+        m_pad_press.clear();
         return;
     }
     const app::InputRouting r = routing();
+    // A game's own window in front counts as the app: that is where the player plays.
+    const bool ours_in_front = r.window_active || front_now() == app::frame::Front::Game;
+    const int games = places_to_play();
     for (const auto& c : m_controllers) {
         const int key = app::pad_key(c.kind, c.index);
         // Followed in the background too: a press made in another program opens nothing here.
         const bool down = controller_button(c.kind, c.index, app::menu_button(m_cfg.bindings, c.kind));
-        const bool pressed = r.window_active && down && !m_pad_stick[key];
+        const bool pressed = ours_in_front && down && !m_pad_stick[key];
         m_pad_stick[key] = down;
-        if (!r.window_active) continue;
+        const bool over = m_tab != Tab::Library || m_dex_open || m_modal != Modal::None || !r.pads_to_games;
+        app::feed::StickPress& press = m_pad_press[key];
+        const auto act = press.step(down, ours_in_front && !over && !m_menu_open, games, Scene::Time());
+        if (!ours_in_front) continue;
         if (m_menu_open && m_menu_pad == key) {
             const uint32 held = read_controller(c.kind, c.index);
             const uint32 now = held & ~m_menu_pad_held;
@@ -2547,7 +2530,17 @@ void HostApp::handle_pad_menu() {
             if (m_menu_nav != 0 || m_menu_confirm) g_ui.focus_visible = true; // pad steps show the ring as keys do
             continue;
         }
-        if (!pressed || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
+        if (act == app::feed::StickPress::Act::None || over) continue;
+        if (act == app::feed::StickPress::Act::NextGame) {
+            if (Handheld* tv = stadium()) { // it runs alone: the TV, or its Game Boy Advance
+                const app::PortPads ports = stadium_ports();
+                if (std::find(ports.begin(), ports.end(), key) != ports.end()) switch_tv_gba(*tv);
+            } else if (const int to = next_open_game(1); to >= 0 && app::pad_target(r, key) >= 0) {
+                PV_LOG("R3: focus handheld %d", to + 1);
+                pick_handheld(to);
+            }
+            continue;
+        }
         // In Stadium the controller in port 1 (the one the game runtime reads) opens the menu.
         const app::PortPads ports = stadium_ports();
         const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();

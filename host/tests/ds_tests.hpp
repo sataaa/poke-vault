@@ -165,7 +165,7 @@ inline void test_session() {
     // A Game Boy session gets none of it.
     s.core = "gambatte";
     CHECK(!app::ds_session(s) && value(app::core_option_settings(s), "melonds_console_mode") == "?");
-    CHECK(value(app::retroarch_settings(s), "input_player1_r3_axis") == "?");
+    CHECK(value(app::retroarch_settings(s), "input_player1_r3_axis") == "nul"); // no button of a controller at all
     CHECK(app::session_save_file("S", "Diamond.nds", "melondsds") == fs::path("S") / "saves" / "Diamond.srm");
 }
 

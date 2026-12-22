@@ -149,6 +149,10 @@ void HostApp::draw_stadium_stage(Handheld& h) {
         body.rounded(10 * k).drawShadow(Vec2{0, 8 * k}, 24 * k, 0, t.shadow);
         body.rounded(10 * k).draw(t.gba_shell);
         body.rounded(10 * k).drawFrame(2 * k, 0, ColorF{0, 0.12});
+        if (h.gba_glow > 0) { // it has the keys and the controller, not the TV
+            body.rounded(10 * k).drawFrame(0, px(3), times_alpha(t.focus, h.gba_glow));
+            body.stretched(px(3)).rounded(10 * k + px(3)).drawFrame(0, px(1), times_alpha(t.focus_edge, h.gba_glow));
+        }
         scr.stretched(4 * k).rounded(6 * k).draw(ColorF{0, 0.45});
         scr.draw(t.tv_screen);
         if (h.session->placeholder() && powered && open >= 1.0) { // a check's pictures: the neutral pattern, no game
