@@ -101,6 +101,7 @@ bool load_config(const fs::path& file, Config* out, std::string* err) {
     out->achievements_hardcore = j["achievementsHardcore"].as_bool(true);
     out->achievements_sort = j["achievementsSort"].as_string("unlocked");
     out->achievements_on_shelf = j["achievementsOnShelf"].as_bool(true);
+    out->achievement_charms = j["achievementsInPlay"].as_bool(true);
     out->subsets_note_shown = j["subsetsNoteShown"].as_bool(false);
     // Existing profiles keep their Game Boy level as the shared default.
     out->app_volume = std::clamp(j["appVolume"].as_int(j["gameVolume"].as_int(80)), 0, 100);
@@ -160,6 +161,7 @@ bool save_config(const fs::path& file, const Config& c, std::string* err) {
     j.set("achievementsHardcore", c.achievements_hardcore);
     j.set("achievementsSort", c.achievements_sort);
     j.set("achievementsOnShelf", c.achievements_on_shelf);
+    j.set("achievementsInPlay", c.achievement_charms);
     if (c.subsets_note_shown) j.set("subsetsNoteShown", true);
     j.set("appVolume", c.app_volume);
     j.set("lastAppVolume", c.last_app_volume);

@@ -702,6 +702,7 @@ void HostApp::draw_stage() {
     draw_cables();
     draw_cable_menu();
 
+    draw_charms(shells, false);
     draw_stage_volume(shells, order);
 
     // Menu beside its handheld, then clicks on the handhelds themselves.

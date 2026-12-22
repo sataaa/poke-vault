@@ -763,6 +763,7 @@ void HostApp::run_frame() {
     update_handhelds();
     update_cables();
     update_gifts();
+    update_charms();
     update_relink();
     update_gen3_links();
     if (m_opts.turn_off_at >= 0 && Scene::Time() >= m_opts.turn_off_at) {
@@ -1319,6 +1320,7 @@ void HostApp::run_then_open(bool setup) {
         m_marks_waiting.clear();
         m_mark_land.clear();
         PV_LOG("--then-open marks-signed-out");
+    } else if (test && charm_hook(tab)) {
     } else if (test && tab.rfind("badges-", 0) == 0) {
         // The achievements panel, as its tab, controls and keys work it.
         const std::string w = tab.substr(7);
@@ -1652,7 +1654,14 @@ void HostApp::run_then_open(bool setup) {
 
 void HostApp::draw_current_page(bool stage) {
     if (stage && m_tab == Tab::Library) {
-        if (Handheld* h = solo()) return draw_solo(*h);
+        if (Handheld* h = solo()) {
+            draw_solo(*h);
+            std::vector<RectF> anchors(m_hh.size(), RectF{0, 0, 0, 0});
+            for (size_t i = 0; i < m_hh.size(); i++)
+                if (m_hh[i].get() == h) anchors[i] = h->screen;
+            if (!m_solo_mo.active()) draw_charms(anchors, true);
+            return;
+        }
         return draw_stage();
     }
     switch (m_tab) {

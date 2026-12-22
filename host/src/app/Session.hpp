@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "PlayCharms.hpp"
 #include "AchievementProgress.hpp"
 #include "Catalogue.hpp"
 #include "Gen3Link.hpp"
@@ -224,6 +225,11 @@ public:
     // The unlocks RetroArch wrote to its log since the last call (a game with the account: its
     // log is read about once a second while it runs, and once more when it has ended).
     std::vector<cheevos::Unlock> take_unlocks();
+    // The achievements the emulator holds for the running game (app/PlayCharms), read from its memory about
+    // ten times a second while `ra_id` (the game's id with the service) is set; 0: not read.
+    void watch_live(uint32_t ra_id) { m_live_game = ra_id; }
+    // What was read last, when it is newer than `seq` (which follows); empty: no game there any more.
+    bool take_live(std::vector<charms::Live>& out, uint64_t& seq) const;
     // RetroArch's own session start with the service for this game, as its log says ("Game N loaded"):
     // only for a game that started with the account and achievements on; ra_id 0 until then.
     cheevos::GameLoaded ra_loaded() const { return {m_ra_loaded_id.load(), m_ra_loaded_hc.load()}; }
@@ -319,6 +325,13 @@ private:
     std::atomic<AchievementsNote> m_ra_note{AchievementsNote::None};
     std::atomic<uint32_t> m_ra_loaded_id{0};
     std::atomic<bool> m_ra_loaded_hc{false};
+    struct LiveReader; // worker thread: where this emulator keeps its achievements
+    // `unlocks_too`: the emulator logs no unlocks (Dolphin), so they are told from its lists; `hardcore`: as it was started.
+    void look_at_live(LiveReader& r, void* process, const std::filesystem::path& program, bool unlocks_too, bool hardcore);
+    std::atomic<uint32_t> m_live_game{0};
+    mutable std::mutex m_live_mutex; // guards m_live, m_live_seq
+    std::vector<charms::Live> m_live;
+    uint64_t m_live_seq = 0;
     mutable std::mutex m_unlock_mutex; // guards m_unlocks
     std::vector<cheevos::Unlock> m_unlocks;
     std::atomic<int64_t> m_start_ms{0};

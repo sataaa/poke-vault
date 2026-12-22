@@ -193,6 +193,12 @@ private:
         mutable bool badge_logged = false; // host.log has said where its achievements-off badge is
         std::string screen_logged;         // where host.log last said its settled screen is (checks only)
         mutable bool fast_tag_logged = false; // host.log has said where its fast-forward tag is (while shown)
+        app::charms::Tracker charms;                    // its achievements in play
+        uint64_t live_seq = 0;                          // the emulator's last word on them
+        std::map<uint32_t, app::StageRect> charm_at;    // where each charm hung in the frame before
+        std::map<uint32_t, std::string> charm_said;     // what host.log last said of each
+        bool charm_hold = false;                        // the checks: its charms stand still
+        std::vector<app::charms::Live> charm_test;      // the checks: instead of the emulator's
     };
 
     // One drawn link cable. The relay says which cables exist; this follows it
@@ -505,7 +511,7 @@ private:
     // The Firewall rule row of the Game runtime page and the lines under it; returns the next y.
     double draw_firewall_row(double x0, double y, double cw, std::vector<UiButton>& buttons);
     // RetroAchievements (HostAchievements.cpp)
-    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803, kRaShelf = 804, kRaSubsets = 805;
+    static constexpr int kRaSignIn = 800, kRaSignOut = 801, kRaHardcore = 802, kRaList = 803, kRaShelf = 804, kRaSubsets = 805, kRaCharms = 806;
     void init_achievements();
     void poll_achievements();
     // The RetroAchievements category's settings from y; returns the y below them.
@@ -742,6 +748,11 @@ private:
     void plug_gift(const GiftPending& p);
     void take_given(GiftBox& b);
     void settle_gifts(const Handheld& h, const app::SessionOutcome& out); // its session has ended
+    // Achievements in play (HostCharms.cpp).
+    void update_charms();
+    void draw_charms(const std::vector<RectF>& anchors, bool fullscreen);
+    std::vector<std::pair<std::string, std::string>> charm_badges();
+    bool charm_hook(const std::string& w);
     void update_gifts();
     GiftBox* gift_box(uint64 id);
     void layout_gift_boxes(const std::vector<RectF>& shells);

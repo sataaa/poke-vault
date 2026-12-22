@@ -371,6 +371,12 @@ void HostApp::bc_send_wants() {
     };
     for (const auto& t : m_toasts.shown) add(t);
     for (const auto& t : m_toasts.waiting) add(t);
+    for (const auto& [badge, url] : charm_badges()) {
+        app::toast::Toast t{0, app::toast::Kind::Unlock, "", "", 0};
+        t.badge = badge;
+        t.badge_url = url;
+        add(t);
+    }
     const auto want = bc::merge_wants(toasts, m_bc_panel_wants);
     std::string sig;
     for (const auto& w : want) sig += w.first + ",";

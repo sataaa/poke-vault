@@ -8591,7 +8591,15 @@ private:
                 L",wait-3,menu-2,pick-fullscreen,wait-3,toast-hold-1000,badges-unlock-9104-hard-for-pokered,mark-subset-margin,wait-5,toasts-clear,toast-run"
                 L",toast-margin-48,badges-lock-9103-for-pokered,toast-hold-1000,badges-unlock-9103-soft-for-pokered,mark-subset-thin,wait-5"
                 L",toast-margin-off,toasts-clear,key-esc,wait-2,toast-run,mark-end";
-            const std::wstring chain = quick ? setup + boot + L",badges-fill-hard-but-9014,badges-unlock-9014-hard,wait-8,toasts-clear,toast-run" + fullscreen
+            // --mode charms: only the achievements in play: a challenge, a count, a lost one, four at once; beside one
+            // game, in fullscreen, and with a second game on the stage.
+            const std::wstring charms =
+                boot + L",charm-prime-9002,wait-2,charm-hold,mark-charm-words,wait-4,charm-run,wait-5,mark-charm-badge,wait-3,charm-count-9010-58-129,wait-1,charm-hold,mark-charm-count,wait-4,charm-run"
+                       L",wait-4,charm-off-9002,charm-hold,mark-charm-over,wait-4,charm-run,charm-prime-9011,charm-prime-9012,charm-prime-9013,charm-prime-9014,wait-7,mark-charm-many,wait-3"
+                       L",menu-1,pick-fullscreen,wait-3,charm-count-9010-59-129,wait-1,charm-hold,mark-charm-full,wait-4,charm-run,key-esc,wait-3"
+                       L",play-pokeemerald,wait-25,mark-charm-two,wait-6,mark-end";
+            const std::wstring chain = o.mode == "charms" ? L" --then-open " + wide(tok) + L",select-pokered,ra-mark-signed,badges-open,mark-look,wait-14,badges-close,wait-2" + charms
+                                       : quick ? setup + boot + L",badges-fill-hard-but-9014,badges-unlock-9014-hard,wait-8,toasts-clear,toast-run" + fullscreen
                                              : setup + library + boot + stage + fullscreen;
             const HWND w = start(L" --mute --achievements-server " + wide(server.url()) + chain);
             resize_client(w, 1280, 720);
@@ -8603,6 +8611,28 @@ private:
                 for (const auto at = Clock::now(); seconds_since(at) < 20 && line.find("pokered 6 of 14") == std::string::npos; Sleep(250))
                     line = last_line(log_since_start(), "achievements panel: pokered");
                 check(line.find("pokered 6 of 14") != std::string::npos, th + ": Red's list from the pretend service: " + line);
+            }
+            if (o.mode == "charms") {
+                auto said = [&](const std::string& what) {
+                    std::string line;
+                    for (const auto at = Clock::now(); line.empty() && seconds_since(at) < 5; Sleep(150)) line = last_line(log_since_start(), "charm " + what);
+                    return line;
+                };
+                struct Step { const char* mark; const char* line; };
+                for (const Step& st : {Step{"charm-words", "9002 challenge words"}, Step{"charm-badge", "9002 challenge badge"}, Step{"charm-count", "9010 count words"},
+                                       Step{"charm-over", "9002 over words"}, Step{"charm-many", "9014 challenge badge"}, Step{"charm-full", "9010 count words (fullscreen)"}}) {
+                    mark(st.mark, 60);
+                    const std::string l = said(st.line);
+                    check(!l.empty(), th + ": " + st.mark + ": " + l);
+                    picture_with_games(w, "charms-" + th + "-" + std::string(st.mark).substr(6));
+                }
+                mark("charm-two", 90);
+                picture_with_games(w, "charms-" + th + "-two");
+                check(log_since_start().find(" no room") == std::string::npos, th + ": every charm found a place");
+                mark("end", 30);
+                close_normally(w, 60);
+                server.stop();
+                continue;
             }
             mark("subset-wide", 30);
             Sleep(300);
