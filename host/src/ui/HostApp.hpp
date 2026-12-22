@@ -34,6 +34,7 @@
 #include "../app/DexPictures.hpp"
 #include "../app/DolphinSession.hpp"
 #include "../app/GameCopies.hpp"
+#include "../app/GiftWheel.hpp"
 #include "../app/Gen3Link.hpp"
 #include "../app/Gen3Save.hpp"
 #include "../app/Collection.hpp"
@@ -647,12 +648,18 @@ private:
     uint64_t m_copy_rev = 0;                      // ... the save library's revision its rows were read at
     bool m_copy_connect = false;                  // ... its switch: start connected to the first copy by the cable
     int m_copy_test = 0;                          // --then-open copy-start / copy-start-connected: 1 / 2 on its next frame
-    // Event gifts (HostGifts.cpp): the list for a running game, the download of the one picked, and the
+    // Event gifts (HostGifts.cpp): the wheel for a running game, the download of its prize, and the
     // box at the other end of its cable that trades it.
     struct GiftAsk {
         uint64 game = 0; // the handheld's serial
         std::vector<app::events::EventGift> rows;
-        int row = -1;          // the one picked, -1: the save has them all
+        int row = -1;          // the prize this save has to collect, -1: none
+        std::vector<int> parts; // the wheel's, each a row the save lacked when it opened
+        double turn = 0;       // how far it has turned, in turns
+        double from = 0, spin_t = -1; // where a spin began, and its seconds so far (-1: it stands still)
+        int stop = 0;          // the part it stops on
+        app::wheel::State last; // the last spin, as it was when the dialog opened
+        std::string elsewhere, elsewhere_game; // the prize another save has to collect first, and its game
         bool fetching = false; // its download runs
         String error;          // why the last one failed
         bool locked = false;   // the stored save has no MYSTERY GIFT on its title menu yet (an event cartridge's gift)
@@ -694,7 +701,6 @@ private:
     };
     std::vector<app::events::EventGift> m_gifts; // games.json's list
     GiftAsk m_gift_ask;
-    ScrollArea m_gift_sc; // its list
     std::future<GiftFetch> m_gift_fetch;
     std::shared_ptr<std::atomic<bool>> m_gift_cancel; // of the download under way
     std::pair<std::string, bool> m_gift_ready;        // whether a gift's file is here (looked at once)
@@ -704,7 +710,7 @@ private:
     uint64 m_next_box_id = 1ull << 41; // never a handheld's serial
     GiftStop m_gift_stop;
     bool m_gift_stop_pass = false;
-    int m_gift_test_row = -1;     // --then-open gift-pick-R
+    int m_gift_test_row = -1;     // --then-open gift-pick-R: the next spin stops on it
     bool m_gift_test_go = false;  // --then-open gift-go: the open event dialog's yes
     bool gifts_offered(const Handheld& h) const;
     // The gifts for one game: the list's, without those of an event cartridge the ROMs folder does not have.
@@ -721,6 +727,11 @@ private:
     bool gift_ready(const app::events::EventGift& gift);
     void open_event_gifts(const Handheld& h, const char* how);
     void draw_event_gift_modal(double scale);
+    std::filesystem::path wheel_file() const { return m_paths.root / "event-wheel.json"; }
+    // The last spin's prize while its save still lacks it and can be played; empty ids: nothing waits.
+    app::wheel::State wheel_prize() const;
+    void spin_wheel();
+    void draw_wheel(const Vec2& center, double radius);
     void fetch_gift();
     void connect_gift();
     void plug_gift(const GiftPending& p);

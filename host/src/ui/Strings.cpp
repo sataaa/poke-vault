@@ -978,7 +978,16 @@ constexpr const char32_t* kEnglish[] = {
     U"From {0} · {1}", // GiftRowMeta: the trainer it comes from, the event
     U"Already in this save", // GiftHave
     U"The Pokémon you send in the trade is gone for good, so pick one you can part with.", // GiftWarnLost
-    U"A save can get each event Pokémon once.", // GiftWarnOnce
+    U"One spin a day, for all your games together. The wheel has only what this save doesn't have yet.", // GiftWheelReady
+    U"{0}! It's yours until you collect it.", // GiftWheelWon
+    U"You've had today's spin. The wheel turns again tomorrow.", // GiftWheelSpent
+    U"{0} still waits for you in {1}. Collect it there, then you can spin again.", // GiftWheelElsewhere
+    U"This save has every one of them.", // GiftWheelAll
+    U"The spin couldn't be written to Poke Vault's folder, so the wheel didn't turn.", // GiftWheelNotKept
+    U"You collect it by a trade, and the Pokémon you send is gone for good.", // GiftWheelTrade
+    U"{0} of {1} in this save", // GiftWheelCount
+    U"Spin", // GiftSpin
+    U"Spinning…", // GiftSpinning
     U"{0} starts again for the cable: anything you haven't saved in the game is lost.", // GiftRestart
     U"Then, in any Pokémon Center: talk to the receptionist at the Cable Club, choose TRADE CENTER and use the table.", // GiftHow
     U"Then, upstairs in any Pokémon Center: talk to the receptionist of the TRADE CENTER and use the table. She lets you in once Professor Elm has the Mystery Egg.", // GiftHowUpstairs: Gold, Silver, Crystal
@@ -1026,6 +1035,7 @@ static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchTradeLocks
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
 static_assert(names_one(Str::GiftRowCart) && names_one(Str::GiftCartRestart) && names_two(Str::GiftCartDone) && names_one(Str::GiftCartLost) && names_one(Str::GiftCartFailed) && names_one(Str::GiftTitleCart) &&
                   names_one(Str::GiftCartStopLead), "event cartridge names");
+static_assert(names_one(Str::GiftWheelWon) && names_two(Str::GiftWheelElsewhere) && names_two(Str::GiftWheelCount), "event wheel names");
 static_assert(names_one(Str::GiftTitle) && names_two(Str::GiftRowMeta) && names_one(Str::GiftRestart) && names_one(Str::GiftBoxName) && names_one(Str::GiftBoxDone) &&
                   names_two(Str::GiftDoneToast) && names_two(Str::GiftDoneUpstairsToast) && names_one(Str::GiftStopLead), "event gift names");
 static_assert(names_one(Str::GbaRestartLead), "Game Boy Advance restart names");

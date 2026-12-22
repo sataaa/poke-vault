@@ -3601,7 +3601,7 @@
         "name": "Mew",
         "trainer": "MARIO",
         "event": "Pokémon Power, 1998",
-        "games": ["pokered", "pokeblue", "pokeyellow"],
+        "games": ["pokered", "pokeyellow"],
         "path": "Released/Gen 1/Classic/International/Pokémon Power 1998/RB - MARIO (51273) Mew.pk1",
         "size": 69,
         "sha256": "250664b47be7f8413bf0caed760c98c1e3f7b18a06db638cbc03846c398faede"
