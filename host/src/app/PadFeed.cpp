@@ -54,7 +54,8 @@ std::set<int> keys_down(const Keys& k, uint32_t buttons, double now) {
 std::vector<Sender::Key> Sender::step(uint64_t game, const Keys& k, uint32_t buttons, double now) {
     if (game != m_game) m_blocked = ~0u, m_game = game;
     m_blocked &= buttons;
-    const std::set<int> want = game ? keys_down(k, buttons & ~m_blocked, now) : std::set<int>{};
+    std::set<int> want = game ? keys_down(k, buttons & ~m_blocked, now) : std::set<int>{};
+    if (game && k.guard) want.insert(k.guard);
     std::vector<Key> out;
     for (int vk : m_down)
         if (!want.count(vk)) out.push_back({vk, false});

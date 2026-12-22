@@ -4,6 +4,7 @@
 #include <iterator>
 #include <set>
 
+#include "../app/DolphinSession.hpp"
 #include "../app/HostNav.hpp"
 #include "../platform/Log.hpp"
 #include "../platform/HostWindow.hpp"
@@ -67,7 +68,18 @@ bool HostApp::plays(int pad) const {
 }
 
 // As the keyboard: the game has the keys, and its window is in front (or about to be).
-bool HostApp::game_has_pad() const { return game_has_keyboard() && fed(*m_hh[m_focus]) && !m_host_has_game_keys; }
+bool HostApp::game_has_pad() const {
+    return game_has_keyboard() && !m_host_has_game_keys && (fed(*m_hh[m_focus]) || gba_has_pad(*m_hh[m_focus]));
+}
+
+bool HostApp::gba_has_pad(const Handheld& h) const { return h.keys_on_gba && h.session && h.session->gba_window_shown(); }
+
+int HostApp::places_to_play() const {
+    int n = 0;
+    for (const auto& h : m_hh)
+        if (h->live()) n += h->session && h->session->gba_window_shown() ? 2 : 1;
+    return n;
+}
 
 void HostApp::update_pad_feed() {
     if (m_test_pad_until > 0 && Scene::Time() >= m_test_pad_until) platform::PadFeeder::test_hold({});
@@ -76,9 +88,17 @@ void HostApp::update_pad_feed() {
     if (game_has_pad()) {
         const Handheld& h = *m_hh[m_focus];
         const auto& g = m_games[h.game].game;
-        plan.window = h.session ? h.session->game_window() : nullptr;
+        const bool gba = gba_has_pad(h);
+        plan.window = !h.session ? nullptr : gba ? h.session->gba_window() : h.session->game_window();
         plan.game = h.serial;
-        if (h.session) plan.keys = app::feed::keys_for(h.session->keys(), g.gba() || g.mini(), !g.gba() && !g.mini() && !h.sgb);
+        if (gba) {
+            const auto k = app::dolphin::gba_keys(h.session->keys());
+            std::copy_n(k.begin(), 8, plan.keys.gb.begin());
+            plan.keys.l = k[8], plan.keys.r = k[9];
+            app::dolphin::SessionConfig c;
+            c.keys = h.session->keys();
+            plan.keys.guard = app::dolphin::pad_guard_key(c);
+        } else if (h.session) plan.keys = app::feed::keys_for(h.session->keys(), g.gba() || g.mini(), !g.gba() && !g.mini() && !h.sgb);
         plan.bindings = m_cfg.bindings;
         for (const auto& c : m_controllers) {
             if (!plays(app::pad_key(c.kind, c.index))) continue;

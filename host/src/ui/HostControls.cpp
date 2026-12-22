@@ -327,7 +327,7 @@ double HostApp::legend_band_h() const { return controls_shown() == app::Controls
 
 std::vector<app::ControlCap> HostApp::controls_of(const Handheld& h, app::ControlSet set) const {
     auto caps = app::control_caps(set, h.session ? h.session->keys() : std::array<int, 8>{});
-    if (fed(h)) app::bind_pad_caps(caps, m_cfg.bindings.xinput); // read by the app: Settings' buttons
+    if (fed(h) || (set == app::ControlSet::GameCubeGba && h.controller_index >= 0)) app::bind_pad_caps(caps, m_cfg.bindings.xinput); // read by the app: Settings' buttons
     return caps;
 }
 
@@ -364,9 +364,8 @@ std::vector<app::LegendPair> HostApp::legend_of(const Handheld& h, app::ControlS
         const app::ControllerKind kind = m_cfg.controller.index >= 0 ? m_cfg.controller.kind : app::ControllerKind::XInput;
         if (auto p = app::fast_forward_pair(m_controls_pad, app::fast_button(m_cfg.bindings, kind) >= 0, w)) pairs.push_back(*p);
     }
-    const int games = (int)std::count_if(m_hh.begin(), m_hh.end(), [](const auto& o) { return o->live(); });
     const app::ControllerKind pad = m_cfg.controller.index >= 0 ? m_cfg.controller.kind : app::ControllerKind::XInput;
-    if (auto p = app::next_game_pair(m_controls_pad, app::menu_button(m_cfg.bindings, pad) >= 0, games, w)) pairs.push_back(*p);
+    if (auto p = app::next_game_pair(m_controls_pad, app::menu_button(m_cfg.bindings, pad) >= 0, places_to_play(), w)) pairs.push_back(*p);
     return pairs;
 }
 
@@ -840,7 +839,7 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
     }
     if (!drawn) line = std::string(system) + " controller: no room left of the TV";
 
-    // --- a GameCube's Game Boy Advance: its own keys (keyboard only), beside its screen
+    // --- a GameCube's Game Boy Advance: its own keys (or the controller's buttons), beside its screen
     if (gc && !off && gba_body.w > 0 && h.gba_screen.w > 0) {
         const std::vector<ControlCap> keys = controls_of(h, app::ControlSet::GameCubeGba);
         // The page right of the TV (where the Game Boy Advance is), or the TV's screen in the last case: never.
@@ -852,7 +851,7 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
         std::string what;
         if (full) {
             std::vector<std::pair<String, String>> rows;
-            for (const ControlCap& c : keys) rows.push_back({control_label(c.control), cap_label(c, false)});
+            for (const ControlCap& c : keys) rows.push_back({control_label(c.control), cap_label(c, m_controls_pad)});
             const Legend lg = make_legend(rows, 2, 20); // under the shell's own "Game Boy Advance" label
             const Vec2 sz = lg.size();
             const app::StageRect r = app::card_beside(stage_rect(gba_body), sz.x, sz.y, area, px(10), avoid, {}, true);
@@ -860,7 +859,7 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
                 r_at = rect_of(r);
                 draw_legend(lg, r_at);
             }
-            what = describe(keys, false);
+            what = describe(keys, m_controls_pad);
         } else {
             const std::vector<app::LegendPair> gba_pairs = legend_of(h, app::ControlSet::GameCubeGba);
             const LegendBlock lb = measure_legend(String{}, gba_pairs, std::max(gba_body.w, std::min(area.w, px(320))));

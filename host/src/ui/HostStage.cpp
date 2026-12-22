@@ -492,7 +492,9 @@ void HostApp::update_handheld(Handheld& h, int index) {
         h.session->set_volume(gain.volume, gain.muted);
     }
     const bool glow = focused && m_zone == Zone::Content && page_has_keys() && !m_host_has_game_keys;
-    h.glow = app::fade_toward(h.glow, glow ? 1.0 : 0.0, dt, g_ui.animations ? kGlowFade : kQuickFade);
+    const double glow_fade = g_ui.animations ? kGlowFade : kQuickFade;
+    h.glow = app::fade_toward(h.glow, glow && !gba_has_pad(h) ? 1.0 : 0.0, dt, glow_fade);
+    h.gba_glow = app::fade_toward(h.gba_glow, glow && gba_has_pad(h) ? 1.0 : 0.0, dt, glow_fade);
 
     // Turned off to start again on the other core: the new session takes over the same handheld.
     if (h.session && h.session->finished() && h.off_t < 0 && h.restart != Handheld::Restart::None) {

@@ -348,6 +348,15 @@ void HostApp::focus_game_or_host() {
                            m_pending_game_focus != h->serial;
 }
 
+// R3 with a GameCube game: its TV or its Game Boy Advance gets the keys and the controller.
+void HostApp::switch_tv_gba(Handheld& h) {
+    const bool to_gba = !h.keys_on_gba;
+    const HWND to = static_cast<HWND>(to_gba ? h.session->gba_window() : h.session->game_window());
+    const bool done = to && SetForegroundWindow(to);
+    if (done) h.keys_on_gba = to_gba, g_ui.play(Sfx::Tick);
+    PV_LOG("R3: %s, %s%s", h.session->instance_id().c_str(), to_gba ? "the Game Boy Advance" : "the TV", done ? "" : ": Windows did not bring it to the front");
+}
+
 bool HostApp::app_or_game_in_front(const Handheld& h) const {
     const HWND front = GetForegroundWindow();
     if (!front) return false;
@@ -2378,7 +2387,7 @@ void HostApp::update_control_lights(double dt) {
             const int key = app::pad_key(c.kind, c.index);
             const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
             const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
-            if (target < 0 || (fed(*m_hh[target]) && !game_has_pad())) continue;
+            if (target < 0 || (fed(*m_hh[target]) && !game_has_pad()) || gba_has_pad(*m_hh[target])) continue;
             const app::ControllerState st = controller_state(c.kind, c.index);
             app::PadHeld p;
             auto is = [&](int code) { return std::find(st.held.begin(), st.held.end(), code) != st.held.end(); };
@@ -2494,8 +2503,7 @@ void HostApp::handle_pad_menu() {
     const app::InputRouting r = routing();
     // A game's own window in front counts as the app: that is where the player plays.
     const bool ours_in_front = r.window_active || front_now() == app::frame::Front::Game;
-    int games = 0;
-    for (const bool live : r.live) games += live;
+    const int games = places_to_play();
     for (const auto& c : m_controllers) {
         const int key = app::pad_key(c.kind, c.index);
         // Followed in the background too: a press made in another program opens nothing here.
@@ -2524,7 +2532,10 @@ void HostApp::handle_pad_menu() {
         }
         if (act == app::feed::StickPress::Act::None || over) continue;
         if (act == app::feed::StickPress::Act::NextGame) {
-            if (const int to = next_open_game(1); to >= 0 && app::pad_target(r, key) >= 0) {
+            if (Handheld* tv = stadium()) { // it runs alone: the TV, or its Game Boy Advance
+                const app::PortPads ports = stadium_ports();
+                if (std::find(ports.begin(), ports.end(), key) != ports.end()) switch_tv_gba(*tv);
+            } else if (const int to = next_open_game(1); to >= 0 && app::pad_target(r, key) >= 0) {
                 PV_LOG("R3: focus handheld %d", to + 1);
                 pick_handheld(to);
             }

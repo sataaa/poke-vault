@@ -2738,8 +2738,6 @@ static void test_json() {
 #include "firewall_tests.hpp"
 #include "interaction_tests.hpp"
 #include "scroll_tests.hpp"
-#include "app/ControlLabels.hpp"
-#include "app/PadFeed.hpp"
 #include "nav_tests.hpp"
 #include "pad_feed_tests.hpp"
 #include "frame_tests.hpp"

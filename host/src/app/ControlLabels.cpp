@@ -196,6 +196,7 @@ void bind_pad_caps(std::vector<ControlCap>& caps, const std::array<int, kGbButto
         case Control::Select: case Control::Power: c.pad = part(xinput[(size_t)GbButton::Select]); break;
         case Control::L: case Control::Shake: c.pad = taken(xi::LShoulder) ? PadPart::None : PadPart::LB; break;
         case Control::R: case Control::C: c.pad = taken(xi::RShoulder) ? PadPart::None : PadPart::RB; break;
+        case Control::Dpad: c.pad = PadPart::Dpad; break;
         default: break; // the directions: the D-pad and the left stick
         }
     }

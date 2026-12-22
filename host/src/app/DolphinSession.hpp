@@ -187,6 +187,13 @@ bool center_reminder(const CatalogGame& gc_game, bool gba_in_port, bool dont_sho
 // (key_name has no name for them).
 constexpr int kGbaResetKey = 0x7C; // VK_F13
 int gba_reset_key(const SessionConfig& c);
+// One controller plays the TV or the Game Boy Advance in port 2, never both: Dolphin reads it for the
+// GameCube pad while either window is in front, so with a Game Boy Advance each of its controls there
+// counts only while this key is up. The host holds the key while the Game Boy Advance has the
+// controller. F13-F15, the first that is neither the reset's nor the player's; 0: none is free.
+int pad_guard_key(const SessionConfig& c);
+// The Game Boy Advance's keys: A, B, Select, Start, Right, Left, Up, Down, L, R (0: none).
+std::array<int, 10> gba_keys(const std::array<int, kGbButtonCount>& player);
 std::string reset_key_name(int vk); // "F13".."F24", empty for any other key
 
 } // namespace pv::app::dolphin

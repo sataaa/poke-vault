@@ -32,7 +32,7 @@ struct Keys {
     std::array<int, 8> gb{};
     int l = 0, r = 0;
     bool turbo = false;
-    bool operator==(const Keys& o) const { return gb == o.gb && l == o.l && r == o.r && turbo == o.turbo; }
+    int guard = 0; // a key held down for as long as this game has the controller (dolphin::pad_guard_key)
 };
 // `shoulders`: the game has L and R (a Game Boy Advance, a Pokémon mini); `turbo`: a Game Boy.
 Keys keys_for(const std::array<int, 8>& keys, bool shoulders, bool turbo);

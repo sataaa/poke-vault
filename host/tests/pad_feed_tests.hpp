@@ -1,6 +1,12 @@
 // The controller in the games: one at a time (PadFeed.hpp).
 #pragma once
 
+#include <sstream>
+
+#include "app/ControlLabels.hpp"
+#include "app/DolphinSession.hpp"
+#include "app/PadFeed.hpp"
+
 inline void test_pad_feed() {
     using namespace app;
     using namespace app::feed;
@@ -46,6 +52,31 @@ inline void test_pad_feed() {
     CHECK((s.step(2, gba, a | up, 0) == std::vector<K>{{'X', true}}));
     CHECK(s.step(0, gba, a | up, 0).size() == 2 && s.down().empty()); // no game in front: every key up
     CHECK(s.step(0, gba, a, 0).empty());
+
+    // A guard key is down for as long as the game has the controller, whatever is pressed.
+    Keys guarded = gba;
+    guarded.guard = 0x7D;
+    Sender g;
+    CHECK((g.step(3, guarded, 0, 0) == std::vector<K>{{0x7D, true}}) && g.step(3, guarded, 0, 0).empty());
+    CHECK((g.step(0, guarded, 0, 0) == std::vector<K>{{0x7D, false}}));
+
+    // A GameCube game's Game Boy Advance: its own keys, and the TV's controller cut off by the guard.
+    CHECK((dolphin::gba_keys(keys) == std::array<int, 10>{'M', 'N', 'O', 'P', 0x66, 0x64, 0x68, 0x65, 'Y', 'U'}));
+    dolphin::SessionConfig c;
+    c.keys = keys;
+    c.controller_index = 1;
+    CHECK(dolphin::pad_guard_key(c) == 0x7D && dolphin::gba_reset_key(c) == 0x7C);
+    CHECK(dolphin::gcpad_ini(c).find("F14") == std::string::npos); // no Game Boy Advance: nothing to cut off
+    c.gba = dolphin::GbaSlot{};
+    const std::string ini = dolphin::gcpad_ini(c);
+    CHECK(ini.find("Buttons/A = (`Button A` & !`DInput/0/Keyboard Mouse:F14`) | `DInput/0/Keyboard Mouse:X`") != std::string::npos);
+    int controls = 0, cut = 0;
+    std::istringstream lines(ini.substr(0, ini.find("[GCPad2]")));
+    for (std::string l; std::getline(lines, l);)
+        if (l.find(" = ") != std::string::npos && l.rfind("Device", 0) != 0) controls++, cut += l.find("& !`") != std::string::npos;
+    CHECK(controls == 20 && cut == controls);
+    c.keys[0] = 0x7D; // the player's own F14
+    CHECK(dolphin::pad_guard_key(c) == 0x7E);
 
     // R3: a menu with one game; with more, a short press the next game and a held one the menu.
     using Act = StickPress::Act;

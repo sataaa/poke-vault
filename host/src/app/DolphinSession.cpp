@@ -25,6 +25,8 @@ std::string quoted(const std::string& name) { return "`" + name + "`"; }
 std::string binding(const SessionConfig& c, const std::string& key, const char* pad) {
     if (c.controller_index < 0) return key.empty() ? std::string() : quoted(key);
     std::string out = pad ? quoted(pad) : std::string();
+    if (const int guard = c.gba ? pad_guard_key(c) : 0; guard && pad)
+        out = "(" + out + " & !" + quoted("DInput/0/Keyboard Mouse:" + reset_key_name(guard)) + ")";
     if (!key.empty()) out += (out.empty() ? "" : " | ") + quoted("DInput/0/Keyboard Mouse:" + key);
     return out;
 }
@@ -262,6 +264,23 @@ int gba_reset_key(const SessionConfig& c) {
     for (int vk = kGbaResetKey; vk <= 0x87; vk++)
         if (std::find(c.keys.begin(), c.keys.end(), vk) == c.keys.end()) return vk;
     return 0;
+}
+
+int pad_guard_key(const SessionConfig& c) {
+    for (int vk = kGbaResetKey; vk <= kGbaResetKey + 2; vk++)
+        if (vk != gba_reset_key(c) && std::find(c.keys.begin(), c.keys.end(), vk) == c.keys.end()) return vk;
+    return 0;
+}
+
+std::array<int, 10> gba_keys(const std::array<int, kGbButtonCount>& player) {
+    SessionConfig c;
+    c.keys = player;
+    std::array<int, 10> out{};
+    const char* order[] = {"Buttons/A", "Buttons/B", "Buttons/SELECT", "Buttons/START", "D-Pad/Right", "D-Pad/Left", "D-Pad/Up", "D-Pad/Down", "Buttons/L", "Buttons/R"};
+    for (const PadLine& l : gba_lines(c))
+        for (size_t i = 0; i < out.size(); i++)
+            if (std::string(l.control) == order[i]) out[i] = l.vk;
+    return out;
 }
 
 std::string reset_key_name(int vk) { return vk >= 0x7C && vk <= 0x87 ? "F" + std::to_string(vk - 0x70 + 1) : std::string(); }

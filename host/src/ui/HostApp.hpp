@@ -162,7 +162,7 @@ private:
         double x = 0, y = 0; // animated shell top left
         double p = 0;        // animated whole multiple of its picture (app::StageSlot::picture)
         bool placed = false;
-        double audio = 0, glow = 0; // fade levels 0..1
+        double audio = 0, glow = 0, gba_glow = 0; // fade levels 0..1 (gba_glow: a GameCube game's Game Boy Advance has the keys)
         uint64 log_seq = 0;         // frame-rate log baseline
         double log_time = -1;
         bool live() const;          // booting or running, not powering off
@@ -445,7 +445,10 @@ private:
     // the keyboard. On a shared stage the app passes its buttons on as keys (PadFeeder); a game that
     // runs alone reads it itself.
     bool fed(const Handheld& h) const { return !runs_alone(h.game); }
-    bool game_has_pad() const;   // the focused game on a shared stage has the controller now
+    bool game_has_pad() const;   // the focused game (or a GameCube game's Game Boy Advance) gets the controller from the app now
+    bool gba_has_pad(const Handheld& h) const; // a GameCube game whose Game Boy Advance has the keys, so the controller
+    int places_to_play() const;  // the open games, and a GameCube game's Game Boy Advance
+    void switch_tv_gba(Handheld& h); // the keys and the controller go to its other window
     void update_pad_feed();
     bool plays(int pad) const;   // this controller (pad_key) may play: Settings' choice, or any when none is chosen
     void pick_handheld(int key); // what F1-F4, Ctrl+Tab and R3 do with a handheld
