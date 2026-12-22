@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the project's home page (GitHub Pages) into a folder: site/index.html with the features,
 the supported games (from protocol/games.json) and the questions filled in, site/style.css, the
-pictures of docs/images, the coverage report of tools/coverage when given, a sitemap and
+pictures of docs/images, the pages of pages.py (one a folder), the coverage report of tools/coverage when given, a sitemap and
 robots.txt. Python's standard library only.
 
     python3 site/build.py --out _site [--coverage DIR] [--base-url URL]
@@ -12,6 +12,8 @@ import html
 import json
 import pathlib
 import shutil
+
+import pages
 
 REPO_URL = "https://github.com/sataaa/poke-vault"
 BASE_URL = "https://sataaa.github.io/poke-vault/"
@@ -119,6 +121,15 @@ def main():
     if "{{" in page:
         raise SystemExit("build.py: a marker was left in index.html")
     (out / "index.html").write_text(page, encoding="utf-8")
+    names = {}
+    for name in pages.PAGES:
+        pic = pages.PAGES[name][4]
+        s = sizes[f"readme-{pic}-light.webp"]
+        names[name] = pages.feature_page(name, picture(pic, alts[f"readme-{pic}-light.webp"], s["width"], s["height"], pages.PAGES[name][2], eager=True))
+    names["guide"] = pages.guide_page((repo / "docs" / "guide.md").read_text(encoding="utf-8"), REPO_URL)
+    for name, (title, description, main_html) in names.items():
+        (out / name).mkdir()
+        (out / name / "index.html").write_text(pages.shell(page, base, name, title, description, main_html), encoding="utf-8")
     cov = out / "coverage"
     if a.coverage:
         shutil.copytree(a.coverage, cov)
@@ -130,7 +141,8 @@ def main():
             encoding="utf-8")
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        f"  <url><loc>{base}</loc><lastmod>{datetime.date.today().isoformat()}</lastmod></url>\n</urlset>\n", encoding="utf-8")
+        + "".join(f"  <url><loc>{base}{n}</loc><lastmod>{datetime.date.today().isoformat()}</lastmod></url>\n" for n in ["", *(f"{n}/" for n in names)])
+        + "</urlset>\n", encoding="utf-8")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n", encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")
     print(f"site: {out} ({sum(1 for _ in out.rglob('*') if _.is_file())} files)")

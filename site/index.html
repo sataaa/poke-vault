@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Poke Vault: a Pokémon game launcher and save manager for Windows</title>
 <meta name="description" content="Poke Vault is a free Windows app that plays your own Pokémon game dumps from Game Boy to Nintendo DS in official RetroArch and Dolphin, keeps every save in one library, links games with a cable and shows RetroAchievements.">
+<meta name="google-site-verification" content="N4C8-WU3YWATdU2J39Srssg3lV_QU4kNIB5hauW9HII">
 <link rel="canonical" href="{{BASE}}">
 <meta name="theme-color" content="#2B1F26">
 <link rel="icon" type="image/png" sizes="32x32" href="images/favicon-32.png">
@@ -23,6 +24,12 @@
 <meta name="twitter:title" content="Poke Vault">
 <meta name="twitter:description" content="A Pokémon game launcher and save manager for Windows: official RetroArch and Dolphin, link cable trading, RetroAchievements.">
 <meta name="twitter:image" content="{{BASE}}images/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Poke Vault", "url": "{{BASE}}",
+ "description": "A Pokémon game launcher and save manager for Windows, with link cable trades and RetroAchievements.",
+ "applicationCategory": "GameApplication", "operatingSystem": "Windows 10, Windows 11",
+ "downloadUrl": "{{LATEST_ZIP}}", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}
+</script>
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
 <script src="viewer.js" defer></script>
@@ -36,6 +43,7 @@
       <a href="#features">Features</a>
       <a href="#download">Download</a>
       <a href="#games">Games</a>
+      <a href="guide/">Guide</a>
       <a href="#faq">FAQ</a>
       <a href="{{DISCORD}}">Discord</a>
       <a href="{{REPO}}">GitHub</a>
@@ -107,7 +115,7 @@
       <li><strong>Allow the firewall rule</strong> that keeps other computers away from the games (needed for the link cable; you can skip it).</li>
       <li><strong>Play.</strong> Pick a cartridge and press Play: it slides into a handheld that powers on.</li>
     </ol>
-    <p>Everything else is in the <a href="{{REPO}}/blob/main/docs/guide.md">player's guide</a>.</p>
+    <p>Everything else is in the <a href="guide/">player's guide</a>.</p>
   </section>
 
   <section id="games" aria-labelledby="games-title">
@@ -127,6 +135,7 @@
   <div class="in">
     <p>Poke Vault is an unaffiliated fan project. Pokémon is © Nintendo / Creatures / GAME FREAK. No ROMs, BIOS files or game content are included or distributed.</p>
     <p>Built on <a href="https://www.retroarch.com/">RetroArch</a> (GPL-3.0) and its cores, <a href="https://dolphin-emu.org/">Dolphin</a> (GPL-2.0-or-later), both downloaded unmodified at setup, and <a href="https://siv3d.github.io/">OpenSiv3D</a> (MIT). Font: Kosugi Maru (<a href="fonts/LICENSE-KosugiMaru.txt">Apache-2.0</a>). Sounds: Kenney (CC0).</p>
+    <p><a href="link-cable/">Link cable trades</a> · <a href="event-pokemon/">Event Pokémon</a> · <a href="retroachievements/">RetroAchievements</a> · <a href="guide/">Player's guide</a></p>
     <p><a href="{{REPO}}">Source on GitHub</a> · <a href="{{DISCORD}}">Discord</a> · <a href="coverage/">Unit test coverage</a> · Built {{BUILD_DATE}}</p>
   </div>
 </footer>
