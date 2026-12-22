@@ -95,12 +95,6 @@ void HostApp::open_event_gifts(const Handheld& h, const char* how) {
         g_ui.play(Sfx::Error);
         return;
     }
-    // Blue, signed in: a traded Pokémon costs it its catch-'em-all achievement. Told first; the
-    // dialog opens from that question's yes.
-    if (ask_catch_warning(h.serial, 0, -1)) {
-        m_catch_ask.gift = true;
-        return;
-    }
     if (m_modal != Modal::None) return;
     mark_cart_gifts(h);
     GiftAsk q;
@@ -112,6 +106,9 @@ void HostApp::open_event_gifts(const Handheld& h, const char* how) {
         q.locked = m.there && !m.unlocked;
     }
     q.last = app::wheel::load(wheel_file());
+    const app::gen1::OwnedSet owned = owned_species(save);
+    for (const ev::EventGift& g : q.rows)
+        q.risky.push_back(ev::lock_for(g, m_games[h.game].game.id) && !owned[(size_t)g.species - 1]);
     const app::wheel::State prize = wheel_prize();
     std::vector<int> lacks;
     for (int i = 0; i < (int)q.rows.size(); i++) {
@@ -273,12 +270,19 @@ void HostApp::draw_event_gift_modal(double scale) {
 
     // Where the wheel stands, then what collecting the prize costs and how it is done.
     const bool cart = !q.rows.front().cart.empty();
-    const bool locks = won && ev::locks_achievements(q.rows[(size_t)q.row], id);
+    const bool locks = won && q.risky[(size_t)q.row], signed_in = catch_signed_in();
+    const std::string comma = tr(Str::NamesComma).toUTF8(), and_word = tr(Str::NamesAnd).toUTF8();
     std::vector<DialogLine> lines;
     if (won) {
         const ev::EventGift& g = q.rows[(size_t)q.row];
         lines.push_back({format_str(tr(Str::GiftWheelWon), {u8(g.name)}), 28, t.ink, 0});
-        if (locks) lines.push_back({format_str(tr(catch_signed_in() ? Str::GiftLocksSignedIn : Str::GiftLocks), {u8(g.name), handheld_name(h->serial)}), 20, t.danger, 8});
+        if (locks) {
+            const std::vector<std::string>& titles = ev::lock_for(g, id)->achievements;
+            const Str say = titles.empty() ? (signed_in ? Str::GiftLocksSignedIn : Str::GiftLocks) : signed_in ? Str::GiftLocksSomeSignedIn : Str::GiftLocksSome;
+            std::vector<std::string> quoted;
+            for (const std::string& title : titles) quoted.push_back("\"" + title + "\"");
+            lines.push_back({format_str(tr(say), {u8(g.name), titles.empty() ? handheld_name(h->serial) : u8(app::join_names(quoted, comma, and_word))}), 20, t.danger, 8});
+        }
         if (cart) {
             if (q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
             lines.push_back({format_str(tr(Str::GiftCartRestart), {handheld_name(h->serial)}), 20, t.ink, 8});
@@ -286,7 +290,7 @@ void HostApp::draw_event_gift_modal(double scale) {
         } else {
             lines.push_back({tr(Str::GiftWarnLost), 20, t.ink, 8});
             if (h->sgb) lines.push_back({format_str(tr(Str::GiftRestart), {handheld_name(h->serial)}), 20, t.ink, 6});
-            lines.push_back({tr(second_generation(g) ? Str::GiftHowUpstairs : Str::GiftHow), 18, t.ink_muted, 8});
+            if (q.error.isEmpty()) lines.push_back({tr(second_generation(g) ? Str::GiftHowUpstairs : Str::GiftHow), 18, t.ink_muted, 8}); // an error takes its place
         }
     } else {
         const String said = !q.elsewhere.empty() ? format_str(tr(Str::GiftWheelElsewhere), {u8(q.elsewhere), u8(q.elsewhere_game)})
@@ -297,9 +301,14 @@ void HostApp::draw_event_gift_modal(double scale) {
         if (can_spin || spinning) {
             if (cart && q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
             else if (!cart) lines.push_back({tr(Str::GiftWheelTrade), 20, t.ink_muted, 8});
-            for (int i = 0; i < n; i++)
-                if (!had(i) && ev::locks_achievements(q.rows[(size_t)i], id))
-                    lines.push_back({format_str(tr(catch_signed_in() ? Str::GiftLocksSpinSignedIn : Str::GiftLocksSpin), {u8(q.rows[(size_t)i].name), handheld_name(h->serial)}), 20, t.danger, 8});
+            std::vector<std::string> some; // the prizes that lock single achievements
+            for (int i = 0; i < n; i++) {
+                if (had(i) || !q.risky[(size_t)i]) continue;
+                const ev::EventGift& g = q.rows[(size_t)i];
+                if (!ev::lock_for(g, id)->achievements.empty()) some.push_back(g.name);
+                else lines.push_back({format_str(tr(signed_in ? Str::GiftLocksSpinSignedIn : Str::GiftLocksSpin), {u8(g.name), handheld_name(h->serial)}), 20, t.danger, 8});
+            }
+            if (!some.empty()) lines.push_back({format_str(tr(Str::GiftLocksSpinSome), {u8(app::join_names(some, comma, and_word))}), 18, t.danger, 8});
         }
     }
     if (!q.error.isEmpty()) lines.push_back({q.error, 20, t.danger, 10});

@@ -654,6 +654,7 @@ private:
         uint64 game = 0; // the handheld's serial
         std::vector<app::events::EventGift> rows;
         int row = -1;          // the prize this save has to collect, -1: none
+        std::vector<bool> risky; // each row: it locks achievements of this save (which does not own that species yet)
         std::vector<int> parts; // the wheel's, each a row the save lacked when it opened
         double turn = 0;       // how far it has turned, in turns
         double from = 0, spin_t = -1; // where a spin began, and its seconds so far (-1: it stands still)
@@ -717,6 +718,8 @@ private:
     // The gifts for one game: the list's, without those of an event cartridge the ROMs folder does not have.
     std::vector<app::events::EventGift> gifts_here(const std::string& game_id) const;
     std::optional<app::RomSource> event_cart(const std::string& sha1) const;
+    // The species the save owns, as the running game last saved it; none when it cannot be read.
+    app::gen1::OwnedSet owned_species(const std::string& save) const;
     app::gen3::MysteryGift stored_mystery_gift(const std::string& save_id) const; // of the library's stored save
     bool mark_cart_gifts(const Handheld& h); // the stored save has a cartridge's gift: marked (true: only now)
     void connect_cart(const app::events::EventGift& gift);
@@ -1047,7 +1050,6 @@ private:
         uint64 partner = 0;   // the focused game it starts beside
         std::vector<String> lines;
         std::vector<std::string> saves;
-        bool gift = false;    // or open_event_gifts for `a`
     };
     CatchAsk m_catch_ask;
     // The Pokémon Box warning: the game and the save it starts with once the player goes ahead.

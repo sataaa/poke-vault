@@ -431,6 +431,10 @@ inline void test_gen3_catch_warnings() {
     // Only Blue's set stops as a whole.
     CHECK(trade_locks_achievements("pokeblue"));
     for (const char* id : {"pokered", "pokeyellow", "pokesilver", "pokeleafgreen"}) CHECK(!trade_locks_achievements(id));
+    // The games whose "catch it" achievements ask for the save's first.
+    for (const char* id : {"pokeyellow", "pokegold", "pokesilver", "pokecrystal"}) CHECK(!first_catch_species(id).empty());
+    for (const char* id : {"pokered", "pokeblue", "pokeruby", "pokesapphire", "pokeemerald", "pokefirered", "pokeleafgreen"})
+        CHECK(first_catch_species(id).empty());
     // Near the target: from the target minus 5 on.
     struct Near { const char* id; int target; };
     for (const Near n : {Near{"pokefirered", 170}, Near{"pokeruby", 177}, Near{"pokeemerald", 212}}) {
