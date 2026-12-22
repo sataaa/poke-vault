@@ -142,7 +142,7 @@ Nintendo gave some Pokémon away only at events: you brought your Game Boy, and 
 
 | Games | Pokémon | Given out by |
 | --- | --- | --- |
-| Red, Yellow | Mew (MARIO) | Pokémon Power, 1998 |
+| Red, Blue, Yellow | Mew (MARIO) | Pokémon Power, 1998 |
 | Red, Blue, Yellow | Pikachu that knows Surf (YOSHIRA) | Nintendo Power, 1999 |
 | Gold, Silver, Crystal | Celebi, and shiny Celebi, Mew, Mewtwo, Articuno, Zapdos, Moltres, Raikou, Entei, Suicune, Lugia, Meganium, Typhlosion and Feraligatr (PCNY) | Pokémon Center New York |
 | Gold, Silver, Crystal | Eggs with a special move: Nidoran♀, a shiny Nidoran♂, Oddish, Poliwag (two), Bellsprout, Doduo, Drowzee, Goldeen, Eevee, Ledyba, Marill, Wooper, Dunsparce, Sneasel and Delibird (PCNY) | Pokémon Center New York |
@@ -153,7 +153,7 @@ Nintendo gave some Pokémon away only at events: you brought your Game Boy, and 
 - **The trade.** In any Pokémon Center, talk to the receptionist at the Cable Club, choose **TRADE CENTER**, use the table and trade. It is the game's own trade, and your save file is never edited. **The Pokémon you send is gone for good**, as at the events, so bring one you can part with. Afterwards turn the game off and on to leave the room. In Gold, Silver and Crystal the Trade Center's receptionist is upstairs and lets you in once Professor Elm has the Mystery Egg; there **CANCEL** and the door take you out again.
 - **Once per save.** A save can get each event Pokémon once. It counts when the game is turned off and its save is stored; after a crash you can trade for it again.
 - **Unplugging.** In the middle of the trade, Poke Vault asks before the cable comes out or the game is turned off.
-- **Achievements stay on**, in hardcore too: the Pokémon arrives by a normal trade. Owning any Pokémon that Blue can't give you itself, such as Mew, would lock almost every achievement of a Blue save for good, so Blue's wheel has no Mew.
+- **Achievements stay on**, in hardcore too: the Pokémon arrives by a normal trade. Blue is the exception: owning any Pokémon that Blue can't give you itself, such as Mew, locks almost every achievement of that save for good. The wheel says so before the spin and again if Mew is the prize, most of all when you are signed in, and **Let it go** gives the prize up; the day's spin stays spent.
 
 #### The Aurora Ticket
 

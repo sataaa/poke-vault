@@ -21,6 +21,7 @@ struct EventGift {
     std::string trainer;  // the trainer's name it carries
     std::string event;    // where it was given out
     std::vector<std::string> games; // the games it can be traded to
+    std::vector<std::string> locks; // those of them whose achievements stop for good on a save that owns it
     std::array<int, 6> base{};      // its species' base stats, for a file that leaves the stats out (all zero: none)
     std::string url;      // https, percent-encoded
     std::string sha256;   // lower case
@@ -34,6 +35,7 @@ std::vector<EventGift> parse_event_gifts(const std::string& games_json);
 std::string url_path(const std::string& path);
 // Those for one game, in the list's order.
 std::vector<EventGift> gifts_for(const std::vector<EventGift>& all, const std::string& game_id);
+bool locks_achievements(const EventGift& gift, const std::string& game_id);
 // Whether the bytes are the gift's file.
 bool gift_file_ok(const EventGift& gift, const std::vector<uint8_t>& bytes);
 

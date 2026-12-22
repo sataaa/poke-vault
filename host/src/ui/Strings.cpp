@@ -988,6 +988,11 @@ constexpr const char32_t* kEnglish[] = {
     U"{0} of {1} in this save", // GiftWheelCount
     U"Spin", // GiftSpin
     U"Spinning…", // GiftSpinning
+    U"{0} is on this wheel. A save of {1} that owns it can't earn almost any of its RetroAchievements, for good. You can let it go if you win it.", // GiftLocksSpin
+    U"You're signed in to RetroAchievements, and {0} is on this wheel. Owning it locks almost every achievement of {1} on this save, for good. You can let it go if you win it.", // GiftLocksSpinSignedIn
+    U"Collecting {0} locks almost every RetroAchievements achievement of {1} on this save, for good.", // GiftLocks
+    U"You're signed in to RetroAchievements: collecting {0} locks almost every achievement of {1} on this save, for good. It can't be undone.", // GiftLocksSignedIn
+    U"Let it go", // GiftLetGo
     U"{0} starts again for the cable: anything you haven't saved in the game is lost.", // GiftRestart
     U"Then, in any Pokémon Center: talk to the receptionist at the Cable Club, choose TRADE CENTER and use the table.", // GiftHow
     U"Then, upstairs in any Pokémon Center: talk to the receptionist of the TRADE CENTER and use the table. She lets you in once Professor Elm has the Mystery Egg.", // GiftHowUpstairs: Gold, Silver, Crystal
@@ -1035,6 +1040,7 @@ static_assert(names_one(Str::CatchTradeBlocks) && names_one(Str::CatchTradeLocks
 static_assert(names_two(Str::CenterLead) && names_one(Str::CenterRestart), "Pokémon Center reminder names");
 static_assert(names_one(Str::GiftRowCart) && names_one(Str::GiftCartRestart) && names_two(Str::GiftCartDone) && names_one(Str::GiftCartLost) && names_one(Str::GiftCartFailed) && names_one(Str::GiftTitleCart) &&
                   names_one(Str::GiftCartStopLead), "event cartridge names");
+static_assert(names_two(Str::GiftLocksSpin) && names_two(Str::GiftLocksSpinSignedIn) && names_two(Str::GiftLocks) && names_two(Str::GiftLocksSignedIn), "achievement lock names");
 static_assert(names_one(Str::GiftWheelWon) && names_two(Str::GiftWheelElsewhere) && names_two(Str::GiftWheelCount), "event wheel names");
 static_assert(names_one(Str::GiftTitle) && names_two(Str::GiftRowMeta) && names_one(Str::GiftRestart) && names_one(Str::GiftBoxName) && names_one(Str::GiftBoxDone) &&
                   names_two(Str::GiftDoneToast) && names_two(Str::GiftDoneUpstairsToast) && names_one(Str::GiftStopLead), "event gift names");

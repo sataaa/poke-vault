@@ -923,9 +923,10 @@ void HostApp::run_then_open(bool setup) {
         const int n = std::atoi(tab.c_str() + 11) - 1;
         if (n >= 0 && n < (int)m_hh.size()) open_event_gifts(*m_hh[n], "--then-open");
         else PV_LOG("--then-open %s: no such handheld", tab.c_str());
-    } else if (test && (tab == "gift-go" || tab.rfind("gift-pick-", 0) == 0)) {
+    } else if (test && (tab == "gift-go" || tab == "gift-let-go" || tab.rfind("gift-pick-", 0) == 0)) {
         if (m_modal != Modal::EventGift && m_modal != Modal::GiftStop) PV_LOG("--then-open %s: no event dialog open", tab.c_str());
         else if (tab == "gift-go") m_gift_test_go = true;
+        else if (tab == "gift-let-go") m_gift_test_leave = true;
         else m_gift_test_row = std::atoi(tab.c_str() + 10);
     } else if (test && tab.rfind("copy-pick-", 0) == 0) {
         // The second copy's picker: row R (0 the new empty save), as a click on it picks it.

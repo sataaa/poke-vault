@@ -182,6 +182,26 @@ void HostApp::spin_wheel() {
     q.spin_t = 0;
 }
 
+void HostApp::let_prize_go() {
+    GiftAsk& q = m_gift_ask;
+    app::wheel::State s = app::wheel::load(wheel_file());
+    const std::string gift = std::exchange(s.gift, {});
+    s.save.clear();
+    std::string err;
+    if (!app::wheel::store(wheel_file(), s, &err)) {
+        PV_LOG("event wheel: %s could not be let go: %s", gift.c_str(), err.c_str());
+        q.error = tr(Str::GiftNotKept);
+        g_ui.play(Sfx::Error);
+        return;
+    }
+    PV_LOG("event wheel: %s is let go", gift.c_str());
+    q.last = s;
+    q.row = -1;
+    q.error.clear();
+    m_modal_focus = (int)q.rows.size();
+    g_ui.play(Sfx::PowerOff);
+}
+
 // The wheel, each part with its gift's picture upright, under a pointer at its top.
 void HostApp::draw_wheel(const Vec2& c, double r) {
     const Theme& t = T();
@@ -253,10 +273,12 @@ void HostApp::draw_event_gift_modal(double scale) {
 
     // Where the wheel stands, then what collecting the prize costs and how it is done.
     const bool cart = !q.rows.front().cart.empty();
+    const bool locks = won && ev::locks_achievements(q.rows[(size_t)q.row], id);
     std::vector<DialogLine> lines;
     if (won) {
         const ev::EventGift& g = q.rows[(size_t)q.row];
         lines.push_back({format_str(tr(Str::GiftWheelWon), {u8(g.name)}), 28, t.ink, 0});
+        if (locks) lines.push_back({format_str(tr(catch_signed_in() ? Str::GiftLocksSignedIn : Str::GiftLocks), {u8(g.name), handheld_name(h->serial)}), 20, t.danger, 8});
         if (cart) {
             if (q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
             lines.push_back({format_str(tr(Str::GiftCartRestart), {handheld_name(h->serial)}), 20, t.ink, 8});
@@ -275,6 +297,9 @@ void HostApp::draw_event_gift_modal(double scale) {
         if (can_spin || spinning) {
             if (cart && q.locked) lines.push_back({tr(Str::GiftCartLocked), 20, t.danger, 8});
             else if (!cart) lines.push_back({tr(Str::GiftWheelTrade), 20, t.ink_muted, 8});
+            for (int i = 0; i < n; i++)
+                if (!had(i) && ev::locks_achievements(q.rows[(size_t)i], id))
+                    lines.push_back({format_str(tr(catch_signed_in() ? Str::GiftLocksSpinSignedIn : Str::GiftLocksSpin), {u8(q.rows[(size_t)i].name), handheld_name(h->serial)}), 20, t.danger, 8});
         }
     }
     if (!q.error.isEmpty()) lines.push_back({q.error, 20, t.danger, 10});
@@ -292,16 +317,17 @@ void HostApp::draw_event_gift_modal(double scale) {
         draw_wheel(Vec2{body.x + px(48) + radius, body.y + px(48) + radius}, radius);
     }
 
-    // Focus: 0..n-1 the collection, then Cancel and the action.
+    // Focus: 0..n-1 the collection, then Cancel and the action, and left of them letting the prize go.
     const uint32 pad = dialog_input();
     auto pressed = [&](app::GbButton b) { return (pad & app::gb_button_bit(b)) != 0; };
     const bool open = m_modal_t > 0;
-    const int cols = 10, cancel_at = n, go_at = n + 1;
+    const int cols = 10, cancel_at = n, go_at = n + 1, leave_at = n + 2;
+    const bool can_leave = locks && !busy;
     if (nav_up()) m_modal_focus = m_modal_focus >= cancel_at ? n - 1 : std::max(0, m_modal_focus - cols);
     if (nav_down()) m_modal_focus = m_modal_focus >= cancel_at ? m_modal_focus : m_modal_focus + cols < n ? m_modal_focus + cols : go_at;
-    if (nav_left()) m_modal_focus = m_modal_focus == go_at ? cancel_at : m_modal_focus < cancel_at ? std::max(0, m_modal_focus - 1) : m_modal_focus;
-    if (nav_right()) m_modal_focus = m_modal_focus == cancel_at ? go_at : m_modal_focus < cancel_at ? std::min(n - 1, m_modal_focus + 1) : m_modal_focus;
-    m_modal_focus = std::clamp(m_modal_focus, 0, go_at);
+    if (nav_left()) m_modal_focus = m_modal_focus == go_at ? cancel_at : m_modal_focus == cancel_at && can_leave ? leave_at : m_modal_focus < cancel_at ? std::max(0, m_modal_focus - 1) : m_modal_focus;
+    if (nav_right()) m_modal_focus = m_modal_focus == leave_at ? cancel_at : m_modal_focus == cancel_at ? go_at : m_modal_focus < cancel_at ? std::min(n - 1, m_modal_focus + 1) : m_modal_focus;
+    m_modal_focus = std::clamp(m_modal_focus, 0, can_leave ? leave_at : go_at);
     const bool enter = open && (key_enter() || pressed(app::GbButton::A));
 
     // Beside it: what is said, then the save's collection, the ones it has in full colour.
@@ -345,6 +371,13 @@ void HostApp::draw_event_gift_modal(double scale) {
     const bool cancel = pill_button(cr, cancel_l, ButtonKind::Secondary, m_modal_focus == cancel_at) || (open && pressed(app::GbButton::B)) ||
                         (enter && m_modal_focus == cancel_at);
     bool go = action && (pill_button(gr, go_l, ButtonKind::Primary, m_modal_focus == go_at, can_go) || (enter && m_modal_focus == go_at));
+    if (can_leave) {
+        const String leave_l = tr(Str::GiftLetGo);
+        const double lw = std::max(pill_width(leave_l, 24, 40), px(160));
+        const bool leave = pill_button(RectF{cr.x - px(16) - lw, by, lw, px(68)}, leave_l, ButtonKind::Secondary, m_modal_focus == leave_at) ||
+                           (enter && m_modal_focus == leave_at);
+        if (leave || (open && std::exchange(m_gift_test_leave, false))) return let_prize_go();
+    }
     if (open && std::exchange(m_gift_test_go, false)) go = true; // a check's press, through the same gate
     if (cancel) {
         PV_LOG("event gifts: Cancel");

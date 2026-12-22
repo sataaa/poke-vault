@@ -712,6 +712,7 @@ private:
     bool m_gift_stop_pass = false;
     int m_gift_test_row = -1;     // --then-open gift-pick-R: the next spin stops on it
     bool m_gift_test_go = false;  // --then-open gift-go: the open event dialog's yes
+    bool m_gift_test_leave = false; // --then-open gift-let-go
     bool gifts_offered(const Handheld& h) const;
     // The gifts for one game: the list's, without those of an event cartridge the ROMs folder does not have.
     std::vector<app::events::EventGift> gifts_here(const std::string& game_id) const;
@@ -731,6 +732,7 @@ private:
     // The last spin's prize while its save still lacks it and can be played; empty ids: nothing waits.
     app::wheel::State wheel_prize() const;
     void spin_wheel();
+    void let_prize_go(); // the wheel has it again; the day's spin stays spent
     void draw_wheel(const Vec2& center, double radius);
     void fetch_gift();
     void connect_gift();

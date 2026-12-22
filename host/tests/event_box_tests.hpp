@@ -250,8 +250,10 @@ inline void run_gifts(const std::string& games_json, const std::filesystem::path
         EB_CHECK(g.size == (second ? 73u : 69u) && std::all_of(g.base.begin(), g.base.end(), [&](int b) { return second ? b > 0 && b < 256 : b == 0; }));
         EB_CHECK(!g.name.empty() && !g.event.empty());
     }
-    // Never Mew for Blue: owning it would lock that save's achievements for good.
-    EB_CHECK(ev::gifts_for(shipped, "pokeblue").size() == 1 && ev::gifts_for(shipped, "pokeblue")[0].species == 25);
+    // Mew locks the achievements of a Blue save for good, and of no other: the player is told.
+    EB_CHECK(ev::gifts_for(shipped, "pokeblue").size() == 2);
+    for (const auto& g : shipped)
+        for (const std::string& game : g.games) EB_CHECK(ev::locks_achievements(g, game) == (game == "pokeblue" && g.species == 151));
     EB_CHECK(ev::gifts_for(shipped, "pokeyellow").size() == 2 && ev::gifts_for(shipped, "pokegold").size() == 30 &&
              ev::gifts_for(shipped, "pokecrystal").size() == 30 && ev::gifts_for(shipped, "pokefirered").size() == 1 &&
              ev::gifts_for(shipped, "pokeleafgreen").size() == 1 && ev::gifts_for(shipped, "pokeemerald").empty() && ev::gifts_for(shipped, "pokeruby").empty());
