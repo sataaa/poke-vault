@@ -856,7 +856,7 @@ void HostApp::draw_saves() {
 void HostApp::draw_backups_modal(double scale) {
     const Theme& t = T();
     const double W = page_w(), H = page_h();
-    const int n = std::min((int)m_sv_backups.size(), app::SaveLibrary::kBackupsKept);
+    const int n = std::min((int)m_sv_backups.size(), app::SaveLibrary::kBackupsShown);
     const bool locked = !m_sv_target_deleted && m_library->is_locked(m_sv_target);
     const double row_h = px(56), gap = px(8);
     const double list_h = n == 0 ? px(60) : n * (row_h + gap);

@@ -6030,6 +6030,7 @@ static void test_n64_interrupted_store() {
 #include "game_copies_tests.hpp"
 #include "save_summaries_tests.hpp"
 #include "save_formats_tests.hpp"
+#include "backup_tests.hpp"
 #include "placeholder_tests.hpp"
 
 int main(int argc, char** argv) {
@@ -6163,6 +6164,15 @@ int main(int argc, char** argv) {
         {"import_export", test_import_export},
         {"backups", test_backups},
         {"backup_failure_does_not_block", test_backup_failure_does_not_block},
+        {"failed_restore_keeps_every_version", backup_tests::test_failed_restore_keeps_every_version},
+        {"failed_backup_changes_nothing", backup_tests::test_failed_backup_changes_nothing},
+        {"failed_restore_nothing_to_add", backup_tests::test_failed_restore_nothing_to_add},
+        {"restore_with_only_the_clock_moved", backup_tests::test_restore_with_only_the_clock_moved},
+        {"clock_update_fails_after_restore", backup_tests::test_clock_update_fails_after_restore},
+        {"extra_backup_goes_later", backup_tests::test_extra_backup_goes_later},
+#ifndef _WIN32
+        {"restore_counts_when_the_oldest_stays", backup_tests::test_restore_counts_when_the_oldest_stays},
+#endif
         {"recover_quarantined", test_recover_quarantined},
         {"delete_save", test_delete_save},
         {"old_library_json", test_old_library_json},
