@@ -160,7 +160,7 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 
 ## Licence
 
-Copyright © 2026 Sata and the Poke Vault contributors.
+Copyright © 2026 Rodrigo Godoy (Sata) and the Poke Vault contributors.
 
 Poke Vault is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. The components it is built with keep their own licences, listed in the [third-party notices](tools/host-build/THIRD-PARTY-NOTICES.txt).
 
