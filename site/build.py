@@ -12,8 +12,12 @@ import html
 import json
 import pathlib
 import shutil
+import sys
 
 import pages
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools" / "coverage"))
+import report  # noqa: E402
 
 REPO_URL = "https://github.com/sataaa/poke-vault"
 BASE_URL = "https://sataaa.github.io/poke-vault/"
@@ -131,17 +135,16 @@ def main():
         (out / name).mkdir()
         (out / name / "index.html").write_text(pages.shell(page, base, name, title, description, main_html), encoding="utf-8")
     cov = out / "coverage"
-    if a.coverage:
+    problem = report.problem_with(pathlib.Path(a.coverage)) if a.coverage else "none given"
+    if not problem:
         shutil.copytree(a.coverage, cov)
     else:
-        cov.mkdir()
-        (cov / "index.html").write_text(
-            '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Poke Vault: unit test coverage</title></head>'
-            '<body><p>The coverage report comes with the next nightly build. <a href="../">Back to the home page</a></p></body></html>\n',
-            encoding="utf-8")
+        print(f"site: no coverage report ({problem})")
+        report.write_unavailable(cov)
+    # Without dates: each build would call every page new, and search engines then stop believing them.
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "".join(f"  <url><loc>{base}{n}</loc><lastmod>{datetime.date.today().isoformat()}</lastmod></url>\n" for n in ["", *(f"{n}/" for n in names)])
+        + "".join(f"  <url><loc>{base}{n}</loc></url>\n" for n in ["", *(f"{n}/" for n in names)])
         + "</urlset>\n", encoding="utf-8")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n", encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")

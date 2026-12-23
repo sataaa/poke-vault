@@ -482,8 +482,11 @@ inline void test_transfer_pak_needs_a_dump() {
 
 // The player's own dumps, when their folder is given: only read.
 inline void test_real_roms_folder() {
-    if (roms_dir.empty()) return;
+    if (roms_dir.empty()) SKIP("no ROMs folder given");
     const fs::path dir = platform::path_from_utf8(roms_dir);
+    std::error_code ec;
+    CHECK_MSG(fs::is_directory(dir, ec), roms_dir);
+    if (!fs::is_directory(dir, ec)) return;
     const std::string before = listing(dir);
     const auto catalog = app::parse_games_json(platform::read_text(games_json_path), nullptr);
     const app::GbaBios bios = app::parse_gba_bios(platform::read_text(games_json_path));

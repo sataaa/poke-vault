@@ -131,7 +131,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy, GbaRestart, EventGift, GiftStop };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy, GbaRestart, EventGift, GiftStop, MovingSaves };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -445,7 +445,8 @@ private:
     // the keyboard. On a shared stage the app passes its buttons on as keys (PadFeeder); a game that
     // runs alone reads it itself.
     bool fed(const Handheld& h) const { return !runs_alone(h.game); }
-    bool game_has_pad() const;   // the focused game (or a GameCube game's Game Boy Advance) gets the controller from the app now
+    app::feed::Place pad_place() const; // where the app sends the controller now
+    bool game_has_pad() const { return pad_place() != app::feed::Place::None; }
     bool gba_has_pad(const Handheld& h) const; // a GameCube game whose Game Boy Advance has the keys, so the controller
     int places_to_play() const;  // the open games, and a GameCube game's Game Boy Advance
     void switch_tv_gba(Handheld& h); // the keys and the controller go to its other window
@@ -902,7 +903,20 @@ private:
     void open_notice(const String& kicker, const String& title, const String& body);
     // A RetroAchievements page in the browser (a muted run only says it would): `why` for host.log.
     void open_ra_page(const std::string& url, const char* why);
+    // The saves folder moves: its files are copied on a worker while a card says how far it is, then
+    // the copies take their places at once.
+    void start_saves_move(const std::filesystem::path& target);
+    void follow_saves_move();
+    void stop_saves_move(); // waits for the file being copied; the copies go
+    void draw_moving_saves(double scale);
     void move_saves_to(const std::filesystem::path& target);
+    struct SavesCopy {
+        std::filesystem::path target;
+        std::atomic<int> done{0}, total{0};
+        std::atomic<bool> cancel{false};
+        std::future<void> work; // the last member: it uses the others
+    };
+    std::unique_ptr<SavesCopy> m_saves_copy;
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
     String outcome_details(const app::SessionOutcome& o) const;
     void show_toast(const String& s, bool quiet = false); // quiet: host.log leaves the words out
@@ -953,13 +967,21 @@ private:
     String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
     String save_meta(const app::SaveSummary& s, bool badges) const;
     String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"
+    // One press on the Saves screen: what to do, with which save (or set-aside folder).
+    enum class SavesDo { Nothing, New, Import, PutIn, Export, Backups, BackupsOfDeleted, Delete, Recover };
+    struct SavesAction {
+        SavesDo what = SavesDo::Nothing;
+        std::string save;
+        std::filesystem::path dir;
+    };
+    void run_saves_action(const SavesAction& todo);
     // A GameCube game's memory card file: what it says (read again when the library changes).
     const app::dolphin::GciInfo* gci_of(const std::string& save_id) const; // null: no file yet
     void draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
-                      const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
+                      const std::function<bool(int, int, bool)>& fire, SavesAction& todo);
     void import_gci(int game_index, const std::filesystem::path& file);
     void draw_n64_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
-                      const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
+                      const std::function<bool(int, int, bool)>& fire, SavesAction& todo);
     void import_n64(int game_index, const std::filesystem::path& file);
     String plain_meta(const app::SaveSummary& s) const; // "32 KiB saved"
     String n64_line(const app::SaveSummary& s) const; // "Saved" or "No save yet", in the list and Backups
@@ -1030,6 +1052,8 @@ private:
     std::deque<std::pair<std::string, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close (session id: app::copies::session_id)
     double m_fps_t = 0;
     double m_slow_frame = 0, m_slow_work = 0; // slowest UI frame since the last frame-rate line (s)
+    bool m_frames_kept = false; // a check measures: every frame since frames-start
+    std::vector<double> m_frame_gaps, m_frame_works;
     double m_frame_stamp = -1;
 
     // Pokémon Stadium
@@ -1038,21 +1062,25 @@ private:
     app::HeldGame m_confirm_start;         // the game the confirm dialog is about
 
     // Transfer Pak picker
-    app::pak::Picker m_pak;
-    app::HeldGame m_pak_game;              // the game it starts (held while the picker is open)
-    bool m_pak_gba = false;                // a GameCube game's Game Boy Advance in port 2, not a Transfer Pak
-    bool m_pak_no_bios = false;            // that Game Boy Advance has no BIOS: nothing can be put in
-    std::vector<std::string> m_pak_takes;  // the games that game's Transfer Pak takes (catalogue)
-    PakPhase m_pak_phase = PakPhase::Choose;
-    double m_pak_t = 0;                    // time in this phase
-    bool m_pak_start = false;              // after Leaving: start without cartridges
-    uint64 m_pak_rev = 0;
-    ScrollArea m_pak_sc;                   // the cart row, slid left by its offset (design pixels)
-    int m_pak_seen = -1;                   // the focused cart the row last followed
-    int m_pak_clicks = 0;                  // seat clicks played while loading
-    std::array<double, app::pak::kPorts> m_pak_fill{}; // how far each slot's cart has popped in
-    std::map<std::string, double> m_pak_lift;
-    std::optional<app::ControllerKind> m_pak_device;   // the kind used last, none: keyboard or mouse
+    // The Transfer Pak dialog, new each time it opens.
+    struct PakDialog {
+        app::pak::Picker picker{};
+        app::HeldGame game;              // the game it starts (held while the picker is open)
+        bool gba = false;                // a GameCube game's Game Boy Advance in port 2, not a Transfer Pak
+        bool no_bios = false;            // that Game Boy Advance has no BIOS: nothing can be put in
+        std::vector<std::string> takes;  // the games that game's Transfer Pak takes (catalogue)
+        PakPhase phase = PakPhase::Choose;
+        double t = 0;                    // time in this phase
+        bool start = false;              // after Leaving: start without cartridges
+        uint64 rev = 0;
+        ScrollArea sc;                   // the cart row, slid left by its offset (design pixels)
+        int seen = -1;                   // the focused cart the row last followed
+        int clicks = 0;                  // seat clicks played while loading
+        std::array<double, app::pak::kPorts> fill{}; // how far each slot's cart has popped in
+        std::map<std::string, double> lift;
+        std::optional<app::ControllerKind> device;   // the kind used last, none: keyboard or mouse
+    };
+    PakDialog m_pak;
     std::vector<RectF> m_shelf_carts;      // per game, as last drawn
 
     // link cables
@@ -1102,7 +1130,6 @@ private:
     std::vector<app::NotGame> m_not_games; // games.json: known dumps that are not games
     bool m_disc_probe_set = false; // DolphinTool looks at the discs
     std::string m_disc_probe_state; // the runtime's state when the tool was last looked for
-    std::string m_bios_logged;     // the BIOS last logged as in use
     bool m_catch_pass = false;           // the next link goes ahead without asking again
     std::set<std::string> m_catch_told;  // saves whose player said Link anyway this run
     uint64 m_unplug_ask = 0;            // the link the unplug dialog asks about
@@ -1423,7 +1450,6 @@ private:
     double m_set_cat_t = 1;                   // time since the category changed
     std::string m_set_end_logged;             // checks: where host.log last said the category ends
     double m_set_walk_t = 0;
-    int m_set_walk_buttons = 0;               // --settings-walk: steps on a category of buttons
     std::array<bool, app::settings::kRows> m_set_named{}; // --settings-walk: rows whose name host.log has
     app::settings::Category m_set_message_cat = app::settings::Category::General; // where the message shows
     int m_set_col = 0; // mapping row: 0 keyboard, 1 controller
@@ -1576,7 +1602,6 @@ private:
     std::map<std::string, double> m_drop_at; // game id -> UI clock when its cart starts to drop in
     std::string m_drop_folder;         // a folder dropped onto the window, waiting for the confirm
     ScrollArea m_nr_sc;                // the Not recognised list
-    int m_roms_focus = 0;              // the ROMs step and the empty state: keyboard focus
     double m_scan_shown_t = 0;         // how long a watch scan has run (shown after 0.5 s)
     std::string m_empty_logged, m_shelf_logged; // what host.log last said about the library page
     uint64 m_empty_drawn_frame = 0;              // the last frame that drew the empty library page

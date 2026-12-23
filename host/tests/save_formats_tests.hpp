@@ -93,9 +93,11 @@ inline fs::path working_path(const fs::path& sdir, const Row& row) {
     return row.stage ? n64::stage_plan(sdir, pak_host(row.game)).cart_save : sdir / "saves" / row.working;
 }
 
-// Catalogue for the row: the shipped games, less the row's game when it is missing.
+// Catalogue for the row: the shipped games, less the row's game when it is missing. The file is
+// read once: reading it twice for each row was most of the time of these tests.
 inline std::vector<app::CatalogGame> catalogue_for(const Row& row) {
-    std::vector<app::CatalogGame> games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+    static const std::vector<app::CatalogGame> shipped = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+    std::vector<app::CatalogGame> games = shipped;
     if (row.missing_game)
         games.erase(std::remove_if(games.begin(), games.end(), [&](const app::CatalogGame& g) { return g.id == row.game; }),
                     games.end());

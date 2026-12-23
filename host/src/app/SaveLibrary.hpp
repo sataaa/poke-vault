@@ -69,7 +69,8 @@ enum class SaveEdit {
     WrongSize,   // import: not the size of a Game Boy save
     BadChecksum, // import: the save data does not add up
     Unreadable,  // the file could not be read
-    WriteFailed, // see err
+    WriteFailed, // see err; nothing changed
+    NotUndone,   // see err: the change failed and the save from before could not be put back in its place
     NoData,      // export: the save has no data yet
 };
 
@@ -138,7 +139,7 @@ struct SaveLock {
 class SaveLibrary {
 public:
     static constexpr int kBackupsKept = 10;
-    // One more is there after a restore that could not be finished, until a later one or a session is.
+    // One more is there after a change that could not be finished, until a later one or a session is.
     static constexpr int kBackupsShown = kBackupsKept + 1;
 
     // `write_metadata` writes library.json; by default atomically, through a temporary file.
@@ -219,7 +220,8 @@ public:
     SaveEdit swap(const std::string& game_id, const std::string& save_id);
     // Deletes a save that is in no cartridge and not in use. Its bytes become
     // its newest backup first; its backups stay restorable as a new save. `backup`: the backup
-    // file that holds its bytes now (empty: it had none).
+    // file that holds its bytes now (empty: it had none). Ok with `err` set: deleted, but the file it
+    // names could not be removed.
     SaveEdit delete_save(const std::string& save_id, std::string* err, fs::path* backup = nullptr);
     // Takes a deletion back: the save returns under its own id, in no cartridge, with the bytes of
     // `backup` (what delete_save named), or with no data when `backup` is empty.
@@ -291,6 +293,10 @@ public:
     fs::path quarantine(const std::string& save_id, const std::string& instance_id, const fs::path& working,
                         std::string* err);
 
+    // The slow part of a move to `new_dir`, for a worker: copies every save and backup there under a
+    // temporary name. move_saves() then takes the copies that still match. `go_on(done, total)` is
+    // asked before each file; false stops and removes the copies, those of an earlier call too.
+    void copy_ahead(const fs::path& new_dir, const std::function<bool(int, int)>& go_on) const;
     // Makes `new_dir` the saves folder and moves every save file and backup there. A file
     // of the same name already in `new_dir` is first renamed to
     // <name>.backup-<time>.sav, so nothing is overwritten. `store_choice` runs
@@ -330,19 +336,17 @@ private:
     // The import of `data` (checked) as the game's own save, its bytes before kept as a backup.
     SaveEdit replace_own_save(const std::string& game_id, const std::vector<uint8_t>& data, const fs::path& file,
                               std::string* err, fs::path* backup);
-    // `created`, when given: the backup file this call wrote, or empty when `data` was the newest one
-    // already (or only its clock changed), so an undo takes away only a file it made.
-    bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
-                             fs::path* created = nullptr);
-    // The same in two steps, for a change that can still fail. The first only adds a file, and changes or
-    // drops none of the backups there; the second, once the change is stored, brings them to what
-    // backup_bytes_locked leaves. Without the second every version stays, the added one too.
+    // A backup in two steps, as the change it is for can still fail. The first only adds a file, unless
+    // the newest backup holds these bytes already (or all but the clock), and changes or drops none of
+    // those there; the second, once the change is stored, drops the oldest beyond kBackupsKept. Without
+    // the second every version stays, the added one too.
     struct BackupAdded {
         fs::path file;       // written here; empty when the newest backup holds these bytes already
         fs::path replaces;   // the newest backup before it, when only its clock differs: `file` takes its place
     };
     bool add_backup_locked(const std::string& save_id, const std::vector<uint8_t>& data, BackupAdded* added, std::string* err);
     void settle_backups_locked(const std::string& save_id, const BackupAdded& added);
+    fs::path newest_backup_locked(const std::string& save_id) const;
     // `marks`: the save it comes from, whose linked and gifts marks it keeps.
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,
@@ -355,6 +359,11 @@ private:
 
     DataPaths m_paths;
     std::map<std::string, std::vector<std::string>> m_expected_gifts; // by save: taken in the session that runs on it
+    struct MoveItem { // one file of a move of the saves folder
+        fs::path src, dst, staged, backup;
+        bool has_src = false, placed = false, is_backup = false;
+    };
+    std::vector<MoveItem> move_items_locked(const fs::path& new_dir, std::vector<fs::path>* backup_dirs) const;
     mutable std::mutex m_mutex;
     std::vector<std::string> m_installed; // game ids
     std::string m_rom_folder;              // the scanned ROMs folder

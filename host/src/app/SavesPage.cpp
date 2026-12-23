@@ -1,5 +1,7 @@
 #include "SavesPage.hpp"
 
+#include "../platform/Fs.hpp"
+
 #include <algorithm>
 
 namespace pv::app::savespage {
@@ -140,6 +142,27 @@ int jump_to(const List& l, const std::vector<std::string>& names, const std::str
         if (ok) return game;
     }
     return -1;
+}
+
+MoveReport move_report(bool ok, const SavesMove& move, int most) {
+    MoveReport r;
+    auto name = [](const std::filesystem::path& p) { return platform::path_utf8(p.filename()); };
+    if (!ok) {
+        r.said = move.busy ? MoveSaid::Busy : move.undone() ? MoveSaid::NotMoved : MoveSaid::NotUndone;
+        if (r.said != MoveSaid::NotUndone) return r;
+        // The player's own files under another name first.
+        for (const SavesMove::Renamed& f : move.still_renamed) r.rows.push_back({name(f.file), name(f.was)});
+        for (const auto& f : move.copies_left) r.rows.push_back({name(f), {}});
+        if ((int)r.rows.size() > most) {
+            r.more = (int)r.rows.size() - (most - 1);
+            r.rows.resize((size_t)(most - 1));
+        }
+        return r;
+    }
+    r.said = move.same_folder ? MoveSaid::SameFolder : MoveSaid::Moved;
+    for (const auto& f : move.backups) r.rows.push_back({name(f), {}});
+    r.old_left = (int)move.left_behind.size();
+    return r;
 }
 
 } // namespace pv::app::savespage

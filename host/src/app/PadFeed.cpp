@@ -10,6 +10,11 @@ namespace pv::app::feed {
 
 bool core_is_fed(const std::string& core) { return !core.empty() && !is_n64_core(core) && core != "melondsds" && core != "dolphin"; }
 
+Place place(bool game_has_keyboard, bool host_kept, bool fed, bool gba_has_keys) {
+    if (!game_has_keyboard || host_kept) return Place::None;
+    return gba_has_keys ? Place::Gba : fed ? Place::Game : Place::None;
+}
+
 uint32_t buttons(const Bindings& b, ControllerKind kind, const std::vector<int>& held, double x, double y, uint32_t hat) {
     uint32_t m = pad_mask(b, kind, held) | direction_mask(x, y) | hat;
     const auto& bound = b.pad(kind);

@@ -14,12 +14,15 @@
                       console programs on top of pvcore
   all.proj            builds the projects named in $(Projects) (joined by +) in parallel
 
-A file is only written when its content changes, so MSBuild's up-to-date checks hold.
+Which file goes into which project is in sources.txt (sources.py); a source that is not listed there,
+or listed and missing, stops this. A file is only written when its content changes, so MSBuild's up-to-date checks hold.
 """
 import pathlib
 import re
 import struct
 import sys
+
+import sources  # sources.py, beside this file
 
 PROJECT_GUID = "7E1D5A52-6C1B-4C1E-9B0F-5056B5A11E01"
 
@@ -28,11 +31,26 @@ PROJECT_GUID = "7E1D5A52-6C1B-4C1E-9B0F-5056B5A11E01"
 PLAIN_DIRS = ("platform", "app")
 
 # The LZMA SDK's 7z decoder (C, compiled as C): staged beside src/ by steps.sh.
-LZMA_DIR = "third_party/lzma-sdk/C"
-LZMA_INC = "$(ProjectDir)" + LZMA_DIR.replace("/", "\\")
+LZMA_INC = "$(ProjectDir)third_party\\lzma-sdk\\C"
+
+# Where steps.sh puts the repository's folders in the project folder.
+STAGED = (("host/", ""), ("tools/link-check/", "link-check/"), ("tools/firewall-check/", "firewall-check/"),
+          ("third_party/", "third_party/"))
 
 
-def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
+def staged(proj: pathlib.Path, listed, *kinds):
+    """The files of these kinds as the projects name them (src\\app\\Json.cpp), folder by folder."""
+    out = []
+    for path in sorted((pathlib.PurePosixPath(p) for k in kinds for p in listed[k]), key=lambda p: p.parts):
+        start, to = next((s, t) for s, t in STAGED if str(path).startswith(s))
+        rel = to + str(path)[len(start):]
+        if not (proj / rel).is_file():
+            sys.exit(f"gen_project: {path} is not in the project folder as {rel}")
+        out.append(rel.replace("/", "\\"))
+    return out
+
+
+def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path, listed) -> str:
     text = template.read_text(encoding="utf-8-sig")
     text = text.replace("$guid1$", PROJECT_GUID).replace("$safeprojectname$", "PokeVault")
     # Drop every item group except the configuration list; ours is added below.
@@ -51,10 +69,8 @@ def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
         sys.exit("gen_project: template layout changed (AdditionalOptions not found)")
 
     items = []
-    for src in sorted((proj / "src").rglob("*.cpp")):
-        rel = src.relative_to(proj).as_posix().replace("/", "\\")
-        top = src.relative_to(proj / "src").parts[0]
-        if top in PLAIN_DIRS:
+    for rel in staged(proj, listed, "portable", "windows", "ui"):
+        if rel.split("\\")[1] in PLAIN_DIRS:
             items.append(
                 f'    <ClCompile Include="{rel}">\n'
                 "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n"
@@ -63,7 +79,7 @@ def gen_vcxproj(template: pathlib.Path, proj: pathlib.Path) -> str:
             )
         else:
             items.append(f'    <ClCompile Include="{rel}" />')
-    for rel in lzma_sources(proj):
+    for rel in staged(proj, listed, "vendored-c"):
         items.append(
             f'    <ClCompile Include="{rel}">\n'
             "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n"
@@ -99,7 +115,8 @@ def guid_for(name: str) -> str:
 
 
 def plain_vcxproj(name: str, kind: str, sources, includes=(), refs=()) -> str:
-    """A console program or static library without Siv3D: /O2 /W3 /utf-8 /MP, C++20, static CRT."""
+    """A console program or static library without Siv3D: /O2 /W3 /utf-8 /MP, C++20, static CRT.
+    /bigobj: the unit tests are one file with more sections than an object file otherwise holds."""
     items = "\n".join(f'    <ClCompile Include="{s}" />' for s in sources)
     refs_xml = "\n".join(
         f'    <ProjectReference Include="{r}.vcxproj"><Project>{{{guid_for(r)}}}</Project></ProjectReference>'
@@ -139,7 +156,7 @@ def plain_vcxproj(name: str, kind: str, sources, includes=(), refs=()) -> str:
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <DebugInformationFormat>None</DebugInformationFormat>
       <SDLCheck>false</SDLCheck>
-      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>{inc};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
@@ -175,31 +192,20 @@ def all_proj(names) -> str:
 """
 
 
-def rel_sources(proj: pathlib.Path, folder: str):
-    return [s.relative_to(proj).as_posix().replace("/", "\\") for s in sorted((proj / folder).glob("*.cpp"))]
-
-
-def lzma_sources(proj: pathlib.Path):
-    found = [s.relative_to(proj).as_posix().replace("/", "\\") for s in sorted((proj / LZMA_DIR).glob("*.c"))]
-    if not found:
-        sys.exit(f"gen_project: no LZMA SDK sources in {proj / LZMA_DIR}")
-    return found
-
-
-def gen_plain_projects(proj: pathlib.Path) -> None:
-    core = rel_sources(proj, "src/app") + rel_sources(proj, "src/platform") + lzma_sources(proj)
+def gen_plain_projects(proj: pathlib.Path, listed) -> None:
+    core = staged(proj, listed, "portable", "windows") + staged(proj, listed, "vendored-c")
     write_if_changed(proj / "pvcore.vcxproj", plain_vcxproj("pvcore", "StaticLibrary", core))
     write_if_changed(proj / "host_tests.vcxproj",
-                     plain_vcxproj("host_tests", "Application", ["tests\\test_main.cpp"], refs=["pvcore"]))
+                     plain_vcxproj("host_tests", "Application", staged(proj, listed, "tests"), refs=["pvcore"]))
     # The firewall helper: started by the app through Windows' permission prompt.
     write_if_changed(proj / "pv-firewall.vcxproj",
-                     plain_vcxproj("pv-firewall", "Application", rel_sources(proj, "helper"), refs=["pvcore"]))
+                     plain_vcxproj("pv-firewall", "Application", staged(proj, listed, "helper"), refs=["pvcore"]))
     # The by-hand firewall check; it plays the games with link-check's Gen 1 player.
     write_if_changed(proj / "firewall-check.vcxproj",
-                     plain_vcxproj("firewall-check", "Application", rel_sources(proj, "firewall-check"),
+                     plain_vcxproj("firewall-check", "Application", staged(proj, listed, "firewall-check"),
                                    includes=["link-check"], refs=["pvcore"]))
     write_if_changed(proj / "link-check.vcxproj",
-                     plain_vcxproj("link-check", "Application", rel_sources(proj, "link-check"),
+                     plain_vcxproj("link-check", "Application", staged(proj, listed, "link-check"),
                                    includes=["tests"], refs=["pvcore"]))
     names = ["PokeVault", "pvcore", "host_tests", "pv-firewall", "firewall-check", "link-check"]
     write_if_changed(proj / "all.proj", all_proj(names))
@@ -253,11 +259,12 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     template, proj = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-    write_if_changed(proj / "PokeVault.vcxproj", gen_vcxproj(template / "OpenSiv3D_0.6.16.vcxproj", proj))
+    listed = sources.load()
+    write_if_changed(proj / "PokeVault.vcxproj", gen_vcxproj(template / "OpenSiv3D_0.6.16.vcxproj", proj, listed))
     (proj / "App").mkdir(exist_ok=True)
     write_if_changed(proj / "App" / "Resource.rc", gen_rc(template / "App" / "Resource.rc"))
     write_if_changed(proj / "App" / "icon.ico", gen_ico())
-    gen_plain_projects(proj)
+    gen_plain_projects(proj, listed)
 
 
 if __name__ == "__main__":

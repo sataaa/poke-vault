@@ -610,6 +610,31 @@ static void test_runtime_update() {
     auto r = fx.make();
     CHECK(r->status().state == RuntimeState::UpdateAvailable);
     CHECK(r->ready()); // the old set still plays
+    // An update that fails or stops leaves the old set whole and playable, now and at the next start.
+    const auto old_set_plays = [&](const RuntimeInstall& now) {
+        CHECK(now.ready() && fx.installed("retroarch.exe") == "EXE-1");
+        auto next = fx.make();
+        CHECK(next->status().state == RuntimeState::UpdateAvailable && next->ready() && next->status().installed_set == 1);
+        CHECK(!fs::exists(fx.paths.old()));
+    };
+    const std::string url = "https://example.test/RetroArch.7z";
+    fx.server.files[url][5] ^= 1; // another file than the pinned one
+    r->update();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Failed && r->status().error == RuntimeError::Mismatch);
+    old_set_plays(*r);
+    fx.server.files[url] = fx.ra;
+    fx.server.fail = platform::HttpResult::Offline;
+    r->update();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Failed && r->status().error == RuntimeError::Offline);
+    old_set_plays(*r);
+    fx.server.fail = platform::HttpResult::Ok;
+    fx.server.on_byte_count = [&](uint64_t sent) { if (sent > 20) r->cancel(); };
+    r->update();
+    r->wait_idle();
+    old_set_plays(*r);
+    fx.server.on_byte_count = nullptr;
     r->update();
     r->wait_idle();
     CHECK(r->status().state == RuntimeState::Ready);
@@ -816,12 +841,15 @@ static void test_runtime_http_loopback() {
 
 // With the real pinned archives in a folder: the whole offline install, then Check files.
 static void test_runtime_real_folder() {
-    if (runtime_archives_dir.empty() || runtime_work_dir.empty()) return;
+    if (runtime_archives_dir.empty() && runtime_work_dir.empty()) SKIP("no folder of runtime archives given");
+    std::error_code ec;
+    const bool usable = !runtime_work_dir.empty() && fs::is_directory(platform::path_from_utf8(runtime_archives_dir), ec);
+    CHECK_MSG(usable, "archives in \"" + runtime_archives_dir + "\", work folder \"" + runtime_work_dir + "\"");
+    if (!usable) return;
     app::RuntimePins pins;
     std::string err;
     CHECK(app::parse_runtime_pins(platform::read_text(fs::path(games_json_path).parent_path() / "runtime.json"), &pins, &err));
     const fs::path root = platform::path_from_utf8(runtime_work_dir) / "retroarch";
-    std::error_code ec;
     fs::remove_all(root, ec);
     app::RuntimeInstall::Hooks h;
     h.fetch = [](const std::string& url, uint64_t, const std::function<bool(const platform::HttpHead&)>&,
@@ -846,7 +874,7 @@ static void test_runtime_real_folder() {
 
 static void test_runtime_real_download() {
     const char* where = std::getenv("PV_RUNTIME_DOWNLOAD_ROOT");
-    if (!where || !*where) return;
+    if (!where || !*where) SKIP("PV_RUNTIME_DOWNLOAD_ROOT is not set: no download");
     app::RuntimePins pins;
     std::string err;
     CHECK(app::parse_runtime_pins(platform::read_text(fs::path(games_json_path).parent_path() / "runtime.json"), &pins, &err));

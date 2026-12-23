@@ -526,6 +526,24 @@ void Session::runtime_worker() {
         return true;
     };
 
+    // A linked game may have saved into another file than its working copy (a client's in
+    // saves\.netplay\): however RetroArch ended, that file becomes the working copy before anything is
+    // stored, set aside or removed. A copy that fails keeps the session folder (it holds the save).
+    fs::path working;
+    bool link_save_taken = false, keep_dir = false;
+    auto take_linked = [&](std::string* why) {
+        if (link_save_taken || netplay == NetplayRole::None || !saves || !saves->is_open()) return true;
+        link_save_taken = true;
+        const std::string named = save_file_in_log(platform::read_text(session_log_file(session_dir)));
+        const LinkSave taken = take_link_save(platform::path_from_utf8(named), working, why);
+        if (taken == LinkSave::InPlace)
+            PV_LOG("[%s] save in the working copy (RetroArch's log names %s)", instance.c_str(), named.empty() ? "none" : "it");
+        else
+            PV_LOG("[%s] save taken from %s%s", instance.c_str(), named.c_str(), taken == LinkSave::Failed ? (": " + *why).c_str() : "");
+        keep_dir = taken == LinkSave::Failed;
+        return !keep_dir;
+    };
+
     std::optional<bool> ds_own; // a DS session: whether it got the player's own BIOS and firmware
     auto finish = [&](SessionEnd end, SessionProblem problem, const std::string& technical) {
         out.end = end;
@@ -548,6 +566,8 @@ void Session::runtime_worker() {
             dead->close();
             dead.reset();
         }
+        std::string link_err;
+        if (end != SessionEnd::TurnedOff && !take_linked(&link_err) && out.commit_error.empty()) out.commit_error = link_err;
         if (saves && saves->is_open() && should_quarantine(end, end == SessionEnd::BootFailed && saves->changed())) {
             out.set_aside = saves->set_aside();
             out.quarantine_error = saves->error();
@@ -594,13 +614,14 @@ void Session::runtime_worker() {
                 PV_LOG("[%s] session folder not scrubbed: %s", instance.c_str(), scrub_err.c_str());
             if (out.store_waiting) {
                 PV_LOG("[%s] session folder kept in place: its saves finish storing at the next start", instance.c_str());
-            } else if (out.quarantine_error.empty()) {
+            } else if (out.quarantine_error.empty() && !keep_dir) {
                 fs::remove_all(session_dir, ec);
             } else {
                 fs::path kept = session_dir;
                 kept += "-" + platform::timestamp_compact();
                 fs::rename(session_dir, kept, ec);
-                if (!ec) out.quarantine_error += "; kept in " + path_utf8(kept);
+                if (!ec && !out.quarantine_error.empty()) out.quarantine_error += "; kept in " + path_utf8(kept);
+                if (!ec) PV_LOG("[%s] session folder kept in %s", instance.c_str(), path_utf8(kept).c_str());
             }
         }
         for (const SetAside& s : out.set_aside)
@@ -682,7 +703,7 @@ void Session::runtime_worker() {
         content = stage.content.wstring();
         content_name = stage.content;
     }
-    const fs::path working = session_save_file(session_dir, content_name, g.game.core);
+    working = session_save_file(session_dir, content_name, g.game.core);
     PV_LOG("[%s] working copy %s", instance.c_str(), path_utf8(working).c_str());
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -696,14 +717,10 @@ void Session::runtime_worker() {
     const SessionSaves::Open opened = saves->open();
     out.backup_error = saves->backup_error();
     out.failed_save = saves->problem_save();
-    if (opened == SessionSaves::Open::InUse)
-        return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
-    if (opened == SessionSaves::Open::Failed && saves->locks_not_recorded())
-        return finish(SessionEnd::BootFailed, SessionProblem::SaveNotRecorded, saves->error());
-    if (opened == SessionSaves::Open::Failed && saves->save_waiting())
-        return finish(SessionEnd::BootFailed, SessionProblem::SaveWaiting, saves->problem_save());
-    if (opened != SessionSaves::Open::Ok)
-        return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
+    if (opened != SessionSaves::Open::Ok) {
+        const NotOpened why = saves->not_opened(opened);
+        return finish(SessionEnd::BootFailed, why.problem, why.technical);
+    }
     // The core writes the cartridge only into a file that is there: never start without one. A
     // cartridge in a Transfer Pak always has a save, so its copy must be there now.
     if (n64 && !m_settings.paks.empty() && !fs::is_regular_file(stage.cart_save, ec))
@@ -1026,7 +1043,7 @@ void Session::runtime_worker() {
     // The partner is an empty port from now on; this game's port stays open until it has quit,
     // so its connect never meets a closed port while it saves.
     if (m_settings.relay) m_settings.relay->unplug_game(m_settings.link_id);
-    const OffTimes times = off_times(false, m_closing);
+    const OffTimes times = off_times(has_own_save(g.game.id), m_closing);
     const int64_t t0 = steady_ms();
     bool exited = false;
     DWORD code = 0;
@@ -1111,20 +1128,13 @@ void Session::runtime_worker() {
                exited ? "ended" : m_kill ? "ended without waiting" : "given up on", (long long)(steady_ms() - t0),
                last_work >= 0 ? "yes" : "no", past_save ? "yes" : "no");
     }
-    if (exited && exit_allows_commit(true, code) && netplay != NetplayRole::None) {
-        // A linked game: the save is in the file RetroArch's log names last (a netplay client may
-        // have been kept in saves\.netplay\). Copied over the working copy before the commit.
-        const std::string named = save_file_in_log(platform::read_text(session_log_file(session_dir)));
-        const fs::path real = named.empty() ? fs::path() : platform::path_from_utf8(named);
-        std::error_code ec;
-        if (!real.empty() && real.lexically_normal() != working.lexically_normal() && fs::is_regular_file(real, ec)) {
-            fs::copy_file(real, working, fs::copy_options::overwrite_existing, ec);
-            PV_LOG("[%s] save taken from %s%s", instance.c_str(), named.c_str(), ec ? (": " + ec.message()).c_str() : "");
-        } else {
-            PV_LOG("[%s] save in the working copy (RetroArch's log names %s)", instance.c_str(), named.empty() ? "none" : "it");
-        }
-    }
     if (exited && exit_allows_commit(true, code)) {
+        std::string why;
+        if (!take_linked(&why)) {
+            out.commit_error = why;
+            PV_LOG("[%s] save not stored: %s", instance.c_str(), why.c_str());
+            return finish(turn_off_end(true, true), SessionProblem::None, "");
+        }
         const CommitResult c = saves->commit();
         out.committed = c.ok;
         out.commit_error = c.error;
@@ -1319,12 +1329,10 @@ void Session::dolphin_worker() {
     const SessionSaves::Open opened = saves->open();
     out.backup_error = saves->backup_error();
     out.failed_save = saves->problem_save();
-    if (opened == SessionSaves::Open::InUse) return finish(SessionEnd::BootFailed, SessionProblem::SaveInUse, saves->problem_save());
-    if (opened == SessionSaves::Open::Failed && saves->locks_not_recorded())
-        return finish(SessionEnd::BootFailed, SessionProblem::SaveNotRecorded, saves->error());
-    if (opened == SessionSaves::Open::Failed && saves->save_waiting())
-        return finish(SessionEnd::BootFailed, SessionProblem::SaveWaiting, saves->problem_save());
-    if (opened != SessionSaves::Open::Ok) return finish(SessionEnd::BootFailed, SessionProblem::SavePrepareFailed, saves->error());
+    if (opened != SessionSaves::Open::Ok) {
+        const NotOpened why = saves->not_opened(opened);
+        return finish(SessionEnd::BootFailed, why.problem, why.technical);
+    }
     if (fs::exists(working, ec)) {
         bool read = false;
         gci_before = platform::read_bytes(working, &read);

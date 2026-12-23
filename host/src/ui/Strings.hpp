@@ -38,11 +38,9 @@ enum class Str : int {
     EmptyFolderLine,
     EmptyNothingCopied,
     EmptyNoneFound,
-    EmptyFootnote,
     Dex,
     // Running
     RowCartridges,
-    Playing,
     Booting,
     SavingOneMoment,
     SavingYourGames,   // why Windows waits to log off or shut down while the app stores the saves
@@ -105,7 +103,6 @@ enum class Str : int {
     SetSavesFolder,
     SetController,
     SetNoControllers,
-    SetMapping,
     SetMapButton,
     SetMapKeyboard,
     SetMapController,
@@ -192,6 +189,8 @@ enum class Str : int {
     SavesFolderNotFull,
     SavesFolderBusy,
     SavesMovedKicker,
+    SavesMovingTitle,
+    SavesMovingCount,
     SavesMovedTitle,
     SavesMovedBody,
     SavesMovedNone,
@@ -273,6 +272,9 @@ enum class Str : int {
     SvExportFailedBody,
     SvEditFailedTitle,
     SvEditFailedBody,
+    SvEditNotUndoneBody,
+    SvDeletedFileStaysTitle,
+    SvDeletedFileStaysBody,
     SvRecoverUnreadable,
     DetBackup,
     BackupFailedToast,
@@ -360,9 +362,7 @@ enum class Str : int {
     RtPickFolder,
     PlayNeedsRuntime,
     PlayRuntimeDamaged,
-    SetGameRuntime,
     SetOpen,
-    RtPageBack,
     RtRowRuntime,
     RtRowCores,
     RtPillMissing,
@@ -421,7 +421,6 @@ enum class Str : int {
     RomsTooBig,
     RomsUnreadable,
     RomsFolderNotFound,
-    RomsReconnect,
     RomsMissingLine,
     PlayFolderMissing,
     PlayNotYet,
@@ -441,7 +440,6 @@ enum class Str : int {
     SetRomsFolder,
     SetChoose,
     RomsNotChosen,
-    CloseGamesTitle,
     CloseGamesBody,
     CloseGamesConfirm,
     VolumeMute,
@@ -506,13 +504,10 @@ enum class Str : int {
     RaOffForSetting,
     RaOffSignedOut,
     RaEndedNoScrub,
-    RaList,
     RaListNoGames,
     RaListOffline,
     RaListServer,
     RaUnlockToast,
-    RaUnlockPoints,
-    RaUnlockPoint,
     RaUnlockMany,
     RaListSecure,
     RaListTooLong,
@@ -681,7 +676,6 @@ enum class Str : int {
     BcCompleted,
     BcMastered,
     BcNext,
-    BcUpdated,
     BcRefreshTip,
     BcOffline,
     BcShowAll,
@@ -724,7 +718,6 @@ enum class Str : int {
     BcEmptyFilter,
     BcCloseTip,
     BcMenuItem,
-    BcOffForGame,
     BcNotRead,
     HintExpand,
     HintShow,
@@ -1026,6 +1019,12 @@ Str subset_kind_str(const std::string& type);
 // `pattern` with {0}, {1}... (or {} for the first) replaced in one pass: text put in is never read
 // again for placeholders.
 String format_str(const String& pattern, std::initializer_list<String> args);
+// Every {} of `pattern`, or the first one only, replaced by `arg`.
+String fill(const String& pattern, const String& arg);
+String fill_first(const String& pattern, const String& arg);
+String u8(const std::string& s);
+String u8(const char* s);
+String u8(const std::filesystem::path& p);
 // A save's last play, "Last played today 18:12" / "yesterday 09:02" / "16 Dec" ("Not played here
 // yet" when `at` is empty), against today's date on this PC; its play time, "18h 12m" or "45m".
 String last_played_line(const std::string& at);

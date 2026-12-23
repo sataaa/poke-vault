@@ -15,14 +15,18 @@
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [""]
 //              [folder holding the pinned runtime archives] [work folder for installing them]
-//              [the player's ROMs folder, only read]
+//              [the player's ROMs folder, only read] [--list] [--only NAME]...
+//
+// --list prints the names of the tests and runs none. --only runs one test, or with the first words
+// of names (badge_case for badge_case_layout and the others) all of those; it can be given again for
+// more. Without it every test runs.
 //
 // The first optional folder adds checks against real saves (every *.sav in it must
 // be a valid Gen 1 save). The third argument is not used any more; pass "". Pass "" to
-// leave out any folder. None of these files are part of the repository.
+// leave out any folder: the tests that need it are then reported as skipped, with the reason. A
+// folder that is given but cannot be used fails them. None of these files are part of the repository.
 //
-// Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SaveFormats,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,ToastLayout,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+// Builds with MSVC (tools/host-build) and with g++ on Linux (tools/coverage/coverage.sh).
 
 #include <algorithm>
 #include <atomic>
@@ -38,6 +42,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -67,48 +73,17 @@
 #include "platform/Log.hpp"
 #include "platform/PadBits.hpp"
 #include "platform/PixelConvert.hpp"
+#include "support.hpp"
 
-namespace fs = std::filesystem;
 using namespace pv;
 
-static int g_failed = 0, g_checks = 0;
-static const char* g_test = "";
-
-#define CHECK(cond)                                                                        \
-    do {                                                                                   \
-        g_checks++;                                                                        \
-        if (!(cond)) {                                                                     \
-            g_failed++;                                                                    \
-            printf("  FAIL %s:%d [%s] %s\n", __FILE__, __LINE__, g_test, #cond);           \
-        }                                                                                  \
-    } while (0)
-
-// CHECK, naming what it was about when it fails.
-#define CHECK_MSG(cond, what)                                                              \
-    do {                                                                                   \
-        g_checks++;                                                                        \
-        if (!(cond)) {                                                                     \
-            g_failed++;                                                                    \
-            printf("  FAIL %s:%d [%s] %s (%s)\n", __FILE__, __LINE__, g_test, #cond,       \
-                   std::string(what).c_str());                                             \
-        }                                                                                  \
-    } while (0)
-
-static fs::path g_tmp_root;
-
-static fs::path fresh_dir(const char* name) {
-    fs::path d = g_tmp_root / name;
-    std::error_code ec;
-    fs::remove_all(d, ec);
-    fs::create_directories(d);
-    return d;
-}
-
-static void write_file(const fs::path& p, const std::string& s) {
-    fs::create_directories(p.parent_path());
-    std::ofstream f(p, std::ios::binary);
-    f << s;
-}
+#if defined(_WIN32)
+static const char* const kPlatform = "Windows";
+#elif defined(__linux__)
+static const char* const kPlatform = "Linux";
+#else
+static const char* const kPlatform = "another system";
+#endif
 
 static std::string games_json_path;
 static std::string reference_saves_dir;
@@ -1009,10 +984,10 @@ static void test_gen1_parser() {
 }
 
 static void test_gen1_reference_saves() {
-    if (reference_saves_dir.empty()) return;
+    if (reference_saves_dir.empty()) SKIP("no folder of real saves given");
     std::error_code ec;
     int n = 0;
-    CHECK(fs::is_directory(reference_saves_dir, ec));
+    CHECK_MSG(fs::is_directory(reference_saves_dir, ec), reference_saves_dir);
     for (const auto& e : fs::directory_iterator(reference_saves_dir, ec)) {
         if (e.path().extension() != ".sav") continue;
         bool ok = false;
@@ -2388,6 +2363,51 @@ static void test_move_saves_originals_stay() {
     CHECK(lib.saves_folder() == to);
 }
 
+// The slow copies are made ahead, off the window's thread; the move takes only those that still match.
+static void test_move_saves_copied_ahead() {
+    app::DataPaths paths{fresh_dir("data-move-ahead")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 0, 0));
+    CHECK(lib.backup_before_session("pokered", &err));
+    write_bytes(lib.canonical_path("pokeblue"), make_sram(kAsh, 0, 1, 0, 0));
+    const fs::path to = fresh_dir("moved-ahead").lexically_normal();
+    auto files = [&] { return std::distance(fs::recursive_directory_iterator(to), fs::recursive_directory_iterator()); };
+    const fs::path red = to / "pokered.sav.moving", blue = to / "pokeblue.sav.moving";
+    // Stopped half way, or after the last copy: nothing of it stays, and the saves are untouched.
+    lib.copy_ahead(to, [](int done, int) { return done < 2; });
+    CHECK(files() == 0);
+    int asked = 0, total = 0;
+    lib.copy_ahead(to, [&](int done, int of) { return asked = done + 1, total = of, true; });
+    CHECK(asked == 3 && total == 3 && fs::exists(red) && fs::exists(blue));
+    CHECK(lib.saves_folder() == paths.saves());
+    lib.copy_ahead(to, [](int, int) { return false; });
+    CHECK(files() == 0);
+    // One save changes after it was copied: that one is copied again, the other copy is used as it is.
+    lib.copy_ahead(to, [](int, int) { return true; });
+    std::error_code ec;
+    const auto old_time = fs::last_write_time(blue, ec) - std::chrono::hours(5);
+    fs::last_write_time(blue, old_time, ec);
+    fs::last_write_time(red, old_time, ec);
+    const auto newer = make_sram(kRed, 0, 2, 0, 0);
+    write_bytes(lib.canonical_path("pokered"), newer);
+    app::SavesMove mv;
+    CHECK(lib.move_saves(to, nullptr, &mv, &err));
+    CHECK(mv.moved == 2 && mv.moved_backups == 1);
+    CHECK(platform::read_bytes(to / "pokered.sav") == newer);
+    CHECK(fs::last_write_time(to / "pokeblue.sav", ec) == old_time);
+    CHECK(fs::last_write_time(to / "pokered.sav", ec) != old_time);
+    CHECK(!fs::exists(red) && !fs::exists(blue));
+    // Not onto itself, and not while a game has a save.
+    int called = 0;
+    lib.copy_ahead(to, [&](int, int) { return called++, true; });
+    CHECK(lib.acquire("pokered", "pokered-1", paths.sessions() / "x.sav"));
+    lib.copy_ahead(paths.root / "again", [&](int, int) { return called++, true; });
+    CHECK(called == 0);
+}
+
 static void test_move_saves_carries_backups() {
     app::DataPaths paths{fresh_dir("lib-move-backups")};
     app::SaveLibrary lib(paths);
@@ -2828,11 +2848,12 @@ static void test_json() {
 #include "scroll_tests.hpp"
 #include "nav_tests.hpp"
 #include "pad_feed_tests.hpp"
+#include "input_owner_tests.hpp"
 #include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
 #include "event_box_tests.hpp"
-#include "gift_wheel_tests.hpp"
+namespace gift_wheel_tests { void test_gift_wheel(); } // gift_wheel_tests.cpp
 #include "play_charms_tests.hpp"
 #include "ds_gift_server_tests.hpp"
 #include "achievements_tests.hpp"
@@ -2878,9 +2899,22 @@ static void test_event_box() {
 static void test_link_relay_sockets() {
 #ifndef _WIN32
     relay_tests::run_sockets([](bool ok, int line) {
-        CHECK(ok || line < 0);
+        CHECK(ok);
         if (!ok) printf("    relay_tests.hpp:%d\n", line);
     });
+#else
+    SKIP("its clients are POSIX only");
+#endif
+}
+
+static void test_link_relay_ports_taken() {
+#ifndef _WIN32
+    relay_tests::run_taken_ports([](bool ok, int line) {
+        CHECK(ok);
+        if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+#else
+    SKIP("its clients are POSIX only");
 #endif
 }
 
@@ -3295,6 +3329,12 @@ static void test_handheld_shapes() {
                         for (int a = 0; a < n; a++)
                             for (int b = 0; b < n; b++) {
                                 if (a == b) continue;
+                                auto what = [&] {
+                                    std::string games;
+                                    for (S k : shapes) games += k == S::GameBoy ? "GB " : k == S::SuperGameBoy ? "SGB " : "GBA ";
+                                    return games + "in rows " + pattern + ", focus " + std::to_string(f) + ", cable " + std::to_string(a) + "-" +
+                                           std::to_string(b) + " at " + std::to_string((int)w) + "x" + std::to_string((int)h);
+                                };
                                 // In one row a cable to one further on goes round those between, under or over them.
                                 const CableRoute r = cable_route(shells, a, b, w, h, top);
                                 if (slots[a].row == slots[b].row && std::abs(a - b) > 1 && pattern.find('1') == std::string::npos) {
@@ -3303,8 +3343,7 @@ static void test_handheld_shapes() {
                                     for (int j = std::min(a, b) + 1; j < std::max(a, b); j++)
                                         under = std::max(under, shells[j].y + shells[j].h), over = std::min(over, shells[j].y - shells[j].above);
                                     const bool room = under + 12 <= h - 2 || over - 12 >= top + 2;
-                                    CHECK_MSG(r.hangs == !room, pattern + " " + std::to_string(a) + "-" + std::to_string(b) + " at " +
-                                                                    std::to_string((int)w) + "x" + std::to_string((int)h));
+                                    CHECK_MSG(r.hangs == !room, what());
                                     if (r.hangs) continue;
                                     rounded++;
                                 }
@@ -3312,10 +3351,10 @@ static void test_handheld_shapes() {
                                                               shell_geometry(shapes[b], slots[b].picture).unit);
                                 const double sag = std::clamp(std::hypot(r.b.x - r.a.x, r.b.y - r.a.y) * 0.24, 46 * unit_, 190 * unit_);
                                 const auto pts = cable_points(r, sag, 1.0, 64);
-                                CHECK(r.a.x == (r.a_right ? shells[a].x + shells[a].w : shells[a].x) && r.a.y == shells[a].y + shells[a].port_y);
-                                CHECK(r.b.x == (r.b_right ? shells[b].x + shells[b].w : shells[b].x));
-                                CHECK(std::hypot(pts.front().x - r.a.x, pts.front().y - r.a.y) < 0.01 &&
-                                      std::hypot(pts.back().x - r.b.x, pts.back().y - r.b.y) < 0.01);
+                                CHECK_MSG(r.a.x == (r.a_right ? shells[a].x + shells[a].w : shells[a].x) && r.a.y == shells[a].y + shells[a].port_y, what());
+                                CHECK_MSG(r.b.x == (r.b_right ? shells[b].x + shells[b].w : shells[b].x), what());
+                                CHECK_MSG(std::hypot(pts.front().x - r.a.x, pts.front().y - r.a.y) < 0.01 &&
+                                              std::hypot(pts.back().x - r.b.x, pts.back().y - r.b.y) < 0.01, what());
                                 bool hits = false;
                                 for (size_t k = 0; k < pts.size(); k++) {
                                     const StagePoint p = pts[k];
@@ -3326,7 +3365,7 @@ static void test_handheld_shapes() {
                                             if (q.x > sh.x + 0.5 && q.x < sh.x + sh.w - 0.5 && q.y > sh.y + 0.5 && q.y < sh.y + sh.h - 0.5) hits = true;
                                     if (p.x < 0 || p.x > w || p.y < top - 1 || p.y > h) hits = true;
                                 }
-                                CHECK(!hits);
+                                CHECK_MSG(!hits, what());
                                 cables++;
                             }
                     }
@@ -4127,7 +4166,7 @@ static std::vector<uint8_t> make_gen1_rom(const std::string& game) {
             const int first = gen1_pair(n, slot);
             const auto pic = pack((uint8_t)(tiles * 0x11), (n % 2 ? "1" : "0") + ("0" + empty_pairs(first)) + "10" "00" +
                                                                empty_pairs(pairs - first - 1) + "0" "0" + empty_pairs(pairs));
-            CHECK(pic.size() <= 16);
+            CHECK_MSG(pic.size() <= 16, game + ", species " + std::to_string(n));
             std::copy(pic.begin(), pic.end(), rom.begin() + kGen1Banks[slot] * 0x4000 + at - 0x4000);
         }
         uint8_t* stats = &rom[!yellow && n == 151 ? 0x425B : 0x383DE + (n - 1) * 28];
@@ -4170,7 +4209,7 @@ static std::vector<uint8_t> make_gen2_rom(const std::string& game) {
             pic.insert(pic.end(), {0x01, (uint8_t)(0xA0 >> slot), (uint8_t)(0x60 >> slot)});
             zeros(after);
             pic.insert(pic.end(), {0x3F, 0xFF, 0xFF}); // 32 bytes of animation, then the end
-            CHECK(pic.size() <= 16);
+            CHECK_MSG(pic.size() <= 16, game + ", species " + std::to_string(n));
             std::copy(pic.begin(), pic.end(), rom.begin() + banks[slot].second * 0x4000 + at - 0x4000);
         }
         rom[stats + (n - 1) * 32 + 17] = (uint8_t)(tiles * 0x11);
@@ -4292,14 +4331,14 @@ static void test_dex_rom_pictures() {
             for (uint8_t& b : rom) b = noise();
             rom[0x14E] = sum[0];
             rom[0x14F] = sum[1];
-            CHECK(!decode_pictures(game, rom, &p, &err));
+            CHECK_MSG(!decode_pictures(game, rom, &p, &err), std::string(game) + ", round " + std::to_string(round));
         }
     std::vector<uint8_t> out;
     for (int round = 0; round < 5000; round++) {
         std::vector<uint8_t> junk(1 + noise() % 200);
         for (uint8_t& b : junk) b = noise();
         decompress_lz3(junk.data(), junk.size(), 4096, &out);
-        CHECK(out.size() <= 4096);
+        CHECK_MSG(out.size() <= 4096, "round " + std::to_string(round));
         junk[0] = 0x11;
         decode_gen1_picture(junk.data(), junk.size(), 1, &out);
     }
@@ -6119,23 +6158,54 @@ static void test_n64_interrupted_store() {
 #include "save_summaries_tests.hpp"
 #include "save_formats_tests.hpp"
 #include "backup_tests.hpp"
+#include "session_tests.hpp"
 #include "placeholder_tests.hpp"
 
+// A folder nobody else has: made by this run or not used at all. Empty when none could be made.
+static fs::path make_own_tmp_root() {
+    std::error_code ec;
+    const fs::path parent = fs::temp_directory_path(ec);
+    if (ec) return {};
+    std::random_device random;
+    for (int i = 0; i < 100; i++) {
+        char name[48];
+        snprintf(name, sizeof name, "pokevault-host-tests-%08x", (unsigned)random());
+        if (fs::create_directory(parent / name, ec)) return parent / name; // false when it was there
+    }
+    return {};
+}
+
+// The test of that name, or a test of that group: the group's words come first in its name.
+static bool in_group(const std::string& name, const std::string& group) {
+    return name.size() > group.size() && name.compare(0, group.size(), group) == 0 && name[group.size()] == '_';
+}
+
 int main(int argc, char** argv) {
+    // The options may stand anywhere; the other arguments keep their places.
+    bool list = false;
+    std::vector<std::string> only;
+    {
+        int places = 1;
+        for (int i = 1; i < argc; i++) {
+            const std::string a = argv[i];
+            if (a == "--list") {
+                list = true;
+            } else if (a == "--only" && i + 1 < argc) {
+                only.push_back(argv[++i]);
+            } else if (a.rfind("--", 0) == 0) {
+                fprintf(stderr, "host_tests: %s: not an option, or nothing after it (--list, --only NAME)\n", a.c_str());
+                return 2;
+            } else {
+                argv[places++] = argv[i];
+            }
+        }
+        argc = places;
+    }
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
     runtime_archives_dir = argc > 4 ? argv[4] : "";
     runtime_work_dir = argc > 5 ? argv[5] : "";
     roms_dir = argc > 6 ? argv[6] : "";
-    g_tmp_root = fs::temp_directory_path() / "pokevault-host-tests";
-    std::error_code ec;
-    fs::remove_all(g_tmp_root, ec);
-    fs::create_directories(g_tmp_root);
-    platform::log_open(g_tmp_root / "test.log");
-    // The save layouts of the shipped games, as the app sets them before its library loads.
-    const std::vector<app::CatalogGame> shipped_games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
-    app::use_game_definitions(shipped_games);
-
     struct T {
         const char* name;
         void (*fn)();
@@ -6192,6 +6262,7 @@ int main(int argc, char** argv) {
         {"settings_keys", settings_saves_tests::test_settings_keys},
         {"settings_fit_1280x720", settings_saves_tests::test_settings_fit},
         {"saves_chips_and_headers", settings_saves_tests::test_saves_chips_and_headers},
+        {"saves_move_report", settings_saves_tests::test_saves_move_report},
         {"saves_type_to_jump", settings_saves_tests::test_saves_type_to_jump},
         {"save_summaries_backup_delete_move", save_summaries_tests::test_backup_delete_and_move},
         {"save_summaries_stores_from_other_threads", save_summaries_tests::test_stores_from_other_threads},
@@ -6214,7 +6285,9 @@ int main(int argc, char** argv) {
         {"free_spot", test_free_spot},
         {"event_box", test_event_box},
         {"link_relay_sockets", test_link_relay_sockets},
+        {"link_relay_ports_taken", test_link_relay_ports_taken},
         {"move_saves", test_move_saves},
+        {"move_saves_copied_ahead", test_move_saves_copied_ahead},
         {"cart_label", test_cart_label},
         {"shelves", test_shelves},
         {"shelf_looks", test_shelf_looks},
@@ -6224,6 +6297,7 @@ int main(int argc, char** argv) {
         {"orphan_runtime_save", test_orphan_runtime_save},
         {"leftover_sessions_at_start", test_leftover_sessions_at_start},
         {"leftover_session_account", test_leftover_session_account},
+        {"session_ends", session_tests::test_session_ends},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
@@ -6257,6 +6331,10 @@ int main(int argc, char** argv) {
         {"failed_restore_nothing_to_add", backup_tests::test_failed_restore_nothing_to_add},
         {"restore_with_only_the_clock_moved", backup_tests::test_restore_with_only_the_clock_moved},
         {"clock_update_fails_after_restore", backup_tests::test_clock_update_fails_after_restore},
+        {"failed_import_keeps_every_version", backup_tests::test_failed_import_keeps_every_version},
+        {"failed_import_undo_other_cases", backup_tests::test_failed_import_undo_other_cases},
+        {"failed_delete_keeps_every_version", backup_tests::test_failed_delete_keeps_every_version},
+        {"deleted_file_stays", backup_tests::test_deleted_file_stays},
         {"extra_backup_goes_later", backup_tests::test_extra_backup_goes_later},
 #ifndef _WIN32
         {"restore_counts_when_the_oldest_stays", backup_tests::test_restore_counts_when_the_oldest_stays},
@@ -6442,8 +6520,10 @@ int main(int argc, char** argv) {
         {"mystery_gift", gen3_tests::test_mystery_gift},
         {"gift_wheel", gift_wheel_tests::test_gift_wheel},
         {"charms_identify", play_charms_tests::test_identify},
+        {"charms_pinned_builds", play_charms_tests::test_pinned_builds_known},
         {"play_charms", play_charms_tests::test_play_charms},
         {"pad_feed", test_pad_feed},
+        {"input_owner", input_owner_tests::test_input_owner},
         {"ds_gift_server", ds_gift_server_tests::test_ds_gift_server},
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},
@@ -6564,18 +6644,71 @@ int main(int argc, char** argv) {
         {"firewall_read_only", firewall_tests::test_firewall_read_only},
 #endif
     };
+    if (list) {
+        for (const auto& t : tests) printf("%s\n", t.name);
+        return 0;
+    }
+    // One test's own name comes before the group of that name.
+    std::set<std::string> chosen;
+    for (const std::string& o : only) {
+        const bool one = std::any_of(std::begin(tests), std::end(tests), [&](const T& t) { return t.name == o; });
+        bool any = false;
+        for (const T& t : tests)
+            if (one ? t.name == o : in_group(t.name, o)) any = true, chosen.insert(t.name);
+        if (!any) {
+            fprintf(stderr, "host_tests: no test is called %s, and no name starts with it (--list shows them)\n", o.c_str());
+            return 2;
+        }
+    }
+
+    g_tmp_root = make_own_tmp_root();
+    if (g_tmp_root.empty()) {
+        fprintf(stderr, "host_tests: could not make a folder of its own in the temporary folder\n");
+        return 2;
+    }
+    platform::log_open(g_tmp_root / "test.log");
+    // The save layouts of the shipped games, as the app sets them before its library loads.
+    const std::vector<app::CatalogGame> shipped_games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+    app::use_game_definitions(shipped_games);
+
+    using Clock = std::chrono::steady_clock;
+    const auto seconds_since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+    const auto suite_start = Clock::now();
+    int ok = 0, failed = 0, skipped = 0, left_out = 0;
     for (auto& t : tests) {
+        if (!only.empty() && !chosen.count(t.name)) {
+            left_out++;
+            continue;
+        }
+        const auto start = Clock::now();
         g_test = t.name;
-        int before = g_failed;
+        g_skipped.clear();
+        const int before = g_failed, checks_before = g_checks;
         t.fn();
         // Teardown: a test that set a catalogue of its own (GameDefinitionsFor) leaves the shipped
         // save layouts and cables for the next one, even if it returned early.
         app::use_game_definitions(shipped_games);
         app::collection::use(app::collection::builtin());
-        printf("%s %s\n", g_failed == before ? "ok  " : "FAIL", t.name);
+        // A test that ended early without saying why has shown nothing.
+        if (g_failed == before && g_checks == checks_before && g_skipped.empty()) CHECK_MSG(false, "it made no check");
+        // What failed counts, also in a test that was left out later on.
+        if (g_failed != before) {
+            failed++;
+            printf("FAIL %s (%.2f s)\n", t.name, seconds_since(start));
+        } else if (!g_skipped.empty()) {
+            skipped++;
+            printf("skip %s (%s)\n", t.name, g_skipped.c_str());
+        } else {
+            ok++;
+            printf("ok   %s (%.2f s)\n", t.name, seconds_since(start));
+        }
     }
     platform::log_close();
+    std::error_code ec;
     fs::remove_all(g_tmp_root, ec);
+    if (left_out) printf("%d tests were not chosen\n", left_out);
+    printf("they took %.1f s\n", seconds_since(suite_start));
+    printf("%d tests on %s: %d ok, %d not ok, %d skipped\n", ok + failed + skipped, kPlatform, ok, failed, skipped);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     printf("HOST_TESTS_EXIT=%d\n", g_failed ? 1 : 0);
     return g_failed ? 1 : 0;

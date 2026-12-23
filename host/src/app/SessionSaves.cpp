@@ -59,6 +59,25 @@ bool already_set_aside(const SaveLibrary& library, const std::string& save, cons
     return false;
 }
 
+bool all_digits(const std::string& s) { return !s.empty() && s.find_first_not_of("0123456789") == std::string::npos; }
+
+// The game a session folder is of: "<game>-<n>", or "<game>-<n>-<date>-<time>" for one kept because a
+// copy could not be set aside. Empty for any other folder: not the app's to remove.
+std::string game_of_slot(std::string name) {
+    auto cut = [&name] { // the last part, digits only, off the name
+        const size_t dash = name.rfind('-');
+        if (dash == std::string::npos || dash == 0 || !all_digits(name.substr(dash + 1))) return std::string();
+        const std::string part = name.substr(dash + 1);
+        name.resize(dash);
+        return part;
+    };
+    const std::string last = cut();
+    if (last.empty()) return {};
+    const std::string slot = name;
+    if (last.size() == 6 && cut().size() == 8 && !cut().empty()) return name;
+    return slot;
+}
+
 } // namespace
 
 bool clear_session_slot(SaveLibrary& library, const std::string& game, const std::string& instance, std::string* err) {
@@ -177,18 +196,25 @@ int clear_leftover_sessions(SaveLibrary& library) {
     }
     int cleared = 0;
     for (const std::string& instance : slots) {
-        // A slot is named <game>-<n>; anything else is not the app's to remove.
-        const size_t dash = instance.rfind('-');
-        if (dash == std::string::npos || dash == 0 || dash + 1 == instance.size() ||
-            instance.find_first_not_of("0123456789", dash + 1) != std::string::npos)
-            continue;
+        const std::string game = game_of_slot(instance);
+        if (game.empty()) continue;
         std::string err;
-        if (clear_session_slot(library, instance.substr(0, dash), instance, &err)) {
+        if (clear_session_slot(library, game, instance, &err)) {
             PV_LOG("[%s] session folder left by an earlier run: cleared", instance.c_str());
             cleared++;
         }
     }
     return cleared;
+}
+
+LinkSave take_link_save(const fs::path& named, const fs::path& working, std::string* err) {
+    std::error_code ec;
+    if (named.empty() || named.lexically_normal() == working.lexically_normal() || !fs::is_regular_file(named, ec)) return LinkSave::InPlace;
+    // Through a temporary file: a copy that breaks off never leaves half a save in its place.
+    bool read = false;
+    const std::vector<uint8_t> data = platform::read_bytes(named, &read);
+    if (!read) *err = "cannot read " + platform::path_utf8(named);
+    return read && platform::write_file_atomic(working, data.data(), data.size(), err) ? LinkSave::Taken : LinkSave::Failed;
 }
 
 SessionSaves::Open SessionSaves::open() {
@@ -244,6 +270,13 @@ SessionSaves::Open SessionSaves::open() {
 }
 
 CommitResult SessionSaves::commit() { return m_library.commit_all(m_uses); }
+
+NotOpened SessionSaves::not_opened(Open opened) const {
+    if (opened == Open::InUse) return {SessionProblem::SaveInUse, m_problem_save};
+    if (opened == Open::Failed && m_not_recorded) return {SessionProblem::SaveNotRecorded, m_error};
+    if (opened == Open::Failed && m_waiting_save) return {SessionProblem::SaveWaiting, m_problem_save};
+    return {SessionProblem::SavePrepareFailed, m_error};
+}
 
 bool SessionSaves::changed() const {
     for (const SaveUse& u : m_uses)

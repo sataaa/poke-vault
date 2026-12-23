@@ -10,6 +10,7 @@
 
 #ifndef _WIN32
 #include <arpa/inet.h>
+#include <cerrno>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -417,6 +418,7 @@ inline void run_rules(const std::function<void(bool, int)>& check) {
 // Gambatte's network client, as it uses its socket.
 struct Client {
     int fd = -1;
+    int why = 0; // errno, when it could not connect
     explicit Client(uint16_t port) {
         fd = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in a{};
@@ -424,6 +426,7 @@ struct Client {
         a.sin_port = htons(port);
         a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         if (::connect(fd, (sockaddr*)&a, sizeof a) != 0) {
+            why = errno;
             ::close(fd);
             fd = -1;
         }
@@ -473,6 +476,80 @@ struct Client {
     }
 };
 
+// A socket listening on a port of 127.0.0.1; -1 when that cannot be had (errno says why).
+inline int hold_port(uint16_t port) {
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || (bind(fd, (const sockaddr*)&a, sizeof a) == 0 && listen(fd, 1) == 0)) return fd;
+    const int why = errno;
+    ::close(fd);
+    errno = why;
+    return -1;
+}
+
+// Why the relay's ports cannot be used here, for who reads the failure.
+inline void say_port_trouble() {
+    using pv::platform::LinkRelay;
+    int free = 0, why = 0;
+    for (int p = LinkRelay::kFirstPort; p <= LinkRelay::kLastPort; p++) {
+        const int fd = hold_port((uint16_t)p);
+        if (fd < 0) why = errno;
+        else free++, ::close(fd);
+    }
+    printf("    the cable tests need two free ports from %d to %d on 127.0.0.1 and connections to them: %d can be listened on%s%s\n",
+           LinkRelay::kFirstPort, LinkRelay::kLastPort, free, why ? ", the others not: " : "", why ? strerror(why) : "");
+}
+
+// Waits for something the relay does on its own thread; false when it has not happened in time.
+template <class F>
+bool eventually(F&& happened, std::chrono::milliseconds limit = std::chrono::seconds(3)) {
+    for (const auto end = std::chrono::steady_clock::now() + limit; !happened();) {
+        if (std::chrono::steady_clock::now() >= end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+}
+
+// Every port of the range taken by others: no port, said in the log, and nothing kept. One given
+// back is used.
+inline void run_taken_ports(const std::function<void(bool, int)>& check) {
+    using pv::platform::LinkRelay;
+    std::vector<int> held;
+    for (int p = LinkRelay::kFirstPort; p <= LinkRelay::kLastPort; p++) held.push_back(hold_port((uint16_t)p));
+    {
+        LinkRelay relay;
+        std::string said;
+        relay.set_log([&](const std::string& l) { said += l + "\n"; });
+        check(relay.open_port(1) == 0 && !relay.has_port(1), __LINE__);
+        check(said.find("every port from 56400 to 56420 is taken") != std::string::npos, __LINE__);
+        const auto mine = std::find_if(held.rbegin(), held.rend(), [](int fd) { return fd >= 0; });
+        if (mine == held.rend()) {
+            check(false, __LINE__);
+            say_port_trouble();
+        } else {
+            const int port = LinkRelay::kLastPort - (int)(mine - held.rbegin());
+            ::close(*mine);
+            *mine = -1;
+            check(relay.open_port(1) == port && relay.has_port(1), __LINE__);
+            Client c((uint16_t)port);
+            check(relay.open_port(2) == 0 && !relay.has_port(2), __LINE__); // the only one
+            if (c.fd >= 0) {
+                check(c.send_byte(0x01) == 0xFF, __LINE__);
+                relay.close_port(1);
+                check(c.closed(1000), __LINE__);
+            } else {
+                check(false, __LINE__);
+                printf("    could not connect to 127.0.0.1:%d: %s\n", port, strerror(c.why));
+            }
+        }
+    }
+    for (int fd : held)
+        if (fd >= 0) ::close(fd);
+}
+
 inline void run_sockets(const std::function<void(bool, int)>& check) {
     using namespace std::chrono;
     pv::platform::LinkRelay relay;
@@ -483,14 +560,28 @@ inline void run_sockets(const std::function<void(bool, int)>& check) {
         lines.push_back(l);
     });
     const uint16_t pa = relay.open_port(1), pb = relay.open_port(2);
+    // Without its ports nothing below can work: one failure that says why, not one for each step.
+    if (!pa || !pb) {
+        check(false, __LINE__);
+        relay.close_port(1); // before the ports are looked at
+        relay.close_port(2);
+        say_port_trouble();
+        return;
+    }
     check(pa >= 56400 && pa <= 56420 && pb >= 56400 && pb <= 56420 && pa != pb, __LINE__);
     check(relay.open_port(1) == pa && relay.has_port(1), __LINE__);
     Client a(pa), b(pb);
-    check(a.fd >= 0 && b.fd >= 0, __LINE__);
+    if (a.fd < 0 || b.fd < 0) {
+        check(false, __LINE__);
+        printf("    could not connect to 127.0.0.1:%d and :%d: %s\n", pa, pb, strerror(a.fd < 0 ? a.why : b.why));
+        return;
+    }
+    check(true, __LINE__);
     // No cable: the empty port at once.
     auto t0 = steady_clock::now();
     check(a.send_byte(0x01) == 0xFF, __LINE__);
     check(steady_clock::now() - t0 < milliseconds(150), __LINE__);
+    check(b.send_byte(0x01) == 0xFF, __LINE__); // answered: the relay has both connections
     const uint64_t cable = relay.connect(1, 2);
     check(cable != 0 && relay.cables().size() == 1 && relay.cables()[0].plugged, __LINE__);
     // A byte each way, answered by the partner.
@@ -511,8 +602,10 @@ inline void run_sockets(const std::function<void(bool, int)>& check) {
     check(a.send_byte(0x03) == 0xFF && steady_clock::now() - t0 < milliseconds(150), __LINE__);
     // It takes the old byte late; its answer goes to the first game, whose next request of that
     // byte reads it and is not delivered; then bytes go both ways again.
+    pv::app::CableCounters c;
+    check(relay.counters(cable, &c) && c.carried == 0, __LINE__);
     check(b.check_byte(0x77) == 0x02, __LINE__);
-    std::this_thread::sleep_for(milliseconds(20));
+    check(eventually([&] { return relay.counters(cable, &c) && c.carried == 1; }), __LINE__);
     check(a.send_byte(0x02) == 0x77, __LINE__);
     std::thread follower2([&] {
         const auto end = steady_clock::now() + seconds(3);
@@ -521,17 +614,17 @@ inline void run_sockets(const std::function<void(bool, int)>& check) {
     });
     check(a.send_byte(0xA1) == 0xB1, __LINE__);
     follower2.join();
-    pv::app::CableCounters c;
     check(relay.counters(cable, &c) && c.stand_ins == 1 && c.withheld == 1 && c.carried == 1 && c.dropped_late == 0 &&
               c.answered == 2,
           __LINE__);
     // A byte nobody takes: kForget after its stand-in, its holder's connection is reset. On
     // Windows a reset drops what the game has not read (a graceful close would leave it readable);
     // Linux may still hand it over before the error, so here only the reset is checked.
+    t0 = steady_clock::now();
     check(a.send_byte(0x09) == 0xFF, __LINE__);
-    std::this_thread::sleep_for(milliseconds((int)(pv::app::CableRelay::kForget * 1000) + 500));
+    check(eventually([&] { return relay.counters(cable, &c) && c.forgotten == 1; }, seconds(5)), __LINE__);
+    check(steady_clock::now() - t0 >= duration<double>(pv::app::CableRelay::kForget), __LINE__);
     check(b.closed(500), __LINE__);
-    check(relay.counters(cable, &c) && c.forgotten == 1, __LINE__);
     // Unplug closes both connections.
     relay.unplug(cable);
     check(a.closed(1000) && b.closed(1000), __LINE__);
@@ -540,9 +633,11 @@ inline void run_sockets(const std::function<void(bool, int)>& check) {
     {
         const uint64_t c2 = relay.connect(1, 2);
         check(c2 != 0, __LINE__);
+        // An answer of any kind shows that the relay has taken the connection.
         Client a3(pa), b3(pb);
-        std::this_thread::sleep_for(milliseconds(50));
+        check(a3.send_byte(0x10) >= 0 && b3.send_byte(0x20) >= 0, __LINE__);
         relay.unplug_game(2);
+        check(a3.closed(1000) && b3.closed(1000), __LINE__);
         check(relay.cables().empty() && relay.has_port(2), __LINE__);
         Client b4(pb);
         check(b4.fd >= 0 && b4.send_byte(0x11) == 0xFF, __LINE__);

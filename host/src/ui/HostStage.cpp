@@ -34,9 +34,6 @@ constexpr double kFpsLogEvery = 10.0;
 constexpr int kCableParts = 96;
 constexpr uint64 kCableKey = 0xCAB1ull << 48; // press keys of the cables (not rectangles)     // straight pieces a cable is drawn with
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 // Where a handheld's game picture is (app::handheld_screen_rect).
 RectF handheld_screen(const RectF& shell, double p, app::ScreenShape shape) {
     const app::ScreenRect r = app::handheld_screen_rect(shell.x, shell.y, p, shape);
@@ -2317,9 +2314,7 @@ void HostApp::handle_pad_fast() {
         if (!pressed) continue;
         if (m_menu_open && m_menu_pad == key) continue; // it drives a menu
         if (!r.pads_to_games || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
-        const app::PortPads ports = stadium_ports();
-        const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
-        const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
+        const int target = app::pad_target(r, key);
         if (target < 0 || target >= (int)m_hh.size()) continue;
         if (m_solo_serial && target != solo_index()) continue; // one game shown alone: only it
         toggle_fast(*m_hh[target], "L3");

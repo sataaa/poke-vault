@@ -16,9 +16,6 @@ namespace pv::ui {
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 constexpr double kUndoToast = 6.0;
 
 const char* button_name(app::nav::Button b) {
@@ -62,14 +59,13 @@ app::nav::Gate HostApp::pad_gate() const {
     return g;
 }
 
-bool HostApp::plays(int pad) const {
-    const app::InputRouting r = routing();
-    return pad >= 0 && (r.settings_pad < 0 || r.settings_pad == pad);
-}
+bool HostApp::plays(int pad) const { return app::pad_plays(routing(), pad); }
 
 // As the keyboard: the game has the keys, and its window is in front (or about to be).
-bool HostApp::game_has_pad() const {
-    return game_has_keyboard() && !m_host_has_game_keys && (fed(*m_hh[m_focus]) || gba_has_pad(*m_hh[m_focus]));
+app::feed::Place HostApp::pad_place() const {
+    if (!game_has_keyboard()) return app::feed::Place::None; // no focused game to ask
+    const Handheld& h = *m_hh[m_focus];
+    return app::feed::place(true, m_host_has_game_keys, fed(h), gba_has_pad(h));
 }
 
 bool HostApp::gba_has_pad(const Handheld& h) const { return h.keys_on_gba && h.session && h.session->gba_window_shown(); }
@@ -85,10 +81,10 @@ void HostApp::update_pad_feed() {
     if (m_test_pad_until > 0 && Scene::Time() >= m_test_pad_until) platform::PadFeeder::test_hold({});
     if (!m_feeder) return;
     platform::FeedPlan plan;
-    if (game_has_pad()) {
+    if (const app::feed::Place at = pad_place(); at != app::feed::Place::None) {
         const Handheld& h = *m_hh[m_focus];
         const auto& g = m_games[h.game].game;
-        const bool gba = gba_has_pad(h);
+        const bool gba = at == app::feed::Place::Gba;
         plan.window = !h.session ? nullptr : gba ? h.session->gba_window() : h.session->game_window();
         plan.game = h.serial;
         if (gba) {

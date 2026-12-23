@@ -231,6 +231,172 @@ inline void test_extra_backup_goes_later() {
     CHECK(!fs::exists(h.files[0]) && !fs::exists(h.files[1]) && fs::exists(h.files[2]));
 }
 
+// --- the one save of a Nintendo 64 game, replaced by an import ---------------
+
+inline Bytes flash(int i) { return Bytes(app::n64::kFlashSize, (uint8_t)(0x20 + i)); }
+// Fails every write of library.json, and before that runs `also`.
+inline app::MetadataWriter no_metadata(std::function<void()> also = {}) {
+    return [also](const fs::path&, const std::string&, std::string* err) {
+        if (also) also();
+        if (err) *err = "the disk is full";
+        return false;
+    };
+}
+
+inline void test_failed_import_keeps_every_version() {
+    std::vector<Bytes> versions;
+    for (int i = 0; i < app::SaveLibrary::kBackupsKept; i++) versions.push_back(flash(i));
+    const Bytes current = flash(50), wanted = flash(60);
+    History h("backups-import", "pokestadium", versions, current);
+    const fs::path in = h.paths.root / "in.srm";
+    write_bytes(in, app::n64::srm_from_flash(wanted));
+    std::string err;
+    fs::path backup;
+    {
+        app::SaveLibrary lib(h.paths);
+        h.open(lib);
+        const fs::path own = lib.canonical_path(h.id);
+        // library.json cannot be written: all as before, the ten backups and no more.
+        lib.set_metadata_writer(no_metadata());
+        CHECK(lib.import_own_save(h.game, in, {}, &err, &backup) == app::SaveEdit::WriteFailed);
+        CHECK(err == "the disk is full" && backup.empty());
+        CHECK(platform::read_bytes(own) == current && lib.record(h.id)->imported_from.empty());
+        CHECK(all_there(h) && lib.list_backups(h.id).size() == 10);
+        // Nor can the save be put back: the bytes it had are in a backup, and the message says where.
+        lib.set_metadata_writer(no_metadata([own] { Blocked b(own); }));
+        err.clear();
+        CHECK(lib.import_own_save(h.game, in, {}, &err, &backup) == app::SaveEdit::NotUndone);
+        CHECK(platform::read_bytes(own) == wanted && lib.record(h.id)->imported_from.empty());
+        CHECK(all_there(h) && lib.list_backups(h.id).size() == 11);
+        CHECK(platform::read_bytes(lib.list_backups(h.id).front().path) == current);
+        CHECK(err.find("the disk is full") != std::string::npos);
+        CHECK(err.find(platform::path_utf8(lib.list_backups(h.id).front().path.filename())) != std::string::npos);
+        Blocked(own).clear();
+    }
+    // Opened again: still there, and it goes back.
+    app::SaveLibrary lib(h.paths);
+    h.open(lib);
+    CHECK(all_there(h) && lib.list_backups(h.id).size() == 11);
+    CHECK(lib.restore_backup(h.id, lib.list_backups(h.id).front().path, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(h.id)) == current);
+    // An import that works: the source's name, its old bytes as the newest of ten.
+    CHECK(lib.import_own_save(h.game, in, {}, &err, &backup) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(h.id)) == wanted && lib.record(h.id)->imported_from == "in.srm");
+    CHECK((int)lib.list_backups(h.id).size() == app::SaveLibrary::kBackupsKept && platform::read_bytes(backup) == current);
+    // Refused while a game has it.
+    CHECK(lib.acquire(h.id, "pokestadium-1", h.paths.sessions() / "w.sav"));
+    CHECK(lib.import_own_save(h.game, in, {}, &err, &backup) == app::SaveEdit::Locked);
+}
+
+// The save already is its newest backup, or there is none yet: the undo that fails takes no backup away
+// and never says that all is as before.
+inline void test_failed_import_undo_other_cases() {
+    const Bytes wanted = flash(60);
+    std::string err;
+    fs::path backup;
+    {
+        History h("backups-import-same", "pokestadium", {flash(1), flash(2)}, flash(2));
+        const fs::path in = h.paths.root / "in.srm";
+        write_bytes(in, app::n64::srm_from_flash(wanted));
+        app::SaveLibrary lib(h.paths);
+        h.open(lib);
+        const fs::path own = lib.canonical_path(h.id);
+        lib.set_metadata_writer(no_metadata([own] { Blocked b(own); }));
+        CHECK(lib.import_own_save(h.game, in, {}, &err, &backup) == app::SaveEdit::NotUndone);
+        CHECK(all_there(h) && lib.list_backups(h.id).size() == 2);
+        CHECK(err.find(platform::path_utf8(h.files.back().filename())) != std::string::npos);
+    }
+    app::DataPaths paths{fresh_dir("backups-import-none")};
+    app::SaveLibrary lib(paths);
+    lib.load(&err);
+    lib.set_installed({fake_game("pokestadium")});
+    const fs::path own = lib.canonical_path("pokestadium"), in = paths.root / "in.srm";
+    write_bytes(in, app::n64::srm_from_flash(wanted));
+    lib.set_metadata_writer(no_metadata());
+    CHECK(lib.import_own_save("pokestadium", in, {}, &err, &backup) == app::SaveEdit::WriteFailed);
+    CHECK(!fs::exists(own) && err == "the disk is full");
+    // The imported file cannot be taken away again: a folder that lost its files' removal.
+    std::unique_ptr<HeldFolder> held;
+    lib.set_metadata_writer(no_metadata([&] { held = std::make_unique<HeldFolder>(own.parent_path()); }));
+    err.clear();
+    CHECK(lib.import_own_save("pokestadium", in, {}, &err, &backup) == app::SaveEdit::NotUndone);
+    held.reset();
+    CHECK(platform::read_bytes(own) == wanted);
+    CHECK(err.find("the disk is full") != std::string::npos && err.find(platform::path_utf8(own.filename())) != std::string::npos);
+}
+
+// --- deletion ----------------------------------------------------------------
+
+inline void test_failed_delete_keeps_every_version() {
+    const Bytes current = make_sram(kAsh, 0, 9, 9, 9);
+    History h("backups-delete", "pokered", ten_versions(), current);
+    std::string err, other;
+    fs::path backup;
+    {
+        app::SaveLibrary lib(h.paths);
+        h.open(lib);
+        CHECK(lib.delete_save(h.id, &err, &backup) == app::SaveEdit::InCartridge);
+        CHECK(lib.create_save(h.game, &other, &err) == app::SaveEdit::Ok); // another one in the cartridge
+        CHECK(lib.acquire(h.id, "pokered-1", h.paths.sessions() / "w.sav"));
+        CHECK(lib.delete_save(h.id, &err, &backup) == app::SaveEdit::Locked);
+        lib.release(h.id);
+        lib.set_metadata_writer(no_metadata());
+        for (int again = 0; again < 3; again++) {
+            CHECK(lib.delete_save(h.id, &err, &backup) == app::SaveEdit::WriteFailed);
+            CHECK(backup.empty());
+            CHECK(!lib.record(h.id)->deleted && lib.record(h.id)->deleted_at.empty());
+            CHECK(platform::read_bytes(lib.canonical_path(h.id)) == current);
+            CHECK(all_there(h));
+        }
+    }
+    app::SaveLibrary lib(h.paths);
+    h.open(lib);
+    CHECK(!lib.record(h.id)->deleted && platform::read_bytes(lib.canonical_path(h.id)) == current && all_there(h));
+    // Stored: ten again, the save's own bytes the newest; and it comes back from it.
+    CHECK(lib.delete_save(h.id, &err, &backup) == app::SaveEdit::Ok);
+    CHECK((int)lib.list_backups(h.id).size() == app::SaveLibrary::kBackupsKept && platform::read_bytes(backup) == current);
+    CHECK(!fs::exists(lib.canonical_path(h.id)));
+    CHECK(lib.undelete(h.id, backup, &err) == app::SaveEdit::Ok);
+    CHECK(platform::read_bytes(lib.canonical_path(h.id)) == current);
+}
+
+// Deleted, but its file cannot be removed: told, never taken for another save, and Undo still works.
+inline void test_deleted_file_stays() {
+    const Bytes current = make_sram(kAsh, 0, 9, 9, 9);
+    History h("backups-delete-file", "pokered", {make_sram(kRed, 0, 0, 1, 0)}, current);
+    std::string err, other, third;
+    fs::path backup;
+    app::SaveLibrary lib(h.paths);
+    h.open(lib);
+    CHECK(lib.create_save(h.game, &other, &err) == app::SaveEdit::Ok);
+    const fs::path file = lib.canonical_path(h.id);
+    err.clear();
+    std::unique_ptr<HeldFolder> held;
+    lib.set_metadata_writer([&](const fs::path& f, const std::string& text, std::string* e) {
+        const bool ok = platform::write_text_atomic(f, text, e);
+        held = std::make_unique<HeldFolder>(file.parent_path());
+        return ok;
+    });
+    CHECK(lib.delete_save(h.id, &err, &backup) == app::SaveEdit::Ok);
+    held.reset();
+    lib.set_metadata_writer({});
+    CHECK(fs::exists(file) && lib.record(h.id)->deleted);
+    CHECK(err.find("pokered.sav") != std::string::npos);
+    app::SaveLibrary again(h.paths);
+    h.open(again);
+    CHECK(again.record(h.id)->deleted);
+    CHECK(again.create_save(h.game, &third, &err) == app::SaveEdit::Ok);
+    CHECK(third != h.id && again.canonical_path(third) != file && !again.has_save_data(third));
+    CHECK(platform::read_bytes(file) == current);
+    CHECK(again.undelete(h.id, backup, &err) == app::SaveEdit::Ok);
+    CHECK(!again.record(h.id)->deleted && platform::read_bytes(file) == current);
+    // Another file at its place is never written over.
+    CHECK(again.delete_save(h.id, &err, &backup) == app::SaveEdit::Ok);
+    write_file(file, "someone else's");
+    CHECK(again.undelete(h.id, backup, &err) == app::SaveEdit::WriteFailed);
+    CHECK(platform::read_text(file) == "someone else's" && again.record(h.id)->deleted);
+}
+
 #ifndef _WIN32
 // The oldest backup cannot be dropped once the restore is done: the restore still counts, nothing is lost.
 inline void test_restore_counts_when_the_oldest_stays() {

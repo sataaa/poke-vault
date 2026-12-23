@@ -38,6 +38,10 @@ source "$HERE/../pv-root.sh"
 BUILD="$(realpath -m "${PV_BUILD_DIR:-$PV_ROOT/build/host}")"
 APP="$(realpath -m "${PV_APP_DIR:-$PV_ROOT/app}")"
 pv_on_windows_drive "$BUILD" || pv_refuse "The build folder $BUILD is not on a Windows drive that exists."
+# A folder the tests are told to use must be there: without it they would only leave its tests out.
+for v in PV_REFERENCE_SAVES PV_ROMS_DIR PV_RUNTIME_ARCHIVES; do
+    [[ -z "${!v:-}" || -d "${!v}" ]] || { echo "$v: there is no folder ${!v}" >&2; exit 1; }
+done
 DL="$BUILD/downloads"
 mkdir -p "$DL"
 LOG="$BUILD/build.log"
@@ -115,12 +119,13 @@ if [[ "${PV_SKIP_TESTS:-0}" != 1 ]]; then
         echo "HOST_TESTS_EXIT=0" | tee -a "$LOG"
     else
         rm -f "$STAMP"
+        echo "host tests of revision $(git -C "$REPO" describe --always --abbrev=12 --exclude='*' --dirty=+ 2>/dev/null || echo unknown)" >> "$LOG"
         set +e
         "$TESTS_EXE" "${TEST_ARGS[@]}" 2>&1 | tr -d '\r' >> "$LOG"
         RC=${PIPESTATUS[0]}
         set -e
         echo "HOST_TESTS_EXIT=$RC" | tee -a "$LOG"
-        grep -E "^  FAIL|checks, [0-9]+ failed" "$LOG" || true
+        grep -E "^  FAIL|^skip |^[0-9]+ tests on |checks, [0-9]+ failed" "$LOG" || true
         if [[ $RC != 0 ]]; then echo "host tests failed, see $LOG" >&2; exit 1; fi
         echo "$KEY" > "$STAMP"
     fi

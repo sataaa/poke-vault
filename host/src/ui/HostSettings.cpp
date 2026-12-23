@@ -9,16 +9,6 @@ namespace pv::ui {
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String u8(const std::filesystem::path& p) { return Unicode::FromUTF8(platform::path_utf8(p)); }
-
-// Fills the first "{}" only, for patterns with more than one.
-String fill_first(const String& pattern, const String& arg) {
-    const size_t at = pattern.indexOf(U"{}");
-    if (at == String::npos) return pattern;
-    return pattern.substr(0, at) + arg + pattern.substr(at + 2);
-}
-
 namespace st = app::settings;
 using Row = st::Row;
 
@@ -115,6 +105,65 @@ void text_field(const RectF& r, const String& value, bool editing, const String&
 
 } // namespace
 
+void HostApp::start_saves_move(const std::filesystem::path& target) {
+    if (m_saves_copy) return;
+    m_saves_copy = std::make_unique<SavesCopy>();
+    m_saves_copy->target = target;
+    m_saves_copy->work = std::async(std::launch::async, [this, c = m_saves_copy.get()] {
+        m_library->copy_ahead(c->target, [c](int done, int total) {
+            c->done = done;
+            c->total = total;
+            return !c->cancel.load();
+        });
+    });
+    m_modal = Modal::MovingSaves;
+    m_modal_t = 0;
+    m_modal_focus = 0;
+}
+
+void HostApp::follow_saves_move() {
+    if (!m_saves_copy) return;
+    if (m_modal != Modal::MovingSaves) m_saves_copy->cancel = true; // Cancel, or Esc
+    if (m_saves_copy->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const std::unique_ptr<SavesCopy> c = std::move(m_saves_copy);
+    if (c->cancel) {
+        m_library->copy_ahead(c->target, [](int, int) { return false; }); // the last file may have been done already
+        PV_LOG("move of the saves folder cancelled");
+        return;
+    }
+    m_modal = Modal::None;
+    const uint64 t0 = Time::GetMillisec();
+    move_saves_to(c->target);
+    PV_LOG("saves folder: %d file(s) copied ahead, then the move took %llu ms", c->total.load(), (unsigned long long)(Time::GetMillisec() - t0));
+}
+
+void HostApp::stop_saves_move() {
+    if (!m_saves_copy) return;
+    m_saves_copy->cancel = true;
+    m_saves_copy->work.wait();
+    m_library->copy_ahead(m_saves_copy->target, [](int, int) { return false; });
+    m_saves_copy.reset();
+}
+
+void HostApp::draw_moving_saves(double scale) {
+    const Theme& t = T();
+    const RectF card{page_w() / 2 - px(410), page_h() / 2 - px(170), px(820), px(340)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    s3d::RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::SavesMovedKicker), tr(Str::SavesMovingTitle), t.accent);
+    const int total = m_saves_copy ? m_saves_copy->total.load() : 0, done = m_saves_copy ? m_saves_copy->done.load() : 0;
+    if (total > 0)
+        text(format_str(tr(Str::SavesMovingCount), {Format(done), Format(total)}), 24, Vec2{body.x + px(40), body.y + px(28)}, t.ink);
+    const RectF bar{body.x + px(40), body.y + px(84), body.w - px(80), px(12)};
+    bar.rounded(px(6)).draw(t.surface_alt);
+    if (total > 0 && done > 0) RectF{bar.pos, bar.w * done / total, bar.h}.rounded(px(6)).draw(t.accent);
+    const String cancel = tr(Str::Cancel);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160));
+    const RectF cr{card.x + card.w - px(40) - cw, card.y + card.h - px(32 + 68), cw, px(68)};
+    // Not in the first frame: the Enter that confirmed the folder must not cancel at once.
+    if (pill_button(cr, cancel, ButtonKind::Secondary, true) || (m_modal_t > 0 && nav_enter())) m_modal = Modal::None;
+}
+
 void HostApp::move_saves_to(const std::filesystem::path& target) {
     const std::filesystem::path from = m_library->saves_folder();
     app::SavesMove mv;
@@ -132,46 +181,32 @@ void HostApp::move_saves_to(const std::filesystem::path& target) {
         m_cfg = c;
         return true;
     };
-    if (!m_library->move_saves(target, store, &mv, &err)) {
-        PV_LOG("saves not moved to %s: %s", platform::path_utf8(target).c_str(), err.c_str());
-        if (mv.busy) {
-            settings_message(tr(Str::SavesFolderBusy), false);
-            return;
-        }
-        if (!mv.undone()) {
-            // The player's own files under another name first; the notice has room for a few.
-            Array<String> rows;
-            for (const auto& r : mv.still_renamed)
-                rows << tr(Str::SavesMoveStillRenamed).replaced(U"{0}", u8(r.file.filename())).replaced(U"{1}", u8(r.was.filename()));
-            for (const auto& p : mv.copies_left) rows << fill_first(tr(Str::SavesMoveCopyLeft), u8(p.filename()));
-            if (rows.size() > 3) {
-                const size_t more = rows.size() - 2;
-                rows.resize(2);
-                rows << fill_first(tr(Str::SavesMoveAndMore), Format(more));
-            }
-            open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
-                        fill_first(fill_first(fill_first(tr(Str::SavesMoveNotUndone), u8(from)), u8(target)), rows.join(U"\n", U"", U"")));
-            return;
-        }
-        open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
-                    fill_first(fill_first(tr(Str::SavesMoveFailedBody), u8(from)), u8(err)));
-        return;
-    }
-    if (mv.same_folder) {
-        settings_message(tr(Str::SavesSameFolder), true);
-        return;
-    }
+    const bool ok = m_library->move_saves(target, store, &mv, &err);
+    if (!ok) PV_LOG("saves not moved to %s: %s", platform::path_utf8(target).c_str(), err.c_str());
     for (const auto& p : mv.left_behind) PV_LOG("old save left behind (could not delete): %s", platform::path_utf8(p).c_str());
+    const app::savespage::MoveReport told = app::savespage::move_report(ok, mv);
+    using Said = app::savespage::MoveSaid;
+    if (told.said == Said::Busy) return settings_message(tr(Str::SavesFolderBusy), false);
+    if (told.said == Said::SameFolder) return settings_message(tr(Str::SavesSameFolder), true);
+    if (told.said == Said::NotMoved)
+        return open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
+                           fill_first(fill_first(tr(Str::SavesMoveFailedBody), u8(from)), u8(err)));
+    Array<String> rows;
+    for (const auto& r : told.rows)
+        rows << (told.said == Said::Moved ? u8(r.file)
+                 : r.was.empty()          ? fill_first(tr(Str::SavesMoveCopyLeft), u8(r.file))
+                                          : tr(Str::SavesMoveStillRenamed).replaced(U"{0}", u8(r.file)).replaced(U"{1}", u8(r.was)));
+    if (told.more > 0) rows << fill_first(tr(Str::SavesMoveAndMore), Format(told.more));
+    const String list = rows.join(U"\n", U"", U"");
+    if (told.said == Said::NotUndone)
+        return open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
+                           fill_first(fill_first(fill_first(tr(Str::SavesMoveNotUndone), u8(from)), u8(target)), list));
     const String where = u8(m_library->saves_folder());
     String body = mv.moved > 0 ? fill_first(fill_first(tr(Str::SavesMovedBody), Format(mv.moved)), where)
                                : fill_first(tr(Str::SavesMovedNone), where);
-    if (!mv.left_behind.empty())
-        body += U"\n\n" + fill_first(fill_first(tr(Str::SavesMoveOldLeft), Format(mv.left_behind.size())), u8(from));
-    if (!mv.backups.empty()) { // last: the list may be long
-        String names;
-        for (const auto& b : mv.backups) names += (names.isEmpty() ? U"" : U"\n") + u8(b.filename());
-        body += U"\n\n" + fill_first(tr(Str::SavesMovedBackups), names);
-    }
+    if (told.old_left > 0)
+        body += U"\n\n" + fill_first(fill_first(tr(Str::SavesMoveOldLeft), Format(told.old_left)), u8(from));
+    if (!rows.isEmpty()) body += U"\n\n" + fill_first(tr(Str::SavesMovedBackups), list); // last: it may be long
     open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMovedTitle), body);
 }
 
@@ -294,7 +329,7 @@ void HostApp::commit_settings_edit() {
         if (!target.is_absolute()) return settings_message(tr(Str::SavesFolderNotFull), false);
         if (running()) return settings_message(tr(Str::SavesFolderBusy), false);
         m_edit = Edit::None;
-        move_saves_to(target);
+        start_saves_move(target);
         return;
     }
     m_edit = Edit::None;

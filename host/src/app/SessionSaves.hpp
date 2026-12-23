@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "SaveLibrary.hpp"
+#include "SessionPolicy.hpp"
 
 namespace pv::app {
 
@@ -22,6 +23,22 @@ bool clear_session_slot(SaveLibrary& library, const std::string& game, const std
 // At start, before any game runs: every session folder a previous run left (the app was killed or
 // crashed) is cleared as its slot would be, its runtime saves set aside first. Returns how many went.
 int clear_leftover_sessions(SaveLibrary& library);
+
+// A linked Game Boy Advance game may save into another file than its working copy: `named`, the last
+// one RetroArch's log names. Once RetroArch has ended, however it ended, that file becomes the working
+// copy, whole or not at all, before anything is stored or set aside.
+enum class LinkSave {
+    InPlace, // the log names no other file, or one that was never written
+    Taken,
+    Failed,  // `err` says why; `named` still holds the save
+};
+LinkSave take_link_save(const fs::path& named, const fs::path& working, std::string* err);
+
+// Why a game does not start when its saves could not be opened, with the raw text for Details.
+struct NotOpened {
+    SessionProblem problem = SessionProblem::None;
+    std::string technical;
+};
 
 class SessionSaves {
 public:
@@ -53,6 +70,8 @@ public:
     // open() failed because a save was left half stored by an earlier session and waits for the
     // next start of the app (problem_save()).
     bool save_waiting() const { return m_waiting_save; }
+    // What a session tells of an open() that was not Ok, whichever emulator it starts.
+    NotOpened not_opened(Open opened) const;
 
     CommitResult commit();
     // Moves every working copy to quarantine/. The ones that could not be moved stay where they are: see error().
