@@ -6441,6 +6441,7 @@ int main(int argc, char** argv) {
         {"gen3_saves", gen3_tests::test_gen3_saves},
         {"mystery_gift", gen3_tests::test_mystery_gift},
         {"gift_wheel", gift_wheel_tests::test_gift_wheel},
+        {"charms_identify", play_charms_tests::test_identify},
         {"play_charms", play_charms_tests::test_play_charms},
         {"pad_feed", test_pad_feed},
         {"ds_gift_server", ds_gift_server_tests::test_ds_gift_server},

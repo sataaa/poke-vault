@@ -22,6 +22,35 @@ struct Memory {
     }
 };
 
+// Which program runs is asked anew for every game started.
+inline void test_identify() {
+    const std::string retroarch = "81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a";
+    const std::string dolphin = "7d686bbe88539a0373ec2f0c29d6a810263ecd23a06ace89df9ed02101f3a2a2";
+    std::map<fs::path, std::string> on_disk; // empty: cannot be read
+    int bases = 0;
+    auto start = [&](const fs::path& p) {
+        return ch::identify(p, [&](const fs::path& f) { return on_disk[f]; }, [&] { bases++; return (uint64_t)0x1000; });
+    };
+    const fs::path a = "runtime/retroarch.exe", b = "runtime/dolphin/Dolphin.exe";
+    on_disk[a] = retroarch;
+    on_disk[b] = dolphin;
+    const ch::Program one = start(a), two = start(b); // two games at once, each with its own
+    CHECK(one.readable() && one.build == ch::known_build(retroarch) && one.base == 0x1000);
+    CHECK(two.readable() && two.build == ch::known_build(dolphin));
+    // Another program at the same path (an update): not read, and its memory is not even asked for.
+    bases = 0;
+    on_disk[a] = std::string(64, 'a');
+    CHECK(!start(a).readable() && !start(a).build && bases == 0);
+    CHECK(one.readable()); // the game still running keeps what it was started with
+    // A repair that failed left nothing to read; the next one worked, with the app open all along.
+    on_disk[a].clear();
+    CHECK(!start(a).readable() && bases == 0);
+    on_disk[a] = retroarch;
+    CHECK(start(a).readable() && bases == 1);
+    // A known build whose place in memory cannot be asked.
+    CHECK(!ch::identify(a, [&](const fs::path& f) { return on_disk[f]; }, [] { return (uint64_t)0; }).readable());
+}
+
 inline void test_read() {
     const ch::Build* known = ch::known_build("81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a");
     CHECK(known && !ch::known_build("") && !ch::known_build("81c1"));
