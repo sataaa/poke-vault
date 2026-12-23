@@ -7,8 +7,9 @@
 
 A release holds the zip and its .sha256 under the versioned name and under the fixed name of
 releases/latest/download/. It is made as a draft, so a failure on the way leaves nothing public.
-It becomes Latest, "beta" and all, unless a newer version is Latest already. A release that exists
-is never changed and a tag is never moved.
+It becomes Latest unless a newer version is Latest already. A beta does so only until there is a full
+version: then it is a pre-release, and Latest stays. A release that exists is never changed and a tag
+is never moved.
 
 Environment: GITHUB_REPOSITORY, GH_TOKEN.
 """
@@ -70,13 +71,21 @@ def previous(gh, tag):
     return max((n for n in names if order(n) and order(n) < order(tag)), key=order, default=None)
 
 
-def becomes_latest(gh, tag):
+def full(tag):
+    """vX.Y.Z, no beta or the like."""
+    return order(tag)[1]
+
+
+def place(gh, tag):
+    """(whether the tag's release becomes Latest, whether it is marked as a pre-release)"""
     latest = gh.find("/releases/latest")
     if latest is None:
-        return True
+        return True, False
     if order(latest["tag_name"]) is None:
         raise Refused(f"the Latest release is {latest['tag_name']}, which is no version to compare {tag} with")
-    return order(latest["tag_name"]) < order(tag)
+    if full(latest["tag_name"]) and not full(tag):
+        return False, True
+    return order(latest["tag_name"]) < order(tag), False
 
 
 def publish(gh, tag, commit, zip_path):
@@ -98,7 +107,7 @@ def publish(gh, tag, commit, zip_path):
             if asset["state"] != "uploaded" or asset.get("digest") != f"sha256:{sha256(content)}":
                 raise ApiError(f"{name} did not arrive whole")
         check(gh, tag, commit)  # nothing may have changed meanwhile
-        latest = becomes_latest(gh, tag)
+        latest, prerelease = place(gh, tag)
     except (ApiError, Refused):
         try:
             gh.send("DELETE", f"/releases/{draft['id']}")
@@ -108,7 +117,8 @@ def publish(gh, tag, commit, zip_path):
     # An answer that got lost is settled by what is public below.
     lost = None
     try:
-        gh.send("PATCH", f"/releases/{draft['id']}", {"draft": False, "make_latest": "true" if latest else "false"})
+        gh.send("PATCH", f"/releases/{draft['id']}", {"draft": False, "prerelease": prerelease,
+                                                          "make_latest": "true" if latest else "false"})
     except ApiError as e:
         lost = e
     for left in reversed(range(gh.tries)):  # a new release takes a moment to show everywhere
@@ -146,7 +156,7 @@ def main(argv):
         elif publish(gh, *argv[1:]):
             print(f"{argv[1]} is published and Latest")
         else:
-            print(f"::notice::{argv[1]} is published; a newer version stays Latest")
+            print(f"::notice::{argv[1]} is published; Latest stays where it is")
     except (ApiError, Refused) as e:
         raise SystemExit(f"::error::{e}")
 

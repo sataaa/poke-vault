@@ -114,6 +114,14 @@ class Publish(Case):
         self.assertFalse(self.publish("v0.1.0-beta.10"))
         self.assertEqual(self.latest(), "v0.1.0")
 
+    def test_a_beta_leaves_latest_to_a_full_version(self):
+        self.released("v0.1.0")
+        self.assertFalse(self.publish("v0.2.0-beta.1"))
+        self.assertEqual(self.latest(), "v0.1.0")
+        self.assertTrue(self.hub.by_tag("v0.2.0-beta.1")["prerelease"])
+        self.assertTrue(self.publish("v0.2.0"))
+        self.assertEqual((self.latest(), self.hub.by_tag("v0.2.0")["prerelease"]), ("v0.2.0", False))
+
     def test_many_tags(self):
         self.hub.tags = {**{f"v0.0.{n}": A for n in range(150)}, **self.hub.tags}
         self.assertEqual(version.previous(self.gh, "v0.1.0"), "v0.1.0-beta.9")
