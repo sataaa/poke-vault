@@ -43,7 +43,7 @@ At most once a day, GitHub Actions builds the app: a nightly run of `main` (skip
 
 The zip holds `PokeVault.exe`, `pv-firewall.exe`, `games.json`, `runtime.json`, `themes\`, `assets\`, `vc-runtime\` (the Microsoft Visual C++ runtime for Dolphin, 14.51 or newer, with its `manifest.sha256`; the build fails without it. The workflow's `vc-runtime` job takes the six files from a `windows-2025-vs2026` runner's Visual Studio, logs their version and SHA-256 and hands them to the build job through `PV_VC_REDIST_DIR`, as the build job keeps the pinned toolset on `windows-2022`) and `THIRD-PARTY-NOTICES.txt`: no game runtime, no BIOS and no game content.
 
-A pushed tag that starts with `v`, such as `v0.1.0-beta.1`, also publishes the zip and its SHA-256 as a release marked **Latest**, so the repository's front page links it. A name that is no version (`vX.Y.Z` or `vX.Y.Z-beta.N`), a tag at another commit and a version that is released already are refused before anything is built, and a version older than the Latest one is published without taking its place. Beside the versioned zip it carries the same zip as `PokeVault-windows-x64.zip`, so `https://github.com/sataaa/poke-vault/releases/latest/download/PokeVault-windows-x64.zip` always gives the newest version; the README and the home page link that. So does **Run workflow** with such a tag; a tag that does not exist yet is created on the commit that was built. **Run workflow** on another branch with the tag left empty only builds.
+A pushed tag that starts with `v`, such as `v0.1.0-beta.1`, also publishes the zip and its SHA-256 as a release marked **Latest**, so the repository's front page links it. A name that is no version (`vX.Y.Z` or `vX.Y.Z-beta.N`), a tag at another commit and a version that is released already are refused before anything is built, and a version older than the Latest one is published without taking its place. Betas are Latest only until the first full version (`vX.Y.Z`): from then on a beta is published as a pre-release. Beside the versioned zip it carries the same zip as `PokeVault-windows-x64.zip`, so `https://github.com/sataaa/poke-vault/releases/latest/download/PokeVault-windows-x64.zip` always gives the newest version; the README and the home page link that. So does **Run workflow** with such a tag; a tag that does not exist yet is created on the commit that was built. **Run workflow** on another branch with the tag left empty only builds.
 
 A run of `main` without a tag (the nightly one, or **Run workflow** on `main`) also:
 
@@ -67,7 +67,7 @@ The same commands run on any PC with Python 3 and g++: `bash tools/coverage/cove
 1. The nightly of the commit is there and its Build run is green.
 2. Start that nightly from an empty folder and play one game.
 3. Push the tag: `git tag v0.1.0-beta.4 COMMIT`, `git push origin v0.1.0-beta.4`.
-4. When the run is done, the release has four files, carries **Latest**, and the download on the home page gives it.
+4. When the run is done, the release has four files, carries **Latest** (a beta only while there is no full version), and the download on the home page gives it.
 
 **When something fails**
 
