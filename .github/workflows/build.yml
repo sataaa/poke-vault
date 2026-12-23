@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Optional version tag of a pre-release, such as v0.1.0-beta.1 (created on this commit if it does not exist). Left empty, a run of main replaces the nightly pre-release and a run of another branch only builds.'
+        description: 'Optional version to release, such as v0.1.0-beta.1. The tag is created on this commit if it does not exist; one at another commit, or released already, is refused. Left empty, a run of main replaces the nightly pre-release and a run of another branch only builds.'
         required: false
         type: string
 
@@ -33,11 +33,33 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.check.outputs.run }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # A version is refused here, before anything is built, when its name is no version, its tag is
+      # at another commit or it is released already. The release job checks the same again.
+      - name: Check the version tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$EVENT" in
+            workflow_dispatch) tag="$INPUT_TAG" ;;
+            push) if [[ "$REF_TYPE" == tag ]]; then tag="$REF_NAME"; else tag=""; fi ;;
+            *) tag="" ;;
+          esac
+          if [[ -n "$tag" ]]; then
+            python3 tools/release/version.py check "$tag" "$(git rev-parse HEAD)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       # A nightly run builds until main's newest commit is published: a night that failed or that
       # started late is made up for by the next one. When GitHub does not answer, the job fails.
@@ -99,7 +121,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       zip: ${{ steps.name.outputs.zip }}
-      tag: ${{ steps.name.outputs.tag }}
+      tag: ${{ needs.changed.outputs.tag }}
     defaults:
       run:
         shell: bash
@@ -116,23 +138,9 @@ jobs:
       - name: Name the download
         id: name
         env:
-          EVENT: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.changed.outputs.tag }}
         run: |
-          case "$EVENT" in
-            workflow_dispatch) tag="$INPUT_TAG" ;;
-            push) if [[ "$REF_TYPE" == tag ]]; then tag="$REF_NAME"; else tag=""; fi ;;
-            *) tag="" ;;
-          esac
-          if [[ -n "$tag" ]]; then
-            [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]] || { echo "::error::not a version tag: $tag"; exit 1; }
-            version="$tag"
-          else
-            version="$(git rev-parse --short=12 HEAD)"
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          version="${TAG:-$(git rev-parse --short=12 HEAD)}"
           echo "zip=PokeVault-$version-windows-x64.zip" >> "$GITHUB_OUTPUT"
 
       # The pinned downloads of tools/host-build/pins.env (OpenSiv3D SDK and template, font,
@@ -206,45 +214,39 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # A version tag becomes the repository's Latest release, "beta" and all. Beside the versioned
-  # zip it carries the same zip under a fixed name, so releases/latest/download/PokeVault-windows-x64.zip
-  # always gives the newest version.
+  # A version tag becomes the repository's Latest release, "beta" and all, unless a newer version is
+  # Latest already. Beside the versioned zip it carries the same zip under a fixed name, so
+  # releases/latest/download/PokeVault-windows-x64.zip always gives the newest version. One release
+  # at a time, from any branch or tag, so two of them never both take themselves for the newest.
   release:
     name: Release
     needs: [build, unit-tests]
     if: needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: version-release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Download the zip
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.build.outputs.zip }}
           path: dist
 
-      - name: Create the release
+      - name: Publish the version
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
           ZIP: dist/${{ needs.build.outputs.zip }}
-          SHA: ${{ github.sha }}
-        run: |
-          sha256sum "$ZIP" | sed 's|  dist/|  |' > "$ZIP.sha256"
-          cp "$ZIP" dist/PokeVault-windows-x64.zip
-          (cd dist && sha256sum PokeVault-windows-x64.zip > PokeVault-windows-x64.zip.sha256)
-          # The notes list the changes since the newest earlier version tag (never since `snapshot`;
-          # a pre-release such as v0.1.0-beta.1 sorts before v0.1.0); the first version gets plain
-          # generated notes.
-          prev=$(gh api "repos/$GH_REPO/tags" --paginate --jq '.[].name' | grep -E '^v[0-9]' | grep -vxF "$TAG" |
-            { cat; echo "$TAG"; } | sed 's/-/~/' | sort -V | sed 's/~/-/' | grep -xF -B1 "$TAG" | grep -vxF "$TAG" || true)
-          start=()
-          if [[ -n "$prev" ]]; then start=(--notes-start-tag "$prev"); fi
-          gh release create "$TAG" "$ZIP" "$ZIP.sha256" \
-            dist/PokeVault-windows-x64.zip dist/PokeVault-windows-x64.zip.sha256 \
-            --latest --target "$SHA" --title "Poke Vault $TAG" --generate-notes "${start[@]}"
+        run: python3 tools/release/version.py publish "$TAG" "$(git rev-parse HEAD)" "$ZIP"
 
   # The rolling `snapshot` pre-release: the nightly build of main, under a fixed name, so the
   # home page and the README can link it as the newest nightly build. It is never the Latest

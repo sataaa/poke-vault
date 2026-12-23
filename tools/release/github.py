@@ -80,6 +80,11 @@ class GitHub:
         data = self.request(method, path, None if body is None else json.dumps(body).encode())
         return json.loads(data) if data else None
 
+    def send_file(self, release, name, data):
+        """Puts a file on a release; the answer is its asset."""
+        url = release["upload_url"].split("{")[0] + "?name=" + quoted(name)
+        return json.loads(self.request("POST", url, data, "application/octet-stream"))
+
     def download(self, url):
         """What anyone gets from a public address."""
         return self.request("GET", url, signed=False)

@@ -5,6 +5,7 @@ nothing is published unless the Windows build and the Linux unit tests both pass
     python3 tools/workflow-test.py
 """
 import os
+import pathlib
 import re
 import subprocess
 import tempfile
@@ -134,6 +135,9 @@ class Publishing(unittest.TestCase):
         self.assertEqual({n: w for n, w in writes.items() if w},
                          {"release": ["contents"], "snapshot": ["contents"], "pages": ["id-token", "pages"]})
 
+    def test_one_version_at_a_time(self):
+        self.assertEqual(load()["release"]["concurrency"], {"group": "version-release", "cancel-in-progress": False})
+
     def test_actions_are_pinned(self):
         for name, job in load().items():
             for step in job["steps"]:
@@ -145,30 +149,42 @@ def script(job, step):
     return next(s for s in load()[job]["steps"] if s.get("id", s.get("name")) == step)["run"]
 
 
-class NewNight(unittest.TestCase):
-    """The first job's own step, with a stand-in for the script it asks."""
+class FirstJob(unittest.TestCase):
+    """The first job's own steps, with a stand-in for the scripts they ask."""
 
-    def answer(self, event, reply):
+    def answer(self, step, event, reply, **env):
+        """(exit code, the output, what the script was asked)"""
         with tempfile.TemporaryDirectory() as folder:
-            out = os.path.join(folder, "out")
+            out, asked = os.path.join(folder, "out"), os.path.join(folder, "asked")
             with open(os.path.join(folder, "python3"), "w", encoding="utf-8") as f:
-                f.write(f"#!/bin/sh\necho asked >> {folder}/asked\n{reply}\n")
+                f.write(f'#!/bin/sh\necho "$@" >> {asked}\n{reply}\n')
             os.chmod(f.name, 0o755)
-            env = {"PATH": folder + os.pathsep + os.environ["PATH"], "EVENT": event, "GITHUB_SHA": "a" * 40, "GITHUB_OUTPUT": out}
-            end = subprocess.run(["bash", "-e", "-c", script("changed", "check")], env=env).returncode
-            written = open(out, encoding="utf-8").read().strip() if os.path.exists(out) else ""
-            return end, written, os.path.exists(os.path.join(folder, "asked"))
+            env = {"PATH": folder + os.pathsep + os.environ["PATH"], "EVENT": event, "GITHUB_SHA": "a" * 40, "GITHUB_OUTPUT": out, **env}
+            end = subprocess.run(["bash", "-e", "-c", script("changed", step)], env=env, cwd=HERE).returncode
+            return end, *(pathlib.Path(f).read_text(encoding="utf-8").strip() if os.path.exists(f) else "" for f in (out, asked))
 
     def test_a_night_does_what_the_script_says(self):
-        self.assertEqual(self.answer("schedule", "echo true"), (0, "run=true", True))
-        self.assertEqual(self.answer("schedule", "echo false"), (0, "run=false", True))
+        asked = "tools/release/snapshot.py needed " + "a" * 40
+        self.assertEqual(self.answer("check", "schedule", "echo true"), (0, "run=true", asked))
+        self.assertEqual(self.answer("check", "schedule", "echo false"), (0, "run=false", asked))
+        self.assertEqual(self.answer("check", "schedule", "exit 1"), (1, "", asked))
 
-    def test_no_answer_fails(self):
-        self.assertEqual(self.answer("schedule", "exit 1"), (1, "", True))
-
-    def test_by_hand_and_for_a_tag_nothing_is_asked(self):
+    def test_by_hand_and_for_a_tag_every_run_builds(self):
         for event in ("workflow_dispatch", "push"):
-            self.assertEqual(self.answer(event, "exit 1"), (0, "run=true", False))
+            self.assertEqual(self.answer("check", event, "exit 1"), (0, "run=true", ""))
+
+    def test_a_version_is_checked_first(self):
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True, check=True).stdout.strip()
+        for event, env in (("push", dict(REF_TYPE="tag", REF_NAME="v1.0.0", INPUT_TAG="")),
+                           ("workflow_dispatch", dict(REF_TYPE="branch", REF_NAME="main", INPUT_TAG="v1.0.0"))):
+            asked = f"tools/release/version.py check v1.0.0 {head}"
+            self.assertEqual(self.answer("tag", event, "", **env), (0, "tag=v1.0.0", asked))
+            self.assertEqual(self.answer("tag", event, "exit 1", **env), (1, "", asked))
+
+    def test_no_version(self):
+        for event in ("schedule", "workflow_dispatch"):
+            env = dict(REF_TYPE="branch", REF_NAME="main", INPUT_TAG="")
+            self.assertEqual(self.answer("tag", event, "exit 1", **env), (0, "tag=", ""))
 
 
 if __name__ == "__main__":
