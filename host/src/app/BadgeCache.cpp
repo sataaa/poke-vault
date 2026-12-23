@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <thread>
+#include <utility>
 
 #include "../platform/Fs.hpp"
 #include "../platform/Http.hpp"

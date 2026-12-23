@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "../platform/Sha1.hpp"
 #include "Gen45Save.hpp"
