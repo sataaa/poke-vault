@@ -115,7 +115,8 @@ def guid_for(name: str) -> str:
 
 
 def plain_vcxproj(name: str, kind: str, sources, includes=(), refs=()) -> str:
-    """A console program or static library without Siv3D: /O2 /W3 /utf-8 /MP, C++20, static CRT."""
+    """A console program or static library without Siv3D: /O2 /W3 /utf-8 /MP, C++20, static CRT.
+    /bigobj: the unit tests are one file with more sections than an object file otherwise holds."""
     items = "\n".join(f'    <ClCompile Include="{s}" />' for s in sources)
     refs_xml = "\n".join(
         f'    <ProjectReference Include="{r}.vcxproj"><Project>{{{guid_for(r)}}}</Project></ProjectReference>'
@@ -155,7 +156,7 @@ def plain_vcxproj(name: str, kind: str, sources, includes=(), refs=()) -> str:
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <DebugInformationFormat>None</DebugInformationFormat>
       <SDLCheck>false</SDLCheck>
-      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>{inc};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
