@@ -132,46 +132,32 @@ void HostApp::move_saves_to(const std::filesystem::path& target) {
         m_cfg = c;
         return true;
     };
-    if (!m_library->move_saves(target, store, &mv, &err)) {
-        PV_LOG("saves not moved to %s: %s", platform::path_utf8(target).c_str(), err.c_str());
-        if (mv.busy) {
-            settings_message(tr(Str::SavesFolderBusy), false);
-            return;
-        }
-        if (!mv.undone()) {
-            // The player's own files under another name first; the notice has room for a few.
-            Array<String> rows;
-            for (const auto& r : mv.still_renamed)
-                rows << tr(Str::SavesMoveStillRenamed).replaced(U"{0}", u8(r.file.filename())).replaced(U"{1}", u8(r.was.filename()));
-            for (const auto& p : mv.copies_left) rows << fill_first(tr(Str::SavesMoveCopyLeft), u8(p.filename()));
-            if (rows.size() > 3) {
-                const size_t more = rows.size() - 2;
-                rows.resize(2);
-                rows << fill_first(tr(Str::SavesMoveAndMore), Format(more));
-            }
-            open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
-                        fill_first(fill_first(fill_first(tr(Str::SavesMoveNotUndone), u8(from)), u8(target)), rows.join(U"\n", U"", U"")));
-            return;
-        }
-        open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
-                    fill_first(fill_first(tr(Str::SavesMoveFailedBody), u8(from)), u8(err)));
-        return;
-    }
-    if (mv.same_folder) {
-        settings_message(tr(Str::SavesSameFolder), true);
-        return;
-    }
+    const bool ok = m_library->move_saves(target, store, &mv, &err);
+    if (!ok) PV_LOG("saves not moved to %s: %s", platform::path_utf8(target).c_str(), err.c_str());
     for (const auto& p : mv.left_behind) PV_LOG("old save left behind (could not delete): %s", platform::path_utf8(p).c_str());
+    const app::savespage::MoveReport told = app::savespage::move_report(ok, mv);
+    using Said = app::savespage::MoveSaid;
+    if (told.said == Said::Busy) return settings_message(tr(Str::SavesFolderBusy), false);
+    if (told.said == Said::SameFolder) return settings_message(tr(Str::SavesSameFolder), true);
+    if (told.said == Said::NotMoved)
+        return open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
+                           fill_first(fill_first(tr(Str::SavesMoveFailedBody), u8(from)), u8(err)));
+    Array<String> rows;
+    for (const auto& r : told.rows)
+        rows << (told.said == Said::Moved ? u8(r.file)
+                 : r.was.empty()          ? fill_first(tr(Str::SavesMoveCopyLeft), u8(r.file))
+                                          : tr(Str::SavesMoveStillRenamed).replaced(U"{0}", u8(r.file)).replaced(U"{1}", u8(r.was)));
+    if (told.more > 0) rows << fill_first(tr(Str::SavesMoveAndMore), Format(told.more));
+    const String list = rows.join(U"\n", U"", U"");
+    if (told.said == Said::NotUndone)
+        return open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
+                           fill_first(fill_first(fill_first(tr(Str::SavesMoveNotUndone), u8(from)), u8(target)), list));
     const String where = u8(m_library->saves_folder());
     String body = mv.moved > 0 ? fill_first(fill_first(tr(Str::SavesMovedBody), Format(mv.moved)), where)
                                : fill_first(tr(Str::SavesMovedNone), where);
-    if (!mv.left_behind.empty())
-        body += U"\n\n" + fill_first(fill_first(tr(Str::SavesMoveOldLeft), Format(mv.left_behind.size())), u8(from));
-    if (!mv.backups.empty()) { // last: the list may be long
-        String names;
-        for (const auto& b : mv.backups) names += (names.isEmpty() ? U"" : U"\n") + u8(b.filename());
-        body += U"\n\n" + fill_first(tr(Str::SavesMovedBackups), names);
-    }
+    if (told.old_left > 0)
+        body += U"\n\n" + fill_first(fill_first(tr(Str::SavesMoveOldLeft), Format(told.old_left)), u8(from));
+    if (!rows.isEmpty()) body += U"\n\n" + fill_first(tr(Str::SavesMovedBackups), list); // last: it may be long
     open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMovedTitle), body);
 }
 

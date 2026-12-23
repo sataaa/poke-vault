@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Catalogue.hpp"
+#include "SaveLibrary.hpp"
 
 namespace pv::app::savespage {
 
@@ -54,5 +55,26 @@ std::string fold_ascii(const std::string& utf8);
 // (ASCII letters and digits, case ignored); `from` itself counts when `again` is false (or `from` is not
 // in the list), so a longer prefix stays on the game while it still matches. `names[i]` is game i's name. -1: none.
 int jump_to(const List& l, const std::vector<std::string>& names, const std::string& prefix, int from, bool again);
+
+// What a move of the saves folder says when it is over, whatever the words.
+enum class MoveSaid {
+    Busy,       // refused: a game is on
+    SameFolder, // nothing to do
+    NotMoved,   // all as it was
+    NotUndone,  // the saves are where they were, but files stayed in the new folder: `rows`
+    Moved,      // with the files renamed for it in `rows`, and `old_left` originals that stayed
+};
+struct MoveReport {
+    MoveSaid said = MoveSaid::NotMoved;
+    struct Row {
+        std::string file, was; // file names; `was` empty: a copy of a save
+    };
+    std::vector<Row> rows;
+    int more = 0;     // rows left out
+    int old_left = 0;
+};
+// `ok`: what SaveLibrary::move_saves returned. A notice has room for `most` rows of what could not be
+// undone (the last one then says how many more); the files renamed for a move are all listed.
+MoveReport move_report(bool ok, const SavesMove& move, int most = 3);
 
 } // namespace pv::app::savespage

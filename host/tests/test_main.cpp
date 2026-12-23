@@ -6192,6 +6192,7 @@ int main(int argc, char** argv) {
         {"settings_keys", settings_saves_tests::test_settings_keys},
         {"settings_fit_1280x720", settings_saves_tests::test_settings_fit},
         {"saves_chips_and_headers", settings_saves_tests::test_saves_chips_and_headers},
+        {"saves_move_report", settings_saves_tests::test_saves_move_report},
         {"saves_type_to_jump", settings_saves_tests::test_saves_type_to_jump},
         {"save_summaries_backup_delete_move", save_summaries_tests::test_backup_delete_and_move},
         {"save_summaries_stores_from_other_threads", save_summaries_tests::test_stores_from_other_threads},

@@ -228,4 +228,34 @@ inline void test_saves_type_to_jump() {
     CHECK(sp::fold_ascii("Pok\xC3") == "Pok"); // a cut sequence ends the name
 }
 
+// What the page says after a move of the saves folder, for every way it can end.
+inline void test_saves_move_report() {
+    using Said = sp::MoveSaid;
+    app::SavesMove m;
+    CHECK(sp::move_report(false, m).said == Said::NotMoved && sp::move_report(false, m).rows.empty());
+    m.busy = true;
+    CHECK(sp::move_report(false, m).said == Said::Busy);
+    m = {};
+    m.same_folder = true;
+    CHECK(sp::move_report(true, m).said == Said::SameFolder);
+    // Moved: every renamed file is named, and the originals that stayed are counted.
+    m = {};
+    m.moved = 5;
+    for (int i = 0; i < 5; i++) m.backups.push_back(fs::path("new") / ("a" + std::to_string(i) + ".sav"));
+    m.left_behind = {fs::path("old") / "pokered.sav"};
+    sp::MoveReport r = sp::move_report(true, m);
+    CHECK(r.said == Said::Moved && r.rows.size() == 5 && r.more == 0 && r.old_left == 1);
+    CHECK(r.rows[4].file == "a4.sav" && r.rows[4].was.empty());
+    // Not undone: renamed files before copies, three rows at most with the count of the rest in the last one's place.
+    m = {};
+    m.copies_left = {fs::path("new") / "pokeblue.sav", fs::path("new") / "pokegold.sav"};
+    m.still_renamed.push_back({fs::path("new") / "pokered.backup-1.sav", fs::path("new") / "pokered.sav"});
+    r = sp::move_report(false, m);
+    CHECK(r.said == Said::NotUndone && r.rows.size() == 3 && r.more == 0);
+    CHECK(r.rows[0].file == "pokered.backup-1.sav" && r.rows[0].was == "pokered.sav" && r.rows[1].was.empty());
+    m.copies_left.push_back(fs::path("new") / "pokemon.sav");
+    r = sp::move_report(false, m);
+    CHECK(r.rows.size() == 2 && r.more == 2 && r.rows[1].file == "pokeblue.sav");
+}
+
 } // namespace settings_saves_tests
