@@ -2,7 +2,8 @@
 """The rolling `snapshot` nightly pre-release.
 
     snapshot.py needed COMMIT          prints true when a nightly run has to build COMMIT, else false
-    snapshot.py publish COMMIT ZIP     replaces the published nightly with ZIP, built from COMMIT
+    snapshot.py publish COMMIT ZIP     replaces the published nightly with ZIP, built from COMMIT as
+                                       the build.json beside it says
 
 The new zip and its .sha256 go up beside the public ones (as NAME.next) and are read back. Then the
 old two are renamed to NAME.previous and the new two take their names. GitHub has no way to swap
@@ -18,13 +19,12 @@ nightly counts as not published and the next night builds again.
 Environment: GITHUB_REPOSITORY, GH_TOKEN.
 """
 import datetime
-import hashlib
-import pathlib
 import re
 import sys
 import time
 
 from github import ApiError, GitHub
+from package import built, sha256
 
 TAG = "snapshot"
 ZIP = "PokeVault-snapshot-windows-x64.zip"
@@ -36,10 +36,6 @@ Download {zip}, check it against {zip}.sha256 if you like, unpack it into a fold
 
 <!-- published: commit {commit}, zip {hash} -->"""
 MARK = re.compile(r"\n*<!-- published: commit ([0-9a-f]{40}), zip ([0-9a-f]{64}) -->\s*$")
-
-
-def sha256(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 def sum_file(zip_hash, name=ZIP):
@@ -151,7 +147,7 @@ def replace(gh, release, commit, files, date):
 
 def publish(gh, commit, zip_path, date, tries=3):
     """False when a newer commit's nightly is published already (an old run started again)."""
-    data = pathlib.Path(zip_path).read_bytes()
+    data = built(zip_path, commit)
     files = {ZIP: data, SUM: sum_file(sha256(data))}
     if gh.find(f"/releases/tags/{TAG}") is None:
         move_tag(gh, commit)

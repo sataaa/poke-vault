@@ -3,6 +3,7 @@
 
     python3 tools/release/version-test.py
 """
+import json
 import pathlib
 import tempfile
 import unittest
@@ -46,6 +47,7 @@ class Case(unittest.TestCase):
         self.hub.latest = self.hub.add_release(tag, {version.FIXED: tag.encode()})["id"]
 
     def publish(self, tag, commit=B):
+        self.zip.with_name("build.json").write_text(json.dumps({"commit": commit, "zip": {"size": 7, "sha256": version.sha256(b"the zip")}}))
         return version.publish(self.gh, tag, commit, self.zip)
 
     def latest(self):

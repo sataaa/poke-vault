@@ -3,6 +3,7 @@
 
     python3 tools/release/snapshot-test.py
 """
+import json
 import pathlib
 import tempfile
 import unittest
@@ -36,6 +37,7 @@ class Case(unittest.TestCase):
         return self.hub.add_release("snapshot", files, body=body, prerelease=True)
 
     def publish(self, commit=B):
+        self.zip.with_name("build.json").write_text(json.dumps({"commit": commit, "zip": {"size": len(NEW), "sha256": snapshot.sha256(NEW)}}))
         return snapshot.publish(self.gh, commit, self.zip, "2026-01-02")
 
 
@@ -115,6 +117,17 @@ class Publish(Case):
         self.release(pair(OLD), B)
         self.assertTrue(self.publish())
         self.check_new()
+
+    def test_only_the_zip_that_was_built_from_this_commit(self):
+        self.release(pair(OLD), A)
+        self.publish()
+        self.hub.calls.clear()
+        with self.assertRaisesRegex(SystemExit, "was built from"):
+            snapshot.publish(self.gh, A, self.zip, "2026-01-03")
+        self.zip.write_bytes(NEW + b"!")
+        with self.assertRaisesRegex(SystemExit, "not the one that was built"):
+            snapshot.publish(self.gh, B, self.zip, "2026-01-03")
+        self.assertEqual(self.hub.calls, [])
 
     def test_an_old_run_replaces_nothing(self):
         self.release(pair(OLD), A)

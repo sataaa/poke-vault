@@ -69,30 +69,7 @@ cd "$PROJ"
 
 # The app folder.
 install_app "$APP"
-EXPECTED="assets/fonts/KosugiMaru-Regular.ttf
-assets/fonts/LICENSE-KosugiMaru.txt
-assets/sounds/chime.ogg
-assets/sounds/error.ogg
-assets/sounds/LICENSE-KenneyInterfaceSounds.txt
-assets/sounds/power-off.ogg
-assets/sounds/power-on.ogg
-assets/sounds/prompt.ogg
-assets/sounds/seat.ogg
-assets/sounds/tick.ogg
-games.json
-PokeVault.exe
-pv-firewall.exe
-runtime.json
-themes/pokeball/theme.json
-themes/ultraball/theme.json
-THIRD-PARTY-NOTICES.txt
-vc-runtime/manifest.sha256
-vc-runtime/msvcp140.dll
-vc-runtime/msvcp140_1.dll
-vc-runtime/msvcp140_2.dll
-vc-runtime/msvcp140_atomic_wait.dll
-vc-runtime/vcruntime140.dll
-vc-runtime/vcruntime140_1.dll"
+EXPECTED="$(tr -d '\r' < "$HERE/app-files.txt")"
 GOT="$(cd "$APP" && find . -type f | sed 's|^\./||' | LC_ALL=C sort -f)"
 if [[ "$GOT" != "$(LC_ALL=C sort -f <<< "$EXPECTED")" ]]; then
     echo "the app folder holds other files than the app's own:" >&2

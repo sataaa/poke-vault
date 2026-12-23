@@ -2,7 +2,8 @@
 """A version release: vX.Y.Z or a pre-release such as vX.Y.Z-beta.N.
 
     version.py check TAG COMMIT                fails unless TAG can be released from COMMIT
-    version.py publish TAG COMMIT ZIP          checks again, then publishes ZIP as TAG's release
+    version.py publish TAG COMMIT ZIP          checks again, then publishes ZIP as TAG's release;
+                                               the build.json beside it must name COMMIT
 
 A release holds the zip and its .sha256 under the versioned name and under the fixed name of
 releases/latest/download/. It is made as a draft, so a failure on the way leaves nothing public.
@@ -11,13 +12,12 @@ is never changed and a tag is never moved.
 
 Environment: GITHUB_REPOSITORY, GH_TOKEN.
 """
-import hashlib
-import pathlib
 import re
 import sys
 import time
 
 from github import ApiError, GitHub, quoted
+from package import built, sha256
 
 FIXED = "PokeVault-windows-x64.zip"
 NUMBER = r"(?:0|[1-9][0-9]*)"
@@ -81,8 +81,8 @@ def becomes_latest(gh, tag):
 
 def publish(gh, tag, commit, zip_path):
     check(gh, tag, commit)
-    data = pathlib.Path(zip_path).read_bytes()
-    zip_hash = hashlib.sha256(data).hexdigest()
+    data = built(zip_path, commit)
+    zip_hash = sha256(data)
     files = {}
     for name in (f"PokeVault-{tag}-windows-x64.zip", FIXED):
         files[name] = data
@@ -95,7 +95,7 @@ def publish(gh, tag, commit, zip_path):
     try:
         for name, content in files.items():
             asset = gh.send_file(draft, name, content)
-            if asset["state"] != "uploaded" or asset.get("digest") != f"sha256:{hashlib.sha256(content).hexdigest()}":
+            if asset["state"] != "uploaded" or asset.get("digest") != f"sha256:{sha256(content)}":
                 raise ApiError(f"{name} did not arrive whole")
         check(gh, tag, commit)  # nothing may have changed meanwhile
         latest = becomes_latest(gh, tag)
