@@ -62,6 +62,21 @@ The same commands run on any PC with Python 3 and g++: `bash tools/coverage/cove
 
 None of this is needed to play.
 
+### The unit tests on Linux
+
+They need no Windows: `bash tools/coverage/coverage.sh OUT_DIR` builds and runs them with the g++ of the PC. GCC 11.4 (Ubuntu 22.04) and GCC 15.2 (Ubuntu 26.04, the compiler of GitHub's `ubuntu-latest`) are the ends of the range that is tried; the flags are `-std=c++20 -O0 -g --coverage`. Before a change goes to `main`:
+
+```bash
+python3 tools/host-build/sources.py          # every source is in the list of what is built where
+bash tools/coverage/runner-check.sh OUT_DIR  # the tests and the report with the runner's compiler
+```
+
+The second one runs `coverage.sh` in an Ubuntu 26.04 container (podman, or docker with `ENGINE=docker`), as an ordinary user and with the repository read-only. The first run downloads the image. `UBUNTU=22.04` tries the older end.
+
+Almost every test runs on both systems, here and in the Windows build. The link cable's sockets and a folder that refuses changes are tried on Linux only, the small web services on `127.0.0.1` and the reading of the firewall's rules on Windows only. The tests with real saves, ROMs and game runtimes run only where `build.sh` is given their folders (see [`tools/host-build/README.md`](../tools/host-build/README.md)); the window checks below are separate and never part of a build.
+
+A newer standard library brings in fewer headers by itself, so a file that built for years can stop building on the runner. Each file includes the standard header of everything it uses (`<utility>` for `std::exchange`, `<cstring>` for `strlen`) and does not count on another header to do it.
+
 ### Options of PokeVault.exe
 
 ```bat
