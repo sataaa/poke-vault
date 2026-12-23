@@ -199,6 +199,11 @@ enum class Str : int {
     SavesSameFolder,
     SavesMoveFailedTitle,
     SavesMoveFailedBody,
+    SavesMoveNotUndone,
+    SavesMoveStillRenamed,
+    SavesMoveCopyLeft,
+    SavesMoveAndMore,
+    SavesMoveOldLeft,
     KeyCode,
     // Saves tab
     SvCartsHeading,

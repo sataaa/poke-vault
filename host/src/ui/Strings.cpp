@@ -209,6 +209,11 @@ constexpr const char32_t* kEnglish[] = {
     U"Your saves are already in that folder.",
     U"Your saves were not moved",
     U"Your saves are still in {}. The details: {}",
+    U"Your saves are all still in {}.\nNot everything in {} could be put back as it was:\n{}",
+    U"{1} is now named {0}",
+    U"{} is a copy of your save",
+    U"and {} more, listed in the log",
+    U"{} old file(s) could not be deleted from {}. You don't need them there anymore.",
     U"Key {}",
     // Saves tab
     U"Games",

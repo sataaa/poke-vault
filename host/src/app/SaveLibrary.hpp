@@ -81,6 +81,14 @@ struct SavesMove {
     int moved_backups = 0;             // backup files now under the new folder's backups/
     std::vector<fs::path> backups;     // files that were already there, renamed so nothing is lost
     std::vector<fs::path> left_behind; // originals that were copied but could not be deleted
+    // A move that failed and could not put the new folder back as it was. The saves are all in the old
+    // folder; both lists empty: everything is back.
+    struct Renamed {
+        fs::path file, was; // where the file that was there is now, and its own name
+    };
+    std::vector<Renamed> still_renamed;
+    std::vector<fs::path> copies_left; // copies of the saves that could not be removed
+    bool undone() const { return still_renamed.empty() && copies_left.empty(); }
 };
 
 // One save of a running session and where its working copy is.
@@ -288,7 +296,7 @@ public:
     // <name>.backup-<time>.sav, so nothing is overwritten. `store_choice` runs
     // once the files are in place (it records the new folder in config.json);
     // if it fails, or any step before it does, everything is put back as it
-    // was. Refused while any save is locked.
+    // was, and what could not be is in `out`. Refused while any save is locked.
     bool move_saves(const fs::path& new_dir, const std::function<bool()>& store_choice, SavesMove* out,
                     std::string* err);
     fs::path saves_folder() const;

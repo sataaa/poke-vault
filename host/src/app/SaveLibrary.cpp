@@ -598,13 +598,27 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
         ec.clear();
         old_backup_dirs.push_back(old_backups);
     }
-    // Puts the new folder back as it was found: placed copies removed, backups renamed back.
+    // Puts the new folder back as it was found: placed copies removed, backups renamed back. What
+    // cannot be is told, never forced.
     auto undo = [&]() {
-        std::error_code e;
+        auto remove_copy = [&](const fs::path& p) {
+            std::error_code e;
+            fs::remove(p, e);
+            if (!e) return true;
+            PV_LOG("move not undone: %s stays (%s)", path_utf8(p).c_str(), e.message().c_str());
+            out->copies_left.push_back(p);
+            return false;
+        };
         for (Item& it : items) {
-            if (it.placed) fs::remove(it.dst, e);
-            fs::remove(it.staged, e);
-            if (!it.backup.empty()) fs::rename(it.backup, it.dst, e);
+            const bool free = !it.placed || remove_copy(it.dst);
+            remove_copy(it.staged);
+            if (it.backup.empty()) continue;
+            std::error_code e;
+            if (free) fs::rename(it.backup, it.dst, e);
+            if (free && !e) continue;
+            PV_LOG("move not undone: %s stays renamed as %s (%s)", path_utf8(it.dst).c_str(), path_utf8(it.backup).c_str(),
+                   free ? e.message().c_str() : "its name is still taken");
+            out->still_renamed.push_back({it.backup, it.dst});
         }
     };
 
