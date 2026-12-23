@@ -2300,6 +2300,94 @@ static void test_old_data_folder() {
     CHECK(platform::read_bytes(next) == gold && platform::read_bytes(app::rtc_companion(next)).size() == 8);
 }
 
+// Holds a folder's files as they are: on Windows open, so they can be neither renamed nor deleted;
+// elsewhere the folder itself is read-only.
+struct HeldFolder {
+    fs::path dir;
+    std::vector<std::ifstream> open;
+    explicit HeldFolder(const fs::path& d) : dir(d) {
+#ifdef _WIN32
+        for (const auto& e : fs::directory_iterator(dir))
+            if (e.is_regular_file()) open.emplace_back(e.path(), std::ios::binary);
+#else
+        fs::permissions(dir, fs::perms::owner_read | fs::perms::owner_exec);
+#endif
+    }
+    ~HeldFolder() {
+#ifndef _WIN32
+        std::error_code ec;
+        fs::permissions(dir, fs::perms::owner_all, ec);
+#endif
+    }
+};
+
+// The move fails at its last step and the new folder cannot be put back: what stays there is told,
+// nothing is lost on either side, and the saves stay in use where they were.
+static void test_move_saves_undo_incomplete() {
+    app::DataPaths paths{fresh_dir("data-move-undo")};
+    std::string err;
+    const fs::path to = fresh_dir("moved-saves-undo").lexically_normal();
+    write_file(to / "pokered.sav", "OTHER-RED");
+    app::SavesMove mv;
+    {
+        app::SaveLibrary lib(paths);
+        lib.load(&err);
+        lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+        write_file(lib.canonical_path("pokered"), "RED");
+        write_file(lib.canonical_path("pokeblue"), "BLUE");
+        // Undone in full: nothing to tell.
+        CHECK(!lib.move_saves(to, [] { return false; }, &mv, &err));
+        CHECK(mv.undone());
+        std::unique_ptr<HeldFolder> held;
+        CHECK(!lib.move_saves(to, [&] { held = std::make_unique<HeldFolder>(to); return false; }, &mv, &err));
+        held.reset();
+        CHECK(!err.empty());
+        CHECK(!mv.undone());
+        CHECK(mv.still_renamed.size() == 1);
+        if (mv.still_renamed.size() == 1) {
+            CHECK(mv.still_renamed[0].was == to / "pokered.sav");
+            CHECK(platform::read_text(mv.still_renamed[0].file) == "OTHER-RED");
+        }
+        CHECK(mv.copies_left.size() == 2);
+        for (const fs::path& f : mv.copies_left) CHECK(fs::exists(f));
+        CHECK(mv.moved == 0 && mv.backups.empty() && mv.left_behind.empty());
+        CHECK(lib.saves_folder() == paths.saves());
+    }
+    // Opened again: the saves are where they were, whole.
+    app::SaveLibrary lib(paths);
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    CHECK(platform::read_text(lib.canonical_path("pokered")) == "RED");
+    CHECK(platform::read_text(lib.canonical_path("pokeblue")) == "BLUE");
+    // The next try works, and keeps every file of the new folder under a name of its own.
+    CHECK(lib.move_saves(to, nullptr, &mv, &err));
+    CHECK(mv.undone() && mv.moved == 2);
+    CHECK(platform::read_text(to / "pokered.sav") == "RED" && platform::read_text(to / "pokeblue.sav") == "BLUE");
+    int others = 0;
+    for (const auto& e : fs::directory_iterator(to)) others += platform::read_text(e.path()) == "OTHER-RED";
+    CHECK(others == 1);
+}
+
+// Moved, but the originals cannot be deleted: told, and the new folder is the one in use.
+static void test_move_saves_originals_stay() {
+    app::DataPaths paths{fresh_dir("data-move-originals")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered")});
+    write_file(lib.canonical_path("pokered"), "RED");
+    const fs::path from = lib.saves_folder(), to = fresh_dir("moved-saves-originals").lexically_normal();
+    app::SavesMove mv;
+    {
+        std::unique_ptr<HeldFolder> held;
+        CHECK(lib.move_saves(to, [&] { held = std::make_unique<HeldFolder>(from); return true; }, &mv, &err));
+    }
+    CHECK(mv.moved == 1 && mv.undone());
+    CHECK(mv.left_behind == (std::vector<fs::path>{from / "pokered.sav"}));
+    CHECK(platform::read_text(from / "pokered.sav") == "RED" && platform::read_text(to / "pokered.sav") == "RED");
+    CHECK(lib.saves_folder() == to);
+}
+
 static void test_move_saves_carries_backups() {
     app::DataPaths paths{fresh_dir("lib-move-backups")};
     app::SaveLibrary lib(paths);
@@ -6167,6 +6255,8 @@ int main(int argc, char** argv) {
         {"delete_save", test_delete_save},
         {"old_library_json", test_old_library_json},
         {"old_data_folder", test_old_data_folder},
+        {"move_saves_undo_incomplete", test_move_saves_undo_incomplete},
+        {"move_saves_originals_stay", test_move_saves_originals_stay},
         {"move_saves_carries_backups", test_move_saves_carries_backups},
         {"atomic_write", test_atomic_write},
         {"config", test_config},

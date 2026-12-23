@@ -138,6 +138,21 @@ void HostApp::move_saves_to(const std::filesystem::path& target) {
             settings_message(tr(Str::SavesFolderBusy), false);
             return;
         }
+        if (!mv.undone()) {
+            // The player's own files under another name first; the notice has room for a few.
+            Array<String> rows;
+            for (const auto& r : mv.still_renamed)
+                rows << tr(Str::SavesMoveStillRenamed).replaced(U"{0}", u8(r.file.filename())).replaced(U"{1}", u8(r.was.filename()));
+            for (const auto& p : mv.copies_left) rows << fill_first(tr(Str::SavesMoveCopyLeft), u8(p.filename()));
+            if (rows.size() > 3) {
+                const size_t more = rows.size() - 2;
+                rows.resize(2);
+                rows << fill_first(tr(Str::SavesMoveAndMore), Format(more));
+            }
+            open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
+                        fill_first(fill_first(fill_first(tr(Str::SavesMoveNotUndone), u8(from)), u8(target)), rows.join(U"\n", U"", U"")));
+            return;
+        }
         open_notice(tr(Str::SavesMovedKicker), tr(Str::SavesMoveFailedTitle),
                     fill_first(fill_first(tr(Str::SavesMoveFailedBody), u8(from)), u8(err)));
         return;
@@ -150,7 +165,9 @@ void HostApp::move_saves_to(const std::filesystem::path& target) {
     const String where = u8(m_library->saves_folder());
     String body = mv.moved > 0 ? fill_first(fill_first(tr(Str::SavesMovedBody), Format(mv.moved)), where)
                                : fill_first(tr(Str::SavesMovedNone), where);
-    if (!mv.backups.empty()) {
+    if (!mv.left_behind.empty())
+        body += U"\n\n" + fill_first(fill_first(tr(Str::SavesMoveOldLeft), Format(mv.left_behind.size())), u8(from));
+    if (!mv.backups.empty()) { // last: the list may be long
         String names;
         for (const auto& b : mv.backups) names += (names.isEmpty() ? U"" : U"\n") + u8(b.filename());
         body += U"\n\n" + fill_first(tr(Str::SavesMovedBackups), names);
