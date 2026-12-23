@@ -1,0 +1,155 @@
+# Every source and what it is part of, one a line. A new .cpp gets a line here, or no build starts.
+#
+#   portable        the app's logic, built with the app, the tools and the tests, on Windows and Linux
+#   windows         the same, for the sources that need Windows
+#   ui              the app alone (OpenSiv3D)
+#   tests           the unit tests, on Windows and Linux
+#   helper          pv-firewall.exe
+#   link-check      the checks with real games
+#   firewall-check  the by-hand firewall check
+#   own-build       built by a script of its own
+#   vendored-c      the LZMA SDK's 7z decoder: compiled as C, left out of the coverage
+
+helper host/helper/FirewallHelper.cpp
+
+ui host/src/Main.cpp
+
+portable host/src/app/AchievementProgress.cpp
+portable host/src/app/Achievements.cpp
+portable host/src/app/BadgeCache.cpp
+portable host/src/app/BadgeCase.cpp
+portable host/src/app/CableRelay.cpp
+portable host/src/app/Catalogue.cpp
+portable host/src/app/Collection.cpp
+portable host/src/app/Config.cpp
+portable host/src/app/ControlLabels.cpp
+portable host/src/app/DexPictures.cpp
+windows host/src/app/DistributionCart.cpp
+portable host/src/app/DolphinSession.cpp
+portable host/src/app/DsGiftServer.cpp
+portable host/src/app/EventBox.cpp
+portable host/src/app/EventGifts.cpp
+portable host/src/app/FirewallSetup.cpp
+portable host/src/app/GameCopies.cpp
+portable host/src/app/Gen1Save.cpp
+portable host/src/app/Gen2Save.cpp
+portable host/src/app/Gen3Link.cpp
+portable host/src/app/Gen3Save.cpp
+portable host/src/app/Gen45Save.cpp
+portable host/src/app/GiftWheel.cpp
+portable host/src/app/HostNav.cpp
+portable host/src/app/InputMap.cpp
+portable host/src/app/Json.cpp
+portable host/src/app/LaunchPlan.cpp
+portable host/src/app/LinkRules.cpp
+portable host/src/app/N64Stage.cpp
+portable host/src/app/NitroFs.cpp
+portable host/src/app/Onboarding.cpp
+portable host/src/app/PadFeed.cpp
+portable host/src/app/PageLayout.cpp
+portable host/src/app/PanelKeys.cpp
+portable host/src/app/Paths.cpp
+portable host/src/app/Placeholder.cpp
+portable host/src/app/PlayCharms.cpp
+portable host/src/app/PlayedLine.cpp
+portable host/src/app/Pokedex.cpp
+portable host/src/app/PokemonRules.cpp
+portable host/src/app/RetroArchConfig.cpp
+portable host/src/app/RomScan.cpp
+portable host/src/app/RuntimeInstall.cpp
+portable host/src/app/RuntimePins.cpp
+portable host/src/app/SaveFormats.cpp
+portable host/src/app/SaveLibrary.cpp
+portable host/src/app/SaveSummaries.cpp
+portable host/src/app/SavesPage.cpp
+windows host/src/app/Session.cpp
+portable host/src/app/SessionPolicy.cpp
+portable host/src/app/SessionSaves.cpp
+portable host/src/app/SettingsPages.cpp
+portable host/src/app/ShelfLayout.cpp
+portable host/src/app/ShelfMarks.cpp
+portable host/src/app/Stage.cpp
+portable host/src/app/ThemeFiles.cpp
+portable host/src/app/ToastLayout.cpp
+portable host/src/app/ToastQueue.cpp
+portable host/src/app/TrainerCard.cpp
+portable host/src/app/TransferPak.cpp
+portable host/src/app/UnlockDates.cpp
+portable host/src/app/UnlockMoments.cpp
+portable host/src/app/WindowFrame.cpp
+
+windows host/src/platform/DolphinProcess.cpp
+portable host/src/platform/DolphinTool.cpp
+portable host/src/platform/Dpapi.cpp
+windows host/src/platform/DsGiftHost.cpp
+portable host/src/platform/Firewall.cpp
+portable host/src/platform/Fs.cpp
+windows host/src/platform/HostWindow.cpp
+portable host/src/platform/Http.cpp
+portable host/src/platform/Inflate.cpp
+portable host/src/platform/LinkRelay.cpp
+portable host/src/platform/Log.cpp
+windows host/src/platform/PadFeeder.cpp
+windows host/src/platform/ProcessMemory.cpp
+portable host/src/platform/RetroArchCommands.cpp
+windows host/src/platform/RetroArchProcess.cpp
+portable host/src/platform/Sha1.cpp
+portable host/src/platform/Sha256.cpp
+portable host/src/platform/Unpack.cpp
+windows host/src/platform/Win32Util.cpp
+portable host/src/platform/Zip.cpp
+
+ui host/src/ui/HostAchievements.cpp
+ui host/src/ui/HostApp.cpp
+ui host/src/ui/HostBadgeCase.cpp
+ui host/src/ui/HostCharms.cpp
+ui host/src/ui/HostControls.cpp
+ui host/src/ui/HostCopies.cpp
+ui host/src/ui/HostDex.cpp
+ui host/src/ui/HostFirewall.cpp
+ui host/src/ui/HostFrame.cpp
+ui host/src/ui/HostGen3Link.cpp
+ui host/src/ui/HostGifts.cpp
+ui host/src/ui/HostOnboarding.cpp
+ui host/src/ui/HostPadNav.cpp
+ui host/src/ui/HostRelink.cpp
+ui host/src/ui/HostRoms.cpp
+ui host/src/ui/HostRuntime.cpp
+ui host/src/ui/HostSaves.cpp
+ui host/src/ui/HostSettings.cpp
+ui host/src/ui/HostStadium.cpp
+ui host/src/ui/HostStage.cpp
+ui host/src/ui/HostTrainerCard.cpp
+ui host/src/ui/HostTransferPak.cpp
+ui host/src/ui/Strings.cpp
+ui host/src/ui/Theme.cpp
+ui host/src/ui/Widgets.cpp
+
+tests host/tests/test_main.cpp
+
+vendored-c third_party/lzma-sdk/C/7zArcIn.c
+vendored-c third_party/lzma-sdk/C/7zBuf.c
+vendored-c third_party/lzma-sdk/C/7zCrc.c
+vendored-c third_party/lzma-sdk/C/7zCrcOpt.c
+vendored-c third_party/lzma-sdk/C/7zDec.c
+vendored-c third_party/lzma-sdk/C/7zStream.c
+vendored-c third_party/lzma-sdk/C/Bcj2.c
+vendored-c third_party/lzma-sdk/C/Bra.c
+vendored-c third_party/lzma-sdk/C/Bra86.c
+vendored-c third_party/lzma-sdk/C/CpuArch.c
+vendored-c third_party/lzma-sdk/C/Delta.c
+vendored-c third_party/lzma-sdk/C/Lzma2Dec.c
+vendored-c third_party/lzma-sdk/C/LzmaDec.c
+
+firewall-check tools/firewall-check/firewall_check.cpp
+
+link-check tools/link-check/RuntimeJourney.cpp
+link-check tools/link-check/cable.cpp
+link-check tools/link-check/clock.cpp
+link-check tools/link-check/link_check.cpp
+link-check tools/link-check/ra_sets.cpp
+link-check tools/link-check/saves_scale.cpp
+link-check tools/link-check/window.cpp
+link-check tools/link-check/window_script.cpp
+
+own-build tools/pvprobe/pvprobe.cpp

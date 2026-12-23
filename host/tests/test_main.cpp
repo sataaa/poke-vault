@@ -26,8 +26,7 @@
 // leave out any folder: the tests that need it are then reported as skipped, with the reason. A
 // folder that is given but cannot be used fails them. None of these files are part of the repository.
 //
-// Builds with MSVC (tools/host-build) and with g++/clang on Linux:
-//   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SaveFormats,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,ToastLayout,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
+// Builds with MSVC (tools/host-build) and with g++ on Linux (tools/coverage/coverage.sh).
 
 #include <algorithm>
 #include <atomic>
