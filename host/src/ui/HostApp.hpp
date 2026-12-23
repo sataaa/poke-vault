@@ -1048,21 +1048,25 @@ private:
     app::HeldGame m_confirm_start;         // the game the confirm dialog is about
 
     // Transfer Pak picker
-    app::pak::Picker m_pak;
-    app::HeldGame m_pak_game;              // the game it starts (held while the picker is open)
-    bool m_pak_gba = false;                // a GameCube game's Game Boy Advance in port 2, not a Transfer Pak
-    bool m_pak_no_bios = false;            // that Game Boy Advance has no BIOS: nothing can be put in
-    std::vector<std::string> m_pak_takes;  // the games that game's Transfer Pak takes (catalogue)
-    PakPhase m_pak_phase = PakPhase::Choose;
-    double m_pak_t = 0;                    // time in this phase
-    bool m_pak_start = false;              // after Leaving: start without cartridges
-    uint64 m_pak_rev = 0;
-    ScrollArea m_pak_sc;                   // the cart row, slid left by its offset (design pixels)
-    int m_pak_seen = -1;                   // the focused cart the row last followed
-    int m_pak_clicks = 0;                  // seat clicks played while loading
-    std::array<double, app::pak::kPorts> m_pak_fill{}; // how far each slot's cart has popped in
-    std::map<std::string, double> m_pak_lift;
-    std::optional<app::ControllerKind> m_pak_device;   // the kind used last, none: keyboard or mouse
+    // The Transfer Pak dialog, new each time it opens.
+    struct PakDialog {
+        app::pak::Picker picker{};
+        app::HeldGame game;              // the game it starts (held while the picker is open)
+        bool gba = false;                // a GameCube game's Game Boy Advance in port 2, not a Transfer Pak
+        bool no_bios = false;            // that Game Boy Advance has no BIOS: nothing can be put in
+        std::vector<std::string> takes;  // the games that game's Transfer Pak takes (catalogue)
+        PakPhase phase = PakPhase::Choose;
+        double t = 0;                    // time in this phase
+        bool start = false;              // after Leaving: start without cartridges
+        uint64 rev = 0;
+        ScrollArea sc;                   // the cart row, slid left by its offset (design pixels)
+        int seen = -1;                   // the focused cart the row last followed
+        int clicks = 0;                  // seat clicks played while loading
+        std::array<double, app::pak::kPorts> fill{}; // how far each slot's cart has popped in
+        std::map<std::string, double> lift;
+        std::optional<app::ControllerKind> device;   // the kind used last, none: keyboard or mouse
+    };
+    PakDialog m_pak;
     std::vector<RectF> m_shelf_carts;      // per game, as last drawn
 
     // link cables

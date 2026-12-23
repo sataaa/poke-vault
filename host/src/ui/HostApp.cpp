@@ -2113,7 +2113,7 @@ void HostApp::handle_global_keys() {
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
             // Esc: back to the shelf. The controller's B is the picker's own (dialog_input), once.
-            if (esc && m_pak_phase == PakPhase::Choose) leave_transfer_pak(false, false);
+            if (esc && m_pak.phase == PakPhase::Choose) leave_transfer_pak(false, false);
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
         } else if (m_dex_open) {
@@ -2814,7 +2814,7 @@ void HostApp::refresh_shelves(bool rebuilt) {
     // a start or the Transfer Pak picker uses the selected cart.
     if (!m_on_shelf.empty() &&
         app::nav::snap_selection_to_shelf(changed, on_shelf(m_selected), m_modal != Modal::None, running(),
-                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak_game.held()))) {
+                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak.game.held()))) {
         m_selected = m_on_shelf.front();
         m_shelf_snap = true;
     }
@@ -3330,7 +3330,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // once nothing holds it.
     if (!m_on_shelf.empty() && m_selected >= 0 && m_selected < n &&
         app::nav::snap_selection_to_shelf(true, on_shelf(m_selected), m_modal != Modal::None, running(),
-                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak_game.held()))) {
+                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak.game.held()))) {
         PV_LOG("selection: %s is not on the %s shelf; %s selected instead", m_games[m_selected].game.id.c_str(), m_shelf_shown.c_str(),
                m_games[m_on_shelf.front()].game.id.c_str());
         m_selected = m_on_shelf.front();
