@@ -15,6 +15,7 @@ on:
       - 'README.md'
       - 'protocol/games.json'
       - 'tools/check-links.py'
+      - 'tools/check-public.py'
       - 'tools/coverage/*.py'
       - 'tools/release/github.py'
       - '.github/workflows/site.yml'
@@ -47,6 +48,8 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      deployed: ${{ steps.current.outputs.current }}
     steps:
       - name: Check out main as it is now
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,7 +81,7 @@ jobs:
         id: current
         run: |
           git fetch --quiet origin refs/heads/main
-          if git diff --quiet HEAD FETCH_HEAD -- 'site/**' 'docs/**' 'README.md' 'protocol/games.json' 'tools/check-links.py' \
+          if git diff --quiet HEAD FETCH_HEAD -- 'site/**' 'docs/**' 'README.md' 'protocol/games.json' 'tools/check-links.py' 'tools/check-public.py' \
               'tools/coverage/*.py' 'tools/release/github.py' '.github/workflows/site.yml'; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           elif (( $? == 1 )); then
@@ -92,3 +95,19 @@ jobs:
         id: deploy
         if: steps.current.outputs.current == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # What people open and download, once the deploy is through. Only what is missing or wrong fails.
+  public:
+    name: Public addresses
+    needs: pages
+    if: needs.pages.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look at them
+        run: python3 tools/check-public.py

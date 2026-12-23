@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks the README, the docs and the built home page: every relative link and picture points at
 a file that exists, every #anchor at a heading or id that exists, and every picture has alt text.
-Links to other sites are not fetched. Python's standard library only.
+Links to other sites are not fetched
+(tools/check-public.py looks at the public ones). Python's standard library only.
 
     tools/check-links.py [--site DIR] FILE_OR_FOLDER...
 """
