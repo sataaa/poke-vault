@@ -2374,12 +2374,9 @@ void HostApp::update_control_lights(double dt) {
     std::vector<std::pair<int, app::PadHeld>> pads; // (handheld index, held)
     if (lights && ours && m_tab == Tab::Library && !m_dex_open && m_modal == Modal::None && !m_menu_open) {
         const app::InputRouting r = routing();
-        const app::PortPads ports = stadium_ports();
         for (const auto& c : m_controllers) {
             if (c.kind != app::ControllerKind::XInput) continue;
-            const int key = app::pad_key(c.kind, c.index);
-            const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
-            const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
+            const int target = app::pad_target(r, app::pad_key(c.kind, c.index));
             if (target < 0 || (fed(*m_hh[target]) && !game_has_pad()) || gba_has_pad(*m_hh[target])) continue;
             const app::ControllerState st = controller_state(c.kind, c.index);
             app::PadHeld p;
@@ -2479,6 +2476,7 @@ app::InputRouting HostApp::routing() const {
         if (c.kind == m_cfg.controller.kind && c.index == m_cfg.controller.index) r.settings_pad = app::pad_key(c.kind, c.index);
     r.menu_pad = m_menu_open ? m_menu_pad : -1;
     for (const auto& h : m_hh) r.live.push_back(h->live());
+    if (stadium()) r.tv_ports = stadium_ports();
     return r;
 }
 
@@ -2497,6 +2495,10 @@ void HostApp::handle_pad_menu() {
     // A game's own window in front counts as the app: that is where the player plays.
     const bool ours_in_front = r.window_active || front_now() == app::frame::Front::Game;
     const int games = places_to_play();
+    // One that was unplugged with the stick pressed in let it go: no menu opens when it is back.
+    std::vector<int> connected;
+    for (const auto& c : m_controllers) connected.push_back(app::pad_key(c.kind, c.index));
+    app::nav::keep_connected(m_pad_press, connected);
     for (const auto& c : m_controllers) {
         const int key = app::pad_key(c.kind, c.index);
         // Followed in the background too: a press made in another program opens nothing here.
@@ -2535,9 +2537,7 @@ void HostApp::handle_pad_menu() {
             continue;
         }
         // In Stadium the controller in port 1 (the one the game runtime reads) opens the menu.
-        const app::PortPads ports = stadium_ports();
-        const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
-        const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
+        const int target = app::pad_target(r, key);
         if (target < 0) continue;
         if (m_solo_serial && target != solo_index()) continue; // one game shown alone: only its menu
         Handheld& h = *m_hh[target];

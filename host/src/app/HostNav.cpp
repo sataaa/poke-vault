@@ -104,11 +104,6 @@ uint32_t presses(PadState& p, uint32_t held, bool host, double now) {
     return p.repeat.step(held, now);
 }
 
-void keep_connected(std::map<int, PadState>& pads, const std::vector<int>& keys) {
-    for (auto it = pads.begin(); it != pads.end();)
-        it = has(keys, it->first) ? std::next(it) : pads.erase(it);
-}
-
 uint32_t dialog_gb_buttons(uint32_t nav) {
     const std::pair<Button, GbButton> map[] = {{Button::Up, GbButton::Up},     {Button::Down, GbButton::Down},
                                                {Button::Left, GbButton::Left}, {Button::Right, GbButton::Right},

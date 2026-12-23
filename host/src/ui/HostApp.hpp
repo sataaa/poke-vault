@@ -445,7 +445,8 @@ private:
     // the keyboard. On a shared stage the app passes its buttons on as keys (PadFeeder); a game that
     // runs alone reads it itself.
     bool fed(const Handheld& h) const { return !runs_alone(h.game); }
-    bool game_has_pad() const;   // the focused game (or a GameCube game's Game Boy Advance) gets the controller from the app now
+    app::feed::Place pad_place() const; // where the app sends the controller now
+    bool game_has_pad() const { return pad_place() != app::feed::Place::None; }
     bool gba_has_pad(const Handheld& h) const; // a GameCube game whose Game Boy Advance has the keys, so the controller
     int places_to_play() const;  // the open games, and a GameCube game's Game Boy Advance
     void switch_tv_gba(Handheld& h); // the keys and the controller go to its other window

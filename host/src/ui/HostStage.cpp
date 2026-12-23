@@ -2317,9 +2317,7 @@ void HostApp::handle_pad_fast() {
         if (!pressed) continue;
         if (m_menu_open && m_menu_pad == key) continue; // it drives a menu
         if (!r.pads_to_games || m_tab != Tab::Library || m_dex_open || m_modal != Modal::None) continue;
-        const app::PortPads ports = stadium_ports();
-        const bool in_port = std::find(ports.begin(), ports.end(), key) != ports.end();
-        const int target = !stadium() ? app::pad_target(r, key) : in_port && stadium()->live() ? 0 : -1;
+        const int target = app::pad_target(r, key);
         if (target < 0 || target >= (int)m_hh.size()) continue;
         if (m_solo_serial && target != solo_index()) continue; // one game shown alone: only it
         toggle_fast(*m_hh[target], "L3");

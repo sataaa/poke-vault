@@ -2828,6 +2828,7 @@ static void test_json() {
 #include "scroll_tests.hpp"
 #include "nav_tests.hpp"
 #include "pad_feed_tests.hpp"
+#include "input_owner_tests.hpp"
 #include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
@@ -6119,6 +6120,7 @@ static void test_n64_interrupted_store() {
 #include "save_summaries_tests.hpp"
 #include "save_formats_tests.hpp"
 #include "backup_tests.hpp"
+#include "session_tests.hpp"
 #include "placeholder_tests.hpp"
 
 int main(int argc, char** argv) {
@@ -6224,6 +6226,7 @@ int main(int argc, char** argv) {
         {"orphan_runtime_save", test_orphan_runtime_save},
         {"leftover_sessions_at_start", test_leftover_sessions_at_start},
         {"leftover_session_account", test_leftover_session_account},
+        {"session_ends", session_tests::test_session_ends},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
@@ -6442,8 +6445,10 @@ int main(int argc, char** argv) {
         {"mystery_gift", gen3_tests::test_mystery_gift},
         {"gift_wheel", gift_wheel_tests::test_gift_wheel},
         {"charms_identify", play_charms_tests::test_identify},
+        {"charms_pinned_builds", play_charms_tests::test_pinned_builds_known},
         {"play_charms", play_charms_tests::test_play_charms},
         {"pad_feed", test_pad_feed},
+        {"input_owner", input_owner_tests::test_input_owner},
         {"ds_gift_server", ds_gift_server_tests::test_ds_gift_server},
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},

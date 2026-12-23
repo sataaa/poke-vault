@@ -696,10 +696,15 @@ bool keyboard_to_focus(const KeyScene& s) {
 
 bool pads_to_games(const KeyScene& s) { return s.library && page_has_keys(s); }
 
+bool pad_plays(const InputRouting& r, int pad) { return pad >= 0 && (r.settings_pad < 0 || r.settings_pad == pad); }
+
 int pad_target(const InputRouting& r, int pad) {
-    if (pad < 0) return -1;
     const int n = (int)r.live.size();
-    if (r.settings_pad >= 0 && pad != r.settings_pad) return -1;
+    if (r.tv_ports) {
+        const bool in_port = pad >= 0 && std::find(r.tv_ports->begin(), r.tv_ports->end(), pad) != r.tv_ports->end();
+        return in_port && n > 0 && r.live[0] ? 0 : -1;
+    }
+    if (!pad_plays(r, pad)) return -1;
     return r.focus >= 0 && r.focus < n && r.live[r.focus] ? r.focus : -1;
 }
 

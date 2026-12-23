@@ -40,6 +40,24 @@ enum class SessionEnd {
     Crashed,    // exited by itself or went silent while running
 };
 
+// Why a session ended badly. The UI turns this into words.
+enum class SessionProblem {
+    None,
+    NoConnectionObjects, // technical: OS error
+    RomMissing,          // technical: ROM path and OS error
+    SaveInUse,           // technical: save id
+    SavePrepareFailed,   // technical: error
+    SpawnFailed,         // technical: error
+    NoConnect,           // technical: error
+    Exited,              // the process ended unexpectedly; see exit_code
+    NoHeartbeat,
+    NoPicture,
+    ExitFailed,          // turned off, but the game did not exit cleanly
+    NoBios,              // a Game Boy Advance in port 2 without the player's BIOS; technical: why
+    SaveNotRecorded,     // library.json could not be written, so the save was not locked; technical: error
+    SaveWaiting,         // an earlier session left the save half stored; the next app start finishes it. technical: save id
+};
+
 // How long a game gets to save and to exit, in milliseconds.
 struct OffTimes {
     int flush, exit;
