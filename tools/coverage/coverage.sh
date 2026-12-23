@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# coverage.sh OUT_DIR -- line coverage of the host's unit tests, built and run on Linux.
+# coverage.sh OUT_DIR [tests|report] -- line coverage of the host's unit tests, built and run on Linux.
+#
+# `tests` only builds and runs them and leaves the counts in OUT_DIR.work; `report` only writes the
+# report from those counts, with the same compiler on the same path. Without either: both.
 #
 # Builds the unit tests with g++ --coverage (each file of the list below, the ones that build on
 # Linux, into its own object under OUT_DIR.work; the LZMA SDK's C files with gcc, not measured),
@@ -12,7 +15,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-[[ $# -eq 1 ]] || { echo "usage: coverage.sh OUT_DIR" >&2; exit 2; }
+PART="${2:-all}"
+[[ $# -ge 1 && $# -le 2 && "$PART" =~ ^(all|tests|report)$ ]] || { echo "usage: coverage.sh OUT_DIR [tests|report]" >&2; exit 2; }
 OUT="$(realpath -m "$1")"
 WORK="$OUT.work" # beside it, so OUT_DIR holds the report alone
 CXX="${CXX:-g++}"
@@ -33,13 +37,25 @@ for n in $APP; do sources+=("host/src/app/$n.cpp"); done
 for n in $PLATFORM; do sources+=("host/src/platform/$n.cpp"); done
 for s in "${sources[@]}"; do [[ -f "$s" ]] || { echo "coverage.sh: $s is in the list but not in the repository" >&2; exit 1; }; done
 
+objects=()
+for s in "${sources[@]}"; do objects+=("$WORK/obj/$(echo "$s" | tr '/' '_').o"); done
+
+write_report() {
+    (cd "$WORK/obj" && "$GCOV" --json-format "${objects[@]}" > /dev/null)
+    python3 "$HERE/report.py" --repo "$REPO" --json-dir "$WORK/obj" --tests-log "$WORK/tests.log" --out "$OUT"
+}
+if [[ "$PART" == report ]]; then
+    [[ -f "$WORK/tests.log" ]] || { echo "coverage.sh: no counts in $WORK, run the tests first" >&2; exit 1; }
+    write_report
+    exit
+fi
+
 rm -rf "$WORK"
 mkdir -p "$WORK/obj" "$WORK/tmp"
-objects=()
 pids=()
-for s in "${sources[@]}"; do
-    o="$WORK/obj/$(echo "$s" | tr '/' '_').o"
-    objects+=("$o")
+for i in "${!sources[@]}"; do
+    s="${sources[$i]}"
+    o="${objects[$i]}"
     "$CXX" -std=c++20 -O0 -g --coverage -Ihost/src -Iprotocol -Ithird_party/lzma-sdk/C -c "$s" -o "$o" &
     pids+=($!)
     if (( ${#pids[@]} >= $(nproc) )); then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
@@ -59,5 +75,4 @@ done
 TMPDIR="$WORK/tmp" "$WORK/host_tests" protocol/games.json > "$WORK/tests.log" 2>&1 || { tail -30 "$WORK/tests.log" >&2; exit 1; }
 tail -1 "$WORK/tests.log"
 
-(cd "$WORK/obj" && "$GCOV" --json-format "${objects[@]}" > /dev/null)
-python3 "$HERE/report.py" --repo "$REPO" --json-dir "$WORK/obj" --tests-log "$WORK/tests.log" --out "$OUT"
+if [[ "$PART" == all ]]; then write_report; fi

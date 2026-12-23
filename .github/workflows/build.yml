@@ -2,10 +2,10 @@ name: Build
 
 # At most one build a day: a nightly run of main that is skipped when main did not change in the
 # last 24 hours, plus a run by hand or for a pushed version tag. Pull requests are not built.
-# A run with a version tag publishes it as the Latest release. A run of main without one
-# publishes the newest build as the rolling `snapshot` nightly pre-release, measures the unit
-# tests' coverage on Linux and deploys the home page (site/) with the coverage report to GitHub
-# Pages.
+# The unit tests run on Windows and on Linux, and nothing is published unless both pass. A run
+# with a version tag publishes it as the Latest release. A run of main without one publishes the
+# newest build as the rolling `snapshot` nightly pre-release. Every run of main also writes the
+# coverage report of the Linux tests and deploys the home page (site/) with it to GitHub Pages.
 on:
   schedule:
     - cron: '0 4 * * *'
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Optional version tag of a pre-release, such as v0.1.0-beta.1 (created on this commit if it does not exist). Leave empty for a build only.'
+        description: 'Optional version tag of a pre-release, such as v0.1.0-beta.1 (created on this commit if it does not exist). Left empty, a run of main replaces the nightly pre-release and a run of another branch only builds.'
         required: false
         type: string
 
@@ -171,12 +171,45 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The same unit tests on Linux, for every build: a release or a nightly goes out only when they
+  # pass here and on Windows.
+  unit-tests:
+    name: Unit tests (Linux)
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        env:
+          OUT: ${{ runner.temp }}/coverage
+        run: bash tools/coverage/coverage.sh "$OUT" tests
+
+      # Only the report needs them, so a failed upload fails the report and not the tests.
+      - name: Upload the counts
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-counts
+          path: |
+            ${{ runner.temp }}/coverage.work/tests.log
+            ${{ runner.temp }}/coverage.work/obj/*.gcno
+            ${{ runner.temp }}/coverage.work/obj/*.gcda
+          if-no-files-found: error
+          retention-days: 1
+
   # A version tag becomes the repository's Latest release, "beta" and all. Beside the versioned
   # zip it carries the same zip under a fixed name, so releases/latest/download/PokeVault-windows-x64.zip
   # always gives the newest version.
   release:
     name: Release
-    needs: build
+    needs: [build, unit-tests]
     if: needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -217,7 +250,7 @@ jobs:
   # replaces the zip and its SHA-256.
   snapshot:
     name: Nightly pre-release
-    needs: build
+    needs: [build, unit-tests]
     if: needs.build.outputs.tag == '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -261,24 +294,31 @@ jobs:
             gh release upload snapshot "dist/$zip.sha256" --clobber
           fi
 
-  # Line coverage of the host's unit tests, built and run on Linux, as an HTML report and two
-  # shields.io endpoint badges (coverage and the number of checks) for the home page.
+  # The unit tests' line coverage, from the counts of the run above, as an HTML report and two
+  # shields.io endpoint badges (coverage and the number of checks) for the home page. Nothing is
+  # published or held back because of it.
   coverage:
-    name: Unit test coverage (Linux)
-    needs: changed
-    if: needs.changed.outputs.run == 'true' && github.ref == 'refs/heads/main'
+    name: Coverage report
+    needs: unit-tests
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Measure
+      - name: Download the counts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-counts
+          path: ${{ runner.temp }}/coverage.work
+
+      - name: Write the report
         env:
           OUT: ${{ runner.temp }}/coverage
-        run: bash tools/coverage/coverage.sh "$OUT"
+        run: bash tools/coverage/coverage.sh "$OUT" report
 
       - name: Upload the report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -289,7 +329,7 @@ jobs:
           retention-days: 7
 
   # The home page on GitHub Pages (Settings > Pages > Source: GitHub Actions), with the coverage
-  # report under /coverage/ (a page saying it comes later when the coverage job failed). Its links
+  # report under /coverage/ (a page saying it comes later when there is none). Its links
   # and pictures are checked before it goes up. A repository with Pages not enabled yet fails this
   # job without failing the run.
   pages:
