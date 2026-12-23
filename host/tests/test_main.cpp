@@ -2903,7 +2903,18 @@ static void test_event_box() {
 static void test_link_relay_sockets() {
 #ifndef _WIN32
     relay_tests::run_sockets([](bool ok, int line) {
-        CHECK(ok || line < 0);
+        CHECK(ok);
+        if (!ok) printf("    relay_tests.hpp:%d\n", line);
+    });
+#else
+    SKIP("its clients are POSIX only");
+#endif
+}
+
+static void test_link_relay_ports_taken() {
+#ifndef _WIN32
+    relay_tests::run_taken_ports([](bool ok, int line) {
+        CHECK(ok);
         if (!ok) printf("    relay_tests.hpp:%d\n", line);
     });
 #else
@@ -6272,6 +6283,7 @@ int main(int argc, char** argv) {
         {"free_spot", test_free_spot},
         {"event_box", test_event_box},
         {"link_relay_sockets", test_link_relay_sockets},
+        {"link_relay_ports_taken", test_link_relay_ports_taken},
         {"move_saves", test_move_saves},
         {"cart_label", test_cart_label},
         {"shelves", test_shelves},
