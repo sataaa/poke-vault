@@ -1030,6 +1030,8 @@ private:
     std::deque<std::pair<std::string, app::SessionOutcome>> m_endings; // dialogs waiting for the current one to close (session id: app::copies::session_id)
     double m_fps_t = 0;
     double m_slow_frame = 0, m_slow_work = 0; // slowest UI frame since the last frame-rate line (s)
+    bool m_frames_kept = false; // a check measures: every frame since frames-start
+    std::vector<double> m_frame_gaps, m_frame_works;
     double m_frame_stamp = -1;
 
     // Pokémon Stadium

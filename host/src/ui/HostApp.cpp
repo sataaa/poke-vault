@@ -678,6 +678,7 @@ void HostApp::frame() {
     // The slowest frame goes into the frame-rate log line: start to start, and the work alone.
     const double start = (double)Time::GetMicrosec() / 1e6;
     if (m_frame_stamp >= 0) m_slow_frame = std::max(m_slow_frame, start - m_frame_stamp);
+    if (m_frames_kept && m_frame_stamp >= 0) m_frame_gaps.push_back(start - m_frame_stamp);
     m_frame_stamp = start;
     update_window_frame();
     if (frame_shown()) {
@@ -700,7 +701,9 @@ void HostApp::frame() {
     } else {
         run_frame();
     }
-    m_slow_work = std::max(m_slow_work, (double)Time::GetMicrosec() / 1e6 - start);
+    const double work = (double)Time::GetMicrosec() / 1e6 - start;
+    m_slow_work = std::max(m_slow_work, work);
+    if (m_frames_kept) m_frame_works.push_back(work);
 }
 
 void HostApp::run_frame() {
@@ -1620,6 +1623,32 @@ void HostApp::run_then_open(bool setup) {
         }
     }
     else if (tab.rfind("mark-", 0) == 0 && test) PV_LOG("--then-open %s", tab.c_str()); // a point the checks wait for
+    else if (tab.rfind("frames-", 0) == 0 && test) {
+        // frames-start, then frames-<name>: how long the frames between the two took, from one's start to
+        // the next's and the work alone, in ms.
+        if (tab == "frames-start") {
+            PV_LOG("--then-open %s", tab.c_str());
+        } else {
+            auto said = [](std::vector<double>& v) {
+                std::sort(v.begin(), v.end());
+                auto at = [&](double share) { return v.empty() ? 0.0 : 1000 * v[std::min(v.size() - 1, (size_t)(share * (double)v.size()))]; };
+                char s[96];
+                std::snprintf(s, sizeof s, "p50 %.2f p95 %.2f p99 %.2f longest %.2f", at(0.5), at(0.95), at(0.99), at(1));
+                return std::string(s);
+            };
+            PV_LOG("--then-open %s: %zu frames, frame %s, work %s", tab.c_str(), m_frame_works.size(), said(m_frame_gaps).c_str(),
+                   said(m_frame_works).c_str());
+        }
+        m_frames_kept = tab == "frames-start";
+        m_frame_gaps.clear();
+        m_frame_works.clear();
+    }
+    else if (tab.rfind("move-saves-", 0) == 0 && test) {
+        // The saves folder moved to the folder of this name in the data folder, as Settings does it.
+        const double t0 = (double)Time::GetMicrosec() / 1e6;
+        move_saves_to(m_paths.root / platform::path_from_utf8(tab.substr(11)));
+        PV_LOG("--then-open %s: took %.0f ms", tab.c_str(), 1000 * ((double)Time::GetMicrosec() / 1e6 - t0));
+    }
     else if (tab == "toast-pair" && test) {
         // Two toasts at once, long enough for pictures at several window sizes: a note and a link toast.
         m_toasts.show({0, app::toast::Kind::Plain, tr(Str::SvLockedToast).toUTF8(), {}, 40});
