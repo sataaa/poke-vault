@@ -189,6 +189,8 @@ enum class Str : int {
     SavesFolderNotFull,
     SavesFolderBusy,
     SavesMovedKicker,
+    SavesMovingTitle,
+    SavesMovingCount,
     SavesMovedTitle,
     SavesMovedBody,
     SavesMovedNone,

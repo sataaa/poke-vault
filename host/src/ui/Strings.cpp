@@ -199,6 +199,8 @@ constexpr const char32_t* kEnglish[] = {
     U"Please enter a full path, such as D:\\Saves.",
     U"Turn the game off before moving your saves.",
     U"Saves",
+    U"Moving your saves…",
+    U"{0} of {1} files copied. You can cancel; nothing has changed yet.",
     U"Your saves have moved",
     U"Moved {} save(s) to {}.",
     U"New saves will be kept in {}.",

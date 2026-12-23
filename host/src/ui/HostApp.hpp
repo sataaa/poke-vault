@@ -131,7 +131,7 @@ public:
 
 private:
     enum class Tab { Library, Saves, Settings };
-    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy, GbaRestart, EventGift, GiftStop };
+    enum class Modal { None, Error, MidSave, Notice, Backups, ConfirmDelete, ConfirmStadium, ConfirmClose, TransferPak, NotRecognised, ConfirmRoms, SignIn, Relink, SgbOffer, Gen3Link, Gen3Unplug, CatchWarn, BoxWarn, CenterNote, TrainerCard, SecondCopy, GbaRestart, EventGift, GiftStop, MovingSaves };
     enum class Zone { Content, Tabs, Row, Frame }; // Row: the top-row cartridges; Frame: the title strip's buttons
 
     // One running game on the stage: its session and everything drawn for it. Pokémon
@@ -902,7 +902,20 @@ private:
     void open_notice(const String& kicker, const String& title, const String& body);
     // A RetroAchievements page in the browser (a muted run only says it would): `why` for host.log.
     void open_ra_page(const std::string& url, const char* why);
+    // The saves folder moves: its files are copied on a worker while a card says how far it is, then
+    // the copies take their places at once.
+    void start_saves_move(const std::filesystem::path& target);
+    void follow_saves_move();
+    void stop_saves_move(); // waits for the file being copied; the copies go
+    void draw_moving_saves(double scale);
     void move_saves_to(const std::filesystem::path& target);
+    struct SavesCopy {
+        std::filesystem::path target;
+        std::atomic<int> done{0}, total{0};
+        std::atomic<bool> cancel{false};
+        std::future<void> work; // the last member: it uses the others
+    };
+    std::unique_ptr<SavesCopy> m_saves_copy;
     String save_names(const std::vector<std::string>& save_ids) const; // "RED, BLUE and Stadium"
     String outcome_details(const app::SessionOutcome& o) const;
     void show_toast(const String& s, bool quiet = false); // quiet: host.log leaves the words out

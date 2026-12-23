@@ -172,7 +172,10 @@ void HostApp::start_relay_trace() {
     PV_LOG("relay trace: %s", platform::path_utf8(m_paths.logs() / "relay-trace.log").c_str());
 }
 
-HostApp::~HostApp() { stop_key_hook(); }
+HostApp::~HostApp() {
+    stop_saves_move();
+    stop_key_hook();
+}
 
 void HostApp::start_key_hook() {
     host_window = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
@@ -746,6 +749,7 @@ void HostApp::run_frame() {
     draw_background(page_rect());
 
     poll_roms();
+    follow_saves_move();
     handle_dropped_files();
     if (m_onboarding) {
         g_ui.hint_left = -1;
@@ -1640,9 +1644,7 @@ void HostApp::run_then_open(bool setup) {
     }
     else if (tab.rfind("move-saves-", 0) == 0 && test) {
         // The saves folder moved to the folder of this name in the data folder, as Settings does it.
-        const double t0 = (double)Time::GetMicrosec() / 1e6;
-        move_saves_to(m_paths.root / platform::path_from_utf8(tab.substr(11)));
-        PV_LOG("--then-open %s: took %.0f ms", tab.c_str(), 1000 * ((double)Time::GetMicrosec() / 1e6 - t0));
+        start_saves_move(m_paths.root / platform::path_from_utf8(tab.substr(11)));
     }
     else if (tab == "toast-pair" && test) {
         // Two toasts at once, long enough for pictures at several window sizes: a note and a link toast.
@@ -1798,6 +1800,7 @@ void HostApp::shutdown() {
     close_volume();
     if (m_drag_app_volume) save_config();
     m_closing = true;
+    stop_saves_move();
     m_dexv.cancel_read->store(true); // a picture read on its worker ends at its next piece
     m_runtime.reset(); // stops a download; its partial file waits for the next start
     m_fw.reset();      // waits for a status read (or for Windows' prompt, if one is up)
@@ -2096,7 +2099,7 @@ void HostApp::handle_global_keys() {
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
             m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn ||
             m_modal == Modal::CenterNote || m_modal == Modal::SecondCopy || m_modal == Modal::GbaRestart ||
-            m_modal == Modal::EventGift || m_modal == Modal::GiftStop) { // Esc = Cancel
+            m_modal == Modal::EventGift || m_modal == Modal::GiftStop || m_modal == Modal::MovingSaves) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
@@ -3683,6 +3686,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::SecondCopy) return draw_second_copy_modal(scale);
     if (m_modal == Modal::EventGift) return draw_event_gift_modal(scale);
     if (m_modal == Modal::GiftStop) return draw_gift_stop_modal(scale);
+    if (m_modal == Modal::MovingSaves) return draw_moving_saves(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);

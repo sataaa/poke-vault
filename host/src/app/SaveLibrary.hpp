@@ -293,6 +293,10 @@ public:
     fs::path quarantine(const std::string& save_id, const std::string& instance_id, const fs::path& working,
                         std::string* err);
 
+    // The slow part of a move to `new_dir`, for a worker: copies every save and backup there under a
+    // temporary name. move_saves() then takes the copies that still match. `go_on(done, total)` is
+    // asked before each file; false stops and removes the copies, those of an earlier call too.
+    void copy_ahead(const fs::path& new_dir, const std::function<bool(int, int)>& go_on) const;
     // Makes `new_dir` the saves folder and moves every save file and backup there. A file
     // of the same name already in `new_dir` is first renamed to
     // <name>.backup-<time>.sav, so nothing is overwritten. `store_choice` runs
@@ -355,6 +359,11 @@ private:
 
     DataPaths m_paths;
     std::map<std::string, std::vector<std::string>> m_expected_gifts; // by save: taken in the session that runs on it
+    struct MoveItem { // one file of a move of the saves folder
+        fs::path src, dst, staged, backup;
+        bool has_src = false, placed = false, is_backup = false;
+    };
+    std::vector<MoveItem> move_items_locked(const fs::path& new_dir, std::vector<fs::path>* backup_dirs) const;
     mutable std::mutex m_mutex;
     std::vector<std::string> m_installed; // game ids
     std::string m_rom_folder;              // the scanned ROMs folder

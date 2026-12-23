@@ -105,6 +105,65 @@ void text_field(const RectF& r, const String& value, bool editing, const String&
 
 } // namespace
 
+void HostApp::start_saves_move(const std::filesystem::path& target) {
+    if (m_saves_copy) return;
+    m_saves_copy = std::make_unique<SavesCopy>();
+    m_saves_copy->target = target;
+    m_saves_copy->work = std::async(std::launch::async, [this, c = m_saves_copy.get()] {
+        m_library->copy_ahead(c->target, [c](int done, int total) {
+            c->done = done;
+            c->total = total;
+            return !c->cancel.load();
+        });
+    });
+    m_modal = Modal::MovingSaves;
+    m_modal_t = 0;
+    m_modal_focus = 0;
+}
+
+void HostApp::follow_saves_move() {
+    if (!m_saves_copy) return;
+    if (m_modal != Modal::MovingSaves) m_saves_copy->cancel = true; // Cancel, or Esc
+    if (m_saves_copy->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const std::unique_ptr<SavesCopy> c = std::move(m_saves_copy);
+    if (c->cancel) {
+        m_library->copy_ahead(c->target, [](int, int) { return false; }); // the last file may have been done already
+        PV_LOG("move of the saves folder cancelled");
+        return;
+    }
+    m_modal = Modal::None;
+    const uint64 t0 = Time::GetMillisec();
+    move_saves_to(c->target);
+    PV_LOG("saves folder: %d file(s) copied ahead, then the move took %llu ms", c->total.load(), (unsigned long long)(Time::GetMillisec() - t0));
+}
+
+void HostApp::stop_saves_move() {
+    if (!m_saves_copy) return;
+    m_saves_copy->cancel = true;
+    m_saves_copy->work.wait();
+    m_library->copy_ahead(m_saves_copy->target, [](int, int) { return false; });
+    m_saves_copy.reset();
+}
+
+void HostApp::draw_moving_saves(double scale) {
+    const Theme& t = T();
+    const RectF card{page_w() / 2 - px(410), page_h() / 2 - px(170), px(820), px(340)};
+    const Transformer2D tr2{Mat3x2::Scale(scale, card.center())};
+    s3d::RoundRect{card, px(24)}.drawShadow(Vec2{0, px(20)}, px(60), 0, t.modal_shadow);
+    const RectF body = card_with_header(card, tr(Str::SavesMovedKicker), tr(Str::SavesMovingTitle), t.accent);
+    const int total = m_saves_copy ? m_saves_copy->total.load() : 0, done = m_saves_copy ? m_saves_copy->done.load() : 0;
+    if (total > 0)
+        text(format_str(tr(Str::SavesMovingCount), {Format(done), Format(total)}), 24, Vec2{body.x + px(40), body.y + px(28)}, t.ink);
+    const RectF bar{body.x + px(40), body.y + px(84), body.w - px(80), px(12)};
+    bar.rounded(px(6)).draw(t.surface_alt);
+    if (total > 0 && done > 0) RectF{bar.pos, bar.w * done / total, bar.h}.rounded(px(6)).draw(t.accent);
+    const String cancel = tr(Str::Cancel);
+    const double cw = std::max(pill_width(cancel, 24, 40), px(160));
+    const RectF cr{card.x + card.w - px(40) - cw, card.y + card.h - px(32 + 68), cw, px(68)};
+    // Not in the first frame: the Enter that confirmed the folder must not cancel at once.
+    if (pill_button(cr, cancel, ButtonKind::Secondary, true) || (m_modal_t > 0 && nav_enter())) m_modal = Modal::None;
+}
+
 void HostApp::move_saves_to(const std::filesystem::path& target) {
     const std::filesystem::path from = m_library->saves_folder();
     app::SavesMove mv;
@@ -270,7 +329,7 @@ void HostApp::commit_settings_edit() {
         if (!target.is_absolute()) return settings_message(tr(Str::SavesFolderNotFull), false);
         if (running()) return settings_message(tr(Str::SavesFolderBusy), false);
         m_edit = Edit::None;
-        move_saves_to(target);
+        start_saves_move(target);
         return;
     }
     m_edit = Edit::None;

@@ -2388,6 +2388,51 @@ static void test_move_saves_originals_stay() {
     CHECK(lib.saves_folder() == to);
 }
 
+// The slow copies are made ahead, off the window's thread; the move takes only those that still match.
+static void test_move_saves_copied_ahead() {
+    app::DataPaths paths{fresh_dir("data-move-ahead")};
+    app::SaveLibrary lib(paths);
+    std::string err;
+    lib.load(&err);
+    lib.set_installed({fake_game("pokered"), fake_game("pokeblue")});
+    write_bytes(lib.canonical_path("pokered"), make_sram(kRed, 0, 1, 0, 0));
+    CHECK(lib.backup_before_session("pokered", &err));
+    write_bytes(lib.canonical_path("pokeblue"), make_sram(kAsh, 0, 1, 0, 0));
+    const fs::path to = fresh_dir("moved-ahead").lexically_normal();
+    auto files = [&] { return std::distance(fs::recursive_directory_iterator(to), fs::recursive_directory_iterator()); };
+    const fs::path red = to / "pokered.sav.moving", blue = to / "pokeblue.sav.moving";
+    // Stopped half way, or after the last copy: nothing of it stays, and the saves are untouched.
+    lib.copy_ahead(to, [](int done, int) { return done < 2; });
+    CHECK(files() == 0);
+    int asked = 0, total = 0;
+    lib.copy_ahead(to, [&](int done, int of) { return asked = done + 1, total = of, true; });
+    CHECK(asked == 3 && total == 3 && fs::exists(red) && fs::exists(blue));
+    CHECK(lib.saves_folder() == paths.saves());
+    lib.copy_ahead(to, [](int, int) { return false; });
+    CHECK(files() == 0);
+    // One save changes after it was copied: that one is copied again, the other copy is used as it is.
+    lib.copy_ahead(to, [](int, int) { return true; });
+    std::error_code ec;
+    const auto old_time = fs::last_write_time(blue, ec) - std::chrono::hours(5);
+    fs::last_write_time(blue, old_time, ec);
+    fs::last_write_time(red, old_time, ec);
+    const auto newer = make_sram(kRed, 0, 2, 0, 0);
+    write_bytes(lib.canonical_path("pokered"), newer);
+    app::SavesMove mv;
+    CHECK(lib.move_saves(to, nullptr, &mv, &err));
+    CHECK(mv.moved == 2 && mv.moved_backups == 1);
+    CHECK(platform::read_bytes(to / "pokered.sav") == newer);
+    CHECK(fs::last_write_time(to / "pokeblue.sav", ec) == old_time);
+    CHECK(fs::last_write_time(to / "pokered.sav", ec) != old_time);
+    CHECK(!fs::exists(red) && !fs::exists(blue));
+    // Not onto itself, and not while a game has a save.
+    int called = 0;
+    lib.copy_ahead(to, [&](int, int) { return called++, true; });
+    CHECK(lib.acquire("pokered", "pokered-1", paths.sessions() / "x.sav"));
+    lib.copy_ahead(paths.root / "again", [&](int, int) { return called++, true; });
+    CHECK(called == 0);
+}
+
 static void test_move_saves_carries_backups() {
     app::DataPaths paths{fresh_dir("lib-move-backups")};
     app::SaveLibrary lib(paths);
@@ -6216,6 +6261,7 @@ int main(int argc, char** argv) {
         {"event_box", test_event_box},
         {"link_relay_sockets", test_link_relay_sockets},
         {"move_saves", test_move_saves},
+        {"move_saves_copied_ahead", test_move_saves_copied_ahead},
         {"cart_label", test_cart_label},
         {"shelves", test_shelves},
         {"shelf_looks", test_shelf_looks},
