@@ -553,9 +553,7 @@ void HostApp::draw_saves() {
 
     for (const auto& [hy, label] : headings) text(label, 24, Vec2{view.x + px(4), Y(hy)}, t.ink_muted);
 
-    std::string do_put, do_export, do_backups, do_delete, do_backups_deleted;
-    std::filesystem::path do_recover;
-    bool do_new = false, do_import = false;
+    SavesAction todo;
 
     for (int ri = 0; ri < (int)rows.size(); ri++) {
         const SvRow& r = rows[ri];
@@ -572,7 +570,7 @@ void HostApp::draw_saves() {
                 const double iw = pill_width(imp, 20, 26);
                 const RectF ib{rr.x + rr.w - iw, rr.y, iw, rr.h};
                 if (fire(ri, 0, pill_button(ib, imp, ButtonKind::Secondary, focused(ri, 0), !cart_locked, 20)) && !cart_locked)
-                    do_import = true;
+                    todo = {SavesDo::Import};
                 break;
             }
             const int n = (int)c.saves.size();
@@ -583,19 +581,19 @@ void HostApp::draw_saves() {
             const RectF ib{rr.x + rr.w - iw, rr.y, iw, rr.h};
             const RectF nb{ib.x - px(12) - nww, rr.y, nww, rr.h};
             if (fire(ri, 0, pill_button(nb, nw, ButtonKind::Secondary, focused(ri, 0), !cart_locked, 20)) && !cart_locked)
-                do_new = true;
+                todo = {SavesDo::New};
             if (fire(ri, 1, pill_button(ib, imp, ButtonKind::Secondary, focused(ri, 1), !cart_locked, 20)) && !cart_locked)
-                do_import = true;
+                todo = {SavesDo::Import};
             break;
         }
         case RowKind::Save: {
             const app::SaveRecord& rec = c.saves[r.index];
             if (gc) {
-                draw_gci_row(rr, rec, ri, focused(ri, 0), focused(ri, 1), fire, do_export, do_backups);
+                draw_gci_row(rr, rec, ri, focused(ri, 0), focused(ri, 1), fire, todo);
                 break;
             }
             if (n64) {
-                draw_n64_row(rr, rec, ri, focused(ri, 0), focused(ri, 1), fire, do_export, do_backups);
+                draw_n64_row(rr, rec, ri, focused(ri, 0), focused(ri, 1), fire, todo);
                 break;
             }
             const app::SaveSummary& s = summary(rec.id);
@@ -647,12 +645,12 @@ void HostApp::draw_saves() {
             const bool can_export = s.has_data;
             const bool can_delete = !here && !locked;
             if (fire(ri, 0, pill_button(put_r, put, ButtonKind::Secondary, focused(ri, 0), can_put, 20)) && can_put)
-                do_put = rec.id;
+                todo = {SavesDo::PutIn, rec.id};
             if (fire(ri, 1, pill_button(exp_r, exp, ButtonKind::Secondary, focused(ri, 1), can_export, 20)) && can_export)
-                do_export = rec.id;
-            if (fire(ri, 2, pill_button(bk_r, bk, ButtonKind::Secondary, focused(ri, 2), true, 20))) do_backups = rec.id;
+                todo = {SavesDo::Export, rec.id};
+            if (fire(ri, 2, pill_button(bk_r, bk, ButtonKind::Secondary, focused(ri, 2), true, 20))) todo = {SavesDo::Backups, rec.id};
             if (fire(ri, 3, pill_button(del_r, del, ButtonKind::Danger, focused(ri, 3), can_delete, 20)) && can_delete)
-                do_delete = rec.id;
+                todo = {SavesDo::Delete, rec.id};
             break;
         }
         case RowKind::SetAside: {
@@ -667,7 +665,7 @@ void HostApp::draw_saves() {
             const RectF kb{rr.x + rr.w - px(20) - kw, rr.center().y - px(24), kw, px(48)};
             text_fit(fill_first(tr(Str::SvSetAsideLine), u8(q.when.empty() ? std::string("-") : q.when)), 17, 13,
                      Vec2{tx, rr.y + px(76)}, kb.x - px(16) - tx, t.ink_muted);
-            if (fire(ri, 0, pill_button(kb, keep, ButtonKind::Secondary, focused(ri, 0), true, 20))) do_recover = q.dir;
+            if (fire(ri, 0, pill_button(kb, keep, ButtonKind::Secondary, focused(ri, 0), true, 20))) todo = {SavesDo::Recover, {}, q.dir};
             break;
         }
         case RowKind::Deleted: {
@@ -687,7 +685,7 @@ void HostApp::draw_saves() {
                              : fill_first(fill_first(tr(Str::SvDeletedLineMany), u8(rec.deleted_at)), Format(nb)),
                      17, 13, Vec2{tx, rr.y + px(76)}, bb.x - px(16) - tx, t.ink_muted);
             if (fire(ri, 0, pill_button(bb, bk, ButtonKind::Secondary, focused(ri, 0), true, 20)))
-                do_backups_deleted = rec.id;
+                todo = {SavesDo::BackupsOfDeleted, rec.id};
             break;
         }
         }
@@ -698,9 +696,20 @@ void HostApp::draw_saves() {
     edge_fades(view.stretched(px(8)), Axis::Y, scroll_y, max_scroll, t.surface);
     scrollbar(RectF{view.x + view.w + px(11), view.y, px(10), view.h}, m_sv_sc, view_h, live);
 
-    // --- actions (after drawing, so the lists above stay consistent this frame)
+    // After drawing, so the lists above stay consistent this frame.
+    if (todo.what != SavesDo::Nothing) run_saves_action(todo);
+}
+
+// What a press on the Saves screen asked for: the change itself, and what is said about it.
+void HostApp::run_saves_action(const SavesAction& todo) {
+    const app::InstalledGame& game = m_games[m_sv_cart];
+    const std::string gid = game.game.id;
+    const String short_name = u8(app::cart_label(game.game.title).name);
+    const bool gc = game.game.gamecube(), n64 = game.game.n64();
     std::string err, new_id;
-    if (do_new) {
+    switch (todo.what) {
+    case SavesDo::Nothing: break;
+    case SavesDo::New: {
         const auto r = m_library->create_save(gid, &new_id, &err);
         if (r == app::SaveEdit::Ok) {
             g_ui.play(Sfx::Seat);
@@ -709,134 +718,139 @@ void HostApp::draw_saves() {
         } else {
             saves_edit_failed(r, err);
         }
+        break;
     }
-    if (do_import && gc) {
-        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}, FileFilter{tr(Str::SvAllFiles), {}}}, U"",
-                                           fill_first(tr(Str::SvGciImportDialog), u8(game.game.title)));
-        if (file) import_gci(m_sv_cart, to_path(*file));
-    } else if (do_import && n64) {
-        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvN64Filter), {U"srm"}}, FileFilter{tr(Str::SvAllFiles), {}}}, U"",
-                                           fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
-        if (file) import_n64(m_sv_cart, to_path(*file));
-    } else if (do_import) {
-        // A DS save may also be DeSmuME's .dsv (taken in whole, its footer too).
-        const Array<String> exts = game.game.ds() ? Array<String>{U"sav", U"dsv"} : Array<String>{U"sav"};
-        const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvSavFilter), exts}, FileFilter{tr(Str::SvAllFiles), {}}},
-                                           U"", fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
-        if (file) {
-            const std::filesystem::path p = to_path(*file);
-            const auto r = m_library->import_save(gid, p, &new_id, &err);
-            if (r == app::SaveEdit::Ok) {
-                g_ui.play(Sfx::Seat);
-                show_toast(fill_first(tr(Str::SvImported), save_name(summary(new_id))));
-                m_sv_focus_save = new_id;
-            } else if (r == app::SaveEdit::WrongSize || r == app::SaveEdit::BadChecksum ||
-                       r == app::SaveEdit::WrongGame || r == app::SaveEdit::Unreadable) {
-                PV_LOG("import of %s refused: %s", platform::path_utf8(p).c_str(), err.c_str());
-                std::error_code ec;
-                const auto size = std::filesystem::file_size(p, ec);
-                const String why = r == app::SaveEdit::WrongSize
-                                       ? fill_first(tr(Str::SvImportWrongSize), Format(ec ? 0 : (uint64)size))
-                                   : r == app::SaveEdit::BadChecksum ? tr(Str::SvImportBadChecksum)
-                                   : r == app::SaveEdit::WrongGame ? fill_first(tr(Str::SvImportWrongGame), short_name)
-                                                                     : tr(Str::SvImportUnreadable);
-                open_notice(tr(Str::TabSaves), tr(Str::SvImportFailedTitle), why);
-            } else {
-                saves_edit_failed(r, err);
+    case SavesDo::Import:
+        if (gc) {
+            const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}, FileFilter{tr(Str::SvAllFiles), {}}}, U"",
+                                               fill_first(tr(Str::SvGciImportDialog), u8(game.game.title)));
+            if (file) import_gci(m_sv_cart, to_path(*file));
+        } else if (n64) {
+            const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvN64Filter), {U"srm"}}, FileFilter{tr(Str::SvAllFiles), {}}}, U"",
+                                               fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
+            if (file) import_n64(m_sv_cart, to_path(*file));
+        } else {
+            // A DS save may also be DeSmuME's .dsv (taken in whole, its footer too).
+            const Array<String> exts = game.game.ds() ? Array<String>{U"sav", U"dsv"} : Array<String>{U"sav"};
+            const auto file = Dialog::OpenFile({FileFilter{tr(Str::SvSavFilter), exts}, FileFilter{tr(Str::SvAllFiles), {}}},
+                                               U"", fill_first(tr(Str::SvImportDialog), u8(game.game.title)));
+            if (file) {
+                const std::filesystem::path p = to_path(*file);
+                const auto r = m_library->import_save(gid, p, &new_id, &err);
+                if (r == app::SaveEdit::Ok) {
+                    g_ui.play(Sfx::Seat);
+                    show_toast(fill_first(tr(Str::SvImported), save_name(summary(new_id))));
+                    m_sv_focus_save = new_id;
+                } else if (r == app::SaveEdit::WrongSize || r == app::SaveEdit::BadChecksum ||
+                           r == app::SaveEdit::WrongGame || r == app::SaveEdit::Unreadable) {
+                    PV_LOG("import of %s refused: %s", platform::path_utf8(p).c_str(), err.c_str());
+                    std::error_code ec;
+                    const auto size = std::filesystem::file_size(p, ec);
+                    const String why = r == app::SaveEdit::WrongSize
+                                           ? fill_first(tr(Str::SvImportWrongSize), Format(ec ? 0 : (uint64)size))
+                                       : r == app::SaveEdit::BadChecksum ? tr(Str::SvImportBadChecksum)
+                                       : r == app::SaveEdit::WrongGame ? fill_first(tr(Str::SvImportWrongGame), short_name)
+                                                                         : tr(Str::SvImportUnreadable);
+                    open_notice(tr(Str::TabSaves), tr(Str::SvImportFailedTitle), why);
+                } else {
+                    saves_edit_failed(r, err);
+                }
             }
         }
-    }
-    if (!do_export.empty() && gc) {
-        bool read = false;
-        const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(do_export), &read);
-        const String suggested = u8(app::dolphin::gci_export_name(bytes, safe_file_name(u8(game.game.title)).toUTF8()));
-        const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}}, U"",
-                                           fill_first(tr(Str::SvGciExportDialog), u8(game.game.title)), suggested);
-        if (file) export_gci(do_export, to_path(*file));
-        do_export.clear();
-    }
-    if (!do_export.empty() && n64) {
-        const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvN64ExportFilter), {U"srm"}}}, U"",
-                                           fill_first(tr(Str::SvExportDialog), u8(game.game.title)),
-                                           safe_file_name(u8(game.game.title)) + U".srm");
-        if (file) {
-            std::filesystem::path p = to_path(*file);
-            if (!p.has_extension()) p += ".srm";
-            const auto r = m_library->export_save(do_export, p, &err);
-            if (r == app::SaveEdit::Ok) {
-                g_ui.play(Sfx::Tick);
-                show_toast(fill_first(tr(Str::SvExported), u8(p.filename())));
-            } else {
-                PV_LOG("export of '%s' to %s failed: %s", do_export.c_str(), platform::path_utf8(p).c_str(), err.c_str());
-                open_notice(tr(Str::TabSaves), tr(Str::SvExportFailedTitle),
-                            fill_first(tr(Str::SvExportFailedBody), u8(err.empty() ? std::string("-") : err)));
+        break;
+    case SavesDo::Export:
+        if (gc) {
+            bool read = false;
+            const std::vector<uint8_t> bytes = platform::read_bytes(m_library->canonical_path(todo.save), &read);
+            const String suggested = u8(app::dolphin::gci_export_name(bytes, safe_file_name(u8(game.game.title)).toUTF8()));
+            const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvGciFilter), {U"gci"}}}, U"",
+                                               fill_first(tr(Str::SvGciExportDialog), u8(game.game.title)), suggested);
+            if (file) export_gci(todo.save, to_path(*file));
+        } else if (n64) {
+            const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvN64ExportFilter), {U"srm"}}}, U"",
+                                               fill_first(tr(Str::SvExportDialog), u8(game.game.title)),
+                                               safe_file_name(u8(game.game.title)) + U".srm");
+            if (file) {
+                std::filesystem::path p = to_path(*file);
+                if (!p.has_extension()) p += ".srm";
+                const auto r = m_library->export_save(todo.save, p, &err);
+                if (r == app::SaveEdit::Ok) {
+                    g_ui.play(Sfx::Tick);
+                    show_toast(fill_first(tr(Str::SvExported), u8(p.filename())));
+                } else {
+                    PV_LOG("export of '%s' to %s failed: %s", todo.save.c_str(), platform::path_utf8(p).c_str(), err.c_str());
+                    open_notice(tr(Str::TabSaves), tr(Str::SvExportFailedTitle),
+                                fill_first(tr(Str::SvExportFailedBody), u8(err.empty() ? std::string("-") : err)));
+                }
+            }
+        } else {
+            const app::SaveSummary& s = summary(todo.save);
+            const String suggested = safe_file_name(short_name + U" - " + (s.valid ? save_name(s) : u8(todo.save))) + U".sav";
+            const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvSavFilter), {U"sav"}}}, U"",
+                                               fill_first(tr(Str::SvExportDialog), save_name(s)), suggested);
+            if (file) {
+                std::filesystem::path p = to_path(*file);
+                if (!p.has_extension()) p += ".sav";
+                const auto r = m_library->export_save(todo.save, p, &err);
+                if (r == app::SaveEdit::Ok) {
+                    g_ui.play(Sfx::Tick);
+                    show_toast(fill_first(tr(Str::SvExported), u8(p.filename())));
+                } else {
+                    PV_LOG("export of '%s' to %s failed: %s", todo.save.c_str(), platform::path_utf8(p).c_str(), err.c_str());
+                    open_notice(tr(Str::TabSaves), tr(Str::SvExportFailedTitle),
+                                fill_first(tr(Str::SvExportFailedBody), u8(err.empty() ? std::string("-") : err)));
+                }
             }
         }
-        do_export.clear();
-    }
-    if (!do_export.empty()) {
-        const app::SaveSummary& s = summary(do_export);
-        const String suggested = safe_file_name(short_name + U" - " + (s.valid ? save_name(s) : u8(do_export))) + U".sav";
-        const auto file = Dialog::SaveFile({FileFilter{tr(Str::SvSavFilter), {U"sav"}}}, U"",
-                                           fill_first(tr(Str::SvExportDialog), save_name(s)), suggested);
-        if (file) {
-            std::filesystem::path p = to_path(*file);
-            if (!p.has_extension()) p += ".sav";
-            const auto r = m_library->export_save(do_export, p, &err);
-            if (r == app::SaveEdit::Ok) {
-                g_ui.play(Sfx::Tick);
-                show_toast(fill_first(tr(Str::SvExported), u8(p.filename())));
-            } else {
-                PV_LOG("export of '%s' to %s failed: %s", do_export.c_str(), platform::path_utf8(p).c_str(), err.c_str());
-                open_notice(tr(Str::TabSaves), tr(Str::SvExportFailedTitle),
-                            fill_first(tr(Str::SvExportFailedBody), u8(err.empty() ? std::string("-") : err)));
-            }
-        }
-    }
-    if (!do_put.empty()) {
+        break;
+    case SavesDo::PutIn: {
         const std::string previous = m_library->cartridge_save(gid);
-        const auto r = m_library->swap(gid, do_put);
+        const auto r = m_library->swap(gid, todo.save);
         if (r == app::SaveEdit::Ok) {
             g_ui.play(Sfx::Seat); // the cartridge clicks as the save seats
             // "RED is now in Pokémon Red · Undo": Undo puts the save that was there back.
-            if (!previous.empty() && previous != do_put)
-                show_undo_toast(tr(Str::SvSwappedUndo).replaced(U"{0}", save_name(summary(do_put))).replaced(U"{1}", u8(m_games[m_sv_cart].game.title)),
-                                UndoKind::Swap, gid, do_put, previous);
+            if (!previous.empty() && previous != todo.save)
+                show_undo_toast(tr(Str::SvSwappedUndo).replaced(U"{0}", save_name(summary(todo.save))).replaced(U"{1}", u8(m_games[m_sv_cart].game.title)),
+                                UndoKind::Swap, gid, todo.save, previous);
             else
-                show_toast(fill_first(tr(Str::SvSwapped), save_name(summary(do_put))));
-            m_sv_focus_save = do_put;
+                show_toast(fill_first(tr(Str::SvSwapped), save_name(summary(todo.save))));
+            m_sv_focus_save = todo.save;
         } else {
             saves_edit_failed(r, err);
         }
+        break;
     }
-    if (!do_recover.empty()) {
-        const auto r = m_library->recover_quarantined(do_recover, &new_id, &err);
+    case SavesDo::Recover: {
+        const auto r = m_library->recover_quarantined(todo.dir, &new_id, &err);
         if (r == app::SaveEdit::Ok) {
             g_ui.play(Sfx::Tick);
             show_toast(tr(Str::SvRecovered));
             m_sv_focus_save = new_id;
         } else if (r == app::SaveEdit::Unreadable) {
-            PV_LOG("set-aside copy %s not recovered: %s", platform::path_utf8(do_recover).c_str(), err.c_str());
+            PV_LOG("set-aside copy %s not recovered: %s", platform::path_utf8(todo.dir).c_str(), err.c_str());
             open_notice(tr(Str::TabSaves), tr(Str::SvEditFailedTitle), tr(Str::SvRecoverUnreadable));
         } else {
             saves_edit_failed(r, err);
         }
+        break;
     }
-    if (!do_backups.empty() || !do_backups_deleted.empty()) {
-        m_sv_target_deleted = do_backups.empty();
-        m_sv_target = m_sv_target_deleted ? do_backups_deleted : do_backups;
+    case SavesDo::Backups:
+    case SavesDo::BackupsOfDeleted:
+        m_sv_target_deleted = todo.what == SavesDo::BackupsOfDeleted;
+        m_sv_target = todo.save;
         m_sv_backups = m_library->list_backups(m_sv_target);
         m_modal = Modal::Backups;
         m_modal_t = 0;
         m_modal_focus = 0;
         g_ui.play(Sfx::Prompt);
-    }
-    if (!do_delete.empty()) {
-        m_sv_target = do_delete;
+        break;
+    case SavesDo::Delete:
+        m_sv_target = todo.save;
         m_modal = Modal::ConfirmDelete;
         m_modal_t = 0;
         m_modal_focus = app::nav::footer_first_focus(true); // Cancel: destructive defaults are safe
         g_ui.play(Sfx::Prompt);
+        break;
     }
 }
 
@@ -975,7 +989,7 @@ void HostApp::draw_delete_modal(double scale) {
 // ---------------------------------------------------------------------------
 
 void HostApp::draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
-                           const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups) {
+                           const std::function<bool(int, int, bool)>& fire, SavesAction& todo) {
     const Theme& t = T();
     const bool locked = m_library->is_locked(rec.id);
     const app::dolphin::GciInfo* g = gci_of(rec.id);
@@ -1021,8 +1035,8 @@ void HostApp::draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, 
     const RectF bk_r{rr.x + rr.w - px(20) - bw, by, bw, bh};
     const RectF exp_r{bk_r.x - px(10) - ew, by, ew, bh};
     const bool can_export = g != nullptr;
-    if (fire(ri, 0, pill_button(exp_r, exp, ButtonKind::Secondary, focus_export, can_export, 20)) && can_export) do_export = rec.id;
-    if (fire(ri, 1, pill_button(bk_r, bk, ButtonKind::Secondary, focus_backups, true, 20))) do_backups = rec.id;
+    if (fire(ri, 0, pill_button(exp_r, exp, ButtonKind::Secondary, focus_export, can_export, 20)) && can_export) todo = {SavesDo::Export, rec.id};
+    if (fire(ri, 1, pill_button(bk_r, bk, ButtonKind::Secondary, focus_backups, true, 20))) todo = {SavesDo::Backups, rec.id};
 }
 
 void HostApp::import_gci(int game_index, const std::filesystem::path& file) {
@@ -1064,7 +1078,7 @@ String HostApp::n64_line(const app::SaveSummary& s) const {
 }
 
 void HostApp::draw_n64_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
-                           const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups) {
+                           const std::function<bool(int, int, bool)>& fire, SavesAction& todo) {
     const Theme& t = T();
     const bool locked = m_library->is_locked(rec.id);
     const app::SaveSummary& s = summary(rec.id);
@@ -1093,8 +1107,8 @@ void HostApp::draw_n64_row(const RectF& rr, const app::SaveRecord& rec, int ri, 
     const RectF bk_r{rr.x + rr.w - px(20) - bw, by, bw, bh};
     const RectF exp_r{bk_r.x - px(10) - ew, by, ew, bh};
     const bool can_export = s.has_data;
-    if (fire(ri, 0, pill_button(exp_r, exp, ButtonKind::Secondary, focus_export, can_export, 20)) && can_export) do_export = rec.id;
-    if (fire(ri, 1, pill_button(bk_r, bk, ButtonKind::Secondary, focus_backups, true, 20))) do_backups = rec.id;
+    if (fire(ri, 0, pill_button(exp_r, exp, ButtonKind::Secondary, focus_export, can_export, 20)) && can_export) todo = {SavesDo::Export, rec.id};
+    if (fire(ri, 1, pill_button(bk_r, bk, ButtonKind::Secondary, focus_backups, true, 20))) todo = {SavesDo::Backups, rec.id};
 }
 
 void HostApp::import_n64(int game_index, const std::filesystem::path& file) {

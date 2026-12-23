@@ -953,13 +953,21 @@ private:
     String save_name(const app::SaveSummary& s) const;               // "RED", "New save"
     String save_meta(const app::SaveSummary& s, bool badges) const;
     String save_line(const app::SaveSummary& s, bool badges) const;  // "RED · 0:17 · 3 badges"
+    // One press on the Saves screen: what to do, with which save (or set-aside folder).
+    enum class SavesDo { Nothing, New, Import, PutIn, Export, Backups, BackupsOfDeleted, Delete, Recover };
+    struct SavesAction {
+        SavesDo what = SavesDo::Nothing;
+        std::string save;
+        std::filesystem::path dir;
+    };
+    void run_saves_action(const SavesAction& todo);
     // A GameCube game's memory card file: what it says (read again when the library changes).
     const app::dolphin::GciInfo* gci_of(const std::string& save_id) const; // null: no file yet
     void draw_gci_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
-                      const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
+                      const std::function<bool(int, int, bool)>& fire, SavesAction& todo);
     void import_gci(int game_index, const std::filesystem::path& file);
     void draw_n64_row(const RectF& rr, const app::SaveRecord& rec, int ri, bool focus_export, bool focus_backups,
-                      const std::function<bool(int, int, bool)>& fire, std::string& do_export, std::string& do_backups);
+                      const std::function<bool(int, int, bool)>& fire, SavesAction& todo);
     void import_n64(int game_index, const std::filesystem::path& file);
     String plain_meta(const app::SaveSummary& s) const; // "32 KiB saved"
     String n64_line(const app::SaveSummary& s) const; // "Saved" or "No save yet", in the list and Backups
