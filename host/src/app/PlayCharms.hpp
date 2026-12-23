@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -37,6 +38,18 @@ struct Build {
 };
 // The build with this SHA-256 (lower case), or null.
 const Build* known_build(const std::string& sha256);
+
+// The program of one running game: its build, when it is a known one, and where it lies in memory.
+struct Program {
+    const Build* build = nullptr;
+    uint64_t base = 0;
+    bool readable() const { return build && base; }
+};
+// Asked once for every game started, never kept for the next: the file at the same path may be another
+// one by then (the runtime installed, updated or repaired meanwhile). `base` is asked for a known build
+// only, so nothing at all is read of any other program.
+Program identify(const std::filesystem::path& program, const std::function<std::string(const std::filesystem::path&)>& sha256,
+                 const std::function<uint64_t()>& base);
 
 // Reads `size` bytes at an address of the emulator; false when it cannot.
 using ReadAt = std::function<bool(uint64_t address, void* out, size_t size)>;

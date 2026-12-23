@@ -37,6 +37,14 @@ const Build* known_build(const std::string& sha256) {
     return nullptr;
 }
 
+Program identify(const std::filesystem::path& program, const std::function<std::string(const std::filesystem::path&)>& sha256,
+                 const std::function<uint64_t()>& base) {
+    Program p;
+    p.build = known_build(sha256(program));
+    if (p.build) p.base = base();
+    return p;
+}
+
 bool read_live(const ReadAt& read, uint64_t base, const Build& b, uint32_t game_id, std::vector<Live>* out) {
     out->clear();
     uint64_t client = 0, game = 0, subset = 0;

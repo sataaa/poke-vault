@@ -332,8 +332,7 @@ bool Session::take_live(std::vector<charms::Live>& out, uint64_t& seq) const {
 
 struct Session::LiveReader {
     bool looked = false;
-    const charms::Build* build = nullptr;
-    uint64_t base = 0;
+    charms::Program program;
     int64_t next = 0;
     int misses = 0;
     bool had = false;
@@ -349,24 +348,15 @@ void Session::look_at_live(LiveReader& r, void* process, const fs::path& program
     if (!game && !r.had) return;
     if (!r.looked) {
         r.looked = true;
-        // One exact build at a time: any other program is never read. Hashed once a run.
-        static std::mutex mutex;
-        static std::map<fs::path, std::string> known;
-        std::string sum;
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            std::string& kept = known[program];
-            if (kept.empty()) kept = platform::sha256_file(program);
-            sum = kept;
-        }
-        r.build = charms::known_build(sum);
-        if (r.build) r.base = platform::program_base(process);
-        PV_LOG("[%s] achievements in play: %s", instance_id().c_str(), r.build && r.base ? "read from the emulator" : "not for this build of the emulator");
+        // One exact build at a time: any other program is never read.
+        r.program = charms::identify(program, [](const fs::path& p) { return platform::sha256_file(p); },
+                                     [&] { return platform::program_base(process); });
+        PV_LOG("[%s] achievements in play: %s", instance_id().c_str(), r.program.readable() ? "read from the emulator" : "not for this build of the emulator");
     }
-    if (!r.build || !r.base) return;
+    if (!r.program.readable()) return;
     std::vector<charms::Live> live;
     const bool ok = game && charms::read_live([&](uint64_t at, void* out, size_t size) { return platform::read_process(process, at, out, size); },
-                                              r.base, *r.build, game, &live);
+                                              r.program.base, *r.program.build, game, &live);
     if (!ok) {
         // Its lists may be changing as they are read: only a few misses in a row mean there is none.
         if (game && ++r.misses < 5) return;
