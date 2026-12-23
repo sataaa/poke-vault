@@ -324,6 +324,8 @@ void HostApp::focus_game_or_host() {
     st.keyboard = keyboard;
     st.covered = game_windows_covered();
     st.window_shown = window && h->session->window_shown();
+    // After a menu or a dialog the TV can be back a moment before the Game Boy Advance that had the keys: wait for it.
+    if (gba && h->keys_on_gba && h->last_gba_screen.w > 0 && IsWindow(gba) && !h->session->gba_window_shown()) st.window_shown = false;
     st.pending = h && m_pending_game_focus == h->serial;
     if (st.focused_foreground && st.pending) m_pending_game_focus = 0, st.pending = false;
     // Not while a button is held over the host (a press or a drag of its own).
@@ -2322,15 +2324,6 @@ void generic_held(size_t index, std::vector<int>& held, double& ax, double& ay, 
 
 } // namespace
 
-uint32 HostApp::read_controller(app::ControllerKind kind, int index) const {
-    std::vector<int> held;
-    double ax = 0, ay = 0;
-    uint32 hat = 0;
-    if (kind == app::ControllerKind::XInput) xinput_held((size_t)index, held, ax, ay);
-    else generic_held((size_t)index, held, ax, ay, hat);
-    return app::pad_mask(m_cfg.bindings, kind, held) | app::direction_mask(ax, ay) | hat;
-}
-
 // Whose names the on-screen controls show: a key pressed (over the app or a game in front) shows
 // the keys, a controller's button, stick or trigger the controller's buttons, as the hint bar
 // follows the device used last. Only read while the app or one of its games is in front.
@@ -2515,7 +2508,7 @@ void HostApp::handle_pad_menu() {
         const auto act = press.step(down, ours_in_front && !over && !m_menu_open, games, Scene::Time());
         if (!ours_in_front) continue;
         if (m_menu_open && m_menu_pad == key) {
-            const uint32 held = read_controller(c.kind, c.index);
+            const uint32 held = menu_buttons(c.kind, c.index);
             const uint32 now = held & ~m_menu_pad_held;
             m_menu_pad_held = held;
             if (m_modal != Modal::None) continue; // a dialog covers the menu
@@ -2553,7 +2546,7 @@ void HostApp::handle_pad_menu() {
         m_cart_menu = -1;
         m_cable_menu = 0;
         open_handheld_menu(h, key);
-        m_menu_pad_held = read_controller(c.kind, c.index);
+        m_menu_pad_held = menu_buttons(c.kind, c.index);
         g_ui.play(Sfx::Tick);
     }
 }

@@ -1003,7 +1003,7 @@ private:
     bool hint_band_reserved() const;   // the page leaves the hint band free
     app::nav::TabAxis tab_axis() const; // what Tab and Shift+Tab move along on this page
     std::vector<DetectedController> detect_controllers() const;
-    uint32 read_controller(app::ControllerKind kind, int index) const;
+    uint32 menu_buttons(app::ControllerKind kind, int index) const; // held, for a handheld's menu: A chooses, B goes back
     app::ControllerState controller_state(app::ControllerKind kind, int index) const;
     bool controller_button(app::ControllerKind kind, int index, int code) const;
     app::InputRouting routing() const; // who plays what, without the buttons

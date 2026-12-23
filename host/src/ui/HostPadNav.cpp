@@ -173,6 +173,16 @@ void HostApp::test_play(const std::string& what) {
     PV_LOG("--then-open %s: no such button", what.c_str());
 }
 
+// A handheld's menu is Poke Vault's own: A chooses and B goes back, as in its dialogs, whatever the
+// buttons are in the game.
+uint32 HostApp::menu_buttons(app::ControllerKind kind, int index) const {
+    const app::ControllerState st = controller_state(kind, index);
+    auto stick = app::nav::PadState{}.stick;
+    return app::nav::dialog_gb_buttons(kind == app::ControllerKind::XInput
+                                           ? app::nav::from_xinput(st.held, st.left_x, st.left_y, stick, st.left_trigger, st.right_trigger)
+                                           : app::nav::from_generic(m_cfg.bindings, st.held, st.left_x, st.left_y, st.hat, stick));
+}
+
 void HostApp::update_pad_nav() {
     const app::nav::Gate gate = pad_gate();
     const double now = Scene::Time();
@@ -194,7 +204,7 @@ void HostApp::update_pad_nav() {
             pad.use = (int)use;
             PV_LOG("controller %s: %s", c.name.toUTF8().c_str(), use_name(use));
         }
-        if (dialog_opened) pad.repeat.hold_back();
+        if (dialog_opened) pad.repeat.hold_back(), pad.repeat.reset(held); // one pressed on this very frame too
         const uint32 pressed = app::nav::presses(pad, held, use == app::nav::Use::Host, now);
         if (pressed) {
             out |= pressed;

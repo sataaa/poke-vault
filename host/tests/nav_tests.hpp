@@ -106,6 +106,10 @@ inline void test_nav_pads() {
     CHECK(app::nav::presses(q, a, false, 0.1) == 0); // the game's
     CHECK(app::nav::presses(q, a, true, 0.2) == 0);  // the host's again, A still held
     CHECK(app::nav::presses(q, 0, true, 0.3) == 0 && app::nav::presses(q, a, true, 0.4) == a);
+    app::nav::PadState d; // a dialog opens on the frame A is first seen down: A waits for its release
+    CHECK(app::nav::presses(d, 0, true, 0.0) == 0);
+    d.repeat.hold_back(), d.repeat.reset(a);
+    CHECK(app::nav::presses(d, a, true, 0.1) == 0 && app::nav::presses(d, 0, true, 0.2) == 0 && app::nav::presses(d, a, true, 0.3) == a);
     std::map<int, app::nav::PadState> pads;
     pads[1];
     pads[2];

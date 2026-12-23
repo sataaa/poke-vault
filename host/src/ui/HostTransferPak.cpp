@@ -247,13 +247,15 @@ void HostApp::draw_transfer_pak() {
     // Where the carts stand: the shared scroller (dragged, flicked, wheeled); the focused cart
     // is brought into view when the focus moves.
     const double pitch = n <= 3 ? 256 : n == 4 ? 224 : 200;
-    const double row_w = n > 0 ? (n - 1) * pitch + kCartW : 0, view_w = kCardW - 2 * kInset;
+    // A Game Boy Advance cartridge is wide and low: as wide as its place allows, in the middle of its height.
+    const double cart_w = m_pak_gba ? 184 : kCartW;
+    const double row_w = n > 0 ? (n - 1) * pitch + cart_w : 0, view_w = kCardW - 2 * kInset;
     const double most = std::max(0.0, row_w - view_w);
     const RectF view{x0 - px(8), card.y + px(128 + 62), inner + px(16), px(300)};
     m_pak_sc.update(view, most, Axis::X, pitch, choosing && fresh);
     if (const int f = m_pak.focused_cart(); n > 0 && f != m_pak_seen) {
         if (f >= 0) // at once when the picker opens
-            m_pak_sc.s.bring_into_view(f * pitch, f * pitch + kCartW, view_w, f > 0 && f + 1 < n ? pitch - kCartW + 24 : 0,
+            m_pak_sc.s.bring_into_view(f * pitch, f * pitch + cart_w, view_w, f > 0 && f + 1 < n ? pitch - cart_w + 24 : 0,
                                        g_ui.animations && m_pak_seen >= 0);
         m_pak_seen = f;
     }
@@ -269,7 +271,12 @@ void HostApp::draw_transfer_pak() {
         double& lift = m_pak_lift[m_pak.carts()[i].save_id];
         const double want = m_pak.port_of(m_pak.carts()[i].save_id) >= 0 ? 1.0 : 0.0;
         lift = app::fade_toward(lift, want, dt, g_ui.animations ? kPick : 0.0);
-        at[i] = RectF{x0 + px(first + i * pitch), carts_y - px(20) * ease_out(lift), px(kCartW), px(kCartH)};
+        double cart_h = kCartH;
+        if (const int g = m_pak.carts()[i].game; m_pak_gba && g >= 0 && g < (int)m_games.size()) {
+            const CartArt art = cart_art(m_games[g].game);
+            cart_h = cart_w * cart_ref_h(art, true) / cart_ref_w(art, true);
+        }
+        at[i] = RectF{x0 + px(first + i * pitch), carts_y + px((kCartH - cart_h) / 2) - px(20) * ease_out(lift), px(cart_w), px(cart_h)};
     }
     // The shelf place of a cart: of its game for the saves that are in no cartridge.
     auto home = [&](const app::pak::Cart& c) {
@@ -355,8 +362,8 @@ void HostApp::draw_transfer_pak() {
             rr.draw(t.surface_alt);
             focus_ring(rr);
             const double pop = 0.6 + 0.4 * ease_out(m_pak_fill[port]);
-            const RectF mini{Arg::center = Vec2{r.x + px(18 + 20), r.center().y}, px(40) * pop, px(46) * pop};
-            mini.rounded(px(6) * pop).draw(t.cart_gb);
+            const RectF mini{Arg::center = Vec2{r.x + px(18 + 20), r.center().y}, px(40) * pop, px(m_pak_gba ? 28 : 46) * pop};
+            mini.rounded(px(6) * pop).draw(m_pak_gba && c->game >= 0 && c->game < (int)m_games.size() ? cart_art(m_games[c->game].game).shell : t.cart_gb);
             mini.rounded(px(6) * pop).drawFrame(px(1), 0, hex(0x3A2A3124));
             mini.stretched(-px(5) * pop, -px(5) * pop, -px(6) * pop, -px(5) * pop).movedBy(0, px(3) * pop).rounded(px(3)).draw(game_color(c->game_id));
             const double tx = r.x + px(18 + 40 + 14);
