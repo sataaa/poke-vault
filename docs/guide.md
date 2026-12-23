@@ -206,7 +206,7 @@ Poke Vault keeps its data in `%LOCALAPPDATA%\PokeVault\`:
 - `logs\host.log` is the log.
 - `themes\` holds your own themes, one folder each (see [Making a theme](#making-a-theme)).
 
-You can move the saves folder in **Settings → Folders**, for example to a synced drive. Poke Vault moves your saves and their backups there; any files already in that folder with the same names are renamed to `<name>.backup-<time>.sav` first, and Poke Vault tells you which.
+You can move the saves folder in **Settings → Folders**, for example to a synced drive. Poke Vault moves your saves and their backups there; any files already in that folder with the same names are renamed to `<name>.backup-<time>.sav` first, and Poke Vault tells you which. The files are copied first, while a card shows how many are done; **Cancel** there leaves everything as it was. No game can run meanwhile.
 
 ## Game Boy Advance link
 
