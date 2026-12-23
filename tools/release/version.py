@@ -79,7 +79,7 @@ def becomes_latest(gh, tag):
     return order(latest["tag_name"]) < order(tag)
 
 
-def publish(gh, tag, commit, zip_path, tries=5, pause=5):
+def publish(gh, tag, commit, zip_path):
     check(gh, tag, commit)
     data = pathlib.Path(zip_path).read_bytes()
     zip_hash = hashlib.sha256(data).hexdigest()
@@ -111,14 +111,14 @@ def publish(gh, tag, commit, zip_path, tries=5, pause=5):
         gh.send("PATCH", f"/releases/{draft['id']}", {"draft": False, "make_latest": "true" if latest else "false"})
     except ApiError as e:
         lost = e
-    for left in reversed(range(tries)):  # a new release takes a moment to show everywhere
+    for left in reversed(range(gh.tries)):  # a new release takes a moment to show everywhere
         try:
             check_public(gh, tag, commit, files, latest)
             return latest
         except ApiError as e:
             if not left:
                 raise lost or e
-            time.sleep(pause)
+            time.sleep(gh.pause)
 
 
 def check_public(gh, tag, commit, files, latest):

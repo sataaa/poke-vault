@@ -46,7 +46,7 @@ class Case(unittest.TestCase):
         self.hub.latest = self.hub.add_release(tag, {version.FIXED: tag.encode()})["id"]
 
     def publish(self, tag, commit=B):
-        return version.publish(self.gh, tag, commit, self.zip, tries=2, pause=0)
+        return version.publish(self.gh, tag, commit, self.zip)
 
     def latest(self):
         return self.hub.releases[self.hub.latest]["tag_name"]

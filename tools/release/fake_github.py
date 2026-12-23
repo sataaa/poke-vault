@@ -16,7 +16,7 @@ class FakeGitHub:
     def __init__(self):
         self.releases, self.tags, self.tag_objects, self.blobs = {}, {}, {}, {}
         self.ahead = {}  # (base, head) -> the status of a compare
-        self.latest, self.calls, self.fail, self.next_id = None, [], [], 1
+        self.latest, self.calls, self.fail, self.fail_at, self.next_id = None, [], [], None, 1
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -89,12 +89,18 @@ class FakeGitHub:
         """The next `times` such requests answer `status`; with `after` they still take effect."""
         self.fail.append([method, pattern, status, times, after])
 
+    def fail_write(self, n, after):
+        """The nth write from here fails."""
+        self.fail_at = len(self.writes()) + n + 1, after
+
     def writes(self):
         return [c for c in self.calls if c[0] != "GET"]
 
     def answer(self, method, path, query, body, token):
         self.calls.append((method, path))
         rule = next((f for f in self.fail if f[0] == method and f[3] and re.search(f[1], path)), None)
+        if method != "GET" and self.fail_at and self.fail_at[0] == len(self.writes()):
+            rule, self.fail_at = [method, "", 500, 1, self.fail_at[1]], None
         if rule:
             rule[3] -= 1
             if rule[4]:
