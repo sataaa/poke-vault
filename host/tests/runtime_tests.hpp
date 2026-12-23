@@ -841,12 +841,15 @@ static void test_runtime_http_loopback() {
 
 // With the real pinned archives in a folder: the whole offline install, then Check files.
 static void test_runtime_real_folder() {
-    if (runtime_archives_dir.empty() || runtime_work_dir.empty()) return;
+    if (runtime_archives_dir.empty() && runtime_work_dir.empty()) SKIP("no folder of runtime archives given");
+    std::error_code ec;
+    const bool usable = !runtime_work_dir.empty() && fs::is_directory(platform::path_from_utf8(runtime_archives_dir), ec);
+    CHECK_MSG(usable, "archives in \"" + runtime_archives_dir + "\", work folder \"" + runtime_work_dir + "\"");
+    if (!usable) return;
     app::RuntimePins pins;
     std::string err;
     CHECK(app::parse_runtime_pins(platform::read_text(fs::path(games_json_path).parent_path() / "runtime.json"), &pins, &err));
     const fs::path root = platform::path_from_utf8(runtime_work_dir) / "retroarch";
-    std::error_code ec;
     fs::remove_all(root, ec);
     app::RuntimeInstall::Hooks h;
     h.fetch = [](const std::string& url, uint64_t, const std::function<bool(const platform::HttpHead&)>&,
@@ -871,7 +874,7 @@ static void test_runtime_real_folder() {
 
 static void test_runtime_real_download() {
     const char* where = std::getenv("PV_RUNTIME_DOWNLOAD_ROOT");
-    if (!where || !*where) return;
+    if (!where || !*where) SKIP("PV_RUNTIME_DOWNLOAD_ROOT is not set: no download");
     app::RuntimePins pins;
     std::string err;
     CHECK(app::parse_runtime_pins(platform::read_text(fs::path(games_json_path).parent_path() / "runtime.json"), &pins, &err));

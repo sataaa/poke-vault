@@ -74,7 +74,7 @@ done
 
 # The tests keep their files in TMPDIR.
 TMPDIR="$WORK/tmp" "$WORK/host_tests" protocol/games.json > "$WORK/tests.log" 2>&1 || { tail -30 "$WORK/tests.log" >&2; exit 1; }
-tail -1 "$WORK/tests.log"
+grep -E "^skip |^[0-9]+ tests on |^[0-9]+ checks, " "$WORK/tests.log"
 # What was measured, when and where, for the report: it may be written later, on another machine.
 printf '{"commit": "%s", "measured": "%s", "platform": "%s, g++ %s"}\n' \
     "$(git describe --always --abbrev=40 --dirty --exclude '*' 2>/dev/null || echo unknown)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \

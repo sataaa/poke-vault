@@ -19,7 +19,8 @@
 //
 // The first optional folder adds checks against real saves (every *.sav in it must
 // be a valid Gen 1 save). The third argument is not used any more; pass "". Pass "" to
-// leave out any folder. None of these files are part of the repository.
+// leave out any folder: the tests that need it are then reported as skipped, with the reason. A
+// folder that is given but cannot be used fails them. None of these files are part of the repository.
 //
 // Builds with MSVC (tools/host-build) and with g++/clang on Linux:
 //   g++ -std=c++20 -Ihost/src -Iprotocol host/tests/test_main.cpp host/src/app/{Json,Catalogue,Config,InputMap,SaveLibrary,SaveFormats,SessionSaves,TransferPak,Gen1Save,Gen2Save,Gen3Save,Gen3Link,SessionPolicy,Paths,Stage,LinkRules,Pokedex,DexPictures,RomScan,RuntimePins,RuntimeInstall,FirewallSetup,RetroArchConfig,CableRelay,HostNav,WindowFrame,N64Stage,Achievements,AchievementProgress,PageLayout,ToastQueue,ToastLayout,BadgeCase,BadgeCache}.cpp host/src/platform/{RetroArchCommands,Fs,Log,Sha256,Sha1,Inflate,Zip,Http,Unpack,Firewall,LinkRelay,Dpapi}.cpp -lpthread -o /tmp/host_tests
@@ -73,6 +74,15 @@ using namespace pv;
 
 static int g_failed = 0, g_checks = 0;
 static const char* g_test = "";
+static std::string g_skipped; // why the running test did nothing; empty when it ran
+
+// Leaves a test out that needs something this run was not given: it is reported as skipped, not
+// ok. Something given but unusable is a failed CHECK instead.
+#define SKIP(why)                                                                          \
+    do {                                                                                   \
+        g_skipped = (why);                                                                 \
+        return;                                                                            \
+    } while (0)
 
 #define CHECK(cond)                                                                        \
     do {                                                                                   \
@@ -93,6 +103,14 @@ static const char* g_test = "";
                    std::string(what).c_str());                                             \
         }                                                                                  \
     } while (0)
+
+#if defined(_WIN32)
+static const char* const kPlatform = "Windows";
+#elif defined(__linux__)
+static const char* const kPlatform = "Linux";
+#else
+static const char* const kPlatform = "another system";
+#endif
 
 static fs::path g_tmp_root;
 
@@ -1009,10 +1027,10 @@ static void test_gen1_parser() {
 }
 
 static void test_gen1_reference_saves() {
-    if (reference_saves_dir.empty()) return;
+    if (reference_saves_dir.empty()) SKIP("no folder of real saves given");
     std::error_code ec;
     int n = 0;
-    CHECK(fs::is_directory(reference_saves_dir, ec));
+    CHECK_MSG(fs::is_directory(reference_saves_dir, ec), reference_saves_dir);
     for (const auto& e : fs::directory_iterator(reference_saves_dir, ec)) {
         if (e.path().extension() != ".sav") continue;
         bool ok = false;
@@ -2882,6 +2900,8 @@ static void test_link_relay_sockets() {
         CHECK(ok || line < 0);
         if (!ok) printf("    relay_tests.hpp:%d\n", line);
     });
+#else
+    SKIP("its clients are POSIX only");
 #endif
 }
 
@@ -6569,18 +6589,33 @@ int main(int argc, char** argv) {
         {"firewall_read_only", firewall_tests::test_firewall_read_only},
 #endif
     };
+    int ok = 0, failed = 0, skipped = 0;
     for (auto& t : tests) {
         g_test = t.name;
-        int before = g_failed;
+        g_skipped.clear();
+        const int before = g_failed, checks_before = g_checks;
         t.fn();
         // Teardown: a test that set a catalogue of its own (GameDefinitionsFor) leaves the shipped
         // save layouts and cables for the next one, even if it returned early.
         app::use_game_definitions(shipped_games);
         app::collection::use(app::collection::builtin());
-        printf("%s %s\n", g_failed == before ? "ok  " : "FAIL", t.name);
+        // A test that ended early without saying why has shown nothing.
+        if (g_failed == before && g_checks == checks_before && g_skipped.empty()) CHECK_MSG(false, "it made no check");
+        // What failed counts, also in a test that was left out later on.
+        if (g_failed != before) {
+            failed++;
+            printf("FAIL %s\n", t.name);
+        } else if (!g_skipped.empty()) {
+            skipped++;
+            printf("skip %s (%s)\n", t.name, g_skipped.c_str());
+        } else {
+            ok++;
+            printf("ok   %s\n", t.name);
+        }
     }
     platform::log_close();
     fs::remove_all(g_tmp_root, ec);
+    printf("%d tests on %s: %d ok, %d not ok, %d skipped\n", ok + failed + skipped, kPlatform, ok, failed, skipped);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     printf("HOST_TESTS_EXIT=%d\n", g_failed ? 1 : 0);
     return g_failed ? 1 : 0;
