@@ -9,6 +9,7 @@ assets/sounds/prompt.ogg
 assets/sounds/seat.ogg
 assets/sounds/tick.ogg
 games.json
+LICENSE.txt
 PokeVault.exe
 pv-firewall.exe
 runtime.json

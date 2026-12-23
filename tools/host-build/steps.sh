@@ -186,6 +186,7 @@ install_app() { # install_app <app folder>
     mkdir -p "$app"
     cp "$PROJ/Intermediate/PokeVault/Release/PokeVault.exe" "$app/PokeVault.exe"
     cp "$PROJ/out/pv-firewall/pv-firewall.exe" "$app/pv-firewall.exe"
+    cp "$REPO/LICENSE" "$app/LICENSE.txt"
     cp "$REPO/protocol/games.json" "$app/games.json"
     cp "$REPO/protocol/runtime.json" "$app/runtime.json"
     rm -rf "$app/themes"

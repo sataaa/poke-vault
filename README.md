@@ -44,7 +44,7 @@ You need a Windows 10 or 11 PC (64-bit), about 1 GB of free disk space, and your
 
 **[Download the newest version](https://github.com/sataaa/poke-vault/releases/latest/download/PokeVault-windows-x64.zip)** (a zip, with its [SHA-256](https://github.com/sataaa/poke-vault/releases/latest/download/PokeVault-windows-x64.zip.sha256)). The [nightly build](https://github.com/sataaa/poke-vault/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip) has the newest changes, built every night that something changed. Every version is on the [Releases page](https://github.com/sataaa/poke-vault/releases).
 
-Unpack the zip into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `themes\` (the Poké Ball and Ultra Ball themes, one folder each), `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio) and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
+Unpack the zip into a folder of its own, for example `C:\Games\PokeVault\app`. The zip holds the app's own files only: `PokeVault.exe`, its firewall helper `pv-firewall.exe`, `games.json`, `runtime.json`, `themes\` (the Poké Ball and Ultra Ball themes, one folder each), `assets\` (font and sounds, with their licences), `vc-runtime\` (the Microsoft Visual C++ runtime that Dolphin needs, copied unmodified from Visual Studio), `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`. Each release also has the zip's SHA-256, in a `.sha256` file beside it.
 
 To build it yourself instead, see [Building from source](docs/building.md#building-from-source).
 
@@ -158,4 +158,10 @@ Colosseum, XD and Box play on the TV with a GameCube below it, always alone, in 
 - [RetroArch](https://www.retroarch.com/) (GPL-3.0) with the [Gambatte](https://github.com/libretro/gambatte-libretro), [mGBA](https://github.com/libretro/mgba) (MPL-2.0), [gpSP](https://github.com/libretro/gpsp) (GPL-2.0) and [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), PokeMini and [melonDS DS](https://github.com/JesseTG/melonds-ds) (GPL-3.0) cores, downloaded unmodified at setup
 - [OpenSiv3D](https://siv3d.github.io/) (MIT) for the app window
 
-Pokémon is © Nintendo / Creatures / GAME FREAK. This is an unaffiliated fan project.
+## Licence
+
+Copyright © 2026 Sata and the Poke Vault contributors.
+
+Poke Vault is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. The components it is built with keep their own licences, listed in the [third-party notices](tools/host-build/THIRD-PARTY-NOTICES.txt).
+
+Pokémon is © Nintendo / Creatures / GAME FREAK; the licence gives no rights to its names, characters or games. This is an unaffiliated fan project.
