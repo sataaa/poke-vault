@@ -73,41 +73,9 @@
 #include "platform/Log.hpp"
 #include "platform/PadBits.hpp"
 #include "platform/PixelConvert.hpp"
+#include "support.hpp"
 
-namespace fs = std::filesystem;
 using namespace pv;
-
-static int g_failed = 0, g_checks = 0;
-static const char* g_test = "";
-static std::string g_skipped; // why the running test did nothing; empty when it ran
-
-// Leaves a test out that needs something this run was not given: it is reported as skipped, not
-// ok. Something given but unusable is a failed CHECK instead.
-#define SKIP(why)                                                                          \
-    do {                                                                                   \
-        g_skipped = (why);                                                                 \
-        return;                                                                            \
-    } while (0)
-
-#define CHECK(cond)                                                                        \
-    do {                                                                                   \
-        g_checks++;                                                                        \
-        if (!(cond)) {                                                                     \
-            g_failed++;                                                                    \
-            printf("  FAIL %s:%d [%s] %s\n", __FILE__, __LINE__, g_test, #cond);           \
-        }                                                                                  \
-    } while (0)
-
-// CHECK, naming what it was about when it fails.
-#define CHECK_MSG(cond, what)                                                              \
-    do {                                                                                   \
-        g_checks++;                                                                        \
-        if (!(cond)) {                                                                     \
-            g_failed++;                                                                    \
-            printf("  FAIL %s:%d [%s] %s (%s)\n", __FILE__, __LINE__, g_test, #cond,       \
-                   std::string(what).c_str());                                             \
-        }                                                                                  \
-    } while (0)
 
 #if defined(_WIN32)
 static const char* const kPlatform = "Windows";
@@ -116,22 +84,6 @@ static const char* const kPlatform = "Linux";
 #else
 static const char* const kPlatform = "another system";
 #endif
-
-static fs::path g_tmp_root;
-
-static fs::path fresh_dir(const char* name) {
-    fs::path d = g_tmp_root / name;
-    std::error_code ec;
-    fs::remove_all(d, ec);
-    fs::create_directories(d);
-    return d;
-}
-
-static void write_file(const fs::path& p, const std::string& s) {
-    fs::create_directories(p.parent_path());
-    std::ofstream f(p, std::ios::binary);
-    f << s;
-}
 
 static std::string games_json_path;
 static std::string reference_saves_dir;
@@ -2856,7 +2808,7 @@ static void test_json() {
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
 #include "event_box_tests.hpp"
-#include "gift_wheel_tests.hpp"
+namespace gift_wheel_tests { void test_gift_wheel(); } // gift_wheel_tests.cpp
 #include "play_charms_tests.hpp"
 #include "ds_gift_server_tests.hpp"
 #include "achievements_tests.hpp"

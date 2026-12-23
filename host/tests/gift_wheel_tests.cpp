@@ -1,11 +1,12 @@
-// The event gifts' wheel: a spin a day, what is kept of it, and where it stops. Included by test_main.cpp.
-#pragma once
+// The event gifts' wheel: a spin a day, what is kept of it, and where it stops.
+#include <cmath>
 
 #include "app/GiftWheel.hpp"
+#include "support.hpp"
 
 namespace gift_wheel_tests {
 
-inline void test_gift_wheel() {
+void test_gift_wheel() {
     namespace w = pv::app::wheel;
     // Never spun, the same day, the next, and a clock set back.
     CHECK(w::new_day({}, "2026-12-21"));
