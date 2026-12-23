@@ -235,7 +235,7 @@ void Main() {
     // F1-F4 belong to the host: no built-in licence page on F1, no screenshot keys.
     LicenseManager::DisableDefaultTrigger();
     // The first entry of the page Settings > Licences opens.
-    LicenseManager::SetApplicationLicense(U"Poke Vault", {U"Poke Vault", U"Copyright (C) 2026 Sata and the Poke Vault contributors",
+    LicenseManager::SetApplicationLicense(U"Poke Vault", {U"Poke Vault", U"Copyright (C) 2026 Rodrigo Godoy (Sata) and the Poke Vault contributors",
         U"This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public "
         U"License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later "
         U"version.\n\n"
