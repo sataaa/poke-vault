@@ -15,7 +15,11 @@
 //
 //   host_tests <path to protocol/games.json> [folder of real Gen 1 .sav files] [""]
 //              [folder holding the pinned runtime archives] [work folder for installing them]
-//              [the player's ROMs folder, only read]
+//              [the player's ROMs folder, only read] [--list] [--only NAME]...
+//
+// --list prints the names of the tests and runs none. --only runs one test, or with the first words
+// of names (badge_case for badge_case_layout and the others) all of those; it can be given again for
+// more. Without it every test runs.
 //
 // The first optional folder adds checks against real saves (every *.sav in it must
 // be a valid Gen 1 save). The third argument is not used any more; pass "". Pass "" to
@@ -39,6 +43,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -6143,21 +6149,51 @@ static void test_n64_interrupted_store() {
 #include "session_tests.hpp"
 #include "placeholder_tests.hpp"
 
+// A folder nobody else has: made by this run or not used at all. Empty when none could be made.
+static fs::path make_own_tmp_root() {
+    std::error_code ec;
+    const fs::path parent = fs::temp_directory_path(ec);
+    if (ec) return {};
+    std::random_device random;
+    for (int i = 0; i < 100; i++) {
+        char name[48];
+        snprintf(name, sizeof name, "pokevault-host-tests-%08x", (unsigned)random());
+        if (fs::create_directory(parent / name, ec)) return parent / name; // false when it was there
+    }
+    return {};
+}
+
+// The test of that name, or a test of that group: the group's words come first in its name.
+static bool in_group(const std::string& name, const std::string& group) {
+    return name.size() > group.size() && name.compare(0, group.size(), group) == 0 && name[group.size()] == '_';
+}
+
 int main(int argc, char** argv) {
+    // The options may stand anywhere; the other arguments keep their places.
+    bool list = false;
+    std::vector<std::string> only;
+    {
+        int places = 1;
+        for (int i = 1; i < argc; i++) {
+            const std::string a = argv[i];
+            if (a == "--list") {
+                list = true;
+            } else if (a == "--only" && i + 1 < argc) {
+                only.push_back(argv[++i]);
+            } else if (a.rfind("--", 0) == 0) {
+                fprintf(stderr, "host_tests: %s: not an option, or nothing after it (--list, --only NAME)\n", a.c_str());
+                return 2;
+            } else {
+                argv[places++] = argv[i];
+            }
+        }
+        argc = places;
+    }
     games_json_path = argc > 1 ? argv[1] : "protocol/games.json";
     reference_saves_dir = argc > 2 ? argv[2] : "";
     runtime_archives_dir = argc > 4 ? argv[4] : "";
     runtime_work_dir = argc > 5 ? argv[5] : "";
     roms_dir = argc > 6 ? argv[6] : "";
-    g_tmp_root = fs::temp_directory_path() / "pokevault-host-tests";
-    std::error_code ec;
-    fs::remove_all(g_tmp_root, ec);
-    fs::create_directories(g_tmp_root);
-    platform::log_open(g_tmp_root / "test.log");
-    // The save layouts of the shipped games, as the app sets them before its library loads.
-    const std::vector<app::CatalogGame> shipped_games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
-    app::use_game_definitions(shipped_games);
-
     struct T {
         const char* name;
         void (*fn)();
@@ -6589,8 +6625,43 @@ int main(int argc, char** argv) {
         {"firewall_read_only", firewall_tests::test_firewall_read_only},
 #endif
     };
-    int ok = 0, failed = 0, skipped = 0;
+    if (list) {
+        for (const auto& t : tests) printf("%s\n", t.name);
+        return 0;
+    }
+    // One test's own name comes before the group of that name.
+    std::set<std::string> chosen;
+    for (const std::string& o : only) {
+        const bool one = std::any_of(std::begin(tests), std::end(tests), [&](const T& t) { return t.name == o; });
+        bool any = false;
+        for (const T& t : tests)
+            if (one ? t.name == o : in_group(t.name, o)) any = true, chosen.insert(t.name);
+        if (!any) {
+            fprintf(stderr, "host_tests: no test is called %s, and no name starts with it (--list shows them)\n", o.c_str());
+            return 2;
+        }
+    }
+
+    g_tmp_root = make_own_tmp_root();
+    if (g_tmp_root.empty()) {
+        fprintf(stderr, "host_tests: could not make a folder of its own in the temporary folder\n");
+        return 2;
+    }
+    platform::log_open(g_tmp_root / "test.log");
+    // The save layouts of the shipped games, as the app sets them before its library loads.
+    const std::vector<app::CatalogGame> shipped_games = app::parse_games_json(platform::read_text(games_json_path), nullptr);
+    app::use_game_definitions(shipped_games);
+
+    using Clock = std::chrono::steady_clock;
+    const auto seconds_since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+    const auto suite_start = Clock::now();
+    int ok = 0, failed = 0, skipped = 0, left_out = 0;
     for (auto& t : tests) {
+        if (!only.empty() && !chosen.count(t.name)) {
+            left_out++;
+            continue;
+        }
+        const auto start = Clock::now();
         g_test = t.name;
         g_skipped.clear();
         const int before = g_failed, checks_before = g_checks;
@@ -6604,17 +6675,20 @@ int main(int argc, char** argv) {
         // What failed counts, also in a test that was left out later on.
         if (g_failed != before) {
             failed++;
-            printf("FAIL %s\n", t.name);
+            printf("FAIL %s (%.2f s)\n", t.name, seconds_since(start));
         } else if (!g_skipped.empty()) {
             skipped++;
             printf("skip %s (%s)\n", t.name, g_skipped.c_str());
         } else {
             ok++;
-            printf("ok   %s\n", t.name);
+            printf("ok   %s (%.2f s)\n", t.name, seconds_since(start));
         }
     }
     platform::log_close();
+    std::error_code ec;
     fs::remove_all(g_tmp_root, ec);
+    if (left_out) printf("%d tests were not chosen\n", left_out);
+    printf("they took %.1f s\n", seconds_since(suite_start));
     printf("%d tests on %s: %d ok, %d not ok, %d skipped\n", ok + failed + skipped, kPlatform, ok, failed, skipped);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     printf("HOST_TESTS_EXIT=%d\n", g_failed ? 1 : 0);

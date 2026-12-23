@@ -79,5 +79,9 @@ grep -E "^skip |^[0-9]+ tests on |^[0-9]+ checks, " "$WORK/tests.log"
 printf '{"commit": "%s", "measured": "%s", "platform": "%s, g++ %s"}\n' \
     "$(git describe --always --abbrev=40 --dirty --exclude '*' 2>/dev/null || echo unknown)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "$(. /etc/os-release && echo "$NAME $VERSION_ID")" "$("$CXX" -dumpfullversion)" > "$WORK/measured.json"
+# The test program itself: what it skips and how tests are chosen. Its counts go elsewhere, so the
+# report is of the run above alone.
+GCOV_PREFIX="$WORK/tmp/gcov" TMPDIR="$WORK/tmp" python3 "$HERE/../host-tests-test.py" "$WORK/host_tests" protocol/games.json > "$WORK/runner.log" 2>&1 \
+    || { cat "$WORK/runner.log" >&2; exit 1; }
 
 if [[ "$PART" == all ]]; then write_report; fi

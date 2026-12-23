@@ -489,9 +489,7 @@ inline void test_subsets() {
     CHECK(view[0].set_added == 0 && view[0].subsets[0].achievements.back().is_new && !view[0].subsets[0].achievements[0].is_new);
 
     // Kept in the view's file and read back; a file from before subsets reads with them not known.
-    const fs::path dir = fs::temp_directory_path() / "pv-subsets-test";
-    fs::remove_all(dir);
-    fs::create_directories(dir);
+    const fs::path dir = fresh_dir("ra-subsets");
     const fs::path file = cv::progress_file(dir);
     std::string err;
     CHECK(cv::save_progress(file, held, "2026-12-18 10:00", "Red_01", &err));
