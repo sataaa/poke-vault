@@ -1,6 +1,7 @@
 // The controller in the games: one at a time (PadFeed.hpp).
 #pragma once
 
+#include <algorithm>
 #include <sstream>
 
 #include "app/ControlLabels.hpp"
@@ -97,11 +98,15 @@ inline void test_pad_feed() {
     // The caps name the player's own buttons.
     auto caps = control_caps(ControlSet::GameBoyAdvance, keys);
     bind_pad_caps(caps, mine.xinput);
-    for (const auto& c : caps) {
-        if (c.control == Control::A) CHECK(c.pad == PadPart::LB);
-        if (c.control == Control::L) CHECK(c.pad == PadPart::None);
-        if (c.control == Control::R) CHECK(c.pad == PadPart::RB);
-        if (c.control == Control::Up) CHECK(c.pad == PadPart::Dpad);
+    const auto cap_of = [&](Control control) {
+        return std::find_if(caps.begin(), caps.end(), [&](const auto& c) { return c.control == control; });
+    };
+    const struct { Control control; PadPart pad; const char* name; } expected[] = {
+        {Control::A, PadPart::LB, "A"}, {Control::L, PadPart::None, "L"}, {Control::R, PadPart::RB, "R"}, {Control::Up, PadPart::Dpad, "Up"}};
+    for (const auto& e : expected) {
+        const auto cap = cap_of(e.control);
+        CHECK_MSG(cap != caps.end(), std::string("no cap for ") + e.name);
+        if (cap != caps.end()) CHECK_MSG(cap->pad == e.pad, e.name);
     }
     CHECK(!next_game_pair(true, true, 1) && !next_game_pair(false, true, 2) && !next_game_pair(true, false, 2));
     CHECK(next_game_pair(true, true, 2)->key == "R3");
