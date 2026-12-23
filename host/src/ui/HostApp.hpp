@@ -1116,7 +1116,6 @@ private:
     std::vector<app::NotGame> m_not_games; // games.json: known dumps that are not games
     bool m_disc_probe_set = false; // DolphinTool looks at the discs
     std::string m_disc_probe_state; // the runtime's state when the tool was last looked for
-    std::string m_bios_logged;     // the BIOS last logged as in use
     bool m_catch_pass = false;           // the next link goes ahead without asking again
     std::set<std::string> m_catch_told;  // saves whose player said Link anyway this run
     uint64 m_unplug_ask = 0;            // the link the unplug dialog asks about
@@ -1437,7 +1436,6 @@ private:
     double m_set_cat_t = 1;                   // time since the category changed
     std::string m_set_end_logged;             // checks: where host.log last said the category ends
     double m_set_walk_t = 0;
-    int m_set_walk_buttons = 0;               // --settings-walk: steps on a category of buttons
     std::array<bool, app::settings::kRows> m_set_named{}; // --settings-walk: rows whose name host.log has
     app::settings::Category m_set_message_cat = app::settings::Category::General; // where the message shows
     int m_set_col = 0; // mapping row: 0 keyboard, 1 controller
@@ -1590,7 +1588,6 @@ private:
     std::map<std::string, double> m_drop_at; // game id -> UI clock when its cart starts to drop in
     std::string m_drop_folder;         // a folder dropped onto the window, waiting for the confirm
     ScrollArea m_nr_sc;                // the Not recognised list
-    int m_roms_focus = 0;              // the ROMs step and the empty state: keyboard focus
     double m_scan_shown_t = 0;         // how long a watch scan has run (shown after 0.5 s)
     std::string m_empty_logged, m_shelf_logged; // what host.log last said about the library page
     uint64 m_empty_drawn_frame = 0;              // the last frame that drew the empty library page
