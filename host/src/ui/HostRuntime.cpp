@@ -13,9 +13,6 @@ using app::RuntimeState;
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String u8(const std::filesystem::path& p) { return Unicode::FromUTF8(platform::path_utf8(p)); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
 String fill2(String pattern, const String& a, const String& b) { return pattern.replaced(U"{0}", a).replaced(U"{1}", b); }
 
 String mb(uint64 bytes) { return Format((bytes + (1 << 19)) >> 20); }

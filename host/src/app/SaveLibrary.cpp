@@ -542,6 +542,70 @@ fs::path SaveLibrary::saves_folder() const {
     return m_paths.saves();
 }
 
+// What goes to `new_dir`: every save file the library knows, and the backups (a moved folder keeps its
+// history). `backup_dirs`: the folders those come from.
+std::vector<SaveLibrary::MoveItem> SaveLibrary::move_items_locked(const fs::path& new_dir, std::vector<fs::path>* backup_dirs) const {
+    const fs::path old_dir = m_paths.saves(), old_backups = old_dir / "backups";
+    std::error_code ec;
+    std::set<std::string> names;
+    for (const auto& [id, rec] : m_saves)
+        if (!rec.file.empty() && !own_folder_locked(rec)) names.insert(rec.file);
+    std::vector<MoveItem> items;
+    auto add_item = [&](const fs::path& rel, bool is_backup) {
+        MoveItem it;
+        it.src = old_dir / rel;
+        it.dst = new_dir / rel;
+        it.staged = it.dst;
+        it.staged += ".moving";
+        it.has_src = fs::is_regular_file(it.src, ec);
+        it.is_backup = is_backup;
+        items.push_back(std::move(it));
+    };
+    for (const std::string& n : names) add_item(path_from_utf8(n), false);
+    if (fs::is_directory(old_backups, ec)) {
+        for (auto e = fs::recursive_directory_iterator(old_backups, ec); !ec && e != fs::recursive_directory_iterator();
+             e.increment(ec)) {
+            std::error_code e2;
+            if (e->is_directory(e2)) backup_dirs->push_back(e->path());
+            else if (e->is_regular_file(e2)) add_item(fs::path("backups") / e->path().lexically_relative(old_backups), true);
+        }
+        backup_dirs->push_back(old_backups);
+    }
+    return items;
+}
+
+void SaveLibrary::copy_ahead(const fs::path& new_dir_in, const std::function<bool(int, int)>& go_on) const {
+    const fs::path new_dir = new_dir_in.lexically_normal();
+    std::vector<MoveItem> items;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        std::error_code ec;
+        if (!m_locks.empty() || !new_dir.is_absolute() || fs::equivalent(m_paths.saves(), new_dir, ec)) return;
+        std::vector<fs::path> dirs;
+        items = move_items_locked(new_dir, &dirs);
+    }
+    items.erase(std::remove_if(items.begin(), items.end(), [](const MoveItem& it) { return !it.has_src; }), items.end());
+    for (size_t i = 0; i < items.size(); i++) {
+        std::string e;
+        bool ok = false;
+        const bool stop = !go_on((int)i, (int)items.size());
+        if (!stop) {
+            const std::vector<uint8_t> data = platform::read_bytes(items[i].src, &ok);
+            ok = ok && platform::write_file_atomic(items[i].staged, data.data(), data.size(), &e);
+        }
+        if (ok) continue;
+        if (!stop) PV_LOG("copying the saves ahead stopped at %s (%s)", path_utf8(items[i].src).c_str(), e.c_str());
+        // Stopped, or a copy that cannot be made: move_saves() meets it again and tells why.
+        std::error_code ec;
+        for (const MoveItem& it : items) {
+            fs::remove(it.staged, ec);
+            for (fs::path d = it.staged.parent_path(); d != new_dir && d.has_relative_path(); d = d.parent_path())
+                fs::remove(d, ec); // only an empty folder goes
+        }
+        return;
+    }
+}
+
 bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<bool()>& store_choice, SavesMove* out,
                              std::string* err) {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -565,39 +629,8 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
         return true;
     }
 
-    std::set<std::string> names; // every save file name the library knows
-    for (const auto& [id, rec] : m_saves)
-        if (!rec.file.empty() && !own_folder_locked(rec)) names.insert(rec.file);
-
-    struct Item {
-        fs::path src, dst, staged, backup;
-        bool has_src = false, placed = false, is_backup = false;
-    };
-    std::vector<Item> items;
-    auto add_item = [&](const fs::path& rel, bool is_backup) {
-        Item it;
-        it.src = old_dir / rel;
-        it.dst = new_dir / rel;
-        it.staged = it.dst;
-        it.staged += ".moving";
-        it.has_src = fs::is_regular_file(it.src, ec);
-        it.is_backup = is_backup;
-        items.push_back(std::move(it));
-    };
-    for (const std::string& n : names) add_item(path_from_utf8(n), false);
-    // The backups travel with the saves, so a moved folder keeps its history.
-    const fs::path old_backups = old_dir / "backups";
     std::vector<fs::path> old_backup_dirs;
-    if (fs::is_directory(old_backups, ec)) {
-        for (auto e = fs::recursive_directory_iterator(old_backups, ec); !ec && e != fs::recursive_directory_iterator();
-             e.increment(ec)) {
-            std::error_code e2;
-            if (e->is_directory(e2)) old_backup_dirs.push_back(e->path());
-            else if (e->is_regular_file(e2)) add_item(fs::path("backups") / e->path().lexically_relative(old_backups), true);
-        }
-        ec.clear();
-        old_backup_dirs.push_back(old_backups);
-    }
+    std::vector<MoveItem> items = move_items_locked(new_dir, &old_backup_dirs);
     // Puts the new folder back as it was found: placed copies removed, backups renamed back. What
     // cannot be is told, never forced.
     auto undo = [&]() {
@@ -609,7 +642,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
             out->copies_left.push_back(p);
             return false;
         };
-        for (Item& it : items) {
+        for (MoveItem& it : items) {
             const bool free = !it.placed || remove_copy(it.dst);
             remove_copy(it.staged);
             if (it.backup.empty()) continue;
@@ -623,7 +656,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
     };
 
     // 1. Copy each save next to its destination and check the copy.
-    for (Item& it : items) {
+    for (MoveItem& it : items) {
         if (!it.has_src) continue;
         bool ok = false;
         std::vector<uint8_t> data = platform::read_bytes(it.src, &ok);
@@ -632,6 +665,8 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
             undo();
             return fail("cannot read " + path_utf8(it.src));
         }
+        // copy_ahead() made it, and the save has not changed since.
+        if (fs::is_regular_file(it.staged, ec) && platform::read_bytes(it.staged, &ok) == data && ok) continue;
         if (!platform::write_file_atomic(it.staged, data.data(), data.size(), &e) ||
             platform::read_bytes(it.staged, &ok) != data || !ok) {
             undo();
@@ -642,7 +677,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
     //    renamed, even where we have no save to bring, so that afterwards the new
     //    folder holds exactly the saves the player had.
     const std::string stamp = platform::timestamp_compact();
-    for (Item& it : items) {
+    for (MoveItem& it : items) {
         if (!fs::exists(it.dst, ec)) continue;
         const std::string stem = path_utf8(it.dst.stem()), ext = path_utf8(it.dst.extension());
         const fs::path dir = it.dst.parent_path();
@@ -657,7 +692,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
         it.backup = b;
     }
     // 3. The copies take their final names.
-    for (Item& it : items) {
+    for (MoveItem& it : items) {
         if (!it.has_src) continue;
         fs::rename(it.staged, it.dst, ec);
         if (ec) {
@@ -675,7 +710,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
         return fail("cannot store the new saves folder in config.json");
     }
     // 5. The originals go last.
-    for (Item& it : items) {
+    for (MoveItem& it : items) {
         if (!it.has_src) continue;
         (it.is_backup ? out->moved_backups : out->moved)++;
         fs::remove(it.src, ec);
@@ -685,7 +720,7 @@ bool SaveLibrary::move_saves(const fs::path& new_dir_in, const std::function<boo
     std::sort(old_backup_dirs.begin(), old_backup_dirs.end(),
               [](const fs::path& a, const fs::path& b) { return a.native().size() > b.native().size(); });
     for (const fs::path& d : old_backup_dirs) fs::remove(d, ec); // only removes empty folders
-    for (const Item& it : items)
+    for (const MoveItem& it : items)
         if (!it.backup.empty()) out->backups.push_back(it.backup);
     touch();
     PV_LOG("saves folder moved from %s to %s: %d save(s), %d backup file(s), %zu renamed",
@@ -1117,7 +1152,7 @@ SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::ve
     // The bytes it had become its newest backup first, so the import can be undone from Backups.
     std::vector<uint8_t> old;
     bool had = false;
-    fs::path made_backup, newest_backup;
+    BackupAdded added;
     if (fs::is_regular_file(p, ec)) {
         old = platform::read_bytes(p, &ok);
         if (!ok) {
@@ -1125,28 +1160,32 @@ SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::ve
             return SaveEdit::Unreadable;
         }
         had = true;
-        if (!old.empty()) {
-            // Only a backup made here is taken away again: the newest one may hold these bytes already.
-            if (!backup_bytes_locked(save_id, old, err, &made_backup)) return SaveEdit::WriteFailed;
-            const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
-            if (!have.empty()) newest_backup = have.back().path;
-        }
+        if (!old.empty() && !add_backup_locked(save_id, old, &added, err)) return SaveEdit::WriteFailed;
     }
     if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
     const std::string before = it->second.imported_from;
     it->second.imported_from = path_utf8(file.filename());
-    if (!persist_locked(err)) {
-        // Nothing changes: the file it had back in place, the backup made for it taken away.
+    if (std::string why; !persist_locked(&why)) {
         it->second.imported_from = before;
         std::string undo;
-        if (had) platform::write_file_atomic(p, old.data(), old.size(), &undo);
-        else fs::remove(p, ec);
-        if (!made_backup.empty()) fs::remove(made_backup, ec);
-        PV_LOG("import of a save into %s undone: the library could not be written (%s)", game_id.c_str(),
-               err ? err->c_str() : "");
-        return SaveEdit::WriteFailed;
+        bool undone = true;
+        if (had) undone = platform::write_file_atomic(p, old.data(), old.size(), &undo);
+        else if (fs::remove(p, ec); ec) undone = false, undo = "cannot remove " + path_utf8(p) + " (" + ec.message() + ")";
+        if (undone) {
+            // Nothing changes: the file it had is back, the backup made here goes (one that held these
+            // bytes already stays).
+            if (!added.file.empty()) fs::remove(added.file, ec);
+        } else {
+            why += "; the save from before could not be put back: " + undo;
+            if (!old.empty()) why += "; it is kept as " + path_utf8(newest_backup_locked(save_id)) + ", under Backups";
+            touch();
+        }
+        PV_LOG("import of a save into %s %s: %s", game_id.c_str(), undone ? "undone" : "failed and not undone", why.c_str());
+        if (err) *err = why;
+        return undone ? SaveEdit::WriteFailed : SaveEdit::NotUndone;
     }
-    if (backup) *backup = newest_backup;
+    settle_backups_locked(save_id, added);
+    if (backup) *backup = old.empty() ? fs::path() : newest_backup_locked(save_id);
     touch();
     PV_LOG("own save of %s imported from %s (%zu bytes kept)", game_id.c_str(), path_utf8(file).c_str(), data.size());
     return SaveEdit::Ok;
@@ -1202,6 +1241,8 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, 
     if (in_cartridge_locked(save_id)) return SaveEdit::InCartridge;
     const fs::path p = canonical_locked(it->second);
     std::error_code ec;
+    BackupAdded added;
+    bool has_data = false;
     if (fs::is_regular_file(p, ec)) {
         bool ok = false;
         std::vector<uint8_t> data = platform::read_bytes(p, &ok);
@@ -1210,11 +1251,8 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, 
             return SaveEdit::Unreadable;
         }
         // Its current bytes become its newest backup before the file goes.
-        if (!data.empty()) {
-            if (!backup_bytes_locked(save_id, data, err)) return SaveEdit::WriteFailed;
-            const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
-            if (backup && !have.empty()) *backup = have.back().path; // the newest holds these bytes now
-        }
+        has_data = !data.empty();
+        if (has_data && !add_backup_locked(save_id, data, &added, err)) return SaveEdit::WriteFailed;
     }
     // Recorded as deleted first; the file goes only once that is stored.
     it->second.deleted = true;
@@ -1224,10 +1262,14 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, 
         it->second.deleted_at.clear();
         return SaveEdit::WriteFailed;
     }
-    touch();
+    settle_backups_locked(save_id, added);
+    if (backup && has_data) *backup = newest_backup_locked(save_id); // it holds these bytes now
     fs::remove(p, ec);
-    if (ec) PV_LOG("save '%s' deleted, but %s could not be removed: %s", save_id.c_str(), path_utf8(p).c_str(),
-                   ec.message().c_str());
+    if (ec) {
+        // Still deleted: its name is never given to another save.
+        if (err) *err = path_utf8(p) + " (" + ec.message() + ")";
+        PV_LOG("save '%s' deleted, but %s could not be removed: %s", save_id.c_str(), path_utf8(p).c_str(), ec.message().c_str());
+    }
     PV_LOG("save '%s' deleted; its backups stay in %s", save_id.c_str(), path_utf8(backups_dir_locked(save_id)).c_str());
     return SaveEdit::Ok;
 }
@@ -1249,11 +1291,15 @@ SaveEdit SaveLibrary::undelete(const std::string& save_id, const fs::path& backu
             return SaveEdit::Unreadable;
         }
         if (fs::exists(p, ec)) {
-            if (err) *err = path_utf8(p) + " is there already";
-            return SaveEdit::WriteFailed;
+            // Its own file, which could not be removed when it was deleted, will do; another is left alone.
+            if (platform::read_bytes(p, &ok) != data || !ok) {
+                if (err) *err = path_utf8(p) + " is there already";
+                return SaveEdit::WriteFailed;
+            }
+        } else {
+            if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
+            wrote = true;
         }
-        if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
-        wrote = true;
     }
     const std::string when = it->second.deleted_at;
     it->second.deleted = false;
@@ -1332,15 +1378,9 @@ void SaveLibrary::settle_backups_locked(const std::string& save_id, const Backup
     touch();
 }
 
-bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
-                                      fs::path* created) {
-    if (created) created->clear();
-    BackupAdded added;
-    if (!add_backup_locked(save_id, data, &added, err)) return false;
-    if (added.file.empty()) return true;
-    settle_backups_locked(save_id, added);
-    if (created && added.replaces.empty()) *created = added.file;
-    return true;
+fs::path SaveLibrary::newest_backup_locked(const std::string& save_id) const {
+    const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
+    return have.empty() ? fs::path() : have.back().path;
 }
 
 bool SaveLibrary::backup_before_session(const std::string& save_id, std::string* err) {
@@ -1361,7 +1401,10 @@ bool SaveLibrary::backup_before_session(const std::string& save_id, std::string*
     }
     if (!size_fits(format_for_game(it->second.game_id), p, data.size(), err)) return false; // it would push out a good one
     if (data.empty()) return true;
-    return backup_bytes_locked(save_id, data, err);
+    BackupAdded added;
+    if (!add_backup_locked(save_id, data, &added, err)) return false;
+    if (!added.file.empty()) settle_backups_locked(save_id, added);
+    return true;
 }
 
 std::vector<BackupInfo> SaveLibrary::list_backups(const std::string& save_id) const {

@@ -26,8 +26,6 @@ using app::Control;
 using app::ControlCap;
 using app::PadPart;
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
 app::CapBox box(const RectF& r) { return {r.x, r.y, r.w, r.h}; }
 app::StageRect stage_rect(const RectF& r) { return {r.x, r.y, r.w, r.h}; }
 RectF rect_of(const app::StageRect& r) { return {r.x, r.y, r.w, r.h}; }

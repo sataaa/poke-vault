@@ -45,11 +45,9 @@ constexpr const char32_t* kEnglish[] = {
     U"Your games are read from a folder of your own ROM dumps",
     U"Nothing is copied: your files stay where they are.",
     U"No supported games were found in {}.",
-    U"Your saves will live here too, one for each game.",
     U"Pokédex",
     // Running
     U"Games",
-    U"PLAYING",
     U"Booting…",
     U"Saving… one moment",
     U"Saving your games…",
@@ -114,7 +112,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Saves folder",
     U"Controller",
     U"No controllers found. Plug one in any time.",
-    U"Buttons",
     U"Button",
     U"Keyboard",
     U"Controller",
@@ -202,6 +199,8 @@ constexpr const char32_t* kEnglish[] = {
     U"Please enter a full path, such as D:\\Saves.",
     U"Turn the game off before moving your saves.",
     U"Saves",
+    U"Moving your saves…",
+    U"{0} of {1} files copied. You can cancel; nothing has changed yet.",
     U"Your saves have moved",
     U"Moved {} save(s) to {}.",
     U"New saves will be kept in {}.",
@@ -286,6 +285,9 @@ constexpr const char32_t* kEnglish[] = {
     U"Poke Vault couldn't write the file. The details: {}",
     U"That didn't work",
     U"Your saves are unchanged. The details: {}",
+    U"It failed halfway, and the save from before is not back in its place. The details: {}",
+    U"The save is deleted, but its file is still there",
+    U"Poke Vault no longer uses the file, and Undo still works. Windows didn't let it go: {}",
     U"That set-aside copy couldn't be read, so nothing was created.",
     U"The backup before this game failed: {}",
     U"The backup before this game didn't work. Your save is fine; the log has the details.",
@@ -381,9 +383,7 @@ constexpr const char32_t* kEnglish[] = {
     U"Choose the folder with the game runtime files",
     U"Getting the game runtime ready…",
     U"The game runtime needs a repair (Settings → Game runtime & BIOS).",
-    U"Game runtime",
     U"Open ▶",
-    U"◀ Settings",
     U"Runtime",
     U"Cores",
     U"Not installed",
@@ -442,7 +442,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Too big to be a supported game",
     U"Can't be read right now",
     U"Folder not found",
-    U"Reconnect it to play",
     U"Folder not found: {}. Reconnect it and the games come back.",
     U"Folder not found: reconnect the ROMs folder to play",
     U"This cartridge can't be played in this version yet",
@@ -462,7 +461,6 @@ constexpr const char32_t* kEnglish[] = {
     U"ROMs folder",
     U"Choose…",
     U"Not chosen yet",
-    U"Close Poke Vault?",
     U"Your games are still running. Turn them off and store their saves before closing.",
     U"Turn off and close",
     U"Mute",
@@ -528,13 +526,10 @@ constexpr const char32_t* kEnglish[] = {
     U"Achievements are off for this game: a setting would break hardcore.",
     U"You signed out while the game started, so it plays without achievements.",
     U"The game was turned off: its achievements sign-in could not be cleared from its settings.",
-    U"Achievements",
     U"Put games on the shelf to see their achievements here.",
     U"Could not reach RetroAchievements. This is what was seen last.",
     U"RetroAchievements could not answer just now. This is what was seen last.",
     U"{}", // RaUnlockToast: the achievement's title alone
-    U"{0} · {1} points",
-    U"{0} · 1 point",
     U"{} achievements unlocked",
     U"The secure connection to RetroAchievements failed. Check the PC's date and time.",
     U"RetroAchievements' answer was too large to read.",
@@ -715,7 +710,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Completed", // BcCompleted
     U"Mastered", // BcMastered
     U"Next: {}", // BcNext
-    U"{}", // BcUpdated
     U"Updated {} · Refresh (F5)", // BcRefreshTip
     U"Offline · {}", // BcOffline
     U"All", // BcShowAll
@@ -758,7 +752,6 @@ constexpr const char32_t* kEnglish[] = {
     U"Nothing here with these choices.", // BcEmptyFilter
     U"Close (Esc)", // BcCloseTip
     U"Achievements", // BcMenuItem
-    U"Off for this game", // BcOffForGame
     U"Could not be read just now · this is what was seen last", // BcNotRead
     U"Expand", // HintExpand
     U"Show", // HintShow
@@ -1116,6 +1109,18 @@ String format_str(const String& pattern, std::initializer_list<String> args) {
     }
     return out;
 }
+
+String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
+
+String fill_first(const String& pattern, const String& arg) {
+    const size_t at = pattern.indexOf(U"{}");
+    if (at == String::npos) return pattern;
+    return pattern.substr(0, at) + arg + pattern.substr(at + 2);
+}
+
+String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+String u8(const char* s) { return Unicode::FromUTF8(s); }
+String u8(const std::filesystem::path& p) { return Unicode::FromUTF8(platform::path_utf8(p)); }
 
 String last_played_line(const std::string& at) {
     if (at.empty()) return tr(Str::DetailNeverPlayed);

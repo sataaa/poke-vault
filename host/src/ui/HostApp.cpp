@@ -118,11 +118,6 @@ constexpr uint64 kShelfCartKey = 0x9B01ull << 48, kRowCartKey = 0x9B02ull << 48;
 // The library shelf's boards: the games start this far in from the left end of the content.
 constexpr double kShelfBoardLead = 12;
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
-// Fills the single "{}" of a string-table pattern.
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 } // namespace
 
 HostApp::HostApp(StartupOptions opts) : m_opts(std::move(opts)) {
@@ -177,7 +172,10 @@ void HostApp::start_relay_trace() {
     PV_LOG("relay trace: %s", platform::path_utf8(m_paths.logs() / "relay-trace.log").c_str());
 }
 
-HostApp::~HostApp() { stop_key_hook(); }
+HostApp::~HostApp() {
+    stop_saves_move();
+    stop_key_hook();
+}
 
 void HostApp::start_key_hook() {
     host_window = static_cast<HWND>(s3d::Platform::Windows::Window::GetHWND());
@@ -678,6 +676,7 @@ void HostApp::frame() {
     // The slowest frame goes into the frame-rate log line: start to start, and the work alone.
     const double start = (double)Time::GetMicrosec() / 1e6;
     if (m_frame_stamp >= 0) m_slow_frame = std::max(m_slow_frame, start - m_frame_stamp);
+    if (m_frames_kept && m_frame_stamp >= 0) m_frame_gaps.push_back(start - m_frame_stamp);
     m_frame_stamp = start;
     update_window_frame();
     if (frame_shown()) {
@@ -700,7 +699,9 @@ void HostApp::frame() {
     } else {
         run_frame();
     }
-    m_slow_work = std::max(m_slow_work, (double)Time::GetMicrosec() / 1e6 - start);
+    const double work = (double)Time::GetMicrosec() / 1e6 - start;
+    m_slow_work = std::max(m_slow_work, work);
+    if (m_frames_kept) m_frame_works.push_back(work);
 }
 
 void HostApp::run_frame() {
@@ -748,6 +749,7 @@ void HostApp::run_frame() {
     draw_background(page_rect());
 
     poll_roms();
+    follow_saves_move();
     handle_dropped_files();
     if (m_onboarding) {
         g_ui.hint_left = -1;
@@ -1620,6 +1622,30 @@ void HostApp::run_then_open(bool setup) {
         }
     }
     else if (tab.rfind("mark-", 0) == 0 && test) PV_LOG("--then-open %s", tab.c_str()); // a point the checks wait for
+    else if (tab.rfind("frames-", 0) == 0 && test) {
+        // frames-start, then frames-<name>: how long the frames between the two took, from one's start to
+        // the next's and the work alone, in ms.
+        if (tab == "frames-start") {
+            PV_LOG("--then-open %s", tab.c_str());
+        } else {
+            auto said = [](std::vector<double>& v) {
+                std::sort(v.begin(), v.end());
+                auto at = [&](double share) { return v.empty() ? 0.0 : 1000 * v[std::min(v.size() - 1, (size_t)(share * (double)v.size()))]; };
+                char s[96];
+                std::snprintf(s, sizeof s, "p50 %.2f p95 %.2f p99 %.2f longest %.2f", at(0.5), at(0.95), at(0.99), at(1));
+                return std::string(s);
+            };
+            PV_LOG("--then-open %s: %zu frames, frame %s, work %s", tab.c_str(), m_frame_works.size(), said(m_frame_gaps).c_str(),
+                   said(m_frame_works).c_str());
+        }
+        m_frames_kept = tab == "frames-start";
+        m_frame_gaps.clear();
+        m_frame_works.clear();
+    }
+    else if (tab.rfind("move-saves-", 0) == 0 && test) {
+        // The saves folder moved to the folder of this name in the data folder, as Settings does it.
+        start_saves_move(m_paths.root / platform::path_from_utf8(tab.substr(11)));
+    }
     else if (tab == "toast-pair" && test) {
         // Two toasts at once, long enough for pictures at several window sizes: a note and a link toast.
         m_toasts.show({0, app::toast::Kind::Plain, tr(Str::SvLockedToast).toUTF8(), {}, 40});
@@ -1774,6 +1800,7 @@ void HostApp::shutdown() {
     close_volume();
     if (m_drag_app_volume) save_config();
     m_closing = true;
+    stop_saves_move();
     m_dexv.cancel_read->store(true); // a picture read on its worker ends at its next piece
     m_runtime.reset(); // stops a download; its partial file waits for the next start
     m_fw.reset();      // waits for a status read (or for Windows' prompt, if one is up)
@@ -1830,7 +1857,6 @@ void HostApp::stop_leftover_rumble() {
         if (!owned) XInput(slot).stopVibration();
     }
 }
-
 
 namespace {
 
@@ -2073,7 +2099,7 @@ void HostApp::handle_global_keys() {
             m_modal == Modal::ConfirmRoms || m_modal == Modal::Relink || m_modal == Modal::SgbOffer ||
             m_modal == Modal::Gen3Link || m_modal == Modal::Gen3Unplug || m_modal == Modal::CatchWarn || m_modal == Modal::BoxWarn ||
             m_modal == Modal::CenterNote || m_modal == Modal::SecondCopy || m_modal == Modal::GbaRestart ||
-            m_modal == Modal::EventGift || m_modal == Modal::GiftStop) { // Esc = Cancel
+            m_modal == Modal::EventGift || m_modal == Modal::GiftStop || m_modal == Modal::MovingSaves) { // Esc = Cancel
             if (m_modal == Modal::Relink) PV_LOG("restart dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Link) PV_LOG("link dialog answered: Cancel (Esc)");
             if (m_modal == Modal::Gen3Unplug) PV_LOG("unplug dialog answered: Keep linked (Esc)");
@@ -2090,7 +2116,7 @@ void HostApp::handle_global_keys() {
             m_modal = Modal::None;
         } else if (m_modal == Modal::TransferPak) {
             // Esc: back to the shelf. The controller's B is the picker's own (dialog_input), once.
-            if (esc && m_pak_phase == PakPhase::Choose) leave_transfer_pak(false, false);
+            if (esc && m_pak.phase == PakPhase::Choose) leave_transfer_pak(false, false);
         } else if (m_modal == Modal::MidSave) {
             m_modal = Modal::None; // Esc = Keep waiting
         } else if (m_dex_open) {
@@ -2791,7 +2817,7 @@ void HostApp::refresh_shelves(bool rebuilt) {
     // a start or the Transfer Pak picker uses the selected cart.
     if (!m_on_shelf.empty() &&
         app::nav::snap_selection_to_shelf(changed, on_shelf(m_selected), m_modal != Modal::None, running(),
-                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak_game.held()))) {
+                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak.game.held()))) {
         m_selected = m_on_shelf.front();
         m_shelf_snap = true;
     }
@@ -3307,7 +3333,7 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     // once nothing holds it.
     if (!m_on_shelf.empty() && m_selected >= 0 && m_selected < n &&
         app::nav::snap_selection_to_shelf(true, on_shelf(m_selected), m_modal != Modal::None, running(),
-                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak_game.held()))) {
+                                          m_pending.waiting() || (m_modal == Modal::TransferPak && m_pak.game.held()))) {
         PV_LOG("selection: %s is not on the %s shelf; %s selected instead", m_games[m_selected].game.id.c_str(), m_shelf_shown.c_str(),
                m_games[m_on_shelf.front()].game.id.c_str());
         m_selected = m_on_shelf.front();
@@ -3547,7 +3573,6 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
         text_right_center(blocked, 20, Vec2{card.x + card.w - px(40), card.y + card.h + px(30)}, t.ink_muted);
 }
 
-
 void HostApp::open_detail_line(const char* how) {
     if (m_bc_open) {
         m_bc_keys = true;
@@ -3661,6 +3686,7 @@ void HostApp::draw_modal() {
     if (m_modal == Modal::SecondCopy) return draw_second_copy_modal(scale);
     if (m_modal == Modal::EventGift) return draw_event_gift_modal(scale);
     if (m_modal == Modal::GiftStop) return draw_gift_stop_modal(scale);
+    if (m_modal == Modal::MovingSaves) return draw_moving_saves(scale);
     if (m_modal == Modal::NotRecognised) return draw_not_recognised_modal(scale);
     if (m_modal == Modal::ConfirmRoms) return draw_confirm_roms_modal(scale);
     if (m_modal == Modal::SignIn) return draw_sign_in_modal(scale);

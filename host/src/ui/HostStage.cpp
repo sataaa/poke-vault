@@ -34,9 +34,6 @@ constexpr double kFpsLogEvery = 10.0;
 constexpr int kCableParts = 96;
 constexpr uint64 kCableKey = 0xCAB1ull << 48; // press keys of the cables (not rectangles)     // straight pieces a cable is drawn with
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 // Where a handheld's game picture is (app::handheld_screen_rect).
 RectF handheld_screen(const RectF& shell, double p, app::ScreenShape shape) {
     const app::ScreenRect r = app::handheld_screen_rect(shell.x, shell.y, p, shape);

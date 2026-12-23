@@ -16,8 +16,6 @@ namespace pv::ui {
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
 // Overwrites the whole buffer (capacity included), then empties it.
 void wipe(String& s) {
     s.resize(s.capacity());

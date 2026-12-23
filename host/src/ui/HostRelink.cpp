@@ -17,8 +17,6 @@ namespace pv::ui {
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
 constexpr double kRelinkTimeout = 90.0; // seconds for both games to run on Gambatte after the yes
 
 } // namespace

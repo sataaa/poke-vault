@@ -23,8 +23,6 @@ using app::cheevos::Ribbon;
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
 // 1240 -> "1,240".
 String grouped(int64 n) {
     std::string s = std::to_string(n < 0 ? -n : n), out;

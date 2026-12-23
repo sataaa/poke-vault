@@ -16,9 +16,6 @@ using platform::path_utf8;
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 // 1240 -> "1,240"
 String grouped(int n) {
     String s = Format(n);
@@ -194,7 +191,7 @@ void HostApp::log_held_games() {
     };
     const Held held[] = {{"the waiting start", m_pending.waiting(), m_pending.game()},
                          {"Play", m_modal == Modal::ConfirmStadium, m_confirm_start},
-                         {"Transfer Pak", m_modal == Modal::TransferPak, m_pak_game},
+                         {"Transfer Pak", m_modal == Modal::TransferPak, m_pak.game},
                          {"restart", m_modal == Modal::Relink, m_relink_ask.start_game},
                          {"link", m_modal == Modal::Gen3Link, m_link_ask.start_game},
                          {"catch warning", m_modal == Modal::CatchWarn, m_catch_ask.start},

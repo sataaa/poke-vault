@@ -15,8 +15,6 @@ using app::FwState;
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
 // --firewall-stub: rules kept in memory and a fixed answer to the "prompt". Nothing is
 // elevated and no rule changes; the window checks use it.
 app::FirewallSetup::Hooks stub_hooks(const std::string& spec, const std::string& program) {

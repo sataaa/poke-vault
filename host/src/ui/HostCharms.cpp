@@ -17,7 +17,6 @@ namespace {
 
 namespace ch = app::charms;
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 app::StageRect stage_of(const RectF& r) { return {r.x, r.y, r.w, r.h}; }
 
 std::string fmt_rect(const RectF& r) {
