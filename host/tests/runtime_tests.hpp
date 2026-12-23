@@ -610,6 +610,31 @@ static void test_runtime_update() {
     auto r = fx.make();
     CHECK(r->status().state == RuntimeState::UpdateAvailable);
     CHECK(r->ready()); // the old set still plays
+    // An update that fails or stops leaves the old set whole and playable, now and at the next start.
+    const auto old_set_plays = [&](const RuntimeInstall& now) {
+        CHECK(now.ready() && fx.installed("retroarch.exe") == "EXE-1");
+        auto next = fx.make();
+        CHECK(next->status().state == RuntimeState::UpdateAvailable && next->ready() && next->status().installed_set == 1);
+        CHECK(!fs::exists(fx.paths.old()));
+    };
+    const std::string url = "https://example.test/RetroArch.7z";
+    fx.server.files[url][5] ^= 1; // another file than the pinned one
+    r->update();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Failed && r->status().error == RuntimeError::Mismatch);
+    old_set_plays(*r);
+    fx.server.files[url] = fx.ra;
+    fx.server.fail = platform::HttpResult::Offline;
+    r->update();
+    r->wait_idle();
+    CHECK(r->status().state == RuntimeState::Failed && r->status().error == RuntimeError::Offline);
+    old_set_plays(*r);
+    fx.server.fail = platform::HttpResult::Ok;
+    fx.server.on_byte_count = [&](uint64_t sent) { if (sent > 20) r->cancel(); };
+    r->update();
+    r->wait_idle();
+    old_set_plays(*r);
+    fx.server.on_byte_count = nullptr;
     r->update();
     r->wait_idle();
     CHECK(r->status().state == RuntimeState::Ready);

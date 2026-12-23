@@ -23,6 +23,25 @@ struct Memory {
 };
 
 // Which program runs is asked anew for every game started.
+// A new emulator in runtime.json without its addresses here: its games play, but the strap charms stay
+// off (an unknown build is never read). Find the addresses again before the pin moves.
+inline void test_pinned_builds_known() {
+    app::RuntimePins pins;
+    std::string err;
+    CHECK(app::parse_runtime_pins(platform::read_text(fs::path(games_json_path).parent_path() / "runtime.json"), &pins, &err));
+    for (const std::string& program : {pins.executable, pins.dolphin.executable}) {
+        const app::PinnedArchive* a = pins.archive_of(program);
+        std::string sha;
+        if (a)
+            for (const auto& [rel, hash] : a->files)
+                if (rel == program) sha = hash;
+        CHECK(sha.size() == 64);
+        const bool known = ch::known_build(sha) != nullptr;
+        if (!known) printf("  %s %s is not in PlayCharms.cpp's builds\n", program.c_str(), sha.c_str());
+        CHECK(known);
+    }
+}
+
 inline void test_identify() {
     const std::string retroarch = "81c11b6f24932bf7918f05eee8928035bff3887335fd2a081507c75e9d94d06a";
     const std::string dolphin = "7d686bbe88539a0373ec2f0c29d6a810263ecd23a06ace89df9ed02101f3a2a2";
