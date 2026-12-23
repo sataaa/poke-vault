@@ -141,9 +141,10 @@ def main():
     else:
         print(f"site: no coverage report ({problem})")
         report.write_unavailable(cov)
+    # Without dates: each build would call every page new, and search engines then stop believing them.
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "".join(f"  <url><loc>{base}{n}</loc><lastmod>{datetime.date.today().isoformat()}</lastmod></url>\n" for n in ["", *(f"{n}/" for n in names)])
+        + "".join(f"  <url><loc>{base}{n}</loc></url>\n" for n in ["", *(f"{n}/" for n in names)])
         + "</urlset>\n", encoding="utf-8")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n", encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")
