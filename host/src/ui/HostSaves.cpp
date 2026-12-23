@@ -190,7 +190,7 @@ void HostApp::saves_edit_failed(app::SaveEdit r, const std::string& err) {
     }
     PV_LOG("save edit refused (%d): %s", (int)r, err.c_str());
     open_notice(tr(Str::TabSaves), tr(Str::SvEditFailedTitle),
-                fill_first(tr(Str::SvEditFailedBody), u8(err.empty() ? std::string("-") : err)));
+                fill_first(tr(r == app::SaveEdit::NotUndone ? Str::SvEditNotUndoneBody : Str::SvEditFailedBody), u8(err.empty() ? std::string("-") : err)));
 }
 
 // ---------------------------------------------------------------------------
@@ -971,6 +971,7 @@ void HostApp::draw_delete_modal(double scale) {
         g_ui.play(Sfx::Tick);
         // The confirm stays; the toast also offers Undo, which brings the save back as it was.
         show_undo_toast(fill_first(tr(Str::SvDeletedUndo), name), UndoKind::Delete, game, m_sv_target, {}, backup);
+        if (!err.empty()) open_notice(tr(Str::TabSaves), tr(Str::SvDeletedFileStaysTitle), fill_first(tr(Str::SvDeletedFileStaysBody), u8(err)));
     } else if (r == app::SaveEdit::InCartridge) {
         g_ui.play(Sfx::Error);
     } else {

@@ -6257,6 +6257,10 @@ int main(int argc, char** argv) {
         {"failed_restore_nothing_to_add", backup_tests::test_failed_restore_nothing_to_add},
         {"restore_with_only_the_clock_moved", backup_tests::test_restore_with_only_the_clock_moved},
         {"clock_update_fails_after_restore", backup_tests::test_clock_update_fails_after_restore},
+        {"failed_import_keeps_every_version", backup_tests::test_failed_import_keeps_every_version},
+        {"failed_import_undo_other_cases", backup_tests::test_failed_import_undo_other_cases},
+        {"failed_delete_keeps_every_version", backup_tests::test_failed_delete_keeps_every_version},
+        {"deleted_file_stays", backup_tests::test_deleted_file_stays},
         {"extra_backup_goes_later", backup_tests::test_extra_backup_goes_later},
 #ifndef _WIN32
         {"restore_counts_when_the_oldest_stays", backup_tests::test_restore_counts_when_the_oldest_stays},

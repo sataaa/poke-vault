@@ -1117,7 +1117,7 @@ SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::ve
     // The bytes it had become its newest backup first, so the import can be undone from Backups.
     std::vector<uint8_t> old;
     bool had = false;
-    fs::path made_backup, newest_backup;
+    BackupAdded added;
     if (fs::is_regular_file(p, ec)) {
         old = platform::read_bytes(p, &ok);
         if (!ok) {
@@ -1125,28 +1125,32 @@ SaveEdit SaveLibrary::replace_own_save(const std::string& game_id, const std::ve
             return SaveEdit::Unreadable;
         }
         had = true;
-        if (!old.empty()) {
-            // Only a backup made here is taken away again: the newest one may hold these bytes already.
-            if (!backup_bytes_locked(save_id, old, err, &made_backup)) return SaveEdit::WriteFailed;
-            const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
-            if (!have.empty()) newest_backup = have.back().path;
-        }
+        if (!old.empty() && !add_backup_locked(save_id, old, &added, err)) return SaveEdit::WriteFailed;
     }
     if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
     const std::string before = it->second.imported_from;
     it->second.imported_from = path_utf8(file.filename());
-    if (!persist_locked(err)) {
-        // Nothing changes: the file it had back in place, the backup made for it taken away.
+    if (std::string why; !persist_locked(&why)) {
         it->second.imported_from = before;
         std::string undo;
-        if (had) platform::write_file_atomic(p, old.data(), old.size(), &undo);
-        else fs::remove(p, ec);
-        if (!made_backup.empty()) fs::remove(made_backup, ec);
-        PV_LOG("import of a save into %s undone: the library could not be written (%s)", game_id.c_str(),
-               err ? err->c_str() : "");
-        return SaveEdit::WriteFailed;
+        bool undone = true;
+        if (had) undone = platform::write_file_atomic(p, old.data(), old.size(), &undo);
+        else if (fs::remove(p, ec); ec) undone = false, undo = "cannot remove " + path_utf8(p) + " (" + ec.message() + ")";
+        if (undone) {
+            // Nothing changes: the file it had is back, the backup made here goes (one that held these
+            // bytes already stays).
+            if (!added.file.empty()) fs::remove(added.file, ec);
+        } else {
+            why += "; the save from before could not be put back: " + undo;
+            if (!old.empty()) why += "; it is kept as " + path_utf8(newest_backup_locked(save_id)) + ", under Backups";
+            touch();
+        }
+        PV_LOG("import of a save into %s %s: %s", game_id.c_str(), undone ? "undone" : "failed and not undone", why.c_str());
+        if (err) *err = why;
+        return undone ? SaveEdit::WriteFailed : SaveEdit::NotUndone;
     }
-    if (backup) *backup = newest_backup;
+    settle_backups_locked(save_id, added);
+    if (backup) *backup = old.empty() ? fs::path() : newest_backup_locked(save_id);
     touch();
     PV_LOG("own save of %s imported from %s (%zu bytes kept)", game_id.c_str(), path_utf8(file).c_str(), data.size());
     return SaveEdit::Ok;
@@ -1202,6 +1206,8 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, 
     if (in_cartridge_locked(save_id)) return SaveEdit::InCartridge;
     const fs::path p = canonical_locked(it->second);
     std::error_code ec;
+    BackupAdded added;
+    bool has_data = false;
     if (fs::is_regular_file(p, ec)) {
         bool ok = false;
         std::vector<uint8_t> data = platform::read_bytes(p, &ok);
@@ -1210,11 +1216,8 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, 
             return SaveEdit::Unreadable;
         }
         // Its current bytes become its newest backup before the file goes.
-        if (!data.empty()) {
-            if (!backup_bytes_locked(save_id, data, err)) return SaveEdit::WriteFailed;
-            const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
-            if (backup && !have.empty()) *backup = have.back().path; // the newest holds these bytes now
-        }
+        has_data = !data.empty();
+        if (has_data && !add_backup_locked(save_id, data, &added, err)) return SaveEdit::WriteFailed;
     }
     // Recorded as deleted first; the file goes only once that is stored.
     it->second.deleted = true;
@@ -1224,10 +1227,14 @@ SaveEdit SaveLibrary::delete_save(const std::string& save_id, std::string* err, 
         it->second.deleted_at.clear();
         return SaveEdit::WriteFailed;
     }
-    touch();
+    settle_backups_locked(save_id, added);
+    if (backup && has_data) *backup = newest_backup_locked(save_id); // it holds these bytes now
     fs::remove(p, ec);
-    if (ec) PV_LOG("save '%s' deleted, but %s could not be removed: %s", save_id.c_str(), path_utf8(p).c_str(),
-                   ec.message().c_str());
+    if (ec) {
+        // Still deleted: its name is never given to another save.
+        if (err) *err = path_utf8(p) + " (" + ec.message() + ")";
+        PV_LOG("save '%s' deleted, but %s could not be removed: %s", save_id.c_str(), path_utf8(p).c_str(), ec.message().c_str());
+    }
     PV_LOG("save '%s' deleted; its backups stay in %s", save_id.c_str(), path_utf8(backups_dir_locked(save_id)).c_str());
     return SaveEdit::Ok;
 }
@@ -1249,11 +1256,15 @@ SaveEdit SaveLibrary::undelete(const std::string& save_id, const fs::path& backu
             return SaveEdit::Unreadable;
         }
         if (fs::exists(p, ec)) {
-            if (err) *err = path_utf8(p) + " is there already";
-            return SaveEdit::WriteFailed;
+            // Its own file, which could not be removed when it was deleted, will do; another is left alone.
+            if (platform::read_bytes(p, &ok) != data || !ok) {
+                if (err) *err = path_utf8(p) + " is there already";
+                return SaveEdit::WriteFailed;
+            }
+        } else {
+            if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
+            wrote = true;
         }
-        if (!platform::write_file_atomic(p, data.data(), data.size(), err)) return SaveEdit::WriteFailed;
-        wrote = true;
     }
     const std::string when = it->second.deleted_at;
     it->second.deleted = false;
@@ -1332,15 +1343,9 @@ void SaveLibrary::settle_backups_locked(const std::string& save_id, const Backup
     touch();
 }
 
-bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
-                                      fs::path* created) {
-    if (created) created->clear();
-    BackupAdded added;
-    if (!add_backup_locked(save_id, data, &added, err)) return false;
-    if (added.file.empty()) return true;
-    settle_backups_locked(save_id, added);
-    if (created && added.replaces.empty()) *created = added.file;
-    return true;
+fs::path SaveLibrary::newest_backup_locked(const std::string& save_id) const {
+    const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
+    return have.empty() ? fs::path() : have.back().path;
 }
 
 bool SaveLibrary::backup_before_session(const std::string& save_id, std::string* err) {
@@ -1361,7 +1366,10 @@ bool SaveLibrary::backup_before_session(const std::string& save_id, std::string*
     }
     if (!size_fits(format_for_game(it->second.game_id), p, data.size(), err)) return false; // it would push out a good one
     if (data.empty()) return true;
-    return backup_bytes_locked(save_id, data, err);
+    BackupAdded added;
+    if (!add_backup_locked(save_id, data, &added, err)) return false;
+    if (!added.file.empty()) settle_backups_locked(save_id, added);
+    return true;
 }
 
 std::vector<BackupInfo> SaveLibrary::list_backups(const std::string& save_id) const {
