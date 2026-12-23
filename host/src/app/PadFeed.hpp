@@ -22,6 +22,12 @@ constexpr double kTurboHalf = 0.034;                       // a turbo button is 
 // The game core gets its controller from the app (false: it reads one itself, and runs alone).
 bool core_is_fed(const std::string& core);
 
+// Where the app sends the controller while the focused game has the keyboard (`host_kept`: the player
+// left the keys with the app): the game, a GameCube game's Game Boy Advance when that has the keys, or
+// nowhere (a game that runs alone reads the controller itself: `fed` false).
+enum class Place { None, Game, Gba };
+Place place(bool game_has_keyboard, bool host_kept, bool fed, bool gba_has_keys);
+
 // The buttons a controller holds, by the player's bindings. The D-pad (`hat` on a generic
 // controller) and the left stick are the directions too; a button the player gave to a Game Boy
 // button is no shoulder and no turbo.

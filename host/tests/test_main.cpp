@@ -2828,6 +2828,7 @@ static void test_json() {
 #include "scroll_tests.hpp"
 #include "nav_tests.hpp"
 #include "pad_feed_tests.hpp"
+#include "input_owner_tests.hpp"
 #include "frame_tests.hpp"
 #include "retroarch_tests.hpp"
 #include "relay_tests.hpp"
@@ -6446,6 +6447,7 @@ int main(int argc, char** argv) {
         {"charms_identify", play_charms_tests::test_identify},
         {"play_charms", play_charms_tests::test_play_charms},
         {"pad_feed", test_pad_feed},
+        {"input_owner", input_owner_tests::test_input_owner},
         {"ds_gift_server", ds_gift_server_tests::test_ds_gift_server},
         {"gen3_library", gen3_tests::test_gen3_library},
         {"gen3_roms", gen3_tests::test_gen3_roms},

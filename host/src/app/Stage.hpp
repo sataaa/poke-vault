@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -262,6 +263,8 @@ struct InputRouting {
     int settings_pad = -1;          // the Settings controller; -1: none chosen (or not connected), any one
     std::vector<bool> live;         // per handheld: booting or running (not powering off)
     int menu_pad = -1;              // the controller that has a handheld menu open
+    // A game on the TV reads its controller itself and is the only one on the stage: who is in its ports.
+    std::optional<PortPads> tv_ports;
 };
 
 // --- who has the keys
@@ -294,8 +297,10 @@ bool pads_to_games(const KeyScene& s);
 
 // The handheld a controller plays: the focused one while it is live (-1: none), as the keyboard does.
 // One game at a time gets input, whichever controller it comes from; with a controller chosen in
-// Settings, only that one plays.
+// Settings, only that one plays. A game on the TV is played by the controllers in its ports.
 int pad_target(const InputRouting& r, int pad);
+// Whether this controller may play at all: Settings' choice, or any when none is chosen.
+bool pad_plays(const InputRouting& r, int pad);
 
 // The controller button that opens the menu of the handheld it plays: the right
 // stick pressed in (XInput), button 11 on other controllers. -1 when the player

@@ -7,7 +7,9 @@
 // does, so the host never uses that controller for its pages.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <vector>
 
@@ -69,7 +71,11 @@ struct PadState {
 // for its release too).
 uint32_t presses(PadState& p, uint32_t held, bool host, double now);
 // Forgets controllers that are no longer connected (`keys`: the connected ones).
-void keep_connected(std::map<int, PadState>& pads, const std::vector<int>& keys);
+template <class State>
+void keep_connected(std::map<int, State>& pads, const std::vector<int>& keys) {
+    for (auto it = pads.begin(); it != pads.end();)
+        it = std::find(keys.begin(), keys.end(), it->first) != keys.end() ? std::next(it) : pads.erase(it);
+}
 
 // The Game Boy buttons a dialog that answers like the games (the Transfer Pak picker, the
 // Stadium confirm) reads from printed buttons: A confirms (GB A), B goes back (GB B), Menu is
