@@ -6119,6 +6119,7 @@ static void test_n64_interrupted_store() {
 #include "save_summaries_tests.hpp"
 #include "save_formats_tests.hpp"
 #include "backup_tests.hpp"
+#include "session_tests.hpp"
 #include "placeholder_tests.hpp"
 
 int main(int argc, char** argv) {
@@ -6224,6 +6225,7 @@ int main(int argc, char** argv) {
         {"orphan_runtime_save", test_orphan_runtime_save},
         {"leftover_sessions_at_start", test_leftover_sessions_at_start},
         {"leftover_session_account", test_leftover_session_account},
+        {"session_ends", session_tests::test_session_ends},
         {"stale_lock_after_host_crash", test_stale_lock_after_host_crash},
         {"gen1_parser", test_gen1_parser},
         {"gen1_reference_saves", test_gen1_reference_saves},
