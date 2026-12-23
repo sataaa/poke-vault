@@ -1,7 +1,8 @@
 name: Build
 
-# At most one build a day: a nightly run of main that is skipped when main did not change in the
-# last 24 hours, plus a run by hand or for a pushed version tag. Pull requests are not built.
+# At most one build a day: a nightly run of main that is skipped when the published nightly is
+# main's newest commit already, plus a run by hand or for a pushed version tag. Pull requests are
+# not built.
 # The unit tests run on Windows and on Linux, and nothing is published unless both pass. A run
 # with a version tag publishes it as the Latest release. A run of main without one publishes the
 # newest build as the rolling `snapshot` nightly pre-release. Every run of main also writes the
@@ -27,7 +28,7 @@ concurrency:
 
 jobs:
   changed:
-    name: Changed since yesterday
+    name: Something new to build
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -38,16 +39,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # A nightly run builds only when main has a commit from the last 24 hours.
-      - name: Check the last commit
+      # A nightly run builds until main's newest commit is published: a night that failed or that
+      # started late is made up for by the next one. When GitHub does not answer, the job fails.
+      - name: Compare with the published nightly
         id: check
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           run=true
           if [[ "$EVENT" == schedule ]]; then
-            last=$(git log -1 --format=%ct)
-            if (( $(date +%s) - last > 86400 )); then run=false; fi
+            run=$(python3 tools/release/snapshot.py needed "$GITHUB_SHA")
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
@@ -247,7 +249,8 @@ jobs:
   # The rolling `snapshot` pre-release: the nightly build of main, under a fixed name, so the
   # home page and the README can link it as the newest nightly build. It is never the Latest
   # release; version tags are. Each run moves the tag to the built commit and
-  # replaces the zip and its SHA-256.
+  # replaces the zip and its SHA-256. The notes are marked as published at the very end, when both
+  # files were read back; the next night looks at that mark.
   snapshot:
     name: Nightly pre-release
     needs: [build, unit-tests]
@@ -257,6 +260,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Download the zip
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -293,6 +301,7 @@ jobs:
               --title "Poke Vault nightly ($date)" --notes "$notes"
             gh release upload snapshot "dist/$zip.sha256" --clobber
           fi
+          python3 tools/release/snapshot.py mark "$SHA" "dist/$zip"
 
   # The unit tests' line coverage, from the counts of the run above, as an HTML report and two
   # shields.io endpoint badges (coverage and the number of checks) for the home page. Nothing is

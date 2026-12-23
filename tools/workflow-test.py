@@ -6,6 +6,8 @@ nothing is published unless the Windows build and the Linux unit tests both pass
 """
 import os
 import re
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -68,9 +70,12 @@ def condition(text, github, results, outputs, before):
 
 
 def run(event="schedule", ref=MAIN, tag="", changed=True, **ends):
-    """The result of every job; `ends` says how a job that runs ends (unit_tests="failure")."""
+    """The result of every job; `ends` says how a job that runs ends (unit_tests="failure"). `changed`
+    is the answer of the first job, or "failure" when it had none."""
     jobs, results = load(), {}
-    outputs = {"changed": {"run": "true" if changed else "false"}, "build": {"tag": tag, "zip": "x.zip"}}
+    if changed == "failure":
+        ends["changed"] = changed
+    outputs = {"changed": {"run": "true" if changed is True else "false"}, "build": {"tag": tag, "zip": "x.zip"}}
     while len(results) < len(jobs):
         for name, job in jobs.items():
             if name in results or any(n not in results for n in needs_of(job)):
@@ -106,6 +111,9 @@ class Publishing(unittest.TestCase):
                     with self.subTest(job=job, end=end, **kw):
                         self.assertEqual(self.published(**{job: end}, **kw), set())
 
+    def test_nothing_when_the_published_nightly_is_not_known(self):
+        self.assertEqual(set(run(changed="failure").values()), {"failure", "skipped"})
+
     def test_unchanged_night_does_nothing(self):
         r = run(changed=False)
         self.assertEqual({n for n, end in r.items() if end != "skipped"}, {"changed"})
@@ -131,6 +139,36 @@ class Publishing(unittest.TestCase):
             for step in job["steps"]:
                 if "uses" in step:
                     self.assertRegex(step["uses"], r"@[0-9a-f]{40}$", name)
+
+
+def script(job, step):
+    return next(s for s in load()[job]["steps"] if s.get("id", s.get("name")) == step)["run"]
+
+
+class NewNight(unittest.TestCase):
+    """The first job's own step, with a stand-in for the script it asks."""
+
+    def answer(self, event, reply):
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "out")
+            with open(os.path.join(folder, "python3"), "w", encoding="utf-8") as f:
+                f.write(f"#!/bin/sh\necho asked >> {folder}/asked\n{reply}\n")
+            os.chmod(f.name, 0o755)
+            env = {"PATH": folder + os.pathsep + os.environ["PATH"], "EVENT": event, "GITHUB_SHA": "a" * 40, "GITHUB_OUTPUT": out}
+            end = subprocess.run(["bash", "-e", "-c", script("changed", "check")], env=env).returncode
+            written = open(out, encoding="utf-8").read().strip() if os.path.exists(out) else ""
+            return end, written, os.path.exists(os.path.join(folder, "asked"))
+
+    def test_a_night_does_what_the_script_says(self):
+        self.assertEqual(self.answer("schedule", "echo true"), (0, "run=true", True))
+        self.assertEqual(self.answer("schedule", "echo false"), (0, "run=false", True))
+
+    def test_no_answer_fails(self):
+        self.assertEqual(self.answer("schedule", "exit 1"), (1, "", True))
+
+    def test_by_hand_and_for_a_tag_nothing_is_asked(self):
+        for event in ("workflow_dispatch", "push"):
+            self.assertEqual(self.answer(event, "exit 1"), (0, "run=true", False))
 
 
 if __name__ == "__main__":
