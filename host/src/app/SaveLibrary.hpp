@@ -130,6 +130,8 @@ struct SaveLock {
 class SaveLibrary {
 public:
     static constexpr int kBackupsKept = 10;
+    // One more is there after a restore that could not be finished, until a later one or a session is.
+    static constexpr int kBackupsShown = kBackupsKept + 1;
 
     // `write_metadata` writes library.json; by default atomically, through a temporary file.
     explicit SaveLibrary(DataPaths paths, MetadataWriter write_metadata = {});
@@ -324,6 +326,15 @@ private:
     // already (or only its clock changed), so an undo takes away only a file it made.
     bool backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
                              fs::path* created = nullptr);
+    // The same in two steps, for a change that can still fail. The first only adds a file, and changes or
+    // drops none of the backups there; the second, once the change is stored, brings them to what
+    // backup_bytes_locked leaves. Without the second every version stays, the added one too.
+    struct BackupAdded {
+        fs::path file;       // written here; empty when the newest backup holds these bytes already
+        fs::path replaces;   // the newest backup before it, when only its clock differs: `file` takes its place
+    };
+    bool add_backup_locked(const std::string& save_id, const std::vector<uint8_t>& data, BackupAdded* added, std::string* err);
+    void settle_backups_locked(const std::string& save_id, const BackupAdded& added);
     // `marks`: the save it comes from, whose linked and gifts marks it keeps.
     SaveEdit add_save_locked(const std::string& game_id, const std::vector<uint8_t>* data,
                              const std::string& imported_from, bool into_cartridge, std::string* new_id,

@@ -1267,19 +1267,22 @@ bool SaveLibrary::swap_undoable(const std::string& game_id, const std::string& n
 // backups
 // ---------------------------------------------------------------------------
 
-bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
-                                      fs::path* created) {
-    if (created) created->clear();
+bool SaveLibrary::add_backup_locked(const std::string& save_id, const std::vector<uint8_t>& data, BackupAdded* added,
+                                    std::string* err) {
+    *added = {};
     const fs::path dir = backups_dir_locked(save_id);
-    std::vector<BackupFile> have = scan_backups(dir);
+    const std::vector<BackupFile> have = scan_backups(dir);
+    fs::path replaces;
     if (!have.empty()) {
         bool ok = false;
         const std::vector<uint8_t> newest = platform::read_bytes(have.back().path, &ok);
         if (ok && newest == data) return true; // already the newest backup
         // Only the clock ticked: bring the newest backup up to date instead of
         // adding one, so sessions without a save don't push out older progress.
-        if (bool has_clock = false; ok && clock_only_differs(newest, data, &has_clock))
-            return !has_clock || platform::write_file_atomic(have.back().path, data.data(), data.size(), err);
+        if (bool has_clock = false; ok && clock_only_differs(newest, data, &has_clock)) {
+            if (!has_clock) return true;
+            replaces = have.back().path;
+        }
     }
     // Name it after the time, and always after the newest one, even within the
     // same second or if the clock went back.
@@ -1287,15 +1290,42 @@ bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vec
     if (!have.empty() && !(have.back().name < name)) name = BackupName{have.back().name.stamp, have.back().name.k + 1};
     const fs::path target = dir / path_from_utf8(backup_file_name(name));
     if (!platform::write_file_atomic(target, data.data(), data.size(), err)) return false;
-    if (created) *created = target;
-    have.push_back(BackupFile{name, target});
+    *added = BackupAdded{target, replaces};
+    touch();
+    return true;
+}
+
+void SaveLibrary::settle_backups_locked(const std::string& save_id, const BackupAdded& added) {
     std::error_code ec;
-    while ((int)have.size() > kBackupsKept) {
-        fs::remove(have.front().path, ec);
-        if (ec) PV_LOG("cannot drop old backup %s: %s", path_utf8(have.front().path).c_str(), ec.message().c_str());
-        have.erase(have.begin());
+    if (!added.replaces.empty()) {
+        bool ok = false;
+        std::string err;
+        const std::vector<uint8_t> data = platform::read_bytes(added.file, &ok);
+        if (!ok || !platform::write_file_atomic(added.replaces, data.data(), data.size(), &err)) {
+            // Both stay, and no older progress goes for a clock.
+            PV_LOG("backup %s stays beside the one it brings up to date: %s", path_utf8(added.file).c_str(), err.c_str());
+            touch();
+            return;
+        }
+        fs::remove(added.file, ec);
+        if (ec) PV_LOG("cannot drop %s: %s", path_utf8(added.file).c_str(), ec.message().c_str());
+    }
+    const std::vector<BackupFile> have = scan_backups(backups_dir_locked(save_id));
+    for (size_t i = 0; i + kBackupsKept < have.size(); i++) {
+        fs::remove(have[i].path, ec);
+        if (ec) PV_LOG("cannot drop old backup %s: %s", path_utf8(have[i].path).c_str(), ec.message().c_str());
     }
     touch();
+}
+
+bool SaveLibrary::backup_bytes_locked(const std::string& save_id, const std::vector<uint8_t>& data, std::string* err,
+                                      fs::path* created) {
+    if (created) created->clear();
+    BackupAdded added;
+    if (!add_backup_locked(save_id, data, &added, err)) return false;
+    if (added.file.empty()) return true;
+    settle_backups_locked(save_id, added);
+    if (created && added.replaces.empty()) *created = added.file;
     return true;
 }
 
@@ -1337,7 +1367,7 @@ SaveEdit SaveLibrary::restore_backup(const std::string& save_id, const fs::path&
     if (it == m_saves.end() || it->second.deleted) return SaveEdit::NoSuchSave;
     if (refuse_missing_game(it->second.game_id, err)) return SaveEdit::WrongGame;
     if (m_locks.count(save_id)) return SaveEdit::Locked;
-    // Read the backup first: backing up the current save may drop the oldest one.
+    // Read the backup first: it may be the oldest one, dropped once the restore is done.
     bool ok = false;
     std::vector<uint8_t> restored = platform::read_bytes(backup, &ok);
     if (!ok || restored.empty()) {
@@ -1351,6 +1381,7 @@ SaveEdit SaveLibrary::restore_backup(const std::string& save_id, const fs::path&
         return c == ImportCheck::WrongSize ? SaveEdit::WrongSize : SaveEdit::BadChecksum;
     const fs::path p = canonical_locked(it->second);
     std::error_code ec;
+    BackupAdded added;
     if (fs::is_regular_file(p, ec)) {
         std::vector<uint8_t> current = platform::read_bytes(p, &ok);
         if (!ok) {
@@ -1358,12 +1389,13 @@ SaveEdit SaveLibrary::restore_backup(const std::string& save_id, const fs::path&
             return SaveEdit::Unreadable;
         }
         // So the restore can itself be undone.
-        if (!current.empty() && !backup_bytes_locked(save_id, current, err)) return SaveEdit::WriteFailed;
+        if (!current.empty() && !add_backup_locked(save_id, current, &added, err)) return SaveEdit::WriteFailed;
         // A backup from before the clock was part of the save: the cartridge keeps its clock.
         keep_current_clock(format, current, &restored);
     }
+    // Until this write is done no backup goes, so a restore that fails can be tried again.
     if (!platform::write_file_atomic(p, restored.data(), restored.size(), err)) return SaveEdit::WriteFailed;
-    touch();
+    settle_backups_locked(save_id, added);
     PV_LOG("save '%s' restored from %s", save_id.c_str(), path_utf8(backup).c_str());
     return SaveEdit::Ok;
 }
