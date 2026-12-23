@@ -211,7 +211,8 @@ void HostApp::draw_stadium_stage(Handheld& h) {
     }
 }
 
-bool HostApp::gba_restart_offered(const Handheld& h) { return h.session && h.session->gba_window_shown(); }
+// Its window may be hidden right now: the menu and the dialogs that offer the restart hide it.
+bool HostApp::gba_restart_offered(const Handheld& h) { return h.session && h.session->gba_window() != nullptr; }
 
 bool HostApp::gba_restart_button_shown() const { return m_gba_button_frame >= Scene::FrameCount() - 1; }
 

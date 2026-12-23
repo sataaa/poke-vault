@@ -493,8 +493,9 @@ void HostApp::update_handheld(Handheld& h, int index) {
     }
     const bool glow = focused && m_zone == Zone::Content && page_has_keys() && !m_host_has_game_keys;
     const double glow_fade = g_ui.animations ? kGlowFade : kQuickFade;
-    h.glow = app::fade_toward(h.glow, glow && !gba_has_pad(h) ? 1.0 : 0.0, dt, glow_fade);
-    h.gba_glow = app::fade_toward(h.gba_glow, glow && gba_has_pad(h) ? 1.0 : 0.0, dt, glow_fade);
+    const bool on_gba = h.keys_on_gba && gba_restart_offered(h); // also while the menu hides its window
+    h.glow = app::fade_toward(h.glow, glow && !on_gba ? 1.0 : 0.0, dt, glow_fade);
+    h.gba_glow = app::fade_toward(h.gba_glow, glow && on_gba ? 1.0 : 0.0, dt, glow_fade);
 
     // Turned off to start again on the other core: the new session takes over the same handheld.
     if (h.session && h.session->finished() && h.off_t < 0 && h.restart != Handheld::Restart::None) {
@@ -1832,10 +1833,14 @@ std::vector<HostApp::MenuEntry> HostApp::handheld_menu_entries(const Handheld& h
     if (solo() == &h) out.push_back(screen);
     if (is_n64(h.game)) { // its controllers find their ports by themselves
         out.push_back({MenuItem::KeepPlaying, -1, 0, tr(Str::KeepPlaying)});
+        // A GameCube game's Game Boy Advance in port 2: its power switch, off and on again. Right
+        // after Keep playing while it is the one being played.
+        const bool restart = gba_restart_offered(h);
+        const MenuEntry restart_gba_item{MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)};
+        if (restart && h.keys_on_gba) out.push_back(restart_gba_item);
         if (solo() != &h) out.push_back(screen);
         add_fast();
-        // A GameCube game's Game Boy Advance in port 2: its power switch, off and on again.
-        if (gba_restart_offered(h)) out.push_back({MenuItem::GbaRestart, -1, 0, tr(Str::GbaRestart)});
+        if (restart && !h.keys_on_gba) out.push_back(restart_gba_item);
         out.push_back({MenuItem::Achievements, -1, 0, tr(Str::BcMenuItem)});
         out.push_back({MenuItem::TurnOff, -1, 0, tr(Str::TurnOff)});
         return out;
