@@ -11,6 +11,7 @@
 #   OUT_DIR/index.html       the files with their line coverage, each linked to its own page
 #   OUT_DIR/coverage.json    a shields.io endpoint badge ("coverage 63%")
 #   OUT_DIR/checks.json      a shields.io endpoint badge with the number of unit checks
+#   OUT_DIR/report.json      the commit, time and platform of the run that was measured, and its numbers
 # A listed file that is missing stops it: the list must follow the sources.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -74,5 +75,9 @@ done
 # The tests keep their files in TMPDIR.
 TMPDIR="$WORK/tmp" "$WORK/host_tests" protocol/games.json > "$WORK/tests.log" 2>&1 || { tail -30 "$WORK/tests.log" >&2; exit 1; }
 tail -1 "$WORK/tests.log"
+# What was measured, when and where, for the report: it may be written later, on another machine.
+printf '{"commit": "%s", "measured": "%s", "platform": "%s, g++ %s"}\n' \
+    "$(git describe --always --abbrev=40 --dirty --exclude '*' 2>/dev/null || echo unknown)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$(. /etc/os-release && echo "$NAME $VERSION_ID")" "$("$CXX" -dumpfullversion)" > "$WORK/measured.json"
 
 if [[ "$PART" == all ]]; then write_report; fi

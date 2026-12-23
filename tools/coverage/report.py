@@ -1,16 +1,56 @@
 #!/usr/bin/env python3
 """The coverage report of coverage.sh: reads gcov's JSON files (one per object), keeps the files
 of host/src, merges the counts of each line over every object that holds it, and writes the HTML
-report and two shields.io endpoint badges.
+report, two shields.io endpoint badges and report.json: what was measured, when and where, as
+coverage.sh noted it in measured.json beside the tests' log.
 
     report.py --repo DIR --json-dir DIR --tests-log FILE --out DIR
 """
 import argparse
+import datetime
 import gzip
 import html
 import json
 import pathlib
 import re
+
+REPO_URL = "https://github.com/sataaa/poke-vault"
+SCOPE = "the unit tests' line coverage of host/src, without the files only Windows builds"
+
+
+def badge(label, message, colour):
+    return json.dumps({"schemaVersion": 1, "label": label, "message": message, "color": colour}) + "\n"
+
+
+def write_badges(out, coverage="unavailable", checks="unavailable", colour="lightgrey"):
+    """The two badges the README shows; without a report they say so, and give no number."""
+    (out / "coverage.json").write_text(badge("Linux portable coverage", coverage, colour), encoding="utf-8")
+    (out / "checks.json").write_text(badge("Linux unit checks", checks, "lightgrey" if checks == "unavailable" else "blue"), encoding="utf-8")
+
+
+def problem_with(folder):
+    """Why a report folder cannot be shown as a measurement, or None. One without a commit and a
+    time (as older ones are) cannot."""
+    try:
+        r = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+        badges = [json.loads((folder / n).read_text(encoding="utf-8")) for n in ("coverage.json", "checks.json")]
+        if not re.fullmatch(r"[0-9a-f]{40}(-dirty)?", r["commit"]):
+            return "it names no commit"
+        measured(r)
+        lines = r["lines"]
+        if not (0 <= lines["run"] <= lines["all"] and lines["all"] > 0 and r["checks"] > 0 and r["platform"]):
+            return "its numbers make no sense"
+        if [b["message"] for b in badges] != [f"{100.0 * lines['run'] / lines['all']:.0f}%", f"{r['checks']:,}"]:
+            return "its badges say something else"
+        if r["commit"][:12] not in (folder / "index.html").read_text(encoding="utf-8"):
+            return "its page is of another commit"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return f"{type(e).__name__}: {e}"
+    return None
+
+
+def measured(report):
+    return datetime.datetime.strptime(report["measured"], "%Y-%m-%dT%H:%M:%SZ")
 
 
 def badge_colour(pct):
@@ -61,6 +101,15 @@ pre {{ margin:0; font:13px/1.45 ui-monospace, Consolas, monospace; }} .src td {{
 """
 
 
+def write_unavailable(out):
+    """The page and the badges for a site without a report."""
+    out.mkdir(parents=True, exist_ok=True)
+    body = ('<h1>Poke Vault: unit test coverage</h1><p>There is no coverage report at the moment. The next nightly build that '
+            'passes its unit tests brings one.</p><p><a href="../">Back to the home page</a></p>')
+    (out / "index.html").write_text(PAGE.format(title="Poke Vault: unit test coverage", body=body), encoding="utf-8")
+    write_badges(out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
@@ -97,15 +146,23 @@ def main():
     if not m:
         raise SystemExit("report.py: the tests' log has no \"N checks, M failed\" line")
     checks = int(m[-1][0])
+    info = json.loads(pathlib.Path(a.tests_log).with_name("measured.json").read_text(encoding="utf-8"))
+    info = {"schemaVersion": 1, "commit": info["commit"], "measured": info["measured"], "platform": info["platform"], "scope": SCOPE,
+            "lines": {"run": total_hit, "all": total_all}, "checks": checks}
+    ran = f"{checks:,} checks"
+    if named := re.findall(r"^(\d+) tests on .*, (\d+) skipped$", log, re.M):
+        info["tests"], info["skipped"] = map(int, named[-1])
+        ran = f"{info['tests']:,} tests ({info['skipped']:,} skipped) with {ran}"
+    commit, _, changed = info["commit"].partition("-")
     body = (f"<h1>Poke Vault: unit test coverage</h1><p>The host's unit tests, run on Linux: {total_hit} of {total_all} lines "
-            f"of <code>host/src</code> run ({pct:.1f} %), {checks:,} checks. The Windows-only files (the window, the game "
-            f"processes) are not in this count.</p><table><tr><th>File</th><th class=\"num\">Lines run</th><th class=\"num\">"
+            f"of <code>host/src</code> run ({pct:.1f} %), {ran}. The Windows-only files (the window, the game "
+            f"processes) are not in this count.</p><p>Measured on {measured(info):%Y-%m-%d at %H:%M} UTC from commit "
+            f'<a href="{REPO_URL}/commit/{commit}">{commit[:12]}</a>{" with local changes" if changed else ""}, on {html.escape(info["platform"])}.</p>'
+            f"<table><tr><th>File</th><th class=\"num\">Lines run</th><th class=\"num\">"
             f"Coverage</th><th></th></tr>" + "\n".join(rows) + "</table>")
     (out / "index.html").write_text(PAGE.format(title="Poke Vault: unit test coverage", body=body), encoding="utf-8")
-    (out / "coverage.json").write_text(json.dumps({"schemaVersion": 1, "label": "coverage", "message": f"{pct:.0f}%",
-                                                   "color": badge_colour(pct)}) + "\n", encoding="utf-8")
-    (out / "checks.json").write_text(json.dumps({"schemaVersion": 1, "label": "unit checks", "message": f"{checks:,}",
-                                                 "color": "blue"}) + "\n", encoding="utf-8")
+    write_badges(out, f"{pct:.0f}%", f"{checks:,}", badge_colour(pct))
+    (out / "report.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     print(f"coverage: {total_hit} of {total_all} lines ({pct:.1f} %), {checks} checks, {len(rows)} files")
 
 

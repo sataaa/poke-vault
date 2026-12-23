@@ -219,6 +219,7 @@ jobs:
           name: coverage-counts
           path: |
             ${{ runner.temp }}/coverage.work/tests.log
+            ${{ runner.temp }}/coverage.work/measured.json
             ${{ runner.temp }}/coverage.work/obj/*.gcno
             ${{ runner.temp }}/coverage.work/obj/*.gcda
           if-no-files-found: error
@@ -362,11 +363,7 @@ jobs:
         env:
           COVERAGE: ${{ runner.temp }}/coverage
         run: |
-          if [[ -f "$COVERAGE/index.html" ]]; then
-            python3 site/build.py --out _site --coverage "$COVERAGE"
-          else
-            python3 site/build.py --out _site
-          fi
+          python3 site/build.py --out _site --coverage "$COVERAGE"
           python3 tools/check-links.py --site _site README.md docs
 
       - name: Upload the site
