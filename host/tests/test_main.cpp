@@ -3332,6 +3332,12 @@ static void test_handheld_shapes() {
                         for (int a = 0; a < n; a++)
                             for (int b = 0; b < n; b++) {
                                 if (a == b) continue;
+                                auto what = [&] {
+                                    std::string games;
+                                    for (S k : shapes) games += k == S::GameBoy ? "GB " : k == S::SuperGameBoy ? "SGB " : "GBA ";
+                                    return games + "in rows " + pattern + ", focus " + std::to_string(f) + ", cable " + std::to_string(a) + "-" +
+                                           std::to_string(b) + " at " + std::to_string((int)w) + "x" + std::to_string((int)h);
+                                };
                                 // In one row a cable to one further on goes round those between, under or over them.
                                 const CableRoute r = cable_route(shells, a, b, w, h, top);
                                 if (slots[a].row == slots[b].row && std::abs(a - b) > 1 && pattern.find('1') == std::string::npos) {
@@ -3340,8 +3346,7 @@ static void test_handheld_shapes() {
                                     for (int j = std::min(a, b) + 1; j < std::max(a, b); j++)
                                         under = std::max(under, shells[j].y + shells[j].h), over = std::min(over, shells[j].y - shells[j].above);
                                     const bool room = under + 12 <= h - 2 || over - 12 >= top + 2;
-                                    CHECK_MSG(r.hangs == !room, pattern + " " + std::to_string(a) + "-" + std::to_string(b) + " at " +
-                                                                    std::to_string((int)w) + "x" + std::to_string((int)h));
+                                    CHECK_MSG(r.hangs == !room, what());
                                     if (r.hangs) continue;
                                     rounded++;
                                 }
@@ -3349,10 +3354,10 @@ static void test_handheld_shapes() {
                                                               shell_geometry(shapes[b], slots[b].picture).unit);
                                 const double sag = std::clamp(std::hypot(r.b.x - r.a.x, r.b.y - r.a.y) * 0.24, 46 * unit_, 190 * unit_);
                                 const auto pts = cable_points(r, sag, 1.0, 64);
-                                CHECK(r.a.x == (r.a_right ? shells[a].x + shells[a].w : shells[a].x) && r.a.y == shells[a].y + shells[a].port_y);
-                                CHECK(r.b.x == (r.b_right ? shells[b].x + shells[b].w : shells[b].x));
-                                CHECK(std::hypot(pts.front().x - r.a.x, pts.front().y - r.a.y) < 0.01 &&
-                                      std::hypot(pts.back().x - r.b.x, pts.back().y - r.b.y) < 0.01);
+                                CHECK_MSG(r.a.x == (r.a_right ? shells[a].x + shells[a].w : shells[a].x) && r.a.y == shells[a].y + shells[a].port_y, what());
+                                CHECK_MSG(r.b.x == (r.b_right ? shells[b].x + shells[b].w : shells[b].x), what());
+                                CHECK_MSG(std::hypot(pts.front().x - r.a.x, pts.front().y - r.a.y) < 0.01 &&
+                                              std::hypot(pts.back().x - r.b.x, pts.back().y - r.b.y) < 0.01, what());
                                 bool hits = false;
                                 for (size_t k = 0; k < pts.size(); k++) {
                                     const StagePoint p = pts[k];
@@ -3363,7 +3368,7 @@ static void test_handheld_shapes() {
                                             if (q.x > sh.x + 0.5 && q.x < sh.x + sh.w - 0.5 && q.y > sh.y + 0.5 && q.y < sh.y + sh.h - 0.5) hits = true;
                                     if (p.x < 0 || p.x > w || p.y < top - 1 || p.y > h) hits = true;
                                 }
-                                CHECK(!hits);
+                                CHECK_MSG(!hits, what());
                                 cables++;
                             }
                     }
@@ -4164,7 +4169,7 @@ static std::vector<uint8_t> make_gen1_rom(const std::string& game) {
             const int first = gen1_pair(n, slot);
             const auto pic = pack((uint8_t)(tiles * 0x11), (n % 2 ? "1" : "0") + ("0" + empty_pairs(first)) + "10" "00" +
                                                                empty_pairs(pairs - first - 1) + "0" "0" + empty_pairs(pairs));
-            CHECK(pic.size() <= 16);
+            CHECK_MSG(pic.size() <= 16, game + ", species " + std::to_string(n));
             std::copy(pic.begin(), pic.end(), rom.begin() + kGen1Banks[slot] * 0x4000 + at - 0x4000);
         }
         uint8_t* stats = &rom[!yellow && n == 151 ? 0x425B : 0x383DE + (n - 1) * 28];
@@ -4207,7 +4212,7 @@ static std::vector<uint8_t> make_gen2_rom(const std::string& game) {
             pic.insert(pic.end(), {0x01, (uint8_t)(0xA0 >> slot), (uint8_t)(0x60 >> slot)});
             zeros(after);
             pic.insert(pic.end(), {0x3F, 0xFF, 0xFF}); // 32 bytes of animation, then the end
-            CHECK(pic.size() <= 16);
+            CHECK_MSG(pic.size() <= 16, game + ", species " + std::to_string(n));
             std::copy(pic.begin(), pic.end(), rom.begin() + banks[slot].second * 0x4000 + at - 0x4000);
         }
         rom[stats + (n - 1) * 32 + 17] = (uint8_t)(tiles * 0x11);
@@ -4329,14 +4334,14 @@ static void test_dex_rom_pictures() {
             for (uint8_t& b : rom) b = noise();
             rom[0x14E] = sum[0];
             rom[0x14F] = sum[1];
-            CHECK(!decode_pictures(game, rom, &p, &err));
+            CHECK_MSG(!decode_pictures(game, rom, &p, &err), std::string(game) + ", round " + std::to_string(round));
         }
     std::vector<uint8_t> out;
     for (int round = 0; round < 5000; round++) {
         std::vector<uint8_t> junk(1 + noise() % 200);
         for (uint8_t& b : junk) b = noise();
         decompress_lz3(junk.data(), junk.size(), 4096, &out);
-        CHECK(out.size() <= 4096);
+        CHECK_MSG(out.size() <= 4096, "round " + std::to_string(round));
         junk[0] = 0x11;
         decode_gen1_picture(junk.data(), junk.size(), 1, &out);
     }
