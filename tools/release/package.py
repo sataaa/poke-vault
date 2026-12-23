@@ -25,6 +25,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 SAME = {"games.json": "protocol/games.json", "runtime.json": "protocol/runtime.json",
         "themes/pokeball/theme.json": "host/themes/pokeball/theme.json",
         "themes/ultraball/theme.json": "host/themes/ultraball/theme.json",
+        "LICENSE.txt": "LICENSE",
         "THIRD-PARTY-NOTICES.txt": "tools/host-build/THIRD-PARTY-NOTICES.txt"}
 PINNED = {"assets/fonts/KosugiMaru-Regular.ttf": "KOSUGI_MARU_SHA256",
           "assets/fonts/LICENSE-KosugiMaru.txt": "KOSUGI_MARU_LICENSE_SHA256"}
