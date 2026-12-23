@@ -1,34 +1,44 @@
 name: Website
 
-# Deploys the home page (site/) to GitHub Pages as soon as main changes what it shows, without
-# waiting for the nightly build. The coverage report under /coverage/ is the newest one a Build run
-# of main measured (kept 7 days); without one, or with one that does not say what it measured, the
-# page and the badges say there is none.
+# The one workflow that deploys the home page (site/) to GitHub Pages (Settings > Pages > Source:
+# GitHub Actions): as soon as main changes what it shows, and after every Build run of main, for its
+# coverage report. Every deploy shows main as it is then, whichever commit started the run, with the
+# newest coverage report a Build run of main measured (kept 90 days); without one the page and the
+# badges say so. A failure here is this workflow's own: the Build run stays as it is.
 on:
   push:
     branches: [main]
+    # Everything the page is made of; the last step but one goes by the same list.
     paths:
       - 'site/**'
       - 'docs/**'
       - 'README.md'
       - 'protocol/games.json'
       - 'tools/check-links.py'
+      - 'tools/coverage/*.py'
+      - 'tools/release/github.py'
       - '.github/workflows/site.yml'
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One deploy at a time; the nightly build's deploy shares this group.
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   pages:
     name: Home page
+    # Never from another branch or a fork.
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One deploy at a time. Of those waiting GitHub keeps only the newest, which is enough: each one
+    # looks up main and the newest report itself, so none may leave anything out.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read
@@ -38,25 +48,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - name: Check out
+      - name: Check out main as it is now
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Fetch the newest coverage report
         env:
           GH_TOKEN: ${{ github.token }}
           OUT: ${{ runner.temp }}/coverage
-        run: |
-          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --branch main --status completed \
-                        --limit 10 --json databaseId --jq '.[].databaseId'); do
-            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n coverage -D "$OUT" 2>/dev/null; then
-              echo "coverage report of run $id"
-              exit 0
-            fi
-            rm -rf "$OUT"
-          done
-          echo "::notice::no coverage report in the last Build runs; the page and the badges say so"
+        run: python3 tools/coverage/newest.py "$OUT"
 
       - name: Build the site
         env:
@@ -70,6 +73,22 @@ jobs:
         with:
           path: _site
 
+      # When main changed the page meanwhile, that push has a run of its own waiting for this one.
+      - name: Compare with main once more
+        id: current
+        run: |
+          git fetch --quiet origin refs/heads/main
+          if git diff --quiet HEAD FETCH_HEAD -- 'site/**' 'docs/**' 'README.md' 'protocol/games.json' 'tools/check-links.py' \
+              'tools/coverage/*.py' 'tools/release/github.py' '.github/workflows/site.yml'; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          elif (( $? == 1 )); then
+            echo "::notice::main changed the page meanwhile: the run for that change deploys it"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
+
       - name: Deploy
         id: deploy
+        if: steps.current.outputs.current == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

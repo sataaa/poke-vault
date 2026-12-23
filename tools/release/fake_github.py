@@ -1,5 +1,5 @@
-"""A small GitHub on 127.0.0.1 for the tests of the release scripts: releases, their files and tags,
-kept in memory. `fail` makes chosen requests fail, before or after they took effect."""
+"""A small GitHub on 127.0.0.1 for the tests of the scripts: releases, their files and tags, and the
+reports that runs left, kept in memory. `fail` makes chosen requests fail, before or after they took effect."""
 import hashlib
 import http.server
 import json
@@ -15,6 +15,7 @@ REPO = "owner/app"
 class FakeGitHub:
     def __init__(self):
         self.releases, self.tags, self.tag_objects, self.blobs = {}, {}, {}, {}
+        self.artifacts, self.runs = [], {}
         self.ahead = {}  # (base, head) -> the status of a compare
         self.latest, self.calls, self.fail, self.fail_at, self.next_id = None, [], [], None, 1
         fake = self
@@ -175,6 +176,14 @@ class FakeGitHub:
         if m := re.fullmatch(r"/git/refs/tags/([^/]+)", path):
             self.tags[m[1]] = data["sha"]
             return 200, {}
+        if path == "/actions/artifacts":
+            page, n = int(query["page"][0]), int(query["per_page"][0])
+            named = [a for a in self.artifacts if a["name"] == query["name"][0]]
+            return 200, {"total_count": len(named), "artifacts": named[(page - 1) * n:page * n]}
+        if m := re.fullmatch(r"/actions/artifacts/(\d+)/zip", path):
+            return (302, f"{self.url}/blob/{m[1]}") if int(m[1]) in self.blobs else (410, {"message": "expired"})
+        if m := re.fullmatch(r"/actions/runs/(\d+)", path):
+            return 200, self.runs[int(m[1])]
         if m := re.fullmatch(r"/compare/(\w+)\.\.\.(\w+)", path):
             return 200, {"status": self.ahead.get((m[1], m[2]), "ahead")}
         return gone

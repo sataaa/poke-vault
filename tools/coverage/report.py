@@ -44,6 +44,8 @@ def problem_with(folder):
             return "its badges say something else"
         if r["commit"][:12] not in (folder / "index.html").read_text(encoding="utf-8"):
             return "its page is of another commit"
+    except FileNotFoundError as e:
+        return f"it has no {pathlib.Path(e.filename).name}"
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         return f"{type(e).__name__}: {e}"
     return None
