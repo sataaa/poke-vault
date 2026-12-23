@@ -23,9 +23,6 @@ using app::cheevos::GameProgress;
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 constexpr double kSlide = 0.2; // the panel slides out in 200 ms
 
 // The control stops: the Show segments, the refresh, the type toggles, Sort, Next and Close.

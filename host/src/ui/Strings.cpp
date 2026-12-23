@@ -1120,6 +1120,18 @@ String format_str(const String& pattern, std::initializer_list<String> args) {
     return out;
 }
 
+String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
+
+String fill_first(const String& pattern, const String& arg) {
+    const size_t at = pattern.indexOf(U"{}");
+    if (at == String::npos) return pattern;
+    return pattern.substr(0, at) + arg + pattern.substr(at + 2);
+}
+
+String u8(const std::string& s) { return Unicode::FromUTF8(s); }
+String u8(const char* s) { return Unicode::FromUTF8(s); }
+String u8(const std::filesystem::path& p) { return Unicode::FromUTF8(platform::path_utf8(p)); }
+
 String last_played_line(const std::string& at) {
     if (at.empty()) return tr(Str::DetailNeverPlayed);
     const app::played::When w = app::played::when(at, platform::timestamp_human().substr(0, 10));

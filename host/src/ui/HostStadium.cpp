@@ -29,7 +29,6 @@ constexpr double kPowerOn = motion::kPowerOnLine;  // bright line opens to the f
 constexpr double kPowerOff = motion::kPowerOffLine; // screen shrinks to a line
 constexpr double kLeave = 0.18;    // console and TV leave
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
 ColorF times_alpha(const ColorF& c, double k) { return ColorF{c.r, c.g, c.b, c.a * k}; }
 
 // A restart mark: a ring open at the upper left, its arrowhead going round clockwise.

@@ -9,16 +9,6 @@ namespace pv::ui {
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String u8(const std::filesystem::path& p) { return Unicode::FromUTF8(platform::path_utf8(p)); }
-
-// Fills the first "{}" only, for patterns with more than one.
-String fill_first(const String& pattern, const String& arg) {
-    const size_t at = pattern.indexOf(U"{}");
-    if (at == String::npos) return pattern;
-    return pattern.substr(0, at) + arg + pattern.substr(at + 2);
-}
-
 namespace st = app::settings;
 using Row = st::Row;
 

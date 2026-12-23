@@ -13,12 +13,6 @@
 
 namespace pv::ui {
 
-namespace {
-
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
-} // namespace
-
 int HostApp::copies_running(int game) const {
     int n = 0;
     for (const auto& h : m_hh)

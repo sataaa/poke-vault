@@ -27,8 +27,6 @@ constexpr double kLoaded = 0.80;
 
 constexpr double kCartW = 168, kCartH = 192, kCardW = 920, kCardH = 800, kInset = 40;
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
 RectF lerp(const RectF& a, const RectF& b, double k) {
     return RectF{Math::Lerp(a.x, b.x, k), Math::Lerp(a.y, b.y, k), Math::Lerp(a.w, b.w, k), Math::Lerp(a.h, b.h, k)};
 }

@@ -16,9 +16,6 @@ using platform::path_utf8;
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 // 1240 -> "1,240"
 String grouped(int n) {
     String s = Format(n);

@@ -118,11 +118,6 @@ constexpr uint64 kShelfCartKey = 0x9B01ull << 48, kRowCartKey = 0x9B02ull << 48;
 // The library shelf's boards: the games start this far in from the left end of the content.
 constexpr double kShelfBoardLead = 12;
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
-// Fills the single "{}" of a string-table pattern.
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 } // namespace
 
 HostApp::HostApp(StartupOptions opts) : m_opts(std::move(opts)) {
@@ -1860,7 +1855,6 @@ void HostApp::stop_leftover_rumble() {
     }
 }
 
-
 namespace {
 
 String exit_code_label(uint32 code) {
@@ -3575,7 +3569,6 @@ void HostApp::draw_shelf(double alpha, double offset_y) {
     if (!blocked.isEmpty()) // why Play is off, under the card
         text_right_center(blocked, 20, Vec2{card.x + card.w - px(40), card.y + card.h + px(30)}, t.ink_muted);
 }
-
 
 void HostApp::open_detail_line(const char* how) {
     if (m_bc_open) {

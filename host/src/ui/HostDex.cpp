@@ -44,14 +44,6 @@ constexpr double kCardW = 860, kCardH = 560, kCardRows = 5;
 constexpr Str kFilterNames[3] = {Str::DexFilterAll, Str::DexFilterOwned, Str::DexFilterMissing};
 constexpr double kChipPad = 26;
 
-String fill_first(const String& pattern, const String& arg) {
-    const size_t at = pattern.indexOf(U"{}");
-    if (at == String::npos) return pattern;
-    return pattern.substr(0, at) + arg + pattern.substr(at + 2);
-}
-
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
 String number_label(int n) { return fill_first(tr(Str::DexNumber), U"{:03d}"_fmt(n)); }
 
 Str region_name(const dex::Generation& g) { return (Str)((int)Str::DexKanto + g.number - 1); }

@@ -16,9 +16,6 @@ namespace pv::ui {
 
 namespace {
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-String fill(const String& pattern, const String& arg) { return pattern.replaced(U"{}", arg); }
-
 constexpr double kUndoToast = 6.0;
 
 const char* button_name(app::nav::Button b) {

@@ -27,8 +27,6 @@ namespace {
 
 namespace ev = app::events;
 
-String u8(const std::string& s) { return Unicode::FromUTF8(s); }
-
 constexpr double kGiftRestartTimeout = 90.0; // seconds for the game to run on Gambatte after the yes
 constexpr uint64 kGiftBoxKey = 0xE7B0ull << 48; // press keys of the boxes
 constexpr double kLampOn = 0.05, kLampOff = 0.05; // the light's shortest blink, as a drive's
