@@ -15,6 +15,7 @@
 #include "../app/ControlLabels.hpp"
 #include "../app/Stage.hpp"
 #include "../platform/Log.hpp"
+#include "ControllerArt.hpp"
 #include "HostApp.hpp"
 #include "Strings.hpp"
 
@@ -691,120 +692,89 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
         };
         const ArtText art_text; // markings printed on the drawing
         auto mark = [&](const String& s, Vec2 p, double size, const ColorF& ink) { text_center(s, size * k / g_ui.u, p, ink); };
-        const ColorF body = t.controller, dark = with_alpha(ColorF{0, 0, 0}, 0.28), edge = with_alpha(t.ink_muted, 0.45);
+        const ColorF edge = with_alpha(t.ink_muted, 0.45);
         const ColorF on_dark = with_alpha(ColorF{1, 1, 1}, 0.85);
+        // The drawing (ControllerArt) in its own units, 8 above the panel's top. The letters are the console's own.
+        auto on = [&](double x, double y) { return at(x, y - 8); };
+        auto part = [&](double x, double y, double w, double hh) { return rect(x, y - 8, w, hh); };
+        if (const Texture& art = controller_art(gc, t.controller, (int)std::round(place.w)))
+            art.resized(place.w, place.w * kControllerArtH / kControllerArtW).draw(at(0, 0));
         if (!gc) {
-            // The Nintendo 64 controller: three grips, L and R on top, Z under the middle one.
-            for (const RectF& s : {rect(30, 18, 80, 24), rect(210, 18, 80, 24)}) s.rounded(10 * k, 10 * k, 0, 0).draw(dark);
-            for (const RectF& g : {rect(30, 100, 80, 100), rect(125, 110, 70, 86), rect(210, 100, 80, 100)})
-                g.rounded(32 * k).draw(body);
-            rect(16, 40, 288, 92).rounded(46 * k).draw(body);
-            rect(16, 40, 288, 92).rounded(46 * k).drawFrame(2 * k, 0, ColorF{0, 0.12});
-            rect(142, 180, 36, 16).rounded(6 * k).draw(dark);
-            RectF{Arg::center = at(70, 85), 56 * k, 18 * k}.rounded(4 * k).draw(dark);
-            RectF{Arg::center = at(70, 85), 18 * k, 56 * k}.rounded(4 * k).draw(dark);
-            Circle{at(160, 75), 10 * k}.draw(hex6(0xD7263D));
-            Circle{at(160, 140), 22 * k}.draw(dark);
-            Circle{at(160, 140), 14 * k}.draw(hex6(0x9AA0A8));
-            Circle{at(210, 92), 12 * k}.draw(hex6(0x1FA36B));
-            Circle{at(242, 122), 13 * k}.draw(hex6(0x2952CC));
-            for (const Vec2 c : {Vec2{262, 56}, Vec2{262, 104}, Vec2{238, 80}, Vec2{286, 80}}) Circle{at(c.x, c.y), 9 * k}.draw(hex6(0xF2C230));
-            // Its markings, as the controller has them.
-            mark(U"L", at(70, 29), 12, on_dark);
-            mark(U"R", at(250, 29), 12, on_dark);
-            mark(U"Z", at(160, 188), 11, on_dark);
-            mark(U"A", at(242, 122), 13, ColorF{1, 1, 1});
-            mark(U"B", at(210, 92), 12, ColorF{1, 1, 1});
-            mark(tr(Str::LegendStart), at(160, 94), 8, with_alpha(t.ink_muted, 0.9));
-            for (const auto& [c, glyph] : {std::pair{Vec2{262, 56}, U"▲"}, std::pair{Vec2{262, 104}, U"▼"}, std::pair{Vec2{238, 80}, U"◀"},
-                                           std::pair{Vec2{286, 80}, U"▶"}})
-                mark(glyph, at(c.x, c.y), 8, hex6(0x6B5310));
+            // The Nintendo 64 controller: L and R on top, Z on the middle grip.
+            mark(U"L", on(78, 29), 11, on_dark);
+            mark(U"R", on(242, 29), 11, on_dark);
+            mark(U"Z", on(160, 191.5), 10, on_dark);
+            mark(U"A", on(233, 125), 12, ColorF{1, 1, 1});
+            mark(U"B", on(208, 98), 12, ColorF{1, 1, 1});
+            mark(tr(Str::LegendStart), on(160, 98), 8, on_dark);
             // Lit while its key is held.
-            draw_control_light(rect(30, 18, 80, 24), 10 * k, lit(Control::L));
-            draw_control_light(rect(210, 18, 80, 24), 10 * k, lit(Control::R));
-            draw_control_light(RectF{Arg::center = at(70, 85), 56 * k, 56 * k}, 6 * k, lit(Control::Dpad));
-            draw_control_light(at(160, 75), 10 * k, lit(Control::Start));
-            draw_control_light(at(160, 140), 22 * k, lit(Control::Stick));
-            draw_control_light(rect(142, 180, 36, 16), 6 * k, lit(Control::Z));
-            draw_control_light(at(210, 92), 12 * k, lit(Control::B));
-            draw_control_light(at(242, 122), 13 * k, lit(Control::A));
-            draw_control_light(at(262, 56), 9 * k, lit(Control::CUp));
-            draw_control_light(at(262, 104), 9 * k, lit(Control::CDown));
-            draw_control_light(at(238, 80), 9 * k, lit(Control::CLeft));
-            draw_control_light(at(286, 80), 9 * k, lit(Control::CRight));
-            put(Control::L, at(70, 18), edge);
-            put(Control::R, at(250, 18), edge);
-            put(Control::Dpad, at(70, 85), edge);
-            put(Control::Start, at(160, 75), hex6(0xD7263D));
-            put(Control::Stick, at(160, 140), edge);
-            put(Control::Z, at(160, 190), edge);
-            put(Control::B, at(210, 92), hex6(0x1FA36B));
-            put(Control::A, at(242, 122), hex6(0x2952CC));
+            draw_control_light(part(48, 21, 60, 16), 8 * k, lit(Control::L));
+            draw_control_light(part(212, 21, 60, 16), 8 * k, lit(Control::R));
+            draw_control_light(RectF{Arg::center = on(70, 90), 52 * k, 52 * k}, 6 * k, lit(Control::Dpad));
+            draw_control_light(on(160, 79), 9 * k, lit(Control::Start));
+            draw_control_light(on(160, 137), 20 * k, lit(Control::Stick));
+            draw_control_light(part(143, 184, 34, 15), 4 * k, lit(Control::Z));
+            draw_control_light(on(208, 98), 12 * k, lit(Control::B));
+            draw_control_light(on(233, 125), 12 * k, lit(Control::A));
+            draw_control_light(on(257, 58), 9 * k, lit(Control::CUp));
+            draw_control_light(on(257, 103), 9 * k, lit(Control::CDown));
+            draw_control_light(on(234.5, 80.5), 9 * k, lit(Control::CLeft));
+            draw_control_light(on(279.5, 80.5), 9 * k, lit(Control::CRight));
+            put(Control::L, on(78, 22), edge);
+            put(Control::R, on(242, 22), edge);
+            put(Control::Dpad, on(70, 90), edge);
+            put(Control::Start, on(160, 79), hex6(0xD7263D));
+            put(Control::Stick, on(160, 137), edge);
+            put(Control::Z, on(160, 192), edge);
+            put(Control::B, on(208, 98), hex6(0x1FA36B));
+            put(Control::A, on(233, 126), hex6(0x2952CC));
             if (pad) {
-                put(Control::CUp, at(262, 80), hex6(0xC9A21E)); // the right stick: one cap
+                put(Control::CUp, on(257, 80.5), hex6(0xC9A21E)); // the right stick: one cap
             } else {
-                put(Control::CUp, at(262, 56), hex6(0xC9A21E));
-                put(Control::CDown, at(262, 104), hex6(0xC9A21E));
-                put(Control::CLeft, at(238, 80), hex6(0xC9A21E));
-                put(Control::CRight, at(286, 80), hex6(0xC9A21E));
+                put(Control::CUp, on(257, 57), hex6(0xC9A21E));
+                put(Control::CDown, on(257, 104), hex6(0xC9A21E));
+                put(Control::CLeft, on(234, 80.5), hex6(0xC9A21E));
+                put(Control::CRight, on(280, 80.5), hex6(0xC9A21E));
             }
         } else {
-            // The GameCube controller: two grips, L and R triggers with Z under R, the stick over the
-            // D-pad on the left, A with B, X and Y on the right, the C-stick under them.
-            for (const RectF& s : {rect(40, 14, 80, 26), rect(200, 14, 80, 26)}) s.rounded(12 * k, 12 * k, 0, 0).draw(dark);
-            for (const RectF& g : {rect(26, 96, 92, 104), rect(202, 96, 92, 104)}) g.rounded(40 * k).draw(body);
-            rect(30, 44, 260, 96).rounded(44 * k).draw(body);
-            rect(30, 44, 260, 96).rounded(44 * k).drawFrame(2 * k, 0, ColorF{0, 0.12});
-            rect(206, 40, 68, 16).rounded(6 * k).draw(hex6(0x6A4FD8)); // Z, on the body's top edge
-            Circle{at(80, 85), 24 * k}.draw(dark);
-            Circle{at(80, 85), 15 * k}.draw(hex6(0x9AA0A8));
-            RectF{Arg::center = at(96, 146), 40 * k, 13 * k}.rounded(3 * k).draw(dark);
-            RectF{Arg::center = at(96, 146), 13 * k, 40 * k}.rounded(3 * k).draw(dark);
-            Circle{at(160, 90), 8 * k}.draw(dark);
-            Circle{at(236, 108), 18 * k}.draw(hex6(0x1FA36B));
-            Circle{at(205, 125), 10 * k}.draw(hex6(0xD7263D));
-            Circle{at(266, 94), 11 * k}.draw(hex6(0xC9CED6));
-            Circle{at(230, 78), 11 * k}.draw(hex6(0xC9CED6));
-            Circle{at(222, 152), 18 * k}.draw(dark);
-            Circle{at(222, 152), 11 * k}.draw(hex6(0xF2C230));
-            // Its markings.
-            mark(U"L", at(80, 28), 12, on_dark);
-            mark(U"R", at(240, 28), 12, on_dark);
-            mark(U"Z", at(240, 48), 10, ColorF{1, 1, 1});
-            mark(U"A", at(236, 108), 15, ColorF{1, 1, 1});
-            mark(U"B", at(205, 125), 10, ColorF{1, 1, 1});
-            mark(U"X", at(266, 94), 10, hex6(0x3A3440));
-            mark(U"Y", at(230, 78), 10, hex6(0x3A3440));
-            mark(U"C", at(222, 152), 10, hex6(0x6B5310));
-            mark(tr(Str::LegendStart), at(160, 106), 8, with_alpha(t.ink_muted, 0.9));
-            draw_control_light(rect(40, 14, 80, 26), 12 * k, lit(Control::L));
-            draw_control_light(rect(200, 14, 80, 26), 12 * k, lit(Control::R));
-            draw_control_light(rect(206, 40, 68, 16), 6 * k, lit(Control::Z));
-            draw_control_light(at(80, 85), 24 * k, lit(Control::Stick));
-            draw_control_light(RectF{Arg::center = at(96, 146), 40 * k, 40 * k}, 4 * k, lit(Control::Dpad));
-            draw_control_light(at(160, 90), 8 * k, lit(Control::Start));
-            draw_control_light(at(236, 108), 18 * k, lit(Control::A));
-            draw_control_light(at(205, 125), 10 * k, lit(Control::B));
-            draw_control_light(at(266, 94), 11 * k, lit(Control::X));
-            draw_control_light(at(230, 78), 11 * k, lit(Control::Y));
-            draw_control_light(at(222, 152), 18 * k, lit(Control::CStick));
-            // Full: R's cap above its trigger and Y's left of its button, clear of Z's.
-            put(Control::L, at(80, 14), edge);
-            put(Control::R, at(240, 14), edge);
-            put(Control::Z, at(240, 50), hex6(0x6A4FD8));
-            put(Control::Stick, at(80, 85), edge);
-            put(Control::Dpad, at(96, 146), edge);
-            put(Control::Start, at(160, 90), edge);
-            put(Control::A, at(236, 108), hex6(0x1FA36B));
-            put(Control::B, at(205, 125), hex6(0xD7263D));
-            put(Control::X, at(266, 94), edge);
-            put(Control::Y, at(201, 78), edge); // clear of Start's cap on its left and Z's above
-            put(Control::CStick, at(222, 152), hex6(0xC9A21E));
+            // The GameCube controller: L and R with Z before R, the stick over the D-pad on the left,
+            // A with B, X and Y round it on the right, the C-stick under them.
+            mark(U"L", on(75, 34), 11, hex6(0x3A3440));
+            mark(U"R", on(246, 28.5), 9, hex6(0x3A3440));
+            mark(U"Z", on(238, 41.5), 8, ColorF{1, 1, 1});
+            mark(U"A", on(244, 92), 15, ColorF{1, 1, 1});
+            mark(U"B", on(213, 111.5), 10, ColorF{1, 1, 1});
+            mark(U"X", on(275, 92.5), 10, hex6(0x3A3440));
+            mark(U"Y", on(241.5, 62.5), 10, hex6(0x3A3440));
+            mark(U"C", on(208, 146), 10, hex6(0x6B5310));
+            mark(tr(Str::LegendStart), on(160, 107), 8, on_dark);
+            draw_control_light(part(44, 25, 62, 18), 9 * k, lit(Control::L));
+            draw_control_light(part(218, 22, 54, 13), 6 * k, lit(Control::R));
+            draw_control_light(part(206, 36, 64, 11), 5 * k, lit(Control::Z));
+            draw_control_light(on(76, 88), 23 * k, lit(Control::Stick));
+            draw_control_light(RectF{Arg::center = on(112, 146), 40 * k, 40 * k}, 5 * k, lit(Control::Dpad));
+            draw_control_light(on(160, 92), 7 * k, lit(Control::Start));
+            draw_control_light(on(244, 92), 18.5 * k, lit(Control::A));
+            draw_control_light(on(213, 111.5), 10 * k, lit(Control::B));
+            draw_control_light(RectF{Arg::center = on(274, 92.5), 15 * k, 40 * k}, 7 * k, lit(Control::X));
+            draw_control_light(RectF{Arg::center = on(241.5, 63), 40 * k, 15 * k}, 7 * k, lit(Control::Y));
+            draw_control_light(on(208, 146), 17 * k, lit(Control::CStick));
+            put(Control::L, on(75, 22), edge);
+            put(Control::R, on(246, 19), edge);
+            put(Control::Z, on(240, 43), hex6(0x6A4FD8));
+            put(Control::Stick, on(76, 88), edge);
+            put(Control::Dpad, on(112, 146), edge);
+            put(Control::Start, on(160, 96), edge);
+            put(Control::A, on(244, 92), hex6(0x1FA36B));
+            put(Control::B, on(213, 114), hex6(0xD7263D));
+            put(Control::X, on(276, 92), edge);
+            put(Control::Y, on(208, 68), edge); // left of its button, clear of Z's cap above it
+            put(Control::CStick, on(208, 146), hex6(0xC9A21E));
         }
         if (full) {
             // Its caption: whose names the caps show.
             const String caption = pad ? tr(Str::ControlsController) : tr(Str::ControlsKeyboard);
-            text_center(caption, std::max(12.0, 15 * k / g_ui.u), at(160, 216), t.ink_muted);
+            text_center(caption, std::max(12.0, 15 * k / g_ui.u), at(160, 218), t.ink_muted);
             std::vector<app::CapBox> boxes;
             for (const Placed& p : placed) boxes.push_back(box(p.r));
             std::vector<app::CapBox> keep_off{box(tv_rect)};

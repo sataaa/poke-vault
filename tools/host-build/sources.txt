@@ -99,6 +99,7 @@ portable host/src/platform/Unpack.cpp
 windows host/src/platform/Win32Util.cpp
 portable host/src/platform/Zip.cpp
 
+ui host/src/ui/ControllerArt.cpp
 ui host/src/ui/HostAchievements.cpp
 ui host/src/ui/HostApp.cpp
 ui host/src/ui/HostBadgeCase.cpp
