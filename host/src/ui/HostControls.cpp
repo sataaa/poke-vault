@@ -644,6 +644,7 @@ void HostApp::draw_handheld_caps(const Handheld& h, const RectF& shell, bool hov
 // screen (a card in Full, the legend in Legend). A key held lights its button. Drawing units: a
 // 320 x 230 panel.
 void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double offset_x, const RectF& gba_body) {
+    m_tv_controls_at.clear();
     // Off shows no keys anywhere; the controller is still drawn (without them) when its buttons light.
     const app::ControlsShown mode = controls_shown();
     const bool off = mode == app::ControlsShown::Off;
@@ -798,6 +799,8 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             draw_legend_block(legend, legend_at.pos, true);
         }
         drawn = true;
+        m_tv_controls_at.push_back(rect_of(place));
+        if (legend_at.w > 0) m_tv_controls_at.push_back(legend_at);
         if (!full && !off)
             line = std::string(system) + " controller at " + rect_text(rect_of(place)) + ", " + (pad ? "controller" : "keys") + ", legend " +
                    (legend_at.w > 0 ? "under it at " + rect_text(legend_at) : std::string("in no place (no room left of the TV)")) + ": " +
@@ -840,6 +843,7 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             what = app::legend_text(gba_pairs);
         }
         if (r_at.w > 0) {
+            m_tv_controls_at.push_back(r_at);
             const bool covers = meets_any(r_at, pictures);
             line += std::string("; Game Boy Advance keys at ") + rect_text(r_at) + ": " + what + "; " +
                     (covers ? "OVER A GAME PICTURE" : "clear of every game picture");
