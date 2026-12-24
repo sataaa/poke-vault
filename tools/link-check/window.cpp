@@ -230,6 +230,7 @@
 #include <tuple>
 
 #include "Png.hpp"
+#include "MadeAchievements.hpp"
 #include "app/Json.hpp"
 #include "platform/FirstFrame.hpp"
 
@@ -1713,6 +1714,20 @@ private:
 
     // A DS save as the Pokédex reads it: one whole copy owning `species` (Gen 4: the general block with its
     // footer and checksum; Gen 5: the Pokédex block and its checksum), the rest erased.
+    // A made-up Red, Blue or Yellow save: a trainer's name, badges and play time in empty memory.
+    static std::vector<uint8_t> made_gen1_save(const std::string& name, int hours, int badges) {
+        namespace g1 = app::gen1;
+        std::vector<uint8_t> s(g1::kSramSize, 0);
+        for (size_t i = 0; i < g1::kPlayerNameLength; i++) s[g1::kPlayerName + i] = i < name.size() ? (uint8_t)(0x80 + name[i] - 'A') : 0x50;
+        s[g1::kBadges] = (uint8_t)((1 << badges) - 1);
+        s[g1::kPlayHours] = (uint8_t)hours;
+        s[g1::kPlayMinutes] = 12;
+        uint8_t sum = 0;
+        for (size_t i = g1::kChecksumStart; i <= g1::kChecksumEnd; i++) sum = (uint8_t)(sum + s[i]);
+        s[g1::kChecksum] = (uint8_t)~sum;
+        return s;
+    }
+
     static std::vector<uint8_t> made_ds_save(app::gen45::Layout layout, const std::vector<int>& species) {
         std::vector<uint8_t> s(app::gen45::kSaveSize, 0xFF);
         const app::gen45::Geometry g = app::gen45::geometry(layout);
@@ -4939,7 +4954,7 @@ private:
     // --roms and --save-a are not used. Each scene in both themes at 1600x900 (the page under the
     // strip). host.log must show no game started, no ROM read for pictures and each placeholder
     // running. --scenes a,b runs only those (library, saves, settings, pokedex, stage, cable, tv,
-    // gamecube, ds, fullscreen; card, dialog and badges only when named).
+    // gamecube, ds, fullscreen, and the ones below them; card, dialog and badges only when named).
     void readme() {
         m_own_appdata = true;
         int failures = 0;
@@ -4953,6 +4968,7 @@ private:
         const app::Json real = app::Json::parse(text_of(o.app / "games.json"), &err);
         require(err.empty(), "games.json: " + err);
         app::Json games = app::Json::array();
+        std::vector<std::string> ids, md5s;
         int k = 0;
         for (const app::Json& g : real["games"].items()) {
             const std::string id = g["id"].as_string();
@@ -4964,7 +4980,9 @@ private:
             acc.set("label", g["title"].as_string());
             acc.set("romSize", (double)bytes.size());
             acc.set("romSha1", platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()));
-            acc.set("romMd5", platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()).substr(0, 32));
+            md5s.push_back(platform::sha1_hex((const uint8_t*)bytes.data(), bytes.size()).substr(0, 32));
+            ids.push_back(id);
+            acc.set("romMd5", md5s.back());
             app::Json accepted = app::Json::array();
             accepted.push_back(acc);
             app::Json copy = g;
@@ -4995,6 +5013,10 @@ private:
                 std::string sid;
                 require(library.create_save(id, &sid, &lerr) == app::SaveEdit::Ok, std::string("cannot make a save for ") + id + ": " + lerr);
             }
+            for (const auto& [id, hours, badges] : std::vector<std::tuple<std::string, int, int>>{{"pokered", 24, 5}, {"pokeblue", 9, 2}, {"pokeyellow", 41, 8}}) {
+                const std::vector<uint8_t> sram = made_gen1_save("PLAYER", hours, badges);
+                require(platform::write_file_atomic(library.canonical_path(library.cartridge_save(id)), sram.data(), sram.size(), &werr), "cannot write " + id + "'s save");
+            }
             // Made-up Game Boy Advance saves with a trainer's name and play time (Ruby's goes into port 2).
             for (const auto& [id, layout, hours] : std::vector<std::tuple<std::string, app::gen3::Layout, int>>{
                      {"pokeruby", app::gen3::Layout::RubySapphire, 31}, {"pokeemerald", app::gen3::Layout::Emerald, 54},
@@ -5018,6 +5040,11 @@ private:
                 require(platform::write_file_atomic(library.canonical_path(sid), save.data(), save.size(), &werr), "cannot write " + id + "'s save");
             }
         };
+        std::string mini, tcg; // the first Pokémon mini game and the first Trading Card Game
+        for (const app::CatalogGame& g : parsed) {
+            if (mini.empty() && g.platform == "mini") mini = g.id;
+            if (tcg.empty() && g.id.find("tcg") != std::string::npos) tcg = g.id;
+        }
         auto scene = [&](const std::string& what, const std::function<void(const std::string&)>& run) {
             if (!o.scenes.empty() && ("," + o.scenes + ",").find("," + what + ",") == std::string::npos) return;
             for (const char* theme : {"light", "dark"}) {
@@ -5075,6 +5102,42 @@ private:
         // (side by side there), and a start while the window still opened maximised picked stacked.
         scene("ds", [&](const std::string& n) { shoot(n, L"", L"wait-4,play-pokeplatinum,wait-8", 1); });
         scene("fullscreen", [&](const std::string& n) { shoot(n, L" --play pokefirered", L"wait-6,menu-1,pick-fullscreen,wait-4", 1); });
+        scene("menu", [&](const std::string& n) { shoot(n, L" --play pokecrystal", L"wait-6,menu-1,wait-2", 1); });
+        scene("keys", [&](const std::string& n) { shoot(n, L" --play pokestadium2", L"wait-6,controls-full,wait-3", 1); });
+        scene("buttons", [&](const std::string& n) { shoot(n, L"", L"wait-4,settings-controls,wait-3", 0); });
+        scene("mini", [&](const std::string& n) { shoot(n, L"", L"wait-4,play-" + wide(mini) + L",wait-6", 1); });
+        scene("copies", [&](const std::string& n) { shoot(n, L" --play " + wide(tcg), L"wait-6,second-copy-1,wait-3", 1); });
+        scene("pak", [&](const std::string& n) { shoot(n, L"", L"wait-4,play-pokestadium2,wait-3", 0); });
+        scene("wheel", [&](const std::string& n) { shoot(n, L" --play pokecrystal", L"wait-6,event-gift-1,wait-3", 1); });
+        // Achievements: a made-up set for every game from a pretend service on this PC, and a made-up account in memory.
+        made::Service service(md5s, dir / "badges");
+        const std::wstring signed_in = L" --achievements-server " + wide(service.url());
+        auto number = [&](const char* game, int n) {
+            const auto it = std::find(ids.begin(), ids.end(), game);
+            require(it != ids.end(), std::string("no game ") + game);
+            return std::to_wstring(made::Service::id((int)(it - ids.begin()), n));
+        };
+        auto playing = [&](const char* game) { return L"wait-3,ra-mark-signed,wait-1,play-" + wide(game) + L",wait-8"; };
+        scene("challenge", [&](const std::string& n) {
+            shoot(n, signed_in, playing("pokeyellow") + L",charm-prime-" + number("pokeyellow", 1) + L",wait-2,charm-hold", 1);
+        });
+        scene("count", [&](const std::string& n) {
+            shoot(n, signed_in, playing("pokecrystal") + L",charm-prime-" + number("pokecrystal", 1) + L",charm-count-" + number("pokecrystal", 2) +
+                         L"-57-129,wait-7,charm-count-" + number("pokecrystal", 2) + L"-58-129,charm-hold", 1); // a first count is taken as a save that loads
+        });
+        scene("challenge-tv", [&](const std::string& n) {
+            shoot(n, signed_in + L" --play pokecolosseum --pak " + wide(ruby_save), L"wait-3,ra-mark-signed,wait-10,charm-prime-" + number("pokecolosseum", 11) + L",wait-2,charm-hold", 1);
+        });
+        scene("challenge-full", [&](const std::string& n) {
+            shoot(n, signed_in, playing("pokecrystal") + L",menu-1,pick-fullscreen,wait-3,charm-prime-" + number("pokecrystal", 1) + L",wait-2,charm-hold", 1);
+        });
+        scene("unlock", [&](const std::string& n) {
+            shoot(n, signed_in, playing("pokecrystal") + L",toast-hold-1000,badges-unlock-" + number("pokecrystal", 8) + L"-hard,wait-2", 1);
+        });
+        scene("badge-case", [&](const std::string& n) {
+            shoot(n, signed_in, L"wait-3,ra-mark-signed,select-pokecrystal,wait-2,badges-open,wait-6", 0);
+        });
+        scene("trainer-card", [&](const std::string& n) { shoot(n, signed_in, L"wait-3,ra-mark-signed,card-open,wait-20", 0); });
         // Not README pictures: only when --scenes names them. The hint bar over a scrim, and the signed-out
         // invitations: the Trainer Card, a dialog over the stage, the achievements panel.
         auto named_scene = [&](const std::string& what, const std::function<void(const std::string&)>& run) {
