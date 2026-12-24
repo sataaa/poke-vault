@@ -700,6 +700,15 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
         auto part = [&](double x, double y, double w, double hh) { return rect(x, y - 8, w, hh); };
         if (const Texture& art = controller_art(gc, t.controller, (int)std::round(place.w)))
             art.resized(place.w, place.w * kControllerArtH / kControllerArtW).draw(at(0, 0));
+        auto light = [&](ControllerPart p, Control c) {
+            const double level = lit(c);
+            if (level <= 0) return;
+            const Array<Vec2> shape = controller_part(gc, p).map([&](const Vec2& v) { return on(v.x, v.y); });
+            const LineString edge_line{shape};
+            edge_line.drawClosed(8 * k, times_alpha(with_alpha(t.glow, 0.25), level));
+            Polygon{shape}.draw(times_alpha(with_alpha(t.focus, 0.45), level));
+            edge_line.drawClosed(2.5 * k, times_alpha(t.focus, level));
+        };
         if (!gc) {
             // The Nintendo 64 controller: L and R on top, Z on the middle grip.
             mark(U"L", on(78, 29), 11, on_dark);
@@ -709,9 +718,9 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             mark(U"B", on(208, 98), 12, ColorF{1, 1, 1});
             mark(tr(Str::LegendStart), on(160, 98), 8, on_dark);
             // Lit while its key is held.
-            draw_control_light(part(48, 21, 60, 16), 8 * k, lit(Control::L));
-            draw_control_light(part(212, 21, 60, 16), 8 * k, lit(Control::R));
-            draw_control_light(RectF{Arg::center = on(70, 90), 52 * k, 52 * k}, 6 * k, lit(Control::Dpad));
+            light(ControllerPart::L, Control::L);
+            light(ControllerPart::R, Control::R);
+            light(ControllerPart::Dpad, Control::Dpad);
             draw_control_light(on(160, 79), 9 * k, lit(Control::Start));
             draw_control_light(on(160, 137), 20 * k, lit(Control::Stick));
             draw_control_light(part(143, 184, 34, 15), 4 * k, lit(Control::Z));
@@ -749,11 +758,11 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             mark(U"Y", on(241.5, 62.5), 10, hex6(0x3A3440));
             mark(U"C", on(208, 146), 10, hex6(0x6B5310));
             mark(tr(Str::LegendStart), on(160, 107), 8, on_dark);
-            draw_control_light(part(44, 25, 62, 18), 9 * k, lit(Control::L));
-            draw_control_light(part(218, 22, 54, 13), 6 * k, lit(Control::R));
-            draw_control_light(part(206, 36, 64, 11), 5 * k, lit(Control::Z));
+            light(ControllerPart::L, Control::L);
+            light(ControllerPart::R, Control::R);
+            light(ControllerPart::Z, Control::Z);
             draw_control_light(on(76, 88), 23 * k, lit(Control::Stick));
-            draw_control_light(RectF{Arg::center = on(112, 146), 40 * k, 40 * k}, 5 * k, lit(Control::Dpad));
+            light(ControllerPart::Dpad, Control::Dpad);
             draw_control_light(on(160, 92), 7 * k, lit(Control::Start));
             draw_control_light(on(244, 92), 18.5 * k, lit(Control::A));
             draw_control_light(on(213, 111.5), 10 * k, lit(Control::B));

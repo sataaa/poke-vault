@@ -136,4 +136,42 @@ const Texture& controller_art(bool gamecube, const ColorF& body, int width) {
     return d.picture;
 }
 
+// The curves are the drawings' own (their paths above), followed between two of their points.
+Array<Vec2> controller_part(bool gamecube, ControllerPart part) {
+    Array<Vec2> out;
+    auto along = [&](const Bezier3& b, double from, double to) {
+        for (int i = 0; i <= 12; i++) out << b.getPos(from + (to - from) * i / 12);
+    };
+    if (part == ControllerPart::Dpad) {
+        const Vec2 c = gamecube ? Vec2{112, 146} : Vec2{70, 90};
+        const double reach = gamecube ? 20 : 26, half = gamecube ? 8 : 10;
+        for (const Vec2 p : {Vec2{-half, -reach}, Vec2{half, -reach}, Vec2{half, -half}, Vec2{reach, -half}, Vec2{reach, half}, Vec2{half, half},
+                             Vec2{half, reach}, Vec2{-half, reach}, Vec2{-half, half}, Vec2{-reach, half}, Vec2{-reach, -half}, Vec2{-half, -half}})
+            out << c + p;
+        return out;
+    }
+    if (!gamecube) { // the left one: its dome, then back along the body's edge
+        along({Vec2{34, 62}, Vec2{36, 36}, Vec2{52, 20}, Vec2{78, 18}}, 0.1, 1);
+        along({Vec2{78, 18}, Vec2{98, 17}, Vec2{112, 24}, Vec2{116, 44}}, 0.05, 0.85);
+        along({Vec2{90, 37}, Vec2{46, 39}, Vec2{16, 64}, Vec2{12, 102}}, 0, 0.45);
+    } else if (part == ControllerPart::Z) { // the right side as the left one's mirror picture
+        along({Vec2{36, 62}, Vec2{47, 40}, Vec2{70, 33}, Vec2{96, 35}}, 0.1, 1);
+        along({Vec2{96, 35}, Vec2{112, 36}, Vec2{122, 43}, Vec2{124, 56}}, 0.05, 0.6);
+        along({Vec2{98, 45}, Vec2{52, 44}, Vec2{22, 66}, Vec2{16, 104}}, 0, 0.5);
+    } else {
+        along({Vec2{28, 74}, Vec2{30, 44}, Vec2{44, 25}, Vec2{68, 21}}, 0.1, 1);
+        along({Vec2{68, 21}, Vec2{92, 17}, Vec2{114, 26}, Vec2{122, 50}}, 0.05, part == ControllerPart::R ? 0.75 : 0.9);
+        if (part == ControllerPart::R) {
+            along({Vec2{96, 35}, Vec2{70, 33}, Vec2{47, 40}, Vec2{36, 62}}, 0, 0.95);
+        } else {
+            along({Vec2{98, 45}, Vec2{52, 44}, Vec2{22, 66}, Vec2{16, 104}}, 0, 0.62);
+        }
+    }
+    if (part != ControllerPart::L) {
+        for (Vec2& p : out) p.x = kControllerArtW - p.x;
+        out.reverse();
+    }
+    return out;
+}
+
 } // namespace pv::ui
