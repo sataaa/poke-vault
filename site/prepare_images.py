@@ -23,7 +23,25 @@ SCENES = {
     "gamecube": "A GameCube game on the TV with a Game Boy Advance beside it on port 2, both screens showing a placeholder where the games run.",
     "ds": "A Nintendo DS game in its handheld with both screens, each showing a placeholder where the game runs.",
     "fullscreen": "A Game Boy Advance game in fullscreen, its picture scaled in whole-number steps with black around it, showing a placeholder where the game runs.",
+    "menu": "A handheld with its menu open beside it: keep playing, fullscreen, fast-forward, event Pokémon, achievements and turn off.",
+    "keys": "The Nintendo 64 controller drawn beside the TV with a key on each of its buttons.",
+    "buttons": "Settings, Controls: the list of buttons with the key and the controller button of each.",
+    "mini": "A Pokémon mini game in its own small handheld, showing a placeholder where the game runs.",
+    "copies": "The question which save a second copy of the Pokémon Trading Card Game plays with.",
+    "pak": "The Transfer Pak picker before Pokémon Stadium 2 starts: Game Boy cartridges with their saves.",
+    "wheel": "The event wheel with its Pokémon gifts, ready for the day's spin.",
+    "challenge": "A made-up challenge under way: its badge hangs on a strap beside the handheld with its name and rule, clear of the screen.",
+    "count": "A made-up count that went up, 58 of 129, on a badge beside the handheld, next to the glowing badge of a challenge.",
+    "challenge-tv": "A made-up challenge under way in a GameCube game: its badge hangs under the TV.",
+    "challenge-full": "A made-up challenge under way in fullscreen: its badge hangs in the black margin beside the picture.",
+    "unlock": "A made-up achievement unlocked in hardcore: its badge in a gold frame, title and description above the handheld.",
+    "badge-case": "The Badge Case open beside the shelf: a game's made-up achievements, unlocked ones in colour, locked ones grey.",
+    "trainer-card": "The Trainer Card: progress in each game with made-up achievements.",
 }
+
+
+# The part of the picture that is kept (left, top, width; the window's own shape), where what it shows is small.
+CLOSER = {"challenge": (260, 200, 1000), "count": (200, 160, 1200), "unlock": (300, 0, 1000)}
 
 
 def main():
@@ -38,6 +56,9 @@ def main():
         for theme in ("light", "dark"):
             png = src / f"readme-{scene}-{theme}.png"
             img = Image.open(png).convert("RGB")
+            if scene in CLOSER:
+                x, y, w = CLOSER[scene]
+                img = img.crop((x, y, x + w, y + round(w * img.height / img.width)))
             name = f"readme-{scene}-{theme}.webp"
             img.save(out / name, "WEBP", quality=82, method=6)
             meta[name] = {"width": img.width, "height": img.height, "alt": alt}

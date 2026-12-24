@@ -4,6 +4,7 @@ import html
 import re
 
 # slug: (title, description, heading, lead, picture, [(heading, [paragraph or [list items]])], questions)
+# A dict in place of a paragraph is {picture: caption}: each stands there with its caption.
 # Text may hold `code`, **bold** and [links](address); an address without "https:" is from the site's root.
 PAGES = {
     "link-cable": (
@@ -18,7 +19,7 @@ PAGES = {
                 "**Ruby, Sapphire, Emerald, FireRed and LeafGreen:** any two of the five, in the Cable Club.",
                 "**Pokémon Trading Card Game and Trading Card Game 2:** two copies of the same game, each with its own save.",
                 "**Colosseum, XD and Box:** with a Game Boy Advance game in port 2, as on the GameCube.",
-            ]]),
+            ], {"copies": "A second copy of the Trading Card Game, with its own save."}]),
             ("How to trade", [[
                 "Start one game, then click the other cartridge and choose **Start connected to** the first. For two games that already run, open either one's menu and choose **Connect link cable**.",
                 "In both games, go to a Pokémon Center and talk to the receptionist of the Cable Club.",
@@ -40,7 +41,7 @@ PAGES = {
         "Get event Pokémon such as Mew, Celebi, Darkrai, Arceus and Victini in your own save, by the games' own trades and Mystery Gift, without editing the save.",
         "Event Pokémon, the way the games received them",
         "Some Pokémon were only given away at events that ended years ago. Poke Vault gives them again: by a real trade over the link cable, or by the game's own Mystery Gift. Your save file is never edited.",
-        "stage",
+        "wheel",
         [
             ("What you can get", [[
                 "**Red, Blue and Yellow:** Mew, and a Pikachu that knows Surf, by trade.",
@@ -69,14 +70,28 @@ PAGES = {
         "Play the Pokémon games with RetroAchievements in official RetroArch and Dolphin: sign in once, hardcore by default, with badges, challenges and progress shown while you play.",
         "RetroAchievements for the Pokémon games",
         "Sign in once and every supported Pokémon game plays with its achievements, from the Game Boy to the Nintendo DS and the GameCube. Poke Vault sets up RetroArch and Dolphin for you, exactly as their teams release them.",
-        "library",
+        "challenge",
         [
-            ("What you see", [[
-                "**Unlocks** appear as messages with their badge, placed so that they don't cover the game.",
-                "**Challenges and counts** hang on the handheld like strap charms while you play: a challenge you are in, or how far you are, such as 57 of 129.",
-                "**The Badge Case** lists a game's achievements, the ones you have first.",
-                "**The Trainer Card** shows your progress across all the games.",
-            ]]),
+            ("Challenges while you are in them", [
+                "Some achievements are a challenge: cross a cave without Flash, win without healing. When one starts, its badge drops on a strap beside the handheld, with its name and rule for five seconds. Then the badge stays alone, in a gold glow, for as long as the challenge lasts. Lose it and the badge turns grey, says **Challenge over** and falls off. Win it and you get the unlock.",
+                "It never covers the game. The emulator decides everything: Poke Vault only shows what RetroArch or Dolphin says.",
+                {"challenge-tv": "The same for a GameCube game: the badge hangs from the TV, clear of the controller.",
+                 "challenge-full": "In fullscreen, the badge uses the black margin."},
+            ]),
+            ("Counts as they go up", [
+                "Some achievements count: catch 129, win 100 battles. When the count goes up, the badge comes down with the new number and a bar, and goes after four seconds.",
+                {"count": "A challenge still under way, and a count that just went up."},
+            ]),
+            ("Unlocks", [
+                "An unlock shows its badge, title and description, placed clear of the game's picture. The frame says how you earned it: gold for hardcore, silver for softcore.",
+                {"unlock": "An unlock, above the game."},
+            ]),
+            ("The Badge Case and the Trainer Card", [
+                "**The Badge Case** lists a game's achievements, with the ones under way first, then the ones you have. Filter it to what is missing or to what can be missed for good, and sort it by rarity or points.",
+                "**The Trainer Card** shows your points and your progress across all the games.",
+                {"badge-case": "The Badge Case beside the shelf.", "trainer-card": "The Trainer Card."},
+                "The achievements in these pictures are made up, badges included. In the app you see the real ones.",
+            ]),
             ("How to start", [[
                 "Make a free account at [retroachievements.org](https://retroachievements.org/).",
                 "In Poke Vault, open **Settings → RetroAchievements** and sign in.",
@@ -190,15 +205,18 @@ def shell(home, base, name, title, description, main):
     return re.sub(r'href="#(?!main")(features|download|games|faq)"', r'href="../#\1"', page)
 
 
-def feature_page(name, picture_html):
-    title, description, heading, lead, _, sections, questions = PAGES[name]
+def feature_page(name, shot):
+    """`shot(picture, caption, eager)` gives a picture's HTML."""
+    title, description, heading, lead, first, sections, questions = PAGES[name]
     root = lambda to: to
     out = [f'  <article class="page">\n    <h1>{html.escape(heading)}</h1>\n    <p class="lead">{inline(lead, root)}</p>',
-           f'    <div class="shot">{picture_html}</div>']
+           f'    <div class="shot">{shot(first, heading, True)}</div>']
     for head, blocks in sections:
         out.append(f'    <h2 id="{slug(head)}">{html.escape(head)}</h2>')
         for b in blocks:
-            if isinstance(b, list):
+            if isinstance(b, dict):
+                out += [f"    <figure>{shot(p, caption)}<figcaption>{html.escape(caption)}</figcaption></figure>" for p, caption in b.items()]
+            elif isinstance(b, list):
                 kind = "ol" if head.startswith("How to") else "ul"
                 out.append(f"    <{kind}>" + "".join(f"<li>{inline(t, root)}</li>" for t in b) + f"</{kind}>")
             else:
