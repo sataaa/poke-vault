@@ -759,16 +759,16 @@ void HostApp::draw_tv_controls(const Handheld& h, const app::TvLayout& l, double
             draw_control_light(RectF{Arg::center = on(274, 92.5), 15 * k, 40 * k}, 7 * k, lit(Control::X));
             draw_control_light(RectF{Arg::center = on(241.5, 63), 40 * k, 15 * k}, 7 * k, lit(Control::Y));
             draw_control_light(on(208, 146), 17 * k, lit(Control::CStick));
-            put(Control::L, on(75, 22), edge);
-            put(Control::R, on(246, 19), edge);
-            put(Control::Z, on(240, 43), hex6(0x6A4FD8));
+            put(Control::L, on(75, 23), edge);
+            put(Control::R, on(246, 20.5), edge);
+            put(Control::Z, on(240, 44), hex6(0x6A4FD8));
             put(Control::Stick, on(76, 88), edge);
             put(Control::Dpad, on(112, 146), edge);
             put(Control::Start, on(160, 96), edge);
             put(Control::A, on(244, 92), hex6(0x1FA36B));
             put(Control::B, on(213, 114), hex6(0xD7263D));
             put(Control::X, on(276, 92), edge);
-            put(Control::Y, on(208, 68), edge); // left of its button, clear of Z's cap above it
+            put(Control::Y, on(206, 69), edge); // left of its button, clear of Z's cap above it
             put(Control::CStick, on(208, 146), hex6(0xC9A21E));
         }
         if (full) {
