@@ -98,5 +98,145 @@
     "width": 1920,
     "height": 1080,
     "alt": "A Game Boy Advance game in fullscreen, its picture scaled in whole-number steps with black around it, showing a placeholder where the game runs."
+  },
+  "readme-menu-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A handheld with its menu open beside it: keep playing, fullscreen, fast-forward, event Pokémon, achievements and turn off."
+  },
+  "readme-menu-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A handheld with its menu open beside it: keep playing, fullscreen, fast-forward, event Pokémon, achievements and turn off."
+  },
+  "readme-keys-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Nintendo 64 controller drawn beside the TV with a key on each of its buttons."
+  },
+  "readme-keys-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Nintendo 64 controller drawn beside the TV with a key on each of its buttons."
+  },
+  "readme-buttons-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Settings, Controls: the list of buttons with the key and the controller button of each."
+  },
+  "readme-buttons-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "Settings, Controls: the list of buttons with the key and the controller button of each."
+  },
+  "readme-mini-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A Pokémon mini game in its own small handheld, showing a placeholder where the game runs."
+  },
+  "readme-mini-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A Pokémon mini game in its own small handheld, showing a placeholder where the game runs."
+  },
+  "readme-copies-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The question which save a second copy of the Pokémon Trading Card Game plays with."
+  },
+  "readme-copies-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The question which save a second copy of the Pokémon Trading Card Game plays with."
+  },
+  "readme-pak-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Transfer Pak picker before Pokémon Stadium 2 starts: Game Boy cartridges with their saves."
+  },
+  "readme-pak-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Transfer Pak picker before Pokémon Stadium 2 starts: Game Boy cartridges with their saves."
+  },
+  "readme-wheel-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The event wheel with its Pokémon gifts, ready for the day's spin."
+  },
+  "readme-wheel-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The event wheel with its Pokémon gifts, ready for the day's spin."
+  },
+  "readme-challenge-light.webp": {
+    "width": 1000,
+    "height": 582,
+    "alt": "A made-up challenge under way: its badge hangs on a strap beside the handheld with its name and rule, clear of the screen."
+  },
+  "readme-challenge-dark.webp": {
+    "width": 1000,
+    "height": 582,
+    "alt": "A made-up challenge under way: its badge hangs on a strap beside the handheld with its name and rule, clear of the screen."
+  },
+  "readme-count-light.webp": {
+    "width": 1200,
+    "height": 699,
+    "alt": "A made-up count that went up, 58 of 129, on a badge beside the handheld, next to the glowing badge of a challenge."
+  },
+  "readme-count-dark.webp": {
+    "width": 1200,
+    "height": 699,
+    "alt": "A made-up count that went up, 58 of 129, on a badge beside the handheld, next to the glowing badge of a challenge."
+  },
+  "readme-challenge-tv-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A made-up challenge under way in a GameCube game: its badge hangs under the TV."
+  },
+  "readme-challenge-tv-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "A made-up challenge under way in a GameCube game: its badge hangs under the TV."
+  },
+  "readme-challenge-full-light.webp": {
+    "width": 1920,
+    "height": 1080,
+    "alt": "A made-up challenge under way in fullscreen: its badge hangs in the black margin beside the picture."
+  },
+  "readme-challenge-full-dark.webp": {
+    "width": 1920,
+    "height": 1080,
+    "alt": "A made-up challenge under way in fullscreen: its badge hangs in the black margin beside the picture."
+  },
+  "readme-unlock-light.webp": {
+    "width": 1000,
+    "height": 582,
+    "alt": "A made-up achievement unlocked in hardcore: its badge in a gold frame, title and description above the handheld."
+  },
+  "readme-unlock-dark.webp": {
+    "width": 1000,
+    "height": 582,
+    "alt": "A made-up achievement unlocked in hardcore: its badge in a gold frame, title and description above the handheld."
+  },
+  "readme-badge-case-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Badge Case open beside the shelf: a game's made-up achievements, unlocked ones in colour, locked ones grey."
+  },
+  "readme-badge-case-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Badge Case open beside the shelf: a game's made-up achievements, unlocked ones in colour, locked ones grey."
+  },
+  "readme-trainer-card-light.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Trainer Card: progress in each game with made-up achievements."
+  },
+  "readme-trainer-card-dark.webp": {
+    "width": 1600,
+    "height": 932,
+    "alt": "The Trainer Card: progress in each game with made-up achievements."
   }
 }

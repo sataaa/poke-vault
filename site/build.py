@@ -25,28 +25,62 @@ DISCORD = "https://discord.gg/ysXzuw8jU"
 LATEST = REPO_URL + "/releases/latest/download/PokeVault-windows-x64.zip"
 SNAPSHOT = REPO_URL + "/releases/download/snapshot/PokeVault-snapshot-windows-x64.zip"
 
-# (picture, heading, text): the features, each with its picture in both themes.
+# (group, [(picture, heading, text)]): the features, each with its picture in both themes.
 FEATURES = [
-    ("library", "A shelf of cartridges",
-     "Every dump Poke Vault knows becomes a cartridge on a shelf, sorted by console. Files it does not know are listed apart, with the reason."),
-    ("stage", "Up to four games at once",
-     "Each game runs inside its own drawn handheld, side by side in one window. The focused one gets the keyboard, the controller and the sound."),
-    ("cable", "Link cable trading",
-     "Red, Blue and Yellow, and Gold, Silver and Crystal, trade and battle over a drawn link cable, as do the Game Boy Advance games in the Cable Club. The bytes stay on this computer."),
-    ("tv", "Pokémon Stadium with your saves",
-     "Stadium and Stadium 2 play on a TV with a Nintendo 64 below it, with the Game Boy save you pick in the Transfer Pak, stored back when you turn it off."),
-    ("gamecube", "GameCube games with a Game Boy Advance",
-     "Colosseum, XD and Box play in Dolphin, with the Ruby, Sapphire, Emerald, FireRed or LeafGreen save you pick in the Game Boy Advance on port 2, its screen beside the TV."),
-    ("ds", "Nintendo DS games",
-     "Diamond to White 2 and the DS spin-offs play on melonDS DS with both screens, touch on the lower screen and their saves in the library."),
-    ("saves", "One save library",
-     "Every save is kept in one place, with backups. Import from and export to other emulators, swap saves between cartridges, and keep set-aside copies safe."),
-    ("pokedex", "A Pokédex of everything you own",
-     "The Pokédex on the right edge counts the Pokémon you own across all your saves, from the first generation to the fifth."),
-    ("fullscreen", "Fullscreen, pixel for pixel",
-     "Any game can fill the screen, in whole-number steps that keep every pixel the same size, or as large as fits."),
-    ("settings", "Keyboard or controller",
-     "Every game is played with the keyboard or a controller, and Poke Vault itself works with a controller too. RetroAchievements sign-in, themes and keys are in Settings."),
+    ("Play", [
+        ("library", "A shelf of cartridges",
+         "Every dump Poke Vault knows becomes a cartridge on a shelf, sorted by console. Files it does not know are listed apart, with the reason."),
+        ("stage", "Up to four games at once",
+         "Each game runs inside its own drawn handheld, side by side in one window. The focused one gets the keyboard, the controller and the sound."),
+        ("tv", "Pokémon Stadium on a TV",
+         "Stadium, Stadium 2, Snap and Puzzle League play on a TV with a Nintendo 64 below it."),
+        ("gamecube", "GameCube games with a Game Boy Advance",
+         "Colosseum, XD and Box play in Dolphin, with the Ruby, Sapphire, Emerald, FireRed or LeafGreen save you pick in the Game Boy Advance on port 2."),
+        ("ds", "Nintendo DS games",
+         "Diamond to White 2 and the DS spin-offs play on melonDS DS with both screens, touch on the lower screen and their saves in the library."),
+        ("mini", "Pokémon mini, too",
+         "The tiny Pokémon mini games play in their own little handheld."),
+        ("fullscreen", "Fullscreen, pixel for pixel",
+         "Any game can fill the screen, in whole-number steps that keep every pixel the same size, or as large as fits."),
+        ("menu", "A menu on every handheld",
+         "Fullscreen, fast-forward, the link cable, event Pokémon and turning off: click the handheld, press its key, or hold the right stick in."),
+    ]),
+    ("RetroAchievements", [
+        ("challenge", "Challenges you are in, on a strap",
+         "When a challenge starts, its badge drops on a strap beside the handheld with its name and rule, and glows for as long as you are in it. It never covers the game."),
+        ("count", "Counts as they go up",
+         "Caught another one? The badge shows the new count for a moment and goes back up."),
+        ("unlock", "Unlocks, clear of the game",
+         "Each unlock shows its badge, title and description clear of the game's picture: gold for hardcore, silver for softcore."),
+        ("challenge-full", "In fullscreen as well",
+         "In fullscreen, badges and unlocks use the black margin beside the picture."),
+        ("badge-case", "The Badge Case",
+         "All of a game's achievements in one panel: what you have, what is missing, and which ones can be missed for good."),
+        ("trainer-card", "Your Trainer Card",
+         "Your points and your progress in every game, on one card."),
+    ]),
+    ("Link cable, Transfer Pak and events", [
+        ("cable", "Link cable trading",
+         "The Game Boy and Game Boy Color games trade and battle over a drawn link cable, and so do the Game Boy Advance games in the Cable Club. The bytes stay on this computer."),
+        ("copies", "Two copies for a card duel",
+         "The Trading Card Games run twice at once, each copy with its own save, for a duel over the cable."),
+        ("pak", "Your saves in Pokémon Stadium",
+         "Pick the Game Boy save that goes into the Transfer Pak. It is stored back when you turn the game off."),
+        ("wheel", "Event Pokémon, one spin a day",
+         "A wheel picks an event Pokémon that your save doesn't have yet. It arrives by the game's own trade or Mystery Gift, never by editing the save."),
+    ]),
+    ("Saves, Pokédex and settings", [
+        ("saves", "One save library",
+         "Every save is kept in one place, with backups. Import from and export to other emulators, swap saves between cartridges, and keep set-aside copies safe."),
+        ("pokedex", "A Pokédex of everything you own",
+         "The Pokédex on the right edge counts the Pokémon you own across all your saves, from the first generation to the fifth."),
+        ("keys", "The keys, on the controller",
+         "Every console's buttons are drawn with the key or the controller button that works them, and light up as you press."),
+        ("buttons", "Your own buttons",
+         "Change any key or controller button. One controller plays the game in front, and the right stick switches between games."),
+        ("settings", "Light or dark, as you like it",
+         "Poké Ball and Ultra Ball themes, or your own, with sound, folders and RetroAchievements in the same place."),
+    ]),
 ]
 
 FAQ = [
@@ -108,16 +142,18 @@ def main():
     shutil.copy2(here / "theme.js", out / "theme.js")
     shutil.copytree(here / "fonts", out / "fonts") # Kosugi Maru, cut to the page's letters, with its licence
     sizes = json.loads((repo / "docs" / "images" / "images.json").read_text(encoding="utf-8"))
-    alts = {k: v["alt"] for k, v in sizes.items()}
-    cards = []
-    for name, head, text in FEATURES:
+    def shot(name, caption, eager=False):
         s = sizes[f"readme-{name}-light.webp"]
-        cards.append(f'      <article class="card">{picture(name, alts[f"readme-{name}-light.webp"], s["width"], s["height"], head)}'
-                     f"<h3>{html.escape(head)}</h3><p>{html.escape(text)}</p></article>")
+        return picture(name, s["alt"], s["width"], s["height"], caption, eager)
+
+    groups = []
+    for group, features in FEATURES:
+        cards = "\n".join(f'      <article class="card">{shot(name, head)}<h4>{html.escape(head)}</h4><p>{html.escape(text)}</p></article>' for name, head, text in features)
+        groups.append(f'    <h3 class="group" id="{pages.slug(group)}">{html.escape(group)}</h3>\n    <div class="cards">\n{cards}\n    </div>')
     faq = "\n".join(f"    <details><summary>{html.escape(q)}</summary><p>{html.escape(ans)}</p></details>" for q, ans in FAQ)
     page = (here / "index.html").read_text(encoding="utf-8")
     for key, value in {
-        "{{FEATURES}}": "\n".join(cards), "{{GAMES}}": games_html(repo / "protocol" / "games.json"), "{{FAQ}}": faq,
+        "{{FEATURES}}": "\n".join(groups), "{{GAMES}}": games_html(repo / "protocol" / "games.json"), "{{FAQ}}": faq,
         "{{BASE}}": base, "{{REPO}}": REPO_URL, "{{DISCORD}}": DISCORD, "{{LATEST_ZIP}}": LATEST, "{{LATEST_SHA}}": LATEST + ".sha256", "{{SNAPSHOT_ZIP}}": SNAPSHOT,
         "{{SNAPSHOT_SHA}}": SNAPSHOT + ".sha256", "{{BUILD_DATE}}": datetime.date.today().isoformat(),
     }.items():
@@ -127,9 +163,7 @@ def main():
     (out / "index.html").write_text(page, encoding="utf-8")
     names = {}
     for name in pages.PAGES:
-        pic = pages.PAGES[name][4]
-        s = sizes[f"readme-{pic}-light.webp"]
-        names[name] = pages.feature_page(name, picture(pic, alts[f"readme-{pic}-light.webp"], s["width"], s["height"], pages.PAGES[name][2], eager=True))
+        names[name] = pages.feature_page(name, shot)
     names["guide"] = pages.guide_page((repo / "docs" / "guide.md").read_text(encoding="utf-8"), REPO_URL)
     for name, (title, description, main_html) in names.items():
         (out / name).mkdir()

@@ -41,7 +41,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
   outline: 3px solid var(--focus); outline-offset: 3px; box-shadow: 0 0 0 4px var(--focus-edge); border-radius: 999px;
 }
 img { max-width: 100%; height: auto; display: block; }
-h1, h2, h3 { font-weight: 400; line-height: 1.25; }
+h1, h2, h3, h4 { font-weight: 400; line-height: 1.25; }
 h2 { font-size: 34px; margin: 0 0 8px; }
 h3 { font-size: 22px; margin: 16px 0 6px; }
 .skip { position: absolute; left: -999px; }
@@ -79,10 +79,12 @@ section { margin-top: 64px; }
 .pill.secondary { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
 .note { color: var(--muted); font-size: 15px; }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; margin-top: 24px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 24px; margin-top: 24px; }
 .card { background: var(--surface); border-radius: 24px; padding: 24px; box-shadow: var(--shadow); }
 .card img { border-radius: 14px; margin-bottom: 12px; }
 .card h3 { margin-top: 0; }
+.card h4 { font-size: 20px; margin: 0 0 6px; }
+h3.group { font-size: 26px; margin: 48px 0 0; }
 .card p { margin: 0; }
 
 .steps { counter-reset: step; list-style: none; padding: 0; display: grid; gap: 12px; }
@@ -148,6 +150,9 @@ dialog.viewer .close { right: 16px; top: 12px; width: 44px; height: 44px; font-s
 .page h2 { margin-top: 48px; }
 .page .lead { font-size: 20px; margin: 0 0 28px; }
 .page .shot { border-radius: 24px; overflow: hidden; box-shadow: var(--shadow); }
+.page figure { margin: 28px 0; }
+.page figure a.zoom { overflow: hidden; border-radius: 18px; box-shadow: var(--shadow); }
+.page figcaption { color: var(--muted); font-size: 15px; margin-top: 10px; text-align: center; }
 .page li { margin: 6px 0; }
 .actions.left { justify-content: flex-start; }
 .page .table { overflow-x: auto; }
