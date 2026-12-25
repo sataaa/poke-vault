@@ -1314,6 +1314,7 @@ private:
     std::vector<std::pair<int, bool>> m_controls_pads; // each controller's input last frame (app::pad_pressed_now)
     std::map<uint64, std::string> m_controls_logged; // per handheld serial: what host.log last said (checks only)
     RectF m_hint_drawn{0, 0, 0, 0};               // the hint bar as last drawn (empty when not drawn)
+    std::vector<RectF> m_tv_controls_at;          // a TV game's controller and key legends as last drawn
     std::string m_legend_logged;                  // what host.log last said of the stage's legend (checks only)
     bool m_legend_band = false;                   // the drawn stage keeps the legend's band free
     // The legend in its card when the band has no room for it: shown for a while when a game takes

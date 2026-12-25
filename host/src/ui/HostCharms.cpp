@@ -145,15 +145,23 @@ void HostApp::draw_charms(const std::vector<RectF>& anchors, bool fullscreen) {
             wish.right_first = counting && !cabled;
             app::StageRect got;
             bool full = false;
-            if (words) {
-                wish.w = px(kWordsWide), wish.h = top + px(8) + words_h;
-                got = ch::hang(wish, stage_of(anchor), hang_y, fullscreen, page, avoid, px(8));
-                full = got.w > 0;
-            }
-            if (got.w <= 0) {
-                wish.w = px(counting ? kCountWide : kBadge + 8), wish.h = small_h;
-                got = ch::hang(wish, stage_of(anchor), hang_y, fullscreen, page, avoid, px(8));
-            }
+            auto hang = [&](const std::vector<app::StageRect>& off) {
+                if (words) {
+                    wish.w = px(kWordsWide), wish.h = top + px(8) + words_h;
+                    got = ch::hang(wish, stage_of(anchor), hang_y, fullscreen, page, off, px(8));
+                    full = got.w > 0;
+                }
+                if (got.w <= 0) {
+                    wish.w = px(counting ? kCountWide : kBadge + 8), wish.h = small_h;
+                    got = ch::hang(wish, stage_of(anchor), hang_y, fullscreen, page, off, px(8));
+                }
+            };
+            // Clear of a TV game's drawn controller and its keys; over them only when nothing else is free.
+            std::vector<app::StageRect> off = avoid;
+            if (!fullscreen)
+                for (const RectF& r : m_tv_controls_at) off.push_back(stage_of(r));
+            hang(off);
+            if (got.w <= 0 && off.size() > avoid.size()) hang(avoid);
             const std::string said = std::to_string(c.id) + (over ? " over" : counting ? " count" : " challenge") + (got.w <= 0 ? " no room" : full ? " words" : " badge") + (fullscreen ? " (fullscreen)" : "");
             if (h.charm_said[c.id] != said) {
                 h.charm_said[c.id] = said;
