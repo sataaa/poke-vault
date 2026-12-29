@@ -2470,6 +2470,7 @@ app::ControllerState HostApp::controller_state(app::ControllerKind kind, int ind
             s.left_trigger = x.leftTrigger;
             s.right_trigger = x.rightTrigger;
         }
+        if (index == 0 && m_test_trigger) s.right_trigger = 1.0; // checks only
     } else {
         generic_held((size_t)index, s.held, s.left_x, s.left_y, s.hat);
     }

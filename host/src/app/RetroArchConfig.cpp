@@ -185,7 +185,7 @@ bool config_value_ok(const std::string& v) {
 }
 
 int session_fast_ratio(const RetroArchSession& s) {
-    if (is_link_core(s.core) || (is_n64_core(s.core) && s.transfer_pak)) return 1;
+    if (is_link_core(s.core)) return 1;
     return s.fast_ratio >= 1 && s.fast_ratio <= 8 ? s.fast_ratio : 1;
 }
 
@@ -459,6 +459,11 @@ Settings retroarch_settings(const RetroArchSession& s) {
     fixed("r_y_plus", 'K');
     fixed("r_x_plus", 'L');
     for (const char* b : {"a", "x", "select", "r2", "l3", "r3"}) o.push_back({std::string("input_player1_") + b, "nul"});
+    // A controller's right trigger is the app's (fast-forward while held). The core would turn the
+    // face buttons into C buttons meanwhile: a button and an axis no XInput pad has keep the
+    // controller's own profile from binding it. The C buttons are the right stick.
+    o.push_back({"input_player1_r2_btn", "15"});
+    o.push_back({"input_player1_r2_axis", "+9"});
     return o;
 }
 

@@ -188,14 +188,17 @@ inline void run(const fs::path& golden_dir) {
         linked.fast_ratio = 6;
         CHECK(app::session_fast_ratio(linked) == 1);
         CHECK(value_of(app::retroarch_settings(linked), "fastforward_ratio") == "1.000000");
-        // A Nintendo 64 game reading a Transfer Pak cartridge: never fast; without one it may be.
+        // A Nintendo 64 game reading a Transfer Pak cartridge: as fast as without one.
         app::RetroArchSession n64 = s;
         n64.core = "mupen64plus_next";
         n64.fast_ratio = 3;
         CHECK(app::session_fast_ratio(n64) == 3);
         n64.transfer_pak = true;
-        CHECK(app::session_fast_ratio(n64) == 1);
-        CHECK(value_of(app::retroarch_settings(n64), "fastforward_ratio") == "1.000000");
+        CHECK(app::session_fast_ratio(n64) == 3);
+        CHECK(value_of(app::retroarch_settings(n64), "fastforward_ratio") == "3.000000");
+        // Its controller's right trigger is the app's: a button and an axis no pad has.
+        CHECK(value_of(app::retroarch_settings(n64), "input_player1_r2_btn") == "15");
+        CHECK(value_of(app::retroarch_settings(n64), "input_player1_r2_axis") == "+9");
     }
     app::RetroArchSession neg = s;
     neg.spawn_x = -5;

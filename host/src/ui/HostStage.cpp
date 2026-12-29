@@ -2248,7 +2248,6 @@ app::FastSide HostApp::fast_side(const Handheld& h) const {
     s.on_cable = app::cable_of(all_cables(), h.serial) != nullptr;
     s.link_core = h.link_core;
     s.gamecube = h.game >= 0 && h.game < (int)m_games.size() && m_games[h.game].game.gamecube();
-    s.pak_cart = is_n64(h.game) && !h.session->paks().empty();
     s.no_rule = h.session->runs_without_rule();
     s.ratio = h.session->fast_ratio();
     return s;
@@ -2305,7 +2304,8 @@ void HostApp::handle_pad_fast() {
     const app::InputRouting r = routing();
     // A game's own window in front counts as the app: that is where the player plays (and where
     // the controller plays the game), so the press toggles there too.
-    const bool ours_in_front = r.window_active || front_now() == app::frame::Front::Game;
+    // A check's made-up press (hold-...) counts as made there: its window is on a desktop nobody sees.
+    const bool ours_in_front = r.window_active || front_now() == app::frame::Front::Game || Scene::Time() < m_test_pad_until;
     for (const auto& c : m_controllers) {
         const int key = app::pad_key(c.kind, c.index);
         const bool down = controller_button(c.kind, c.index, app::fast_button(m_cfg.bindings, c.kind));
@@ -2319,13 +2319,18 @@ void HostApp::handle_pad_fast() {
         if (m_solo_serial && target != solo_index()) continue; // one game shown alone: only it
         toggle_fast(*m_hh[target], "L3");
     }
-    // The right trigger: fast while held, for a game that gets the controller from the app.
+    // The right trigger: fast while held, for a game that gets the controller from the app, and for a
+    // Nintendo 64 game, which reads the controllers in its ports itself.
+    const bool n64 = m_focus >= 0 && m_focus < (int)m_hh.size() && is_n64(m_hh[m_focus]->game);
+    const bool n64_plays = n64 && ours_in_front && r.pads_to_games && !m_menu_open && m_tab == Tab::Library && !m_dex_open && m_modal == Modal::None;
     bool trigger = false;
-    for (const auto& c : m_controllers)
-        if (c.kind == app::ControllerKind::XInput && plays(app::pad_key(c.kind, c.index)))
-            trigger = trigger || XInput((size_t)c.index).rightTrigger > 0.5;
+    for (const auto& c : m_controllers) {
+        const int key = app::pad_key(c.kind, c.index);
+        if (c.kind == app::ControllerKind::XInput && (n64 ? app::pad_target(r, key) == m_focus : plays(key)))
+            trigger = trigger || controller_state(c.kind, c.index).right_trigger > 0.5;
+    }
     Handheld* held = m_fast_held ? handheld_by_serial(m_fast_held) : nullptr;
-    const bool here = trigger && game_has_pad();
+    const bool here = trigger && (n64 ? n64_plays : game_has_pad());
     if (m_fast_held && (!held || !here || held != m_hh[m_focus].get())) {
         if (held && held->session && held->session->fast()) toggle_fast(*held, "R2 let go");
         m_fast_held = 0;

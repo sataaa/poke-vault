@@ -317,7 +317,7 @@ enum class FastOff {
     None,       // it may
     NotRunning, // booting, saving, restarting: nothing happens
     OnCable,    // a link cable is in, or it runs linked on the link core: games on a cable run at 1x
-    NotHere,    // a GameCube game, a Nintendo 64 game reading a Transfer Pak cartridge, or no speed
+    NotHere,    // a GameCube game, or no speed
     NoRule,     // it runs without the firewall rule, so without the command interface
 };
 struct FastSide {
@@ -325,7 +325,6 @@ struct FastSide {
     bool on_cable = false;  // a relay cable is in (either end)
     bool link_core = false; // a Game Boy Advance game linked on the link core
     bool gamecube = false;
-    bool pak_cart = false;  // a Nintendo 64 game with a cartridge in its Transfer Pak
     bool no_rule = false;   // running without the verified block rule
     int ratio = 1;          // the session's fast-forward speed (1: none)
 };

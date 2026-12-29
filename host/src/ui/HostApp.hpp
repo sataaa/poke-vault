@@ -1254,6 +1254,7 @@ private:
     std::unique_ptr<platform::PadFeeder> m_feeder;
     uint32 m_feed_logged = 0;
     bool m_feed_was = false;
+    bool m_test_trigger = false;         // --then-open hold-rt: controller 1's right trigger is held
     double m_test_pad_until = 0;         // --then-open hold-...: when the simulated press ends
     double m_menu_t = 0;
 
