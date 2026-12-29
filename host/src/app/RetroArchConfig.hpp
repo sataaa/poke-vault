@@ -46,9 +46,8 @@ struct RetroArchSession {
     uint16_t test_pad_port = 0;       // only for muted checks without achievements
     uint16_t link_port = 0;           // the link cable relay's port for this game (56400-56420), 0 = no cable
     // Fast-forward's speed (fastforward_ratio, 2..8; 1 = none), used only while the app turns it on.
-    // A game linked for its whole run (the link core) and a Nintendo 64 game with a Transfer Pak
-    // cartridge always get 1. A Game Boy game with a relay port keeps it: the app turns fast-forward
-    // off before a cable connects and refuses it while one is in.
+    // A game linked for its whole run (the link core) always gets 1. A Game Boy game with a relay port
+    // keeps it: the app turns fast-forward off before a cable connects and refuses it while one is in.
     int fast_ratio = 1;
     bool wireless = false;            // the link core: the Wireless Adapter in place of the cable (an event cartridge)
     std::array<int, 8> keys{};        // Windows key codes for A, B, Select, Start, Right, Left, Up, Down; 0 = none
@@ -129,7 +128,7 @@ std::string audio_volume_db(int percent);
 std::string retroarch_key_name(int vk_code);
 
 // The fast-forward ratio a session's config gets: its fast_ratio (1..8, anything else 1), or 1 on
-// the link core and for a Nintendo 64 game with a Transfer Pak cartridge.
+// the link core.
 int session_fast_ratio(const RetroArchSession& s);
 
 // What in a config would break hardcore or send input from outside: the keys that hold a

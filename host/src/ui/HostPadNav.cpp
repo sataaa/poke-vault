@@ -78,7 +78,10 @@ int HostApp::places_to_play() const {
 }
 
 void HostApp::update_pad_feed() {
-    if (m_test_pad_until > 0 && Scene::Time() >= m_test_pad_until) platform::PadFeeder::test_hold({});
+    if (m_test_pad_until > 0 && Scene::Time() >= m_test_pad_until) {
+        platform::PadFeeder::test_hold({});
+        m_test_trigger = false;
+    }
     if (!m_feeder) return;
     platform::FeedPlan plan;
     if (const app::feed::Place at = pad_place(); at != app::feed::Place::None) {
@@ -147,7 +150,7 @@ void HostApp::pick_handheld(int key) {
     set_focus(key);
 }
 
-// --then-open hold-<button>[-<ms>]: controller 1 holds a button for the games (r3, l3, lb, a...), 120 ms
+// --then-open hold-<button>[-<ms>]: controller 1 holds a button for the games (r3, l3, lb, a..., rt), 120 ms
 // by default. Checks only (muted, own data root).
 void HostApp::test_play(const std::string& what) {
     static const std::pair<const char*, int> names[] = {
@@ -166,6 +169,13 @@ void HostApp::test_play(const std::string& what) {
             PV_LOG("--then-open %s: held for %d ms", what.c_str(), ms);
             return;
         }
+    if (name == "rt") {
+        m_test_trigger = true;
+        m_test_pad_until = Scene::Time() + ms / 1000.0;
+        m_controllers = detect_controllers();
+        PV_LOG("--then-open %s: held for %d ms", what.c_str(), ms);
+        return;
+    }
     PV_LOG("--then-open %s: no such button", what.c_str());
 }
 

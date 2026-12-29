@@ -950,7 +950,7 @@ constexpr const char32_t* kEnglish[] = {
     U"▶▶ {}×", // FastTag: on the handheld while it runs fast
     U"Fast-forward is off while a link cable is in: linked games run at normal speed.", // FastOffCable
     U"Not while a cable is in", // FastOffCableShort
-    U"This game runs at normal speed only.", // FastOffGame: a GameCube game, a Transfer Pak cartridge in use
+    U"This game runs at normal speed only.", // FastOffGame: a GameCube game
     U"Normal speed only", // FastOffGameShort
     U"Fast-forward needs the firewall rule: set it up in Settings → Game runtime & BIOS.", // FastOffRule
     U"Needs the firewall rule", // FastOffRuleShort

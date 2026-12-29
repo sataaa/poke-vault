@@ -4491,9 +4491,6 @@ static void test_stage_cable_input() {
         s.gamecube = true;
         CHECK(fast_off(s) == FastOff::NotHere);
         s = ok;
-        s.pak_cart = true;
-        CHECK(fast_off(s) == FastOff::NotHere);
-        s = ok;
         s.no_rule = true;
         s.ratio = 1;
         CHECK(fast_off(s) == FastOff::NoRule);

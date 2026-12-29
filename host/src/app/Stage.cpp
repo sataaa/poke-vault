@@ -723,7 +723,7 @@ int fast_button(const Bindings& b, ControllerKind kind) {
 FastOff fast_off(const FastSide& s) {
     if (!s.running) return FastOff::NotRunning;
     if (s.on_cable || s.link_core) return FastOff::OnCable;
-    if (s.gamecube || s.pak_cart) return FastOff::NotHere;
+    if (s.gamecube) return FastOff::NotHere;
     if (s.no_rule) return FastOff::NoRule;
     if (s.ratio <= 1) return FastOff::NotHere;
     return FastOff::None;
