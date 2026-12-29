@@ -90,6 +90,8 @@
 //   n64-interrupt the same options, --save-b (default: Blue's reference save beside --save-a): Stadium's first session
 //                with Red's cartridge changed to save B; the app is ended while it stores the two saves, between
 //                Stadium's and Red's (held open); RetroArch ends with it, and the next start finishes the storing
+//   n64-fast     Stadium with a cartridge in its Transfer Pak (--save-a) runs fast while the right trigger is
+//                held and after the left stick's press, measured by how often the game asks the pak
 //   n64-2        Stadium 2 in the game runtime (--save-a, --gold: a Gold save, default gen2\gold_party_clock.sav
 //                beside --save-a; one without a clock block is first played once in Gambatte to get one;
 //                --runtime-dir, --roms): Red, then Gold, in the Transfer
@@ -264,7 +266,7 @@ namespace {
 
 int usage_window(const char* why) {
     fprintf(stderr,
-            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|event-box|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|achievements|setup-ra|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
+            "%s\nusage: link-check window onboarding|runtime|firewall|motion|settings|themes|saves|roms|embed|gba|looks|stage|cable|event-box|sgb|menus|dex|pad|frame|fullscreen|n64|n64-interrupt|n64-2|n64-fast|achievements|setup-ra|badge-case|unlock-moments|gen2-link|gen3|gen3-start|gamecube|gamecube-gba|controls|shelves|mini|fixes|copies|readme|script --app DIR --data-dir DIR --out DIR\n"
             "                  [--save-a RED.sav --save-b BLUE.sav] [--seconds N]\n"
             "                  [--runtime-dir DIR] [--games [--reference-app DIR]] [--roms DIR] [--gen2-saves DIR] [--gold FILE] [--no-pad]\n"
             "                  [--silver FILE] [--mode battle-start|battle|trade-battle|trade-save-battle] [--runs N] [--late-console S [--late-side 0|1]] (gen2-link) [--no-trace] (gen2-link, journey)\n"
@@ -313,6 +315,7 @@ private:
         else if (o.what == "n64") n64();
         else if (o.what == "n64-interrupt") n64_interrupt();
         else if (o.what == "n64-2") n64_2();
+        else if (o.what == "n64-fast") n64_fast();
         else if (o.what == "achievements") achievements();
         else if (o.what == "setup-ra") setup_ra();
         else if (o.what == "badge-case") badge_case();
@@ -5924,6 +5927,53 @@ private:
     // a look stores nothing; a change put into the staged copy comes back with a good checksum and the
     // library's block byte for byte; a Gold save without a block comes back without one. Every run is
     // muted, achievements off.
+    // Fast-forward in Stadium with a cartridge in its Transfer Pak: the right trigger held, then the
+    // left stick pressed twice (a made-up controller; the game itself gets nothing). The core logs
+    // every time the game asks the pak, so those lines per second are the game's own speed.
+    void n64_fast() {
+        m_own_appdata = true;
+        profile_with_save_a();
+        const HWND w = start(L" --play pokestadium --pak " + wide(m_red) +
+                             L" --mute --then-open wait-scan,wait-22,hold-rt-8000,wait-14,hold-l3,wait-7,hold-l3,wait-7,mark-fast-done");
+        const fs::path core_log = paths.sessions() / "pokestadium-1" / "logs" / "retroarch.log";
+        auto asked = [&] {
+            const std::string t = text_of(core_log);
+            size_t n = 0;
+            for (size_t p = t.find("tpak "); p != std::string::npos; p = t.find("tpak ", p + 1)) n++;
+            return n;
+        };
+        auto rate = [&](const char* what) {
+            Sleep(600);
+            const size_t before = asked();
+            const auto t0 = Clock::now();
+            Sleep(4500);
+            const double r = (double)(asked() - before) / seconds_since(t0);
+            say("  %s: the game asks the pak %.0f times a second", what, r);
+            return r;
+        };
+        wait_log("game window shown", 60);
+        Sleep(8000);
+        const double normal = rate("normal speed");
+        wait_log("fast-forward of pokestadium-1 on at 4x (R2 held)", 40);
+        const double held = rate("R2 held");
+        capture(w, "n64-fast-held");
+        wait_log("fast-forward of pokestadium-1 off (R2 let go)", 20);
+        const double let_go = rate("R2 let go");
+        wait_log("fast-forward of pokestadium-1 on at 4x (L3)", 20);
+        const double l3 = rate("L3 pressed");
+        wait_log("fast-forward of pokestadium-1 off (L3)", 20);
+        const std::string cfg = text_of(paths.sessions() / "pokestadium-1" / "retroarch.cfg");
+        require(cfg.find("input_player1_r2_axis = \"+9\"") != std::string::npos, "the game still gets the right trigger");
+        close_normally(w, 60);
+        require(normal > 0 && let_go > 0, "the game never asked the pak: no speed to measure");
+        for (const double r : {held, l3}) require(r > 2.5 * std::max(normal, let_go), "the game did not run fast");
+        app::SaveLibrary reader(paths);
+        std::string err;
+        reader.load(&err);
+        require(read_file(reader.canonical_path(m_red)) == read_file(o.save_a), "the cartridge's save changed");
+        say("PASS window n64-fast: Stadium with a Transfer Pak cartridge runs fast with R2 held and with L3; the cartridge's save is unchanged");
+    }
+
     void n64_2() {
         m_own_appdata = true;
         profile_with_save_a();
@@ -9394,7 +9444,7 @@ int window_main(int argc, char** argv) {
     if (argc < 3) return usage_window("which window check?");
     o.what = argv[2];
     if (o.what != "onboarding" && o.what != "runtime" && o.what != "firewall" && o.what != "motion" &&
-        o.what != "n64-interrupt" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "setup-ra" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "event-box" && o.what != "script")
+        o.what != "n64-interrupt" && o.what != "n64-fast" && o.what != "ds" && o.what != "settings" && o.what != "themes" && o.what != "saves" && o.what != "roms" && o.what != "embed" && o.what != "stage" && o.what != "cable" && o.what != "sgb" && o.what != "menus" && o.what != "dex" && o.what != "pad" && o.what != "frame" && o.what != "fullscreen" && o.what != "n64" && o.what != "n64-2" && o.what != "achievements" && o.what != "setup-ra" && o.what != "badge-case" && o.what != "unlock-moments" && o.what != "journey" && o.what != "gen2-link" && o.what != "gba" && o.what != "gen3" && o.what != "gen3-start" && o.what != "looks" && o.what != "gamecube" && o.what != "gamecube-gba" && o.what != "controls" && o.what != "shelves" && o.what != "mini" && o.what != "roundup" && o.what != "readme" && o.what != "fixes" && o.what != "copies" && o.what != "event-box" && o.what != "script")
         return usage_window("unknown check");
     for (int i = 3; i < argc; i++) {
         const std::string a = argv[i];
@@ -9519,7 +9569,7 @@ int window_main(int argc, char** argv) {
         return usage_window("gen3 and gen3-start need --gen3-saves, --runtime-dir (an installed game runtime with mGBA and gpSP, under the firewall's block rule) and --roms");
     if ((o.what == "embed" || o.what == "stage" || o.what == "cable" || o.what == "sgb" || o.what == "menus") && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("embed needs --save-a (Red's save) and --runtime-dir (an installed game runtime)");
-    if ((o.what == "pad" || o.what == "frame" || o.what == "fullscreen" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
+    if ((o.what == "pad" || o.what == "frame" || o.what == "fullscreen" || o.what == "n64" || o.what == "n64-interrupt" || o.what == "n64-2" || o.what == "n64-fast") && (o.save_a.empty() || o.runtime.empty() || o.roms.empty()))
         return usage_window("pad and frame need --save-a (Red's save), --runtime-dir (an installed game runtime) and --roms");
     if (o.what == "dex" && (o.save_a.empty() || o.runtime.empty()))
         return usage_window("dex needs --save-a (Red's save) and --runtime-dir (an installed game runtime); "
